@@ -1,5 +1,5 @@
 use trogon_decider::{Evolve, Terminal as _, TestCase};
-use trogonai_proto::agent_vault::v1alpha1;
+use trogonai_agent_vault_proto::v1alpha1;
 
 use super::*;
 use crate::domain::{
@@ -33,7 +33,7 @@ fn website() -> Website {
     Website::parse("login.example.com").unwrap()
 }
 
-fn env_event(case: impl Into<trogonai_proto::agent_vault::VaultUseAttemptEventCase>) -> v1alpha1::VaultUseAttemptEvent {
+fn env_event(case: impl Into<trogonai_agent_vault_proto::VaultUseAttemptEventCase>) -> v1alpha1::VaultUseAttemptEvent {
     attempt_event(case)
 }
 
@@ -315,7 +315,7 @@ fn a_started_event_whose_amount_disagrees_with_its_kind_does_not_fold() {
     let a = attempt(1);
     let login = item(1);
     let mut event = started(&a, &login, UseKind::LoginSignIn);
-    if let Some(trogonai_proto::agent_vault::VaultUseAttemptEventCase::VaultUseAttemptStarted(e)) = event.event.as_mut()
+    if let Some(trogonai_agent_vault_proto::VaultUseAttemptEventCase::VaultUseAttemptStarted(e)) = event.event.as_mut()
     {
         e.charge = Some(usd(100).to_proto()).into();
     }

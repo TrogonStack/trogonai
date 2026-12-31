@@ -1,5 +1,5 @@
 use trogon_decider::Evolve;
-use trogonai_proto::agent_vault::{VaultUseAttemptEventCase as Case, v1alpha1};
+use trogonai_agent_vault_proto::{VaultUseAttemptEventCase as Case, v1alpha1};
 
 use super::ReadModelError;
 use crate::attempt::{AttemptState, AttemptStatus};

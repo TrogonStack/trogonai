@@ -24,8 +24,8 @@ use trogon_nats::NatsToken as ValidatedNatsToken;
 use trogon_secrets_client::TenantAccount;
 use trogon_std::NowV7;
 use trogon_std::{time::SystemClock, uuid::UuidV7Generator};
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::nats_administration::administration::v1alpha1::{
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_nats_administration_proto::v1alpha1::{
     Account, AccountInventory, Consumer, ConsumerInventory, EnvironmentHealth, EnvironmentHealthState,
     GetEnvironmentInventoryRequest, GetEnvironmentInventoryResponse, InventorySection, InventorySectionState,
     KeyValueBucket, KeyValueBucketInventory, LeafNode, LeafNodeInventory, ObjectStore, ObjectStoreInventory, Operator,

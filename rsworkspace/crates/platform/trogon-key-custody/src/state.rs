@@ -6,7 +6,7 @@ use buffa::MessageField;
 use trogon_decider::{Evolve, Terminal};
 
 use crate::event_codec::KeyBackendEvent;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 /// The durable state of one registration stream, including every KeyRef bound
 /// to it (ADR#0030 Decision 4).

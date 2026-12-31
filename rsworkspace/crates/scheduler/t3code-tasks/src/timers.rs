@@ -26,12 +26,12 @@ use trogon_decider_runtime::{
     CommandError, CommandExecution, DecisionError, NoSnapshot, Snapshots, TokioSnapshotTaskScheduler,
 };
 use trogon_scheduler::commands::domain::ScheduleId;
-use trogonai_proto::content::v1alpha1::Content;
-use trogonai_proto::convert::duration_from_std;
-use trogonai_proto::decider::v1::DecideRequest;
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
-use trogonai_proto::scheduler::schedules::v1 as schedules;
-use trogonai_proto::t3code_tasks::TaskEventCase;
+use trogonai_base_proto::convert::duration_from_std;
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::trogon::content::v1alpha1::Content;
+use trogonai_base_proto::trogonai::decider::v1::DecideRequest;
+use trogonai_scheduler_proto::v1 as schedules;
+use trogonai_t3code_tasks_proto::TaskEventCase;
 use uuid::Uuid;
 
 use crate::command_host::{OwnerOnly, conflict_retries};
@@ -448,7 +448,7 @@ fn create_schedule(
     })
 }
 
-fn schedule_kind(trigger: &Trigger) -> Result<trogonai_proto::scheduler::schedules::ScheduleKind, ConvergenceError> {
+fn schedule_kind(trigger: &Trigger) -> Result<trogonai_scheduler_proto::ScheduleKind, ConvergenceError> {
     Ok(match trigger {
         Trigger::Interval { every, starts_at } => schedules::schedule::Every {
             every: MessageField::some(duration_from_std(*every).map_err(transient)?),
@@ -473,7 +473,7 @@ fn schedule_kind(trigger: &Trigger) -> Result<trogonai_proto::scheduler::schedul
             };
             schedules::schedule::Cron {
                 expr: format!("0 {minute} {hour} * * {days}"),
-                timezone: MessageField::some(trogonai_proto::google::r#type::TimeZone {
+                timezone: MessageField::some(trogonai_base_proto::google::r#type::TimeZone {
                     id: time_zone.name().to_owned(),
                     ..Default::default()
                 }),

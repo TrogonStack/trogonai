@@ -11,7 +11,7 @@ use trogon_decider_nats_server::constants::{
 use trogon_decider_nats_server::status::{self, FaultClass};
 use trogon_decider_runtime::{OverloadedError, UnauthorizedError};
 use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
-use trogonai_proto::google::rpc::Status;
+use trogonai_base_proto::google::rpc::Status;
 
 use crate::constants::{ERROR_TEXT_TRUNCATION_MARK, MAX_ERROR_TEXT_BYTES};
 use crate::refusal::Refusal;

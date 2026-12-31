@@ -3,8 +3,8 @@ use std::ops::Deref;
 use buffa::{MessageField, ProtoBox};
 use buffa_types::google::protobuf::Timestamp;
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
-use trogonai_proto::files::imports::{AttemptOutcomeKind, FileImportEventCase, state_v1alpha1 as state, v1alpha1};
-use trogonai_proto::files::types_v1alpha1 as types;
+use trogonai_files_proto::imports::{AttemptOutcomeKind, FileImportEventCase, state_v1alpha1 as state, v1alpha1};
+use trogonai_files_proto::types_v1alpha1 as types;
 
 use super::domain::{AttemptNumber, ConnectionResourceName, FetchFailureReason, RequesterRef};
 

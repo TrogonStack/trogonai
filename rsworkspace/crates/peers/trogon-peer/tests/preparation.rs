@@ -4,7 +4,7 @@ mod support;
 use support::*;
 use trogon_decider::{Decider, WritePrecondition, evaluate_decision, testing::TestCase};
 use trogon_peer::*;
-use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
+use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 #[test]
 fn prepare_atomically_records_ordered_batch_and_monotonic_dispositions() {
@@ -293,7 +293,7 @@ fn preparation_replay_rejects_missing_selection_bad_batch_identity_and_expired_l
                 }
                 2 => {
                     batch.prepared_at =
-                        buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&time(10)));
+                        buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&time(10)));
                     prepared.receipts[0].decided_at = batch.prepared_at.clone();
                 }
                 _ => {

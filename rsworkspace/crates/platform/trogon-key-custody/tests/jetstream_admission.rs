@@ -92,7 +92,7 @@ async fn protected_stream_and_projection_enforce_the_admission_lifecycle() {
         "key-ref-1",
         "purpose-1",
         openbao_locator(),
-        vec![trogonai_proto::platform::key_custody::v1alpha1::KeyCapability::EnvelopeWrapping],
+        vec![trogonai_key_custody_proto::key_custody::v1alpha1::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )
     .expect("valid bind");
@@ -224,7 +224,7 @@ async fn protected_stream_and_projection_enforce_the_admission_lifecycle() {
         "key-ref-1",
         "purpose-1",
         openbao_locator(),
-        vec![trogonai_proto::platform::key_custody::v1alpha1::KeyCapability::EnvelopeWrapping],
+        vec![trogonai_key_custody_proto::key_custody::v1alpha1::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )
     .expect("bind command");

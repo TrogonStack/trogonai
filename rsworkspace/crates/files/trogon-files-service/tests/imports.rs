@@ -41,8 +41,8 @@ use trogon_files_service::{serve, topology, wire};
 use trogon_identity_types::{PrincipalId, PrincipalKind};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::time::{EpochClock, SystemClock};
-use trogonai_proto::files::imports::{FileImportStatusKind, v1alpha1};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_files_proto::imports::{FileImportStatusKind, v1alpha1};
 use uuid::Uuid;
 
 const TENANT: &str = "tenant-a";

@@ -1,8 +1,8 @@
 use std::fmt;
 
 use buffa::MessageField;
-use trogonai_proto::connections::types::v1alpha1 as connection_types;
-use trogonai_proto::projects::projects::v1alpha1 as projects;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as connection_types;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1 as projects;
 
 use super::text::{TextFieldError, bounded_text};
 use crate::constants::CONNECTION_SEGMENT_MAX_CHARS;

@@ -13,10 +13,8 @@ use crate::{
 use buffa::MessageField;
 use trogon_decider_runtime::{CommandAuthorizer, StreamAppend, StreamRead};
 use trogon_peer::{PeerId, TrustedPeerOwner};
-use trogonai_proto::{
-    convert::{datetime_from_timestamp, timestamp_from_datetime},
-    peers::v1alpha1 as proto,
-};
+use trogonai_base_proto::convert::{datetime_from_timestamp, timestamp_from_datetime};
+use trogonai_peers_proto::v1alpha1 as proto;
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
 where
     S: StreamRead<PeerId> + StreamAppend<PeerId> + ScopedPeerStore,

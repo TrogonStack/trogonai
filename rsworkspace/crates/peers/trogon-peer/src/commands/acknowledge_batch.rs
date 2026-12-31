@@ -3,7 +3,7 @@ use super::state::PeerState;
 use super::{MessageError, state};
 use chrono::{DateTime, Utc};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::peers::v1alpha1::PeerEvent;
+use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct AcknowledgeBatch {
     owner: TrustedPeerOwner,
@@ -60,9 +60,9 @@ impl Decider for AcknowledgeBatch {
         }
         Ok(Decision::event(PeerEvent {
             event: Some(
-                trogonai_proto::peers::v1alpha1::PeerBatchAcknowledged {
+                trogonai_peers_proto::v1alpha1::PeerBatchAcknowledged {
                     batch_id: batch.batch_id.clone(),
-                    acknowledged_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(
+                    acknowledged_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
                         &command.now,
                     )),
                 }

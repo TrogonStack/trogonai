@@ -122,8 +122,8 @@ use trogon_agent_vault_trusted_fill_worker::directory::TemplateDirectory;
 use trogon_agent_vault_trusted_fill_worker::kv_ledger::{KvLedger, LEDGER_BUCKET, ledger_key};
 use trogon_agent_vault_trusted_fill_worker::passwords::{CredentialPasswords, PasswordStore};
 use trogon_secret_store::InMemorySecretStore;
-use trogonai_proto::agent_vault::TrustedFillReplyCase;
-use trogonai_proto::agent_vault::types_v1alpha1::VaultUseFailureReason;
+use trogonai_agent_vault_proto::TrustedFillReplyCase;
+use trogonai_agent_vault_proto::types_v1alpha1::VaultUseFailureReason;
 
 const LOGIN: &str = "https://example.com/login";
 
@@ -150,7 +150,7 @@ fn is_done(reply: &proto::TrustedFillReply) -> bool {
     matches!(reply.outcome, Some(TrustedFillReplyCase::Done(_)))
 }
 
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
 
 #[tokio::test]
 async fn two_workers_racing_on_one_key_type_once() {
@@ -269,7 +269,7 @@ async fn the_worker_reads_a_secret_written_the_way_the_vault_writes_it() {
     let worker = kv_worker(&js, &browser, Arc::new(CredentialPasswords::new(backing))).await;
 
     let mut request = sign_in_request("vault", "page-1");
-    if let Some(trogonai_proto::agent_vault::TrustedFillRequestCase::SignIn(sign_in)) = &mut request.action {
+    if let Some(trogonai_agent_vault_proto::TrustedFillRequestCase::SignIn(sign_in)) = &mut request.action {
         sign_in.secret_ref = secret_ref.as_str().to_owned();
         sign_in.secret_version = version.get();
     }

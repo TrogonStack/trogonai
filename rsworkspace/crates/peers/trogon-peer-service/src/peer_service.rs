@@ -8,7 +8,7 @@ use trogon_peer::{
     Attach, AttachError, CollaborationRef, ConnectorId, Enroll, EnrollmentIdentity, InstallationId, NativeSessionId,
     PeerDisplayName, PeerId, TrustedPeerOwner,
 };
-use trogonai_proto::peers::{state_v1alpha1, v1alpha1};
+use trogonai_peers_proto::{state_v1alpha1, v1alpha1};
 
 use crate::{EnrollResult, EnrollServiceError, EnrollmentField, PeerClock};
 

@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use buffa::Message;
 use bytes::Bytes;
 use trogon_nats::PublishClient;
-use trogonai_proto::rex::v1::{Heartbeat, ScreenInvalidated};
+use trogonai_rex_proto::v1::{Heartbeat, ScreenInvalidated};
 
 use crate::subjects::{HostAlias, SignalKind, SignalSubject};
 

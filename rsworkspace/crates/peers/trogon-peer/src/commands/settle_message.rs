@@ -3,7 +3,7 @@ use super::authoritative_receipt::AuthoritativeReceipt;
 use super::domain::*;
 use super::state::PeerState;
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::peers::v1alpha1::PeerEvent;
+use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct SettleMessage {
     sender: PeerId,
@@ -62,7 +62,7 @@ impl Decider for SettleMessage {
         }
         Ok(Decision::event(PeerEvent {
             event: Some(
-                trogonai_proto::peers::v1alpha1::PeerMessageSettled {
+                trogonai_peers_proto::v1alpha1::PeerMessageSettled {
                     receipt: buffa::MessageField::some(receipt.clone()),
                 }
                 .into(),

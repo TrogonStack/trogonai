@@ -3,7 +3,7 @@
 //! move the same item (ADR#0119, section 5).
 
 use trogon_decider::{Active, Decider, Decision, Events, SnapshotCadence, WritePrecondition};
-use trogonai_proto::agent_vault::v1alpha1;
+use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::{CardStage, ItemLifecycle, ItemState};
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
@@ -14,7 +14,7 @@ use crate::domain::{
 };
 use crate::evidence::AdmissionEvidence;
 
-fn item_event(payload: impl Into<trogonai_proto::agent_vault::VaultItemEventCase>) -> v1alpha1::VaultItemEvent {
+fn item_event(payload: impl Into<trogonai_agent_vault_proto::VaultItemEventCase>) -> v1alpha1::VaultItemEvent {
     v1alpha1::VaultItemEvent {
         event: Some(payload.into()),
     }

@@ -5,7 +5,7 @@ use trogon_decider_runtime::{
     StoreError, StreamAppend, StreamRead,
 };
 use trogon_peer_service::{PeerApplication, PeerClock, PeerPortError, PeerService};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 mod support;
 use support::*;
 
@@ -125,7 +125,7 @@ async fn send_rebuilds_its_acceptance_time_after_a_validated_heartbeat_conflict(
     let expected = initial + chrono::Duration::seconds(2);
     assert_eq!(
         sent.message.accepted_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(&expected))
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(&expected))
     );
     let peer = trogon_peer::PeerId::parse(f.a.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
     let history = f
@@ -142,7 +142,7 @@ async fn send_rebuilds_its_acceptance_time_after_a_validated_heartbeat_conflict(
                 .decode::<proto::PeerEvent>()?
                 .ok_or(PeerPortError::Integrity)?
                 .event,
-            Some(trogonai_proto::peers::PeerEventCase::PeerMessageAccepted(_))
+            Some(trogonai_peers_proto::PeerEventCase::PeerMessageAccepted(_))
         ) {
             accepted += 1;
         }
@@ -183,7 +183,7 @@ async fn acknowledgment_rebuilds_its_time_after_a_validated_heartbeat_conflict()
     let expected = initial + chrono::Duration::seconds(2);
     assert_eq!(
         result.batch.acknowledged_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(&expected))
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(&expected))
     );
     assert_eq!(result.batch.batch_id, prepared.batch.batch_id);
     let appends = f.store.appends.load(Ordering::SeqCst);
@@ -218,7 +218,7 @@ async fn preparation_rebuilds_its_cached_candidate_after_a_validated_heartbeat_c
     let expected = initial + chrono::Duration::seconds(2);
     assert_eq!(
         result.batch.prepared_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(&expected))
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(&expected))
     );
     assert_eq!(result.messages.len(), 1);
     assert_eq!(result.messages[0].text.as_deref(), Some("prepare once"));
@@ -231,7 +231,7 @@ async fn preparation_rebuilds_its_cached_candidate_after_a_validated_heartbeat_c
             let expected_time = if orphans.contains(key) { initial } else { expected };
             assert_eq!(
                 record.batch().prepared_at.as_option(),
-                Some(&trogonai_proto::convert::timestamp_from_datetime(&expected_time))
+                Some(&trogonai_base_proto::convert::timestamp_from_datetime(&expected_time))
             );
             assert_eq!(
                 trogon_peer_context::PeerContext::render(record.batch(), record.messages())?.as_str(),
@@ -301,7 +301,7 @@ async fn preparation_stops_after_one_retry_and_orphans_both_conflicting_candidat
                 .decode::<proto::PeerEvent>()?
                 .ok_or(PeerPortError::Integrity)?
                 .event,
-            Some(trogonai_proto::peers::PeerEventCase::PeerHeartbeatRecorded(_))
+            Some(trogonai_peers_proto::PeerEventCase::PeerHeartbeatRecorded(_))
         ));
     }
     Ok(())
@@ -353,7 +353,7 @@ async fn reconciliation_revalidates_and_retries_a_recipient_heartbeat_conflict()
             .decode::<proto::PeerEvent>()?
             .ok_or(PeerPortError::Integrity)?
             .event,
-        Some(trogonai_proto::peers::PeerEventCase::PeerMessageIntakeRecorded(_))
+        Some(trogonai_peers_proto::PeerEventCase::PeerMessageIntakeRecorded(_))
     ));
     let appends = f.store.appends.load(Ordering::SeqCst);
     assert_eq!(app.reconcile(&f.alice, &sender, &[message], limit).await?, 1);

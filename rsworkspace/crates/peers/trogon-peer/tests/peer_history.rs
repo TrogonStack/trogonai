@@ -5,7 +5,7 @@ use support::*;
 use trogon_decider::{Decider, evaluate_decision};
 use trogon_peer::PeerState;
 use trogon_peer::*;
-use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
+use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 fn enrollment(session: &str) -> Enroll {
     Enroll::new(
@@ -44,7 +44,7 @@ fn default_replay_preserves_initial_intake_ordinal_across_snapshot_conversion() 
     let history = enrolled_history("replay");
     assert_eq!(history.state().next_intake_ordinal, Some(1));
 
-    let wire: trogonai_proto::peers::state_v1alpha1::PeerState = history.clone().into_state().into();
+    let wire: trogonai_peers_proto::state_v1alpha1::PeerState = history.clone().into_state().into();
     let restored: trogon_peer::PeerState = wire.try_into().unwrap();
     assert_eq!(restored, *history.state());
 }
@@ -114,7 +114,7 @@ fn owned_state_copies_and_consumed_clones_cannot_change_retained_facts() {
     let original = history.state().clone();
     let mut borrowed_copy = history.state().as_ref().clone();
     borrowed_copy.enrollment.as_option_mut().unwrap().collaboration_ref = Some("changed_copy".into());
-    let mut consumed_copy: trogonai_proto::peers::state_v1alpha1::PeerState = history.clone().into_state().into();
+    let mut consumed_copy: trogonai_peers_proto::state_v1alpha1::PeerState = history.clone().into_state().into();
     consumed_copy.outbox[0]
         .message
         .as_option_mut()

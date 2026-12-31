@@ -22,7 +22,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-std = { workspace = true }
-trogonai-proto = { workspace = true, features = ["gateway"] }
+trogonai-gateway-proto = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]

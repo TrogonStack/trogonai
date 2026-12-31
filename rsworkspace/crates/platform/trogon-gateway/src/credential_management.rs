@@ -31,7 +31,7 @@ use trogon_secret_store::{
     SecretStoreRotate,
 };
 use trogon_std::SecretString;
-use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, state_v1};
+use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, state_v1};
 
 use self::constants::{
     ADMIN_TOKEN_HEADER, DISCORD_BOT_TOKEN, GENERIC_WEBHOOK_SECRET, GITHUB_WEBHOOK_SECRET, GITLAB_SIGNING_TOKEN,

@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::teams::{TeamCreated, TeamEvent};
+use trogonai_teams_proto::{TeamCreated, TeamEvent};
 
 use super::{TeamError, TeamState, TeamStreamId};
 

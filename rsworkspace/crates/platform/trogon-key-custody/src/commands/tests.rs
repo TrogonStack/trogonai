@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use trogon_decider::{Decider, DecisionError, Terminal, evaluate_decision};
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use super::*;
 use crate::event_codec::{KEY_BACKEND_EVENT_TYPE, KeyBackendEvent};

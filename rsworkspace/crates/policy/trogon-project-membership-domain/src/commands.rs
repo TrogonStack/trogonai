@@ -5,7 +5,7 @@
 use std::num::NonZeroU64;
 
 use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
-use trogonai_proto::project_memberships::v1alpha1;
+use trogonai_project_memberships_proto::v1alpha1;
 
 use crate::ids::{PrincipalId, ProjectId};
 use crate::role::ProjectRole;
@@ -29,7 +29,7 @@ const SNAPSHOT_EVERY: NonZeroU64 = NonZeroU64::new(32).unwrap();
 const CADENCE: SnapshotCadence = SnapshotCadence::EveryEvents(SNAPSHOT_EVERY);
 
 fn membership_event(
-    payload: impl Into<trogonai_proto::project_memberships::ProjectMembershipEventCase>,
+    payload: impl Into<trogonai_project_memberships_proto::ProjectMembershipEventCase>,
 ) -> v1alpha1::ProjectMembershipEvent {
     v1alpha1::ProjectMembershipEvent {
         event: Some(payload.into()),

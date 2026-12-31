@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogonai_proto::files::imports::{FileImportStatusKind, v1alpha1};
+use trogonai_files_proto::imports::{FileImportStatusKind, v1alpha1};
 
 use crate::commands::domain::{FileImportId, RequesterRef};
 use crate::commands::{AttemptStatus, CommandWireError, FileImportState};

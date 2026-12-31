@@ -5,7 +5,7 @@ use trogon_decider_runtime::{
 };
 use trogon_peer::{AcceptedMessage, MessageId, PeerId, PeerValueError, TenantId};
 use trogon_peer_service::{ContentBinding, ContentOpen, MessageText, PeerAccess, PeerOperation, PeerPortError};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 #[tokio::test]
 async fn admitted_content_can_be_rebound_without_bypassing_open_scope_or_parts_validation() -> TestResult {

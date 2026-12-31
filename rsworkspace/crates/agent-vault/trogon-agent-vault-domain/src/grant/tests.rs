@@ -1,5 +1,5 @@
 use trogon_decider::{Evolve, Terminal as _, TestCase};
-use trogonai_proto::agent_vault::v1alpha1;
+use trogonai_agent_vault_proto::v1alpha1;
 
 use super::*;
 use crate::domain::{ItemId, ItemKind, UseKind};
@@ -240,7 +240,7 @@ fn grant_identity_cannot_change_in_a_snapshot_or_an_event() {
     );
 
     let mut event = granted(&item(1), UseKind::LoginSignIn);
-    if let Some(trogonai_proto::agent_vault::VaultUseGrantEventCase::VaultUseGranted(value)) = &mut event.event {
+    if let Some(trogonai_agent_vault_proto::VaultUseGrantEventCase::VaultUseGranted(value)) = &mut event.event {
         value.item_id = item(2).to_proto().into();
     }
     assert_eq!(

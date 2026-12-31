@@ -1,5 +1,5 @@
 use trogon_decider::{Evolve, Terminal as _, TestCase};
-use trogonai_proto::agent_vault::v1alpha1;
+use trogonai_agent_vault_proto::v1alpha1;
 
 use super::*;
 use crate::domain::{ItemKind, PrincipalId, ProjectId};

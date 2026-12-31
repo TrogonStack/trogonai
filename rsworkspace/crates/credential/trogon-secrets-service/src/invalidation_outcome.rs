@@ -5,7 +5,7 @@ use trogon_credential_aggregate::proto::event_key;
 use trogon_credential_aggregate::{credential_event_subject, invalidation_reason};
 use trogon_credential_domain::CredentialKey;
 use trogon_decider_nats::record_stream_message;
-use trogonai_proto::gateway::credentials::{CredentialEventPayloadError, v1};
+use trogonai_gateway_proto::credentials::{CredentialEventPayloadError, v1};
 
 use super::{InvalidationNotice, InvalidationSourceError, OwnerTenants};
 

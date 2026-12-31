@@ -462,17 +462,17 @@ pub struct KeyWrappingReplyEvidence {
     /// Field 2: `operation_id`
     #[serde(rename = "operationId", alias = "operation_id")]
     pub operation_id: ::buffa::MessageField<
-        super::super::super::platform::key_custody::v1alpha1::OperationId,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationId,
         ::buffa::Inline<
-            super::super::super::platform::key_custody::v1alpha1::OperationId,
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationId,
         >,
     >,
     /// Field 3: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::platform::key_custody::audit::v1alpha1::CorrelationId,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::audit::v1alpha1::CorrelationId,
         ::buffa::Inline<
-            super::super::super::platform::key_custody::audit::v1alpha1::CorrelationId,
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::audit::v1alpha1::CorrelationId,
         >,
     >,
     /// Field 4: `outcome`
@@ -502,9 +502,9 @@ pub struct KeyWrappingReplyEvidence {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub operation_failure: ::buffa::MessageField<
-        super::super::super::platform::key_custody::v1alpha1::OperationFailure,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationFailure,
         ::buffa::Inline<
-            super::super::super::platform::key_custody::v1alpha1::OperationFailure,
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationFailure,
         >,
     >,
     /// Field 8: `observed_at`

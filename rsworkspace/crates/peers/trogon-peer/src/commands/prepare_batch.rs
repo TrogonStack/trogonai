@@ -3,7 +3,7 @@ use super::domain::*;
 use super::state::PeerState;
 use chrono::{DateTime, Utc};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::peers::v1alpha1::PeerEvent;
+use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct PrepareBatch {
     owner: TrustedPeerOwner,
@@ -87,22 +87,22 @@ impl Decider for PrepareBatch {
             let mut receipt = super::message_rules::make_receipt(
                 state,
                 &entry.message,
-                trogonai_proto::peers::v1alpha1::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED,
+                trogonai_peers_proto::v1alpha1::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED,
                 batch_id.clone(),
                 command.now,
             )?;
             receipt.recipient_revision = receipt.recipient_revision.and_then(|n| n.checked_add(index as u64));
             receipts.push(receipt);
         }
-        let batch = trogonai_proto::peers::v1alpha1::PeerBatch {
+        let batch = trogonai_peers_proto::v1alpha1::PeerBatch {
             batch_id,
             message_ids: ids,
-            prepared_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&command.now)),
+            prepared_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&command.now)),
             ..Default::default()
         };
         Ok(Decision::event(PeerEvent {
             event: Some(
-                trogonai_proto::peers::v1alpha1::PeerBatchPrepared {
+                trogonai_peers_proto::v1alpha1::PeerBatchPrepared {
                     batch: buffa::MessageField::some(batch),
                     receipts,
                 }

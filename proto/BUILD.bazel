@@ -199,14 +199,24 @@ _TROGONAI_PROTO = "rsworkspace/crates/platform/trogonai-proto"
 
 # The crates .config/buf/proto-crates.toml lists.
 _RUST_PROTO_CRATES = [
+    "rsworkspace/crates/agent-vault/trogonai-agent-vault-proto",
     "rsworkspace/crates/board/trogonai-board-coordination-proto",
     "rsworkspace/crates/board/trogonai-board-issues-proto",
     "rsworkspace/crates/board/trogonai-board-proto",
     "rsworkspace/crates/board/trogonai-board-threads-proto",
     "rsworkspace/crates/connections/trogonai-connection-types-proto",
+    "rsworkspace/crates/files/trogonai-files-proto",
+    "rsworkspace/crates/peers/trogonai-peers-proto",
     "rsworkspace/crates/platform/trogonai-base-proto",
+    "rsworkspace/crates/platform/trogonai-gateway-proto",
     "rsworkspace/crates/platform/trogonai-identity-proto",
+    "rsworkspace/crates/platform/trogonai-key-custody-proto",
+    "rsworkspace/crates/platform/trogonai-nats-administration-proto",
+    "rsworkspace/crates/platform/trogonai-rex-proto",
+    "rsworkspace/crates/policy/trogonai-project-memberships-proto",
     "rsworkspace/crates/scheduler/trogonai-scheduler-proto",
+    "rsworkspace/crates/scheduler/trogonai-t3code-tasks-proto",
+    "rsworkspace/crates/teams/trogonai-teams-proto",
     _TROGONAI_PROTO,
 ]
 

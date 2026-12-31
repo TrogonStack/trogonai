@@ -10,7 +10,7 @@ use trogon_credential_domain::{
     CredentialVersion,
 };
 use trogon_decider_runtime::{Evolve, StateSnapshot, Terminal};
-use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, state_v1, v1};
+use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, state_v1, v1};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CredentialState {

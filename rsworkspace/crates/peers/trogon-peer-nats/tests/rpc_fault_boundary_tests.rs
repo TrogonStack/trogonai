@@ -20,7 +20,9 @@ use trogon_peer_service::{
         StoreFixture,
     },
 };
-use trogonai_proto::{google::rpc::Code, nats::micro::v1alpha1::ServiceOptions, peers::v1alpha1 as proto};
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::ServiceOptions;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -852,7 +854,7 @@ async fn rpc_resume_rejects_a_host_replaying_a_genuine_snapshot_older_than_its_p
         .ok_or(PeerPortError::Integrity)?;
     assert!(matches!(
         event.event,
-        Some(trogonai_proto::peers::PeerEventCase::PeerHeartbeatRecorded(_))
+        Some(trogonai_peers_proto::PeerEventCase::PeerHeartbeatRecorded(_))
     ));
     let durable_state = f.history(&peer).await?;
     assert_eq!(

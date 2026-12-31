@@ -1,5 +1,5 @@
 use buffa::EnumValue;
-use trogonai_proto::project_memberships::v1alpha1;
+use trogonai_project_memberships_proto::v1alpha1;
 
 /// A role a principal holds on one project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

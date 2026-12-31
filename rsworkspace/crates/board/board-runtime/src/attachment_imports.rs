@@ -23,11 +23,11 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 use trogonai_board_threads_proto::threads::ThreadChangeCase;
 use trogonai_board_threads_proto::threads::v1::__buffa::oneof::attachment::Source;
 use trogonai_board_threads_proto::threads::v1::AttachmentAvailability;
-use trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck;
-use trogonai_proto::files::imports::v1alpha1::{
+use trogonai_files_proto::imports::v1alpha1::{
     __buffa::oneof::file_import_status::Kind as StatusKind, GetFileImportRequest, GetFileImportResponse, ImportFile,
     RetryFileImport,
 };
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck;
 use uuid::Uuid;
 
 mod client;
@@ -272,8 +272,8 @@ impl AttachmentImports {
             .and_then(|headers| headers.get(trogon_decider_nats::TROGON_EVENT_TYPE))
             .map(|value| value.as_str())
             .unwrap_or_default();
-        if event_type != trogonai_proto::files::imports::v1alpha1::FileStored::FULL_NAME
-            && event_type != trogonai_proto::files::imports::v1alpha1::FileFetchFailed::FULL_NAME
+        if event_type != trogonai_files_proto::imports::v1alpha1::FileStored::FULL_NAME
+            && event_type != trogonai_files_proto::imports::v1alpha1::FileFetchFailed::FULL_NAME
         {
             return Ok(());
         }

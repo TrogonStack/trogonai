@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::files::imports::v1alpha1;
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{AbandonmentCause, AttemptNumber, FetchFailureReason, FileImportId};
 use super::state::{AttemptStatus, FileImportState};

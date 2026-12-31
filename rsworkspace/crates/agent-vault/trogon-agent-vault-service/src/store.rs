@@ -63,25 +63,25 @@ pub(crate) struct Attempt;
 
 impl Replayable for Vault {
     type Id = VaultId;
-    type Event = trogonai_proto::agent_vault::v1alpha1::AgentVaultEvent;
+    type Event = trogonai_agent_vault_proto::v1alpha1::AgentVaultEvent;
     type State = VaultState;
 }
 
 impl Replayable for Item {
     type Id = ItemId;
-    type Event = trogonai_proto::agent_vault::v1alpha1::VaultItemEvent;
+    type Event = trogonai_agent_vault_proto::v1alpha1::VaultItemEvent;
     type State = ItemState;
 }
 
 impl Replayable for Grant {
     type Id = GrantId;
-    type Event = trogonai_proto::agent_vault::v1alpha1::VaultUseGrantEvent;
+    type Event = trogonai_agent_vault_proto::v1alpha1::VaultUseGrantEvent;
     type State = GrantState;
 }
 
 impl Replayable for Attempt {
     type Id = AttemptId;
-    type Event = trogonai_proto::agent_vault::v1alpha1::VaultUseAttemptEvent;
+    type Event = trogonai_agent_vault_proto::v1alpha1::VaultUseAttemptEvent;
     type State = AttemptState;
 }
 

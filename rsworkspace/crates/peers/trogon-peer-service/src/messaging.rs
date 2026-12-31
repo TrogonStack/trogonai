@@ -15,7 +15,8 @@ use buffa::MessageField;
 use trogon_decider_runtime::{CommandAuthorizer, CommandError, DecisionError, StreamAppend, StreamRead};
 use trogon_peer::{BatchId, IdempotencyKey, MessageError, MessageId, PeerId, SendMessage, TrustedPeerOwner};
 use trogon_peer_context::PeerContext;
-use trogonai_proto::{convert::timestamp_from_datetime, peers::v1alpha1 as proto};
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_peers_proto::v1alpha1 as proto;
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
 where
     S: StreamRead<PeerId> + StreamAppend<PeerId> + ScopedPeerStore,

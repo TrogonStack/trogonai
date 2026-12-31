@@ -4,7 +4,7 @@ use std::ops::Deref;
 
 use buffa::MessageField;
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
-use trogonai_proto::agent_vault::{AgentVaultEventCase, state_v1alpha1 as state, v1alpha1};
+use trogonai_agent_vault_proto::{AgentVaultEventCase, state_v1alpha1 as state, v1alpha1};
 
 use super::Admission;
 use crate::StateInvariantError;

@@ -3,7 +3,7 @@
 use buffa::Message as _;
 use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 use trogon_decider_runtime::EventIdentity;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 mod constants;
 

@@ -6,7 +6,7 @@ use support::*;
 use trogon_decider::{Decider, evaluate_decision};
 use trogon_peer::PeerState;
 use trogon_peer::*;
-use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
+use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 fn assert_entries(history: &PeerHistory) {
     assert_eq!(history.inbox().len(), history.state().inbox.len());
@@ -27,11 +27,11 @@ fn assert_entries(history: &PeerHistory) {
         );
         assert_eq!(
             projected.accepted_at(),
-            trogonai_proto::convert::datetime_from_timestamp(metadata.accepted_at.as_option().unwrap()).unwrap()
+            trogonai_base_proto::convert::datetime_from_timestamp(metadata.accepted_at.as_option().unwrap()).unwrap()
         );
         assert_eq!(
             projected.expires_at(),
-            trogonai_proto::convert::datetime_from_timestamp(metadata.expires_at.as_option().unwrap()).unwrap()
+            trogonai_base_proto::convert::datetime_from_timestamp(metadata.expires_at.as_option().unwrap()).unwrap()
         );
     }
 }

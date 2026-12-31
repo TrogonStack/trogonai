@@ -18,7 +18,7 @@ use trogon_decider_nats::projector::{
     CatchUpError, CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector,
 };
 use trogon_decider_runtime::StreamEvent;
-use trogonai_proto::agent_vault::{VaultUseAttemptEventCase, VaultUseGrantEventCase, v1alpha1};
+use trogonai_agent_vault_proto::{VaultUseAttemptEventCase, VaultUseGrantEventCase, v1alpha1};
 
 use crate::constants::{ATTEMPT_SUBJECT_PREFIX, GRANT_SUBJECT_PREFIX, ITEM_SUBJECT_PREFIX, VAULT_SUBJECT_PREFIX};
 use crate::error::ServiceError;

@@ -22,7 +22,7 @@ use trogon_peer::{
     SettleMessage, TerminalDisposition, TrustedBatchPlan, TrustedContent, TrustedPeerOwner,
 };
 use trogon_peer_service::{ContentSeal, MessageText, PeerAccess, PeerClock, PeerOperation, PeerPortError};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 fn principal(owner: &TrustedPeerOwner) -> TestResult<CommandPrincipal> {
     Ok(CommandPrincipal::new(
@@ -479,7 +479,7 @@ async fn public_fixture_shared_enrollment_and_resume_reject_other_collaborations
     );
     assert_eq!(enrolled.enrollment.collaboration_ref.as_deref(), Some("shared"));
     assert_eq!(enrolled.attachment.attachment_ref.generation, Some(1));
-    let expires = trogonai_proto::convert::datetime_from_timestamp(
+    let expires = trogonai_base_proto::convert::datetime_from_timestamp(
         enrolled
             .attachment
             .expires_at
@@ -556,7 +556,7 @@ async fn public_isolated_fixture_authorizes_real_expired_resume_and_denies_other
     assert_eq!(first.attachment.attachment_ref.generation, Some(1));
     let enrolled = history(&f, identity.peer_id()).await?;
     assert_eq!(enrolled.enrollment.collaboration_ref.as_deref(), Some("isolated"));
-    let expires = trogonai_proto::convert::datetime_from_timestamp(
+    let expires = trogonai_base_proto::convert::datetime_from_timestamp(
         first
             .attachment
             .expires_at
@@ -827,7 +827,7 @@ async fn public_fixture_batch_id_grants_reject_preparation_and_ack_before_storag
     let draft = proto::PeerBatch {
         batch_id: Some(batch.as_str().to_owned()),
         message_ids: vec![accepted.message.as_str().to_owned()],
-        prepared_at: trogonai_proto::convert::timestamp_from_datetime(&f.clock.now()).into(),
+        prepared_at: trogonai_base_proto::convert::timestamp_from_datetime(&f.clock.now()).into(),
         ..Default::default()
     };
     let rendered = trogon_peer_context::PeerContext::render(

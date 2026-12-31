@@ -19,8 +19,8 @@ use trogon_peer::{
 use trogon_peer_service::{
     EnrollServiceError, EnrollmentField, PeerApplicationError, PeerClock, PeerOperation, PeerService,
 };
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 #[derive(Clone)]
 struct ObservedStore {
@@ -987,7 +987,8 @@ async fn expired_resume_unknown_authority_history() -> (ObservedStore, PeerId, R
         .unwrap();
     let peer = PeerId::parse(enrolled.peer_id.clone().unwrap()).unwrap();
     let expiry =
-        trogonai_proto::convert::datetime_from_timestamp(enrolled.attachment.expires_at.as_option().unwrap()).unwrap();
+        trogonai_base_proto::convert::datetime_from_timestamp(enrolled.attachment.expires_at.as_option().unwrap())
+            .unwrap();
     let original = store
         .read_stream(ReadStreamRequest {
             stream_id: &peer,
@@ -1185,7 +1186,8 @@ async fn expired_replacement_cannot_append_after_authority_changes_past_its_vali
         .unwrap();
     let peer = PeerId::parse(first.peer_id.clone().unwrap()).unwrap();
     let expiry =
-        trogonai_proto::convert::datetime_from_timestamp(first.attachment.expires_at.as_option().unwrap()).unwrap();
+        trogonai_base_proto::convert::datetime_from_timestamp(first.attachment.expires_at.as_option().unwrap())
+            .unwrap();
     let store = UnknownAuthorityAfterHistoryRead {
         inner: inner.clone(),
         armed: Arc::new(std::sync::atomic::AtomicBool::new(true)),

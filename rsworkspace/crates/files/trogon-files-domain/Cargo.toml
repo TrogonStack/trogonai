@@ -15,7 +15,10 @@ chrono = { workspace = true }
 thiserror = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-runtime = { workspace = true }
-trogonai-proto = { workspace = true, features = ["files"] }
+trogonai-base-proto = { workspace = true, features = ["chrono"] }
+trogonai-connection-types-proto = { workspace = true }
+trogonai-files-proto = { workspace = true }
+trogonai-identity-proto = { workspace = true }
 uuid = { workspace = true, features = ["v5"] }
 
 [dev-dependencies]

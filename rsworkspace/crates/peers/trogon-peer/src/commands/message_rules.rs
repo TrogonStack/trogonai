@@ -3,7 +3,7 @@ use super::{
     AcceptedMessage, IntakenMessage, MessageError, accepted_outbox::AcceptedOutbox, domain::*,
     evolve_error::EvolveError, inbox_replacement::InboxReplacement, state_values,
 };
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 pub(super) use super::message_values::{
     metadata, outbox_entry, receipt_matches_message, semantic_digest, validate_receipt,
@@ -95,7 +95,7 @@ pub(super) fn make_receipt(
         outcome: Some(outcome.into()),
         batch_id,
         recipient_revision: Some(revision),
-        decided_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&now)),
+        decided_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&now)),
         sender_peer_id: message.sender_peer_id.clone(),
     };
     Ok(receipt)

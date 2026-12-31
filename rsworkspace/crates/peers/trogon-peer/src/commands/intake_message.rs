@@ -4,7 +4,7 @@ use super::state::PeerState;
 use super::{MessageError, state};
 use chrono::{DateTime, Utc};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::peers::v1alpha1::PeerEvent;
+use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct IntakeMessage {
     pub(crate) evidence: AcceptedMessage,
@@ -41,8 +41,8 @@ impl Decider for IntakeMessage {
         }
         Ok(Decision::event(PeerEvent {
             event: Some(
-                trogonai_proto::peers::v1alpha1::PeerMessageIntakeRecorded {
-                    entry: buffa::MessageField::some(trogonai_proto::peers::v1alpha1::InboxEntry {
+                trogonai_peers_proto::v1alpha1::PeerMessageIntakeRecorded {
+                    entry: buffa::MessageField::some(trogonai_peers_proto::v1alpha1::InboxEntry {
                         message: buffa::MessageField::some(command.evidence.message.clone()),
                         intake_ordinal: state.next_intake_ordinal,
                         ..Default::default()

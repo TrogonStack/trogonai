@@ -7,7 +7,7 @@ use std::sync::{
 };
 use trogon_decider_runtime::*;
 use trogon_peer::*;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 pub mod advancing_seal;
 pub mod fixed_batch_id;

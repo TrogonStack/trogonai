@@ -1,7 +1,7 @@
 use trogon_credential_aggregate::proto::destroy_requested_to_proto;
 use trogon_credential_domain::{CredentialDestroyReason, CredentialKey, CredentialRef};
 use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::gateway::credentials::v1;
+use trogonai_gateway_proto::credentials::v1;
 
 use super::state::{CredentialDecideError, CredentialPhase, ensure_recorded_ref};
 

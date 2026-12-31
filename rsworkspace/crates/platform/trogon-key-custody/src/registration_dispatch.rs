@@ -18,7 +18,7 @@ use trogon_decider_runtime::{CommandId, StreamPosition};
 use trogon_key_management::{
     KeyCapability, KeyOperationError, KeyPurpose, KeyRef, KeyRefError, KeyState, KeyUsage, KeyUseDenialReason, TenantId,
 };
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use crate::commands::BindExternalKeyCommand;
 use crate::event_codec::KeyBackendEvent;

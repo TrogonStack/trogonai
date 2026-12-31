@@ -14,7 +14,7 @@ use tokio::net::TcpListener;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::{DottedNatsToken, NatsConfig, connect_once_with_inbox_prefix};
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::nats_administration::administration::v1alpha1::{
+use trogonai_nats_administration_proto::v1alpha1::{
     GetEnvironmentInventoryRequest as InventoryQuery, GetEnvironmentInventoryResponse as InventoryView,
 };
 use url::Url;

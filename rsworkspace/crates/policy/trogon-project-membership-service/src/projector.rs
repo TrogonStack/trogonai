@@ -14,7 +14,7 @@ use trogon_decider_nats::projector::{
 };
 use trogon_decider_runtime::StreamEvent;
 use trogon_project_membership_domain::{PrincipalId, ProjectId, ProjectRole};
-use trogonai_proto::project_memberships::{ProjectMembershipEventCase, v1alpha1};
+use trogonai_project_memberships_proto::{ProjectMembershipEventCase, v1alpha1};
 
 use crate::constants::{PROJECTOR_CHECKPOINT_KEY, PROJECTOR_NAME};
 
@@ -121,7 +121,7 @@ impl ProjectionApply for Apply<'_> {
             subject: subject.clone(),
             field,
         };
-        let project = |id: &trogonai_proto::project_memberships::projects_v1alpha1::ProjectId| {
+        let project = |id: &trogonai_project_memberships_proto::projects_v1alpha1::ProjectId| {
             ProjectId::try_from(id).map_err(|_| invalid("project_id"))
         };
         let principal = |id: &v1alpha1::PrincipalId| PrincipalId::try_from(id).map_err(|_| invalid("principal_id"));

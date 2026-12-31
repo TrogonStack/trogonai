@@ -47,10 +47,10 @@ use trogon_peer_service::PresentationKey;
 use trogon_peer_service::PresentationRead;
 use trogon_peer_service::ScopedPeerStore;
 use trogon_peer_service::{PeerPortError, WorkLimit};
-use trogonai_proto::peers::PeerEventCase;
+use trogonai_peers_proto::PeerEventCase;
 mod support;
 use support::*;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 #[tokio::test]
 async fn send_acceptance_uses_current_service_time_after_a_heartbeat_during_seal() -> TestResult {
@@ -86,7 +86,7 @@ async fn send_acceptance_uses_current_service_time_after_a_heartbeat_during_seal
         .map_err(|_| trogon_peer_service::PeerPortError::Unavailable)?;
     assert_eq!(
         sent.message.accepted_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(&now))
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(&now))
     );
     let sender = PeerId::parse(
         f.a.peer_id
@@ -184,7 +184,7 @@ async fn send_render_admission_reserves_full_batch_identity_and_preserves_exact_
     let mut batch = proto::PeerBatch {
         batch_id: Some(trogon_peer::BatchId::new("b".repeat(128))?.as_str().to_owned()),
         message_ids: vec!["message-0".into()],
-        prepared_at: trogonai_proto::convert::timestamp_from_datetime(&now).into(),
+        prepared_at: trogonai_base_proto::convert::timestamp_from_datetime(&now).into(),
         ..Default::default()
     };
     let mut candidate = proto::PreparedMessage {
@@ -193,7 +193,7 @@ async fn send_render_admission_reserves_full_batch_identity_and_preserves_exact_
             sender_peer_id: f.a.peer_id.clone(),
             recipient_peer_id: f.b.peer_id.clone(),
             collaboration_ref: Some("shared".into()),
-            accepted_at: trogonai_proto::convert::timestamp_from_datetime(&admission_at).into(),
+            accepted_at: trogonai_base_proto::convert::timestamp_from_datetime(&admission_at).into(),
             ..Default::default()
         }
         .into(),
@@ -746,7 +746,7 @@ async fn status_reports_terminal_backend_dispositions_without_claiming_sender_se
                 .time
                 .lock()
                 .map_err(|_| trogon_peer_service::PeerPortError::Unavailable)? =
-                trogonai_proto::convert::datetime_from_timestamp(
+                trogonai_base_proto::convert::datetime_from_timestamp(
                     sent.message
                         .expires_at
                         .as_option()
@@ -1186,7 +1186,7 @@ async fn reconciliation_crossing_expiry_during_content_open_records_terminal_rec
             .clone()
             .ok_or(trogon_peer_service::PeerPortError::Integrity)?,
     )?;
-    let expiry = trogonai_proto::convert::datetime_from_timestamp(
+    let expiry = trogonai_base_proto::convert::datetime_from_timestamp(
         sent.message
             .expires_at
             .as_option()
@@ -1580,7 +1580,7 @@ async fn public_preparation_receipts_drive_status_and_preserve_the_exact_present
     let draft_batch = proto::PeerBatch {
         batch_id: Some(batch_id.as_str().to_owned()),
         message_ids: vec![id.as_str().to_owned()],
-        prepared_at: trogonai_proto::convert::timestamp_from_datetime(&f.clock.now()).into(),
+        prepared_at: trogonai_base_proto::convert::timestamp_from_datetime(&f.clock.now()).into(),
         ..Default::default()
     };
     let messages = vec![proto::PreparedMessage {
@@ -1781,7 +1781,7 @@ impl trogon_peer_service::PresentationInsert for ConcurrentPreparationCache {
             frame.as_str().len(),
         )
         .map_err(|_| PeerPortError::Integrity)?;
-        let now = trogonai_proto::convert::datetime_from_timestamp(
+        let now = trogonai_base_proto::convert::datetime_from_timestamp(
             batch.prepared_at.as_option().ok_or(PeerPortError::Integrity)?,
         )
         .map_err(|_| PeerPortError::Integrity)?;
@@ -2963,7 +2963,7 @@ async fn offline_catalog_members_leave_live_roster_and_keep_historical_activity(
             proto::HeartbeatRequest {
                 attachment_ref: f.b.clone().into(),
                 availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
-                active_at: trogonai_proto::convert::timestamp_from_datetime(&active).into(),
+                active_at: trogonai_base_proto::convert::timestamp_from_datetime(&active).into(),
                 ..Default::default()
             },
         )
@@ -3000,7 +3000,7 @@ async fn offline_catalog_members_leave_live_roster_and_keep_historical_activity(
     let bob = f.history(&bob_id).await?;
     assert_eq!(
         bob.active_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(&active))
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(&active))
     );
     let id =
         f.b.peer_id
@@ -3061,7 +3061,7 @@ async fn live_roster_filters_expired_and_detached_peers_without_erasing_their_hi
                 proto::HeartbeatRequest {
                     attachment_ref: reference.clone().into(),
                     availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
-                    active_at: trogonai_proto::convert::timestamp_from_datetime(&active).into(),
+                    active_at: trogonai_base_proto::convert::timestamp_from_datetime(&active).into(),
                     ..Default::default()
                 },
             )
@@ -3723,9 +3723,10 @@ async fn an_already_expired_obligation_is_disposed_without_opening_content() -> 
     let id = MessageId::new(sent.message.message_id.clone().ok_or(PeerPortError::Integrity)?)?;
     let sender = PeerId::parse(sent.message.sender_peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
     let recipient = PeerId::parse(sent.message.recipient_peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
-    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? = trogonai_proto::convert::datetime_from_timestamp(
-        sent.message.expires_at.as_option().ok_or(PeerPortError::Integrity)?,
-    )?;
+    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? =
+        trogonai_base_proto::convert::datetime_from_timestamp(
+            sent.message.expires_at.as_option().ok_or(PeerPortError::Integrity)?,
+        )?;
     f.a = PeerService::new(f.store.clone(), f.policy.clone(), f.clock.clone())
         .enroll(&f.alice, Fixture::enrollment("alice"))
         .await?
@@ -4158,7 +4159,7 @@ async fn public_preparation_rejects_a_leap_clock_before_allocating_or_opening_co
     let draft = proto::PeerBatch {
         batch_id: Some(batch_id.as_str().to_owned()),
         message_ids: vec![id.as_str().to_owned()],
-        prepared_at: trogonai_proto::convert::timestamp_from_datetime(&ordinary).into(),
+        prepared_at: trogonai_base_proto::convert::timestamp_from_datetime(&ordinary).into(),
         ..Default::default()
     };
     let rendered = trogon_peer_context::PeerContext::render(
@@ -4239,7 +4240,7 @@ async fn public_preparation_rejects_a_leap_clock_before_allocating_or_opening_co
     assert_eq!(prepared.batch.message_ids, vec![id.as_str().to_owned()]);
     assert_eq!(
         prepared.batch.prepared_at,
-        buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&ordinary))
+        buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&ordinary))
     );
     assert_eq!(prepared.messages.len(), 1);
     assert_eq!(prepared.messages[0].metadata, sent.message);
@@ -4348,7 +4349,7 @@ async fn service_status_rejects_unrepresentable_observation(seconds: Option<i64>
     );
     assert_eq!(
         status.observed_at,
-        buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&ordinary))
+        buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&ordinary))
     );
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
     assert_eq!(f.content.calls.load(Ordering::SeqCst), content_calls);
@@ -4435,7 +4436,7 @@ async fn public_roster_rejects_a_leap_clock_without_emitting_invalid_presence() 
     for peer in roster.peers {
         assert_eq!(
             peer.observed_at,
-            buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&ordinary))
+            buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&ordinary))
         );
     }
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
@@ -4918,7 +4919,7 @@ async fn public_send_rejects_a_leap_admission_clock_before_sealing_and_keeps_exa
         .await?;
     assert_eq!(
         accepted.message.accepted_at,
-        buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&ordinary))
+        buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&ordinary))
     );
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends + 1);
     let retry_clock = SendAdmissionObservationClock {
@@ -5095,7 +5096,7 @@ async fn send_accepts_a_renewed_lease_after_the_pre_seal_snapshot_expired() -> T
         .await?;
     assert_eq!(
         sent.message.accepted_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(
             &(initial_time + chrono::Duration::seconds(11))
         ))
     );
@@ -5104,7 +5105,7 @@ async fn send_accepts_a_renewed_lease_after_the_pre_seal_snapshot_expired() -> T
     assert_eq!(history.outbox.len(), 1);
     assert_eq!(
         history.attachment.expires_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(
             &(initial_time + chrono::Duration::seconds(19))
         ))
     );

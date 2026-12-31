@@ -1,4 +1,4 @@
-use trogonai_proto::peers::state_v1alpha1;
+use trogonai_peers_proto::state_v1alpha1;
 
 use super::{EnrollmentFacts, EvolveError, state_values};
 

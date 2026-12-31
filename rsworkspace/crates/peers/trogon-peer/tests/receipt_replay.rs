@@ -3,7 +3,7 @@
 mod support;
 use support::*;
 use trogon_peer::*;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 #[test]
 fn disposed_replay_binds_present_sender_to_immutable_intake() {

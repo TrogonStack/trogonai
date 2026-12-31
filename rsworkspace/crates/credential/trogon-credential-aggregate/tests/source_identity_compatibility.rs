@@ -5,7 +5,7 @@ use trogon_credential_aggregate::proto::{decode_identity, identity_to_proto};
 use trogon_credential_domain::{
     CredentialIdentity, CredentialKind, CredentialOwnerId, CredentialScope, SourceIntegrationId, SourceKind,
 };
-use trogonai_proto::gateway::credentials::v1;
+use trogonai_gateway_proto::credentials::v1;
 
 #[test]
 fn credential_source_wire_numbers_survive_the_canonical_extraction() {

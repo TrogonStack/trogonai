@@ -1,5 +1,5 @@
 use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
-use trogonai_proto::files::imports::v1alpha1;
+use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, FileImportId, RecordableFailureReason};
 use super::state::{AttemptStatus, FileImportState};

@@ -4,7 +4,7 @@ use sha2::Digest as _;
 use trogon_decider::{Decider, DecisionError, evaluate_decision};
 use trogon_peer::PeerState;
 use trogon_peer::*;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 pub fn time(seconds: i64) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap() + chrono::Duration::seconds(seconds)
 }

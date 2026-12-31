@@ -9,7 +9,7 @@ use trogon_decider_nats::ensure_bucket;
 use trogon_decider_runtime::{CommandId, InMemoryStore, StreamPosition};
 use trogon_key_management::{KeyCapability, KeyPurpose, KeyRef, KeyState, TenantId};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use super::*;
 use crate::event_codec::KeyBackendEvent;

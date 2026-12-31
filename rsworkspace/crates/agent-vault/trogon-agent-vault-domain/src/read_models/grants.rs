@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use trogon_decider::Evolve;
 
-use trogonai_proto::agent_vault::v1alpha1;
+use trogonai_agent_vault_proto::v1alpha1;
 
 use super::ReadModelError;
 use crate::domain::{GrantId, ItemId, UseKind};

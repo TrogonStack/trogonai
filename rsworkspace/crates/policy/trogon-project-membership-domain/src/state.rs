@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, ops::Deref};
 
 use buffa::MessageField;
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
-use trogonai_proto::project_memberships::{
+use trogonai_project_memberships_proto::{
     ProjectMembershipEventCase, projects_v1alpha1, state_v1alpha1 as state, v1alpha1,
 };
 

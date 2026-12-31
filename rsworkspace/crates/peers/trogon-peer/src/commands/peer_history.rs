@@ -3,7 +3,7 @@ use super::domain::IdempotencyKey;
 use super::state::PeerState;
 use super::state::{self, ProjectionUpdate};
 use super::{AcceptedMessage, EnrollmentFacts, EvolveError, IntakenMessage};
-use trogonai_proto::peers::v1alpha1::PeerEvent;
+use trogonai_peers_proto::v1alpha1::PeerEvent;
 
 #[derive(Debug, Clone)]
 pub struct PeerHistory {

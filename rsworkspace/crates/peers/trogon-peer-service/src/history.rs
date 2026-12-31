@@ -4,7 +4,7 @@ use trogon_decider_runtime::{
     ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamPosition, StreamRead, read_stream_for_execution,
 };
 use trogon_peer::{PeerHistory, PeerId, PeerState};
-use trogonai_proto::peers::v1alpha1::PeerEvent;
+use trogonai_peers_proto::v1alpha1::PeerEvent;
 
 pub(crate) async fn load<Store: StreamRead<PeerId>>(
     store: &Store,

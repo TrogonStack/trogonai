@@ -1,7 +1,7 @@
 use buffa_types::google::protobuf::Timestamp;
 use chrono::{DateTime, Utc};
-use trogonai_proto::convert::datetime_from_timestamp;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_base_proto::convert::datetime_from_timestamp;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 use super::constants::ATTACHMENT_LEASE;
 use super::domain::{

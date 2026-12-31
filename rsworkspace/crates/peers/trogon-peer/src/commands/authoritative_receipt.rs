@@ -1,7 +1,7 @@
 use super::domain::{MessageId, PeerId, TenantId};
 use super::message_error::MessageError;
 use super::state::PeerState;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 #[derive(Debug, Clone)]
 pub struct AuthoritativeReceipt {
     pub(crate) tenant: TenantId,

@@ -274,7 +274,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         C: trogon_decider::Decider<
                 StreamId = VaultId,
                 State = VaultState,
-                Event = trogonai_proto::agent_vault::v1alpha1::AgentVaultEvent,
+                Event = trogonai_agent_vault_proto::v1alpha1::AgentVaultEvent,
             > + crate::authorization::VaultCommand
             + Sync,
         C::DecideError: crate::error::Refusal,
@@ -289,7 +289,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         C: trogon_decider::Decider<
                 StreamId = ItemId,
                 State = ItemState,
-                Event = trogonai_proto::agent_vault::v1alpha1::VaultItemEvent,
+                Event = trogonai_agent_vault_proto::v1alpha1::VaultItemEvent,
             > + crate::authorization::VaultCommand
             + Sync,
         C::DecideError: crate::error::Refusal,

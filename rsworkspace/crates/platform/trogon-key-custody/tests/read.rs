@@ -19,7 +19,7 @@ use trogon_key_custody::{
 };
 use trogon_key_management::{KeyPurpose, KeyRef, TenantId};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 fn tenant() -> TenantId {
     TenantId::new("tenant-a").expect("tenant")

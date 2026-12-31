@@ -20,7 +20,7 @@ use trogon_decider_nats::{
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_key_management::{KeyOperationError, KeyRef};
 use trogon_key_management_openbao::ExecuteHttp;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use crate::default_key::DefaultKeyDispatch;
 use crate::default_key::{

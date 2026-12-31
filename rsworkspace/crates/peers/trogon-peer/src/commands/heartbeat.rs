@@ -5,8 +5,8 @@ use super::state::{self, PeerState};
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::peers::v1alpha1::{self as proto, PeerEvent};
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_peers_proto::v1alpha1::{self as proto, PeerEvent};
 
 #[derive(Debug, Clone)]
 pub struct Heartbeat {

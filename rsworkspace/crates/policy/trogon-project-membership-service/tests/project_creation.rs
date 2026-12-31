@@ -15,7 +15,7 @@ use trogon_project_membership_service::projector::MembershipProjector;
 use trogon_project_membership_service::service::MembershipService;
 use trogon_project_membership_service::subjects::{MembershipSubjects, hex};
 use trogon_project_membership_service::{host, serve, topology};
-use trogonai_proto::project_memberships::projects_v1alpha1::{
+use trogonai_project_memberships_proto::projects_v1alpha1::{
     ProjectAccessPreset, ProjectCreated, ProjectEvent, project_event::Event,
 };
 

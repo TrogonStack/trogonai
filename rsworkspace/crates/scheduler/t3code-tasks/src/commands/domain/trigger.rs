@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use buffa::MessageField;
 use chrono_tz::Tz;
-use trogonai_proto::t3code_tasks::{TriggerKind, v1alpha1};
+use trogonai_t3code_tasks_proto::{TriggerKind, v1alpha1};
 
 use super::{Instant, InstantError};
 use crate::constants::{MAX_INTERVAL, MIN_INTERVAL};

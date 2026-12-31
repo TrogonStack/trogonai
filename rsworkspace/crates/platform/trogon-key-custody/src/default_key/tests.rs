@@ -10,8 +10,8 @@ use trogon_key_management::{
     TenantId,
 };
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use super::*;
 use crate::commands::{

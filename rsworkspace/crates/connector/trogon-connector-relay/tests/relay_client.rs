@@ -10,11 +10,11 @@ use trogon_connector_relay::{
     RelayFetch, RelayFetchClient, RelayFetchResponse, RelayRequestError, RelayTransport, SignedRelayRequest,
 };
 use trogon_decider_runtime::InMemoryStore;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
 use trogonai_proto::connections::types::v1alpha1::{
     ApiDestinationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName, Digest, HttpTransportProfile,
     InvocationId, ProjectResourceParent, ProviderAccountRef, ProxyBinding, ProxyBindingId, provider_account_ref,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 

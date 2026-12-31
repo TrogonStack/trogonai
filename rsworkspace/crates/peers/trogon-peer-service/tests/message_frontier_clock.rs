@@ -6,7 +6,7 @@ use trogon_decider_runtime::{
 };
 use trogon_peer::{PeerId, SendMessage};
 use trogon_peer_service::{PeerAccess, PeerApplication, PeerClock, PeerPortError, PeerService};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 mod support;
 use support::*;
 
@@ -162,7 +162,7 @@ async fn send_after_a_history_heartbeat(inject_at: usize) -> TestResult {
     let expected = initial + chrono::Duration::seconds(2);
     assert_eq!(
         sent.message.accepted_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(&expected))
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(&expected))
     );
     let sender = PeerId::parse(f.a.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
     let history = f
@@ -288,7 +288,7 @@ async fn preparation_rebuilds_an_immutable_candidate_when_a_heartbeat_commits_du
     let expected = initial + chrono::Duration::seconds(2);
     assert_eq!(
         prepared.batch.prepared_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(&expected))
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(&expected))
     );
     assert_eq!(prepared.messages[0].text.as_deref(), Some("immutable context"));
     {
@@ -300,7 +300,7 @@ async fn preparation_rebuilds_an_immutable_candidate_when_a_heartbeat_commits_du
             let time = if orphans.contains(key) { initial } else { expected };
             assert_eq!(
                 record.batch().prepared_at.as_option(),
-                Some(&trogonai_proto::convert::timestamp_from_datetime(&time))
+                Some(&trogonai_base_proto::convert::timestamp_from_datetime(&time))
             );
             assert_eq!(
                 trogon_peer_context::PeerContext::render(record.batch(), record.messages())?.as_str(),

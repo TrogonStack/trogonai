@@ -2,7 +2,7 @@ use trogon_decider::Evolve;
 use trogon_decider::testing::TestCase;
 
 use super::*;
-use trogonai_proto::files::imports::FileImportEventCase;
+use trogonai_files_proto::imports::FileImportEventCase;
 
 use crate::commands::tests::{abandoned, at, attempt, failed, file_import_id, requested, started, stored};
 use crate::commands::{EvolveError, StateInvariantError};

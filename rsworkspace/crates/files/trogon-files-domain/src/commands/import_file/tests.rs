@@ -1,7 +1,7 @@
 use trogon_decider::Evolve;
 use trogon_decider::testing::TestCase;
 
-use trogonai_proto::files::imports::FileImportEventCase;
+use trogonai_files_proto::imports::FileImportEventCase;
 
 use super::*;
 use crate::commands::domain::{FetchFailureReason, GitHubReleaseAssetRef, SlackFileRef};
@@ -170,8 +170,7 @@ fn recorded_import_for_another_provider_file_is_refused() {
     let github =
         ProviderFileRef::GitHubReleaseAsset(GitHubReleaseAssetRef::new(1, 2, 3, "owner", "repo", None).unwrap());
     let mut event = requested("board:thread-1", "connection-a");
-    if let Some(trogonai_proto::files::imports::FileImportEventCase::FileImportRequested(requested)) = &mut event.event
-    {
+    if let Some(trogonai_files_proto::imports::FileImportEventCase::FileImportRequested(requested)) = &mut event.event {
         requested.provider_ref = github.to_proto().into();
     }
     TestCase::<ImportFile>::new()
@@ -241,7 +240,7 @@ fn renamed_repository_still_names_the_same_import() {
 }
 
 fn requested_with_provider_ref(
-    provider_ref: trogonai_proto::files::types_v1alpha1::ProviderFileRef,
+    provider_ref: trogonai_files_proto::types_v1alpha1::ProviderFileRef,
 ) -> v1alpha1::FileImportEvent {
     let mut event = requested("board:thread-1", "connection-a");
     if let Some(FileImportEventCase::FileImportRequested(requested)) = &mut event.event {

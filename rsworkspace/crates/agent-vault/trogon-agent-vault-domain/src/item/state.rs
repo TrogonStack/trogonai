@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField};
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
-use trogonai_proto::agent_vault::{
+use trogonai_agent_vault_proto::{
     VaultItemEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
 
