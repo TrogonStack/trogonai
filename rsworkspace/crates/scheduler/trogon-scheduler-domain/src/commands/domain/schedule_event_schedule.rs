@@ -1,6 +1,6 @@
 use buffa::MessageField;
-use trogonai_proto::convert::{DurationConversionError, duration_from_std, timestamp_from_datetime};
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_base_proto::convert::{DurationConversionError, duration_from_std, timestamp_from_datetime};
+use trogonai_scheduler_proto::v1;
 
 use super::{CronExpression, EveryDuration, EveryStartsAt, RRuleExpression, RRuleTimezone, ScheduleTimezone, TimeZone};
 
@@ -69,8 +69,8 @@ impl TryFrom<&ScheduleEventSchedule> for v1::Schedule {
     }
 }
 
-fn timezone_from(value: &TimeZone) -> trogonai_proto::google::r#type::TimeZone {
-    trogonai_proto::google::r#type::TimeZone {
+fn timezone_from(value: &TimeZone) -> trogonai_base_proto::google::r#type::TimeZone {
+    trogonai_base_proto::google::r#type::TimeZone {
         id: value.id().to_string(),
         version: value.tzdb_version().as_str().to_string(),
     }

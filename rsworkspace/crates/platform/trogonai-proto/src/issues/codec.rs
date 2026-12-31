@@ -1,5 +1,5 @@
 use buffa::Message;
-use trogon_decider_runtime::{
+use trogon_decider_codec::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName, StateSnapshot,

@@ -1,10 +1,10 @@
 use buffa::Message as _;
-use trogon_decider_runtime::{
+use trogon_decider_codec::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
 
 use super::v1::{self, __buffa::oneof::task_graph_event::Event};
-use crate::codec::{decode_event_case, event_type};
+use trogon_decider_codec::protobuf::{decode_event_case, event_type};
 
 type PayloadError = EventPayloadError<buffa::DecodeError>;
 

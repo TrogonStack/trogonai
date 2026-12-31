@@ -1,6 +1,6 @@
 use super::*;
 use std::error::Error as _;
-use trogonai_proto::scheduler::schedules::state_v1::State;
+use trogonai_scheduler_proto::state_v1::State;
 
 #[test]
 fn snapshot_encoding_matches_versioned_protobuf_frame() {

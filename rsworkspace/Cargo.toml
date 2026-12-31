@@ -63,6 +63,7 @@ trogon-agent-vault-domain = { path = "crates/agent-vault/trogon-agent-vault-doma
 trogon-agent-vault-service = { path = "crates/agent-vault/trogon-agent-vault-service" }
 trogon-audit = { path = "crates/platform/trogon-audit" }
 trogon-decider = { path = "crates/decider/trogon-decider" }
+trogon-decider-codec = { path = "crates/decider/trogon-decider-codec" }
 trogon-decider-nats = { path = "crates/decider/trogon-decider-nats" }
 trogon-decider-nats-server = { path = "crates/decider/trogon-decider-nats-server" }
 trogon-decider-wit = { path = "crates/decider/trogon-decider-wit" }
@@ -143,7 +144,9 @@ trogon-sandbox-volumes = { path = "crates/sandbox/trogon-sandbox-volumes" }
 trogon-sandbox-windows-fence = { path = "crates/sandbox/trogon-sandbox-windows-fence" }
 trogon-sandbox-ws-gateway = { path = "crates/sandbox/trogon-sandbox-ws-gateway" }
 trogon-std = { path = "crates/platform/trogon-std" }
+trogonai-base-proto = { path = "crates/platform/trogonai-base-proto" }
 trogonai-proto = { path = "crates/platform/trogonai-proto" }
+trogonai-scheduler-proto = { path = "crates/scheduler/trogonai-scheduler-proto" }
 trogon-egress-proxy = { path = "crates/platform/trogon-egress-proxy" }
 trogon-workload-identity = { path = "crates/platform/trogon-workload-identity" }
 trogon-workload-registration = { path = "crates/platform/trogon-workload-registration" }

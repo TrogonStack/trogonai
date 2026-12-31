@@ -31,8 +31,8 @@ pub struct ProjectCreated {
     /// Field 4: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Immutable creation fact. Later access changes are policy operations and
     /// never produce a second event here.

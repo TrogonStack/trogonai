@@ -1,5 +1,5 @@
 use buffa::{Message, MessageName};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
 
 use crate::project_memberships::{
     ProjectMembershipEventCase, ProjectMembershipEventPayloadError, projects_v1alpha1, v1alpha1,

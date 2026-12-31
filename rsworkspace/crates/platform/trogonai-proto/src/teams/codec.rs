@@ -1,8 +1,8 @@
 use buffa::Message as _;
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
+use trogon_decider_codec::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
 
 use super::{Event, MemberAdded, MemberRemoved, TeamCreated, TeamEvent};
-use crate::codec::{decode_event_case, event_type};
+use trogon_decider_codec::protobuf::{decode_event_case, event_type};
 
 pub type TeamEventPayloadError = EventPayloadError<buffa::DecodeError>;
 

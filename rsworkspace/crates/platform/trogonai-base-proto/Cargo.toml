@@ -1,0 +1,27 @@
+[package]
+name = "trogonai-base-proto"
+version = "0.1.0"
+edition = "2024"
+description = "Generated protobuf types that several TrogonAI domains share"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# Conversions between the protobuf well-known time types and chrono.
+chrono = ["dep:chrono"]
+# Codec assertions the other generated crates run against their own messages.
+test-support = ["dep:serde_json"]
+
+[dependencies]
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }
+serde = { workspace = true }
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

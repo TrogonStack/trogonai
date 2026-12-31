@@ -8,7 +8,7 @@ use trogon_decider::{
     StateSnapshot, WritePrecondition,
 };
 use trogon_decider_guest_sdk::export_decider;
-use trogonai_proto::scheduler::schedules::{
+use trogonai_scheduler_proto::{
     CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, REMOVE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL, v1,
 };
 

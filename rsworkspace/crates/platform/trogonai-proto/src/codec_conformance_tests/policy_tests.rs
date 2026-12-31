@@ -1,9 +1,9 @@
 use buffa::Message;
 use serde_json::json;
 
-use super::{assert_json_codec, assert_wire_codec};
 use crate::policy::egress_permissions::v1alpha1::egress_destination::Destination;
 use crate::policy::egress_permissions::v1alpha1::{EgressDestination, EgressHost, EgressPermissionPolicy};
+use trogonai_base_proto::test_support::{assert_json_codec, assert_wire_codec};
 
 fn policy_for(host: &str, port: u32) -> EgressPermissionPolicy {
     EgressPermissionPolicy {

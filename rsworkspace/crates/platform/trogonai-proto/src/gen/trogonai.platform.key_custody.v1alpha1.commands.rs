@@ -1094,8 +1094,8 @@ pub struct SetDefaultKey {
     /// Field 1: `tenant`
     #[serde(rename = "tenant")]
     pub tenant: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 2: `purpose`
     #[serde(rename = "purpose")]

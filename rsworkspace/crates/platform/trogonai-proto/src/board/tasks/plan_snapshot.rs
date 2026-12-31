@@ -1,11 +1,11 @@
 use buffa::Message as _;
-use trogon_decider_runtime::{
+use trogon_decider_codec::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName, StateSnapshot,
 };
 
 use super::state_v1;
-use crate::codec::snapshot_type as proto_snapshot_type;
+use trogon_decider_codec::protobuf::snapshot_type as proto_snapshot_type;
 
 impl StateSnapshot for state_v1::TaskPlanStateSnapshot {
     type Payload = Self;

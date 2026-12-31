@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
 use buffa::Message as _;
-use trogon_decider_runtime::{
+use trogon_decider_codec::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType, InvalidSnapshotTypeNameError,
     SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{state_v1, v1};
-use crate::codec::snapshot_type as proto_snapshot_type;
+use trogon_decider_codec::protobuf::snapshot_type as proto_snapshot_type;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]

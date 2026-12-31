@@ -34,9 +34,9 @@ use trogon_decider_runtime::{
 };
 use trogon_decider_wit::host::CommandEnvelope;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::decider::v1 as decider_v1;
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::trogonai::decider::v1 as decider_v1;
+use trogonai_scheduler_proto::v1;
 
 const EVENTS_STREAM: &str = "SERVE_TEST_EVENTS";
 const SNAPSHOT_BUCKET: &str = "SERVE_TEST_SNAPSHOTS";
@@ -166,7 +166,7 @@ fn create_schedule_command(id: &str) -> Vec<u8> {
             ),
         }),
         message: buffa::MessageField::some(v1::Message {
-            content: buffa::MessageField::some(trogonai_proto::content::v1alpha1::Content {
+            content: buffa::MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
                 content_type: "application/json".to_owned(),
                 data: br#"{"kind":"heartbeat"}"#.to_vec(),
             }),

@@ -62,7 +62,7 @@ fn create_envelope(id: &str) -> CommandEnvelope {
             ),
         }),
         message: MessageField::some(v1::Message {
-            content: MessageField::some(trogonai_proto::content::v1alpha1::Content {
+            content: MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
                 content_type: "application/json".to_string(),
                 data: b"{}".to_vec(),
             }),

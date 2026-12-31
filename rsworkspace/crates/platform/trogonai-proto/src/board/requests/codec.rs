@@ -1,12 +1,12 @@
 use buffa::Message as _;
-use trogon_decider_runtime::{
+use trogon_decider_codec::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName, StateSnapshot,
 };
 
 use super::{RequestEventCase, state_v1, v1};
-use crate::codec::{decode_event_case, event_type, snapshot_type as proto_snapshot_type};
+use trogon_decider_codec::protobuf::{decode_event_case, event_type, snapshot_type as proto_snapshot_type};
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]

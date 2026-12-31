@@ -1,10 +1,10 @@
 use buffa::{EnumValue, Enumeration, Message};
 use serde_json::{Value, json};
 
-use super::{assert_json_codec, assert_proto_sequence, assert_wire_codec};
 use crate::gateway::credentials::{
     CredentialEventCase, CredentialStateSnapshotCase, checkpoints_v1, idempotency_v1, state_v1, v1,
 };
+use trogonai_base_proto::test_support::{assert_json_codec, assert_proto_sequence, assert_wire_codec};
 
 pub(super) const CREDENTIAL_ID: &str = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
 

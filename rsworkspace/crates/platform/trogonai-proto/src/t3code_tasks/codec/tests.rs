@@ -1,5 +1,5 @@
 use buffa::{Message, MessageName};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode};
 
 use crate::t3code_tasks::{TaskEventCase, TaskEventPayloadError, state_v1alpha1, v1alpha1};

@@ -41,7 +41,7 @@ fn proto_agent_subject(value: &str) -> subjects::PolicySubject {
 
 fn proto_node_subject(value: &str) -> subjects::PolicySubject {
     subjects::PolicySubject {
-        subject: proto_node(value).into(),
+        subject: Some(proto_node(value).into()),
     }
 }
 

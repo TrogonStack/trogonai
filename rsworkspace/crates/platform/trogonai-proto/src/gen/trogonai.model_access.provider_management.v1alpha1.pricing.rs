@@ -241,8 +241,8 @@ pub struct ProviderTokenPricing {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub input_per_million_tokens: ::buffa::MessageField<
-        super::super::super::super::google::r#type::Money,
-        ::buffa::Inline<super::super::super::super::google::r#type::Money>,
+        ::trogonai_base_proto::google::r#type::Money,
+        ::buffa::Inline<::trogonai_base_proto::google::r#type::Money>,
     >,
     /// Field 2: `output_per_million_tokens`
     #[serde(
@@ -251,8 +251,8 @@ pub struct ProviderTokenPricing {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub output_per_million_tokens: ::buffa::MessageField<
-        super::super::super::super::google::r#type::Money,
-        ::buffa::Inline<super::super::super::super::google::r#type::Money>,
+        ::trogonai_base_proto::google::r#type::Money,
+        ::buffa::Inline<::trogonai_base_proto::google::r#type::Money>,
     >,
 }
 impl ::core::fmt::Debug for ProviderTokenPricing {
