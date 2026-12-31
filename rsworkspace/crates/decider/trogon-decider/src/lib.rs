@@ -1,7 +1,3 @@
-#![cfg_attr(
-    any(test, feature = "test-support"),
-    allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)
-)]
 //! Typed decider primitives for event-sourced workflows.
 //!
 //! A *decider* turns a command into events against a prior state. This crate provides:
@@ -95,19 +91,15 @@
 //! ```
 //!
 //! Run commands through `trogon_decider_runtime::CommandExecution`. Tests can
-//! use `testing::TestCase` with the `test-support` feature.
+//! use `trogon_decider_testing::TestCase` as a dev-dependency.
 //!
 //! ```compile_fail,E0432
 //! use trogon_decider::evaluate_decision;
 //! ```
 
 pub mod event;
-#[cfg(feature = "test-support")]
-pub mod testing;
 
 pub use event::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
-#[cfg(feature = "test-support")]
-pub use testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
 pub use trogon_decider_codec::{SnapshotRestoreError, StateSnapshot};
 pub use trogon_decider_engine::{
     Act, ActBuilder, Active, Decider, DeciderState, Decision, DecisionError, DecisionResult, Events, Evolve,

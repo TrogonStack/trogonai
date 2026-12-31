@@ -3,7 +3,8 @@
 use std::num::NonZeroU64;
 
 use buffa::MessageField;
-use trogon_decider::{Decider, Evolve, TestCase, WritePrecondition};
+use trogon_decider::{Decider, Evolve, WritePrecondition};
+use trogon_decider_testing::TestCase;
 use trogon_team::{
     AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamSnapshotError, TeamState, TeamStreamId,
 };

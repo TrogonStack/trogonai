@@ -72,7 +72,7 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
             transition,
         };
         assert!(matches!(
-            trogon_decider::testing::evaluate_decision(won.clone(), &command),
+            trogon_decider_testing::evaluate_decision(won.clone(), &command),
             Err(trogon_decider::DecisionError::Terminal(winner)) if *winner == expected
         ));
     }

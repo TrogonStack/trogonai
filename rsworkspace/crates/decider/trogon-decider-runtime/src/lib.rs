@@ -149,10 +149,6 @@ pub use stream::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, InvalidStreamPositionError, ReadAfterOverflowError,
     ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamPosition, StreamRead, StreamWritePrecondition,
 };
-#[cfg(feature = "test-support")]
-pub use trogon_decider::testing;
-#[cfg(feature = "test-support")]
-pub use trogon_decider::testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
 pub use trogon_decider::{
     Act, ActBuilder, Active, Decider, DeciderState, Decision, DecisionError, DecisionResult, Events, Evolve,
     EvolveError, SnapshotRestoreError, StateSnapshot, Terminal, TerminalOutcome, WritePrecondition,

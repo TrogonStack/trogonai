@@ -3,7 +3,7 @@
 use buffa::{EnumValue, MessageField};
 use buffa_types::google::protobuf::Timestamp;
 use chrono::{DateTime, TimeZone, Utc};
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 use trogon_peer::commands::state::{evolve, initial_state};
 use trogon_peer::{
     CallerId, CollaborationRef, ConnectorId, Enroll, EnrollError, EnrollmentIdentity, EvolveError, InstallationId,

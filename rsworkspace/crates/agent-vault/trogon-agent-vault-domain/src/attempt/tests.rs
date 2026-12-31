@@ -1,4 +1,5 @@
-use trogon_decider::{Evolve, Terminal as _, TestCase};
+use trogon_decider::{Evolve, Terminal as _};
+use trogon_decider_testing::TestCase;
 use trogonai_agent_vault_proto::v1alpha1;
 
 use super::*;

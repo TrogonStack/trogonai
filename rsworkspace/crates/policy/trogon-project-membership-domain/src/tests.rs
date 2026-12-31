@@ -1,4 +1,5 @@
-use trogon_decider::{Evolve, TestCase};
+use trogon_decider::Evolve;
+use trogon_decider_testing::TestCase;
 use trogonai_project_memberships_proto::{state_v1alpha1 as state, v1alpha1};
 
 use crate::*;

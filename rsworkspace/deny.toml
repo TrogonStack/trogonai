@@ -15,7 +15,7 @@ all-features = true
 multiple-versions = "allow"
 wildcards = "allow"
 deny = [
-    { crate = "trogon-decider-engine", wrappers = ["trogon-decider", "trogon-decider-runtime", "trogon-decider-guest-sdk"], reason = "Run commands through CommandExecution. Only the domain facade and execution adapters use the internal engine." },
+    { crate = "trogon-decider-engine", wrappers = ["trogon-decider", "trogon-decider-runtime", "trogon-decider-guest-sdk", "trogon-decider-testing"], reason = "Run commands through CommandExecution. Only the domain facade, test helpers and execution adapters use the internal engine." },
     { crate = "trogon-decider-guest-sdk", wrappers = ["trogon-schedules-decider", "trogon-act-chain-decider", "trogon-decider-sim", "trogon-decider-guest-macros"], reason = "Only WIT guests and their test harnesses may use the guest bridge." },
     { crate = "native-tls", reason = "ADR#0015: first-party Rust uses rustls, not native-tls." },
     { crate = "openssl", reason = "ADR#0015: first-party Rust uses rustls, not the openssl crate." },

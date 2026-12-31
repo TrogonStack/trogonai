@@ -1,5 +1,5 @@
 use super::*;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 fn binding(thread: &str) -> RequestBinding {
     RequestBinding {

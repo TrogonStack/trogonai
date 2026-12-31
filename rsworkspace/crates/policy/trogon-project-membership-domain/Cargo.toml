@@ -16,4 +16,4 @@ trogon-decider = { workspace = true }
 trogonai-project-memberships-proto = { workspace = true }
 
 [dev-dependencies]
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }

@@ -1,4 +1,5 @@
-use trogon_decider::{Evolve, Terminal as _, TestCase};
+use trogon_decider::{Evolve, Terminal as _};
+use trogon_decider_testing::TestCase;
 use trogonai_agent_vault_proto::{VaultItemEventCase, v1alpha1};
 
 use super::*;
@@ -61,7 +62,7 @@ fn a_login_carries_its_hint() {
     let id = item(1);
     let mut command = add_login(&id);
     command.usage_hint = Some(UsageHint::parse("use for the billing portal").unwrap());
-    let (_, events) = trogon_decider::testing::evaluate_decision::<AddLogin>(ItemState::default(), &command).unwrap();
+    let (_, events) = trogon_decider_testing::evaluate_decision::<AddLogin>(ItemState::default(), &command).unwrap();
     let events = events.into_vec();
     let Some(VaultItemEventCase::LoginReserved(reserved)) = events[0].event.clone() else {
         panic!("expected LoginReserved");
@@ -123,7 +124,7 @@ fn an_environment_secret_keeps_its_label() {
         usage_hint: None,
     };
     let (_, events) =
-        trogon_decider::testing::evaluate_decision::<AddEnvironmentSecret>(ItemState::default(), &command).unwrap();
+        trogon_decider_testing::evaluate_decision::<AddEnvironmentSecret>(ItemState::default(), &command).unwrap();
     let events = events.into_vec();
     let Some(VaultItemEventCase::EnvironmentSecretReserved(reserved)) = events[0].event.clone() else {
         panic!("expected EnvironmentSecretReserved");

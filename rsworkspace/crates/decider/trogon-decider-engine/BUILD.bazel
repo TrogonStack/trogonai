@@ -5,5 +5,6 @@ workspace_crate(
         "//rsworkspace/crates/decider/trogon-decider:__pkg__",
         "//rsworkspace/crates/decider/trogon-decider-guest-sdk:__pkg__",
         "//rsworkspace/crates/decider/trogon-decider-runtime:__pkg__",
+        "//rsworkspace/crates/decider/trogon-decider-testing:__pkg__",
     ],
 )

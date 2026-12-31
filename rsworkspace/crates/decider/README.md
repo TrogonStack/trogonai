@@ -26,6 +26,8 @@ runtime onto domain, domain onto the shared engine and codecs.
   codec traits. No I/O, which is what lets everything else sit on top of it.
 - **[trogon-decider-engine](./trogon-decider-engine/README.md)** owns admission and
   evaluates decisions for the native runtime, the WASM guest and domain tests.
+- **[trogon-decider-testing](./trogon-decider-testing/README.md)** supplies the
+  given/when/then builder and direct evaluation to domain tests only.
 - **[trogon-decider-runtime](./trogon-decider-runtime/README.md)** is the native execution boundary:
   `CommandExecution` over the storage-neutral `StreamRead`, `StreamAppend`, `SnapshotRead`, and
   `SnapshotWrite` ports. It picks no backend, so an adapter stays a thin translation to its own SDK.

@@ -1,4 +1,5 @@
-use trogon_decider::{Decider, Decision, WritePrecondition, testing::TestCase};
+use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider_testing::TestCase;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TestState {

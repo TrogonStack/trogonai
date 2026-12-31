@@ -1,7 +1,7 @@
 use super::*;
 use crate::issue_form::{FormElement, FormQuestion, Input};
 use std::collections::BTreeSet;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 fn channel(path: &str) -> ChannelPath {
     path.to_owned().try_into().unwrap()

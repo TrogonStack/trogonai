@@ -5,7 +5,7 @@ use crate::admin_requests::InMemoryAdminMutations;
 use crate::provider_apps::ProviderAppState;
 use buffa_types::google::protobuf::Timestamp;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use trogon_decider::testing::evaluate_decision;
+use trogon_decider_testing::evaluate_decision;
 
 struct FixedClock;
 

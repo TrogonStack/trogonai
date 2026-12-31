@@ -3,7 +3,7 @@
 mod support;
 use support::*;
 use trogon_decider::Decider;
-use trogon_decider::testing::evaluate_decision;
+use trogon_decider_testing::evaluate_decision;
 use trogon_peer::PeerState;
 use trogon_peer::*;
 use trogonai_peers_proto::v1alpha1 as proto;

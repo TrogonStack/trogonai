@@ -1,7 +1,7 @@
 #[path = "../common.rs"]
 mod common;
 
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 use common::TestCommand;
 

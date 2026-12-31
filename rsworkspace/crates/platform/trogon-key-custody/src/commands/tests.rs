@@ -1,6 +1,6 @@
 use buffa::MessageField;
-use trogon_decider::testing::evaluate_decision;
 use trogon_decider::{Decider, DecisionError, Terminal};
+use trogon_decider_testing::evaluate_decision;
 use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use super::*;

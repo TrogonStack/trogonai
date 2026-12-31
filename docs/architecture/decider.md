@@ -109,8 +109,9 @@ Only the internal engine can create the `Active<State>` borrow required by
 `Decider::decide`. The runtime returns the resulting state and events after
 the store acknowledges the append.
 
-Domain tests can enable `test-support` in dev-dependencies and use
-`testing::TestCase` or `testing::evaluate_decision` without a store.
+Domain tests can add `trogon-decider-testing` to dev-dependencies and use
+`TestCase` or `evaluate_decision` without a store. Application crates cannot
+enable these helpers through a feature of the domain or runtime crate.
 To exercise replay, write preconditions and the append together, use
 `CommandExecution` with `InMemoryStore`.
 
@@ -946,7 +947,7 @@ migration before adopting the encoded format.
 
 Four layers, from unit-level to conformance-level:
 
-- **`TestCase`** (`trogon-decider/src/testing.rs`) is a given/when/then typestate builder for
+- **`TestCase`** (`trogon-decider-testing/src/lib.rs`) is a given/when/then typestate builder for
   unit-testing a native `Decider` directly: seed a `History<C::Event>`, issue a command,
   assert the resulting `Decision` via a `Then`-style expectation (exact event equality via
   `.then(...)`, a domain error via `.then_error(...)`, or an existing outcome via

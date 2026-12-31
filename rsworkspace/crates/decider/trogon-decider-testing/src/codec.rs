@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 
-use crate::{EventData, EventDecode, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 
 /// Asserts that an event survives a codec round trip: [`EventEncode::encode`] followed
 /// by [`EventDecode::decode`] against the event's own [`EventType::event_type`].
@@ -14,7 +14,7 @@ use crate::{EventData, EventDecode, EventEncode, EventType};
 /// # Example
 ///
 /// ```
-/// use trogon_decider::testing::assert_round_trips;
+/// use trogon_decider_testing::assert_round_trips;
 /// use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 ///
 /// #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

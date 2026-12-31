@@ -1,6 +1,6 @@
 use hydro_lang::prelude::*;
-use trogon_decider::testing::evaluate_decision;
 use trogon_decider::{Decider, DecisionError, Events, Evolve};
+use trogon_decider_testing::evaluate_decision;
 use trogon_scheduler_domain::domain::{
     Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleHeaders, ScheduleId,
     ScheduleMessage,

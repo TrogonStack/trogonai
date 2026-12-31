@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
 use chrono::TimeZone as _;
-use trogon_decider::testing::evaluate_decision;
 mod support;
 use support::*;
-use trogon_decider::{Decider, testing::TestCase};
+use trogon_decider::Decider;
+use trogon_decider_testing::{TestCase, evaluate_decision};
 use trogon_peer::*;
 use trogonai_peers_proto::v1alpha1 as proto;
 

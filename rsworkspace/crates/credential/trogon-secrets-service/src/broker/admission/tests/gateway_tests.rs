@@ -1,6 +1,6 @@
 use buffa::MessageName as _;
-use trogon_decider::testing::evaluate_decision;
 use trogon_decider::{EventData, EventDecode, EventEncode, EventType, Evolve};
+use trogon_decider_testing::evaluate_decision;
 use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::connections::audit::v1alpha1::DelegatedUse;
 use trogonai_proto::connections::catalog::v1alpha1::{CredentialInjection, credential_injection};

@@ -2,7 +2,8 @@
 
 use buffa::MessageField;
 use chrono::{DateTime, TimeZone, Utc};
-use trogon_decider::{Decider, testing::TestCase};
+use trogon_decider::Decider;
+use trogon_decider_testing::TestCase;
 use trogon_peer::PeerState;
 use trogon_peer::{
     AttachmentRef, CallerId, ConnectorId, EnrollmentIdentity, Heartbeat, HeartbeatError, InstallationId,

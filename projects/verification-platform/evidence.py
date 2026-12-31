@@ -86,6 +86,7 @@ def hydro_inputs():
         "decider/trogon-decider",
         "decider/trogon-decider-codec",
         "decider/trogon-decider-engine",
+        "decider/trogon-decider-testing",
         "platform/trogonai-base-proto",
     ):
         crate = ROOT / "rsworkspace/crates" / name

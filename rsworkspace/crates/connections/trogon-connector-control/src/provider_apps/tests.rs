@@ -1,6 +1,6 @@
 use super::*;
 use trogon_decider::DecisionError;
-use trogon_decider::testing::evaluate_decision;
+use trogon_decider_testing::evaluate_decision;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
 fn parent() -> types::ProviderAppParent {

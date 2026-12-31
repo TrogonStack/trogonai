@@ -217,7 +217,7 @@ fn exact_retry_does_not_require_a_new_representable_lifetime() {
         None,
         now + chrono::Duration::seconds(1),
     );
-    trogon_decider::testing::TestCase::<SendMessage>::new()
+    trogon_decider_testing::TestCase::<SendMessage>::new()
         .given_state(state)
         .when(retry)
         .then_error(MessageError::AlreadyAccepted(Box::new(original)));

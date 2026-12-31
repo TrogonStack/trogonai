@@ -17,13 +17,13 @@ use trogon_credential_domain::{
     CredentialScope, CredentialStatus, CredentialVersion, SourceIntegrationId, SourceKind,
 };
 use trogon_decider::Terminal;
-use trogon_decider::testing::TestCase;
 use trogon_decider_runtime::{
     AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError, EventData, EventDecode,
     EventEncode, EventType, ReadFrom, ReadStreamRequest, ReadStreamResponse, SnapshotPayloadData,
     SnapshotPayloadDecode, SnapshotPayloadEncode, StoreError, StreamAppend, StreamEvent, StreamPosition, StreamRead,
     StreamWritePrecondition,
 };
+use trogon_decider_testing::TestCase;
 use trogonai_gateway_proto::credentials::{CredentialEventCase, CredentialStateSnapshotCase, state_v1, v1 as proto};
 
 use super::state::{CredentialDecideError, CredentialState};

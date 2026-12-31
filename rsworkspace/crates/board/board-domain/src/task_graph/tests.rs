@@ -1,5 +1,5 @@
 use super::*;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 use trogonai_board_coordination_proto::tasks::v1::{TaskNeedsAbandoned, TaskNeedsCommitted};
 
 fn apply(state: &TaskGraph, event: impl Into<Event>) -> Result<TaskGraph, GraphError> {

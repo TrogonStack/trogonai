@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use buffa::MessageField;
-use trogon_decider::{Evolve, TestCase};
+use trogon_decider::Evolve;
 use trogon_decider_runtime::CommandPrincipal;
+use trogon_decider_testing::TestCase;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_scheduler::ScheduleOwner;
 use trogonai_t3code_tasks_proto::{TaskEventCase, TaskRunStartedSource, TimerStatusKind, v1alpha1};

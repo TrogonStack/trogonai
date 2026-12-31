@@ -423,7 +423,7 @@ impl AttemptStore for MemoryAttempts {
         if attempts.contains_key(&attempt_id) {
             return Err(ConsentError::IdempotencyConflict);
         }
-        let (state, _) = trogon_decider::testing::evaluate_decision(AuthorizationAttemptState::default(), &command)
+        let (state, _) = trogon_decider_testing::evaluate_decision(AuthorizationAttemptState::default(), &command)
             .map_err(|error| ConsentError::Unavailable(error.to_string()))?;
         attempts.insert(attempt_id, (state, 1));
         Ok(1)
@@ -444,7 +444,7 @@ impl AttemptStore for MemoryAttempts {
         if revision != expected_revision {
             return Err(ConsentError::RevisionConflict);
         }
-        let (state, _) = trogon_decider::testing::evaluate_decision(state, &command)
+        let (state, _) = trogon_decider_testing::evaluate_decision(state, &command)
             .map_err(|error| ConsentError::Unavailable(error.to_string()))?;
         attempts.insert(attempt_id, (state, revision + 1));
         Ok(revision + 1)

@@ -1,7 +1,8 @@
 use std::num::NonZeroU64;
 
 use serde_json::{Value, json};
-use trogon_decider::{Evolve, Terminal, testing::TestCase};
+use trogon_decider::{Evolve, Terminal};
+use trogon_decider_testing::TestCase;
 
 use super::*;
 use crate::board::Principal;

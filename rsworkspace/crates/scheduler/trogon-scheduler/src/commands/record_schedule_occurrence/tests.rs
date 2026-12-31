@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use chrono::TimeZone;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 use super::*;
 use crate::commands::domain::{Schedule as DomainSchedule, ScheduleEventSchedule};

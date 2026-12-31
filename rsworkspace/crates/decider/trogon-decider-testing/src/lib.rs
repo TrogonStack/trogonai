@@ -1,18 +1,20 @@
-#![allow(clippy::panic)]
+#![warn(missing_docs)]
+#![allow(clippy::expect_used, clippy::panic)]
+#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Test support for decider behavior.
 //!
-//! Enable the `test-support` feature to use this module from downstream crate tests.
-//! The API is intentionally shaped around the event-sourcing test sentence:
-//! given prior events, when a command is decided, then events or an error should result.
+//! Add `trogon-decider-testing` as a development dependency. Use [`TestCase`]
+//! to supply prior events, decide one command and assert the emitted events,
+//! a rejection or a terminal outcome.
 //!
-//! In this module, [`History`] means replay input for one stream. It may be empty.
+//! [`History`] holds replay input for one stream. It may be empty.
 //! [`Events`] means emitted decision output and is non-empty by construction.
 //!
 //! # Command emits events
 //!
 //! ```
 //! use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-//! use trogon_decider::testing::TestCase;
+//! use trogon_decider_testing::TestCase;
 //!
 //! #[derive(Debug, Clone, PartialEq, Eq)]
 //! enum AccountState {
@@ -82,7 +84,7 @@
 //!
 //! ```
 //! # use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-//! # use trogon_decider::testing::TestCase;
+//! # use trogon_decider_testing::TestCase;
 //! #
 //! # #[derive(Debug, Clone, PartialEq, Eq)]
 //! # enum AccountState {
@@ -141,7 +143,7 @@
 
 use std::{fmt::Debug, marker::PhantomData};
 
-use crate::{Decider, DecisionError, DecisionResult, Events, Evolve, EvolveError, TerminalOutcome};
+use trogon_decider::{Decider, DecisionError, DecisionResult, Events, Evolve, EvolveError, TerminalOutcome};
 pub use trogon_decider_engine::evaluate_decision;
 
 /// Prior events used to rebuild decider state in tests.
@@ -305,7 +307,7 @@ where
     ///
     /// ```
     /// # use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-    /// # use trogon_decider::testing::TestCase;
+    /// # use trogon_decider_testing::TestCase;
     /// #
     /// # #[derive(Debug, Clone, PartialEq, Eq)]
     /// # enum AccountState {

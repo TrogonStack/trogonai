@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use chrono::{DateTime, Utc};
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 use trogon_peer::{
     CallerId, CollaborationRef, ConnectorId, Enroll, EnrollError, EnrollmentIdentity, InstallationId, NativeSessionId,
     PeerDisplayName, TenantId, TrustedPeerOwner,

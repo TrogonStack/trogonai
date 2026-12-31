@@ -1,6 +1,6 @@
 use super::*;
 use crate::board::{Permission, Permissions, Principal, PrincipalId};
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 fn holder(principal: &str) -> HandleOwner {
     HandleOwner {

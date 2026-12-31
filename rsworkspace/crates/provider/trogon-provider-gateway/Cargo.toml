@@ -106,7 +106,7 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "sync", "time", "process"] }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-secrets-client = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }

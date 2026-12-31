@@ -34,4 +34,4 @@ uuid = { version = "=1.29.3", default-features = false }
 
 [dev-dependencies]
 proptest = "1"
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }

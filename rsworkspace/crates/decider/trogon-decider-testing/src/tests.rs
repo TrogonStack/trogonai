@@ -1,7 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
-use crate::{Decision, WritePrecondition};
+use trogon_decider::{Decision, WritePrecondition};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 enum TestState {
@@ -116,7 +116,7 @@ impl Decider for TestCommand {
         self.id
     }
 
-    fn decide(state: crate::Active<TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: trogon_decider::Active<TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match (&command.action, state.into_state()) {
             (TestAction::Register, TestState::Missing) => Ok(Decision::event(TestEvent::Registered {
                 id: command.id.to_string(),
@@ -638,7 +638,7 @@ fn panic_message(panic: &Box<dyn std::any::Any + Send>) -> String {
     String::new()
 }
 
-impl crate::Evolve<TestEvent> for TestState {
+impl trogon_decider::Evolve<TestEvent> for TestState {
     type Error = TestDomainError;
 
     fn evolve(self, event: &TestEvent) -> Result<Self, Self::Error> {
@@ -659,7 +659,7 @@ impl crate::Evolve<TestEvent> for TestState {
     }
 }
 
-impl crate::Terminal for TestState {
+impl trogon_decider::Terminal for TestState {
     type Outcome = std::convert::Infallible;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {

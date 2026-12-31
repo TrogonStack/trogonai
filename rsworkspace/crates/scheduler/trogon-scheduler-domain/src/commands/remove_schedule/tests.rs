@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 use trogonai_scheduler_proto::{state_v1, v1};
 
 use super::*;

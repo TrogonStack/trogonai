@@ -1,8 +1,8 @@
-use trogon_decider::testing::{TestCase, evaluate_decision};
 use trogon_decider_runtime::{
     EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
     SnapshotType,
 };
+use trogon_decider_testing::{TestCase, evaluate_decision};
 
 use super::*;
 

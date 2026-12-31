@@ -1,4 +1,4 @@
-use crate::{Decider, Events};
+use trogon_decider::{Decider, Events};
 
 pub trait Sealed<C>
 where

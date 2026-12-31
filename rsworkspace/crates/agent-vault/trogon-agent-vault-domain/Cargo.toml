@@ -24,4 +24,4 @@ uuid = { workspace = true, features = ["v5"] }
 uuid = { workspace = true, features = ["rng-getrandom"] }
 
 [dev-dependencies]
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }

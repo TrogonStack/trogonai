@@ -1,11 +1,9 @@
 use std::collections::BTreeMap;
 
 use serde_json::json;
-use trogon_decider::{
-    Evolve,
-    testing::{TestCase, evaluate_decision},
-};
+use trogon_decider::Evolve;
 use trogon_decider_runtime::{EventDecode, EventEncode, EventType};
+use trogon_decider_testing::{TestCase, evaluate_decision};
 
 use super::constants::MAX_TRIES;
 use super::*;

@@ -2,7 +2,8 @@
 
 use buffa::MessageField;
 use chrono::{DateTime, TimeZone, Utc};
-use trogon_decider::{Decider, WritePrecondition, testing::TestCase};
+use trogon_decider::{Decider, WritePrecondition};
+use trogon_decider_testing::TestCase;
 use trogon_peer::PeerState;
 use trogon_peer::commands::state::{evolve, initial_state};
 use trogon_peer::{

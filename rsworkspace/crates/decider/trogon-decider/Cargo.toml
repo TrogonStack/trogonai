@@ -6,9 +6,6 @@ description = "Typed decider primitives for Trogon event-sourced workflows"
 license = "Apache-2.0"
 repository = "https://github.com/TrogonStack/trogonai"
 
-[features]
-test-support = []
-
 [lints.rust]
 missing_docs = "warn"
 warnings = "deny"
@@ -26,9 +23,3 @@ trogon-decider-codec = { workspace = true }
 
 [dev-dependencies]
 thiserror = { workspace = true }
-trybuild = "1"
-
-[[test]]
-name = "trybuild"
-path = "tests/trybuild.rs"
-required-features = ["test-support"]

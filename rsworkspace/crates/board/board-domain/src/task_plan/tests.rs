@@ -1,4 +1,4 @@
-use trogon_decider::testing::{TestCase, evaluate_decision};
+use trogon_decider_testing::{TestCase, evaluate_decision};
 
 use super::*;
 

@@ -2,10 +2,8 @@
 use chrono::TimeZone as _;
 mod support;
 use support::*;
-use trogon_decider::{
-    Decider, WritePrecondition,
-    testing::{TestCase, evaluate_decision},
-};
+use trogon_decider::{Decider, WritePrecondition};
+use trogon_decider_testing::{TestCase, evaluate_decision};
 use trogon_peer::*;
 use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 

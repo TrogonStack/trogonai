@@ -375,9 +375,9 @@ fn evaluate(snapshot: PolicySnapshot, agent: AgentId, model: ModelId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trogon_decider::testing::evaluate_decision;
     use trogon_decider_nats::append_stream;
     use trogon_decider_runtime::{DecisionError, Event as Envelope, EventId, Headers};
+    use trogon_decider_testing::evaluate_decision;
     use trogon_nats::test_support::JetStreamTestServer;
 
     fn agent() -> AgentId {

@@ -74,6 +74,7 @@ class EvidenceTest(unittest.TestCase):
             self.assertIn(f"projects/hydro-verification/{path}", tracked)
         self.assertIn("rsworkspace/crates/decider/trogon-decider/src/lib.rs", tracked)
         self.assertIn("rsworkspace/crates/decider/trogon-decider-engine/src/decision.rs", tracked)
+        self.assertIn("rsworkspace/crates/decider/trogon-decider-testing/src/lib.rs", tracked)
         self.assertIn("rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs", tracked)
 
     def test_hydro_cannot_swap_the_exploration_counts_or_test_names(self):

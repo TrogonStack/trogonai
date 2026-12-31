@@ -1,5 +1,5 @@
 use trogon_decider::Evolve;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 use super::*;
 use crate::commands::StateInvariantError;

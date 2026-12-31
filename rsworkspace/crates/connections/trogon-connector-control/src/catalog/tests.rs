@@ -1,7 +1,7 @@
 use super::*;
 use buffa::MessageField;
 use trogon_decider::DecisionError;
-use trogon_decider::testing::evaluate_decision;
+use trogon_decider_testing::evaluate_decision;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
 fn digest(bytes: &[u8]) -> types::Digest {

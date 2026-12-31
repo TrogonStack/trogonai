@@ -4,7 +4,7 @@
 mod common;
 
 use common::TestCommand;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 fn main() {
     TestCase::<TestCommand>::new().given_no_history();

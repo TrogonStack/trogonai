@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use buffa::{EnumValue, MessageField};
 use chrono::TimeZone;
-use trogon_decider::testing::TestCase;
+use trogon_decider_runtime::Evolve;
+use trogon_decider_testing::TestCase;
 
 use super::*;
 use crate::commands::domain::{Schedule as DomainSchedule, ScheduleEventSchedule};
@@ -285,7 +286,7 @@ fn restore_rejects_missing_or_unparseable_recurrence() {
     );
     let event = created("0198fa2f6d0a7b1a8cf9f762e73a1c15", true, v1::Schedule::default());
     assert_eq!(
-        trogon_decider::Evolve::evolve(OccurrenceState::default(), &event).unwrap_err(),
+        OccurrenceState::default().evolve(&event).unwrap_err(),
         OccurrenceStateError::Recurrence(RecurrenceError::MissingKind)
     );
 }

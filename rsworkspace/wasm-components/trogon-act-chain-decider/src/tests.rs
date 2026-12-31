@@ -1,5 +1,5 @@
 use buffa::{DecodeError, Message};
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 use super::*;
 use __trogon_decider_bindings::WritePrecondition as GuestWritePrecondition;

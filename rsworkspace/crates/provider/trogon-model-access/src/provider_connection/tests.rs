@@ -1,6 +1,6 @@
 use buffa::{EnumValue, Message, MessageField};
-use trogon_decider::testing::TestCase;
 use trogon_decider::{Decider, Evolve, Terminal, WritePrecondition};
+use trogon_decider_testing::TestCase;
 use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 use trogonai_proto::agents::agents::v1alpha1::Digest;
 

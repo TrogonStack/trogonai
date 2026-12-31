@@ -1,4 +1,4 @@
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 use trogonai_evaluation_proto::bindings::v1alpha1 as v1;
 use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::PlatformComponent;
 

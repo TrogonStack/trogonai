@@ -82,7 +82,7 @@ fn canceled_or_revoked_schedules_never_start_an_occurrence() {
     ] {
         let state = scheduled().evolve(&terminal).unwrap();
         assert_eq!(state.terminal_outcome(), Some(&outcome));
-        trogon_decider::testing::TestCase::<ScheduleCommand>::new()
+        trogon_decider_testing::TestCase::<ScheduleCommand>::new()
             .given([created(), terminal])
             .when(ScheduleCommand {
                 id: "schedule".into(),

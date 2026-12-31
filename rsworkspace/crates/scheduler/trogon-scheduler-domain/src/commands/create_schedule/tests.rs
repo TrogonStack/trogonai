@@ -1,7 +1,7 @@
 use std::error::Error;
 
 use buffa::MessageField;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 use trogonai_scheduler_proto::v1;
 
 use super::*;

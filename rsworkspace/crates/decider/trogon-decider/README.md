@@ -16,10 +16,9 @@ The crate also provides the `Decision` enum
 persisted. It knows nothing about storage, transport, or WASM; those live in
 `trogon-decider-runtime`, `trogon-decider-nats`, and `trogon-decider-wasm-runtime` respectively.
 
-It also ships `testing` (feature `test-support`): `TestCase`, a given/when/then typestate
-builder for asserting a `Decider`'s behavior directly against a `History` of prior events,
-without any storage adapter. Enable this feature only in dev-dependencies.
-Tests that need the full decision can use `testing::evaluate_decision`.
+For domain tests, add [trogon-decider-testing](../trogon-decider-testing/README.md)
+to dev-dependencies. Its `TestCase` builder checks a command against a history
+without a storage adapter.
 
 See the crate's own doc comment (`src/lib.rs`) for a complete `Decider` implementation, and
 [Decider Platform](../../../../docs/architecture/decider.md) for how this trait's output flows

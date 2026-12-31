@@ -1,4 +1,4 @@
-use trogon_decider::testing::{TestCase, evaluate_decision};
+use trogon_decider_testing::{TestCase, evaluate_decision};
 use trogonai_board_coordination_proto::reservations::v1;
 
 use super::*;

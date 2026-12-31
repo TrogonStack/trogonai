@@ -2192,6 +2192,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-decider-testing"
+version = "0.1.0"
+dependencies = [
+ "trogon-decider",
+ "trogon-decider-engine",
+]
+
+[[package]]
 name = "trogon-scheduler-domain"
 version = "0.1.0"
 dependencies = [
@@ -2252,6 +2260,7 @@ dependencies = [
  "stageleft",
  "stageleft_tool",
  "trogon-decider",
+ "trogon-decider-testing",
  "trogon-scheduler-domain",
  "trogonai-scheduler-proto",
  "uuid",

@@ -1,6 +1,6 @@
 use super::*;
-use trogon_decider::testing::TestCase;
 use trogon_decider_runtime::SnapshotPayloadData;
+use trogon_decider_testing::TestCase;
 
 const OBJECT: &str = "brd/direct/att/one";
 

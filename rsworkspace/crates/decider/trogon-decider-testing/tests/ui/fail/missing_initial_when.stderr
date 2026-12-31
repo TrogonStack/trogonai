@@ -4,4 +4,4 @@ error[E0599]: no method named `then_error` found for struct `TestCase<TestComman
 10 |     initial.then_error(TestDecisionError::AlreadyRegistered);
    |             ^^^^^^^^^^ method not found in `TestCase<TestCommand>`
    |
-   = note: the method was found for `TestCase<C, trogon_decider::testing::When<<C as Decider>::Event, <C as Decider>::State, C>>`
+   = note: the method was found for `TestCase<C, trogon_decider_testing::When<<C as Decider>::Event, <C as Decider>::State, C>>`
