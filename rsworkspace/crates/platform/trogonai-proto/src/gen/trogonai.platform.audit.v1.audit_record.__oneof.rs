@@ -16,7 +16,7 @@ pub mod audit_record {
         ),
         CredentialActivation(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::workload_identity::v1alpha1::CredentialActivation,
+                ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::CredentialActivation,
             >,
         ),
     }
@@ -62,21 +62,12 @@ pub mod audit_record {
         }
     }
     impl From<
-        super::super::super::super::super::workload_identity::v1alpha1::CredentialActivation,
+        ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::CredentialActivation,
     > for Detail {
         fn from(
-            v: super::super::super::super::super::workload_identity::v1alpha1::CredentialActivation,
+            v: ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::CredentialActivation,
         ) -> Self {
             Self::CredentialActivation(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::workload_identity::v1alpha1::CredentialActivation,
-    > for ::core::option::Option<Detail> {
-        fn from(
-            v: super::super::super::super::super::workload_identity::v1alpha1::CredentialActivation,
-        ) -> Self {
-            Self::Some(Detail::from(v))
         }
     }
     impl ::serde::Serialize for Detail {

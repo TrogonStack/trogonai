@@ -30,7 +30,7 @@ pub struct TeamStateSnapshot {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub member_ids: ::buffa::alloc::vec::Vec<
-        super::super::super::agents::agents::v1alpha1::AgentId,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
     >,
 }
 impl ::core::fmt::Debug for TeamStateSnapshot {

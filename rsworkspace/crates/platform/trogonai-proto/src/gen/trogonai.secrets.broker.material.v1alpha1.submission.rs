@@ -11,9 +11,9 @@ pub struct ProvisionStaticConnectionIntent {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         >,
     >,
     /// Field 2: `mutation`
@@ -27,9 +27,9 @@ pub struct ProvisionStaticConnectionIntent {
     /// Field 3: `connector_release`
     #[serde(rename = "connectorRelease", alias = "connector_release")]
     pub connector_release: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::ConnectorReleaseRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::ConnectorReleaseRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
         >,
     >,
     /// The release must declare this method with an unambiguous injection role.
@@ -232,9 +232,9 @@ pub struct ReplaceStaticCredentialIntent {
     /// Field 1: `resource`
     #[serde(rename = "resource")]
     pub resource: ::buffa::MessageField<
-        super::super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
         ::buffa::Inline<
-            super::super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
         >,
     >,
     /// Field 2: `mutation`
@@ -403,9 +403,9 @@ pub struct StaticCredentialSubmission {
     /// Field 2: `operator_id`
     #[serde(rename = "operatorId", alias = "operator_id")]
     pub operator_id: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::PrincipalId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::PrincipalId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
         >,
     >,
     #[serde(flatten)]
@@ -717,9 +717,9 @@ impl<'de> ::serde::Deserialize<'de> for StaticCredentialSubmission {
                 > = None;
                 let mut __f_operator_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                         ::buffa::Inline<
-                            super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                         >,
                     >,
                 > = None;
@@ -749,9 +749,9 @@ impl<'de> ::serde::Deserialize<'de> for StaticCredentialSubmission {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                                             ::buffa::Inline<
-                                                super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                                             >,
                                         >,
                                     >()?,

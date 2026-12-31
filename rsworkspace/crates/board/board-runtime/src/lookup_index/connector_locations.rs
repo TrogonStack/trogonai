@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use board_domain::thread::{ConnectorTargetKind, ThreadChangeCase, ThreadEvent};
 use serde::Serialize;
-use trogonai_proto::board::threads::ConnectorDeliveryActionCase;
+use trogonai_board_threads_proto::threads::ConnectorDeliveryActionCase;
 
 use trogon_decider_nats::{CheckpointSequence, ProjectionApply, Projector};
 use trogon_decider_runtime::StreamEvent;

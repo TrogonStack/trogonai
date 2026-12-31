@@ -4,8 +4,8 @@ package trogonai.files.imports.v1alpha1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
-import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
 import "trogonai/files/types/v1alpha1/claim_check.proto";
+import "trogonai/files/types/v1alpha1/fetch_failure_reason.proto";
 import "trogonai/files/types/v1alpha1/file_import_id.proto";
 import "trogonai/files/types/v1alpha1/requester_ref.proto";
 
@@ -49,6 +49,6 @@ message FileImportStoredStatus {
 }
 
 message FileImportFailedStatus {
-  FetchFailureReason reason = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.files.types.v1alpha1.FetchFailureReason reason = 1 [features.field_presence = LEGACY_REQUIRED];
   bool retryable = 2 [features.field_presence = LEGACY_REQUIRED];
 }

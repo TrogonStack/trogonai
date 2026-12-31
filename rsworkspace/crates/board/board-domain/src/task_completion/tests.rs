@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use trogon_decider::{DecisionError, Evolve, evaluate_decision};
-use trogonai_proto::board::threads::v1::TaskOutputIntent;
+use trogonai_board_threads_proto::threads::v1::TaskOutputIntent;
 
 use super::CompleteTaskWithOutputs;
 use crate::task::TaskCommand;

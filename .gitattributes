@@ -1,5 +1,11 @@
 # Generated code: collapse in diffs and exclude from language stats.
+rsworkspace/crates/board/trogonai-board-coordination-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/board/trogonai-board-issues-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/board/trogonai-board-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/board/trogonai-board-threads-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/connections/trogonai-connection-types-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/platform/trogonai-base-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/platform/trogonai-identity-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/scheduler/trogonai-scheduler-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/platform/trogonai-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/platform/trogonai-proto/src/session_gen/** linguist-generated=true

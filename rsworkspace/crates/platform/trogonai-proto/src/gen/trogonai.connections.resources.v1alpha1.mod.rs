@@ -21,7 +21,6 @@ pub mod __buffa {
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__CONNECTOR_RELEASE_RESOURCE_NAME_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_APP_RESOURCE_NAME_JSON_ANY);
-        reg.register_json_any(super::__CONNECTION_RESOURCE_NAME_JSON_ANY);
         reg.register_json_any(super::__AUTHORIZATION_ATTEMPT_RESOURCE_NAME_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_ACCOUNT_CLAIM_RESOURCE_NAME_JSON_ANY);
         reg.register_json_any(super::__CONNECTION_GRANT_RESOURCE_NAME_JSON_ANY);

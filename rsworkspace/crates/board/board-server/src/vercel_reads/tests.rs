@@ -1,4 +1,4 @@
-use trogonai_proto::board::threads::v1::ConnectorOrigin;
+use trogonai_board_threads_proto::threads::v1::ConnectorOrigin;
 
 use board_runtime::gateway_ingress::slack::SlackSourceConfig;
 

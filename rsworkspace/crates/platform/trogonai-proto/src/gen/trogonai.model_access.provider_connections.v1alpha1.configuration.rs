@@ -654,14 +654,18 @@ pub struct CatalogModelPin {
     /// Field 1: `version_ref`
     #[serde(rename = "versionRef", alias = "version_ref")]
     pub version_ref: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::ModelVersionRef,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::ModelVersionRef>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ModelVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ModelVersionRef,
+        >,
     >,
     /// Field 2: `definition_digest`
     #[serde(rename = "definitionDigest", alias = "definition_digest")]
     pub definition_digest: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
 }
 impl ::core::fmt::Debug for CatalogModelPin {

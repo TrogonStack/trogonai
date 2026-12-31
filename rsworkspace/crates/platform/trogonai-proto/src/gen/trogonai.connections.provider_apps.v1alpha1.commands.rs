@@ -27,8 +27,10 @@ pub struct ReserveProviderApp {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 3: `origin`
     #[serde(rename = "origin", with = "::buffa::json_helpers::proto_enum")]
@@ -41,20 +43,26 @@ pub struct ReserveProviderApp {
     /// Field 4: `connector_id`
     #[serde(rename = "connectorId", alias = "connector_id")]
     pub connector_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        >,
     >,
     /// Field 5: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
     /// Field 6: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ReserveProviderApp {
@@ -284,8 +292,10 @@ pub struct ActivateProviderApp {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 2: `kind`
     #[serde(rename = "kind")]
@@ -302,8 +312,10 @@ pub struct ActivateProviderApp {
     /// Field 4: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ActivateProviderApp {
@@ -516,8 +528,10 @@ pub struct FailProviderAppRegistration {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 2: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
@@ -531,13 +545,17 @@ pub struct FailProviderAppRegistration {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub obligation: ::core::option::Option<
-        ::buffa::EnumValue<super::super::types::v1alpha1::CleanupObligationKind>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
+        >,
     >,
     /// Field 4: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for FailProviderAppRegistration {
@@ -564,7 +582,9 @@ impl FailProviderAppRegistration {
     pub fn with_obligation(
         mut self,
         value: impl Into<
-            ::buffa::EnumValue<super::super::types::v1alpha1::CleanupObligationKind>,
+            ::buffa::EnumValue<
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
+            >,
         >,
     ) -> Self {
         self.obligation = Some(value.into());
@@ -740,8 +760,10 @@ pub struct RecordProviderAppDiscovery {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 2: `discovery`
     #[serde(rename = "discovery")]
@@ -752,8 +774,10 @@ pub struct RecordProviderAppDiscovery {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RecordProviderAppDiscovery {
@@ -934,14 +958,18 @@ pub struct DisableProviderApp {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for DisableProviderApp {
@@ -1093,14 +1121,18 @@ pub struct EnableProviderApp {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for EnableProviderApp {
@@ -1254,8 +1286,10 @@ pub struct DegradeProviderApp {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 2: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
@@ -1263,8 +1297,10 @@ pub struct DegradeProviderApp {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for DegradeProviderApp {
@@ -1434,8 +1470,10 @@ pub struct RecoverProviderApp {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 2: `cause`
     #[serde(rename = "cause", with = "::buffa::json_helpers::proto_enum")]
@@ -1443,8 +1481,10 @@ pub struct RecoverProviderApp {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RecoverProviderApp {
@@ -1617,8 +1657,10 @@ pub struct RotateProviderAppCredential {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 2: `role`
     #[serde(rename = "role", with = "::buffa::json_helpers::proto_enum")]
@@ -1626,14 +1668,18 @@ pub struct RotateProviderAppCredential {
     /// Field 3: `credential`
     #[serde(rename = "credential")]
     pub credential: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 4: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RotateProviderAppCredential {
@@ -1832,8 +1878,10 @@ pub struct RevokeProviderApp {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 2: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
@@ -1841,8 +1889,10 @@ pub struct RevokeProviderApp {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RevokeProviderApp {
@@ -2015,15 +2065,19 @@ pub struct RecordProviderAppCleanup {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 2: `step`
     #[serde(rename = "step", with = "::buffa::json_helpers::proto_enum")]
     pub step: ::buffa::EnumValue<ProviderAppCleanupStep>,
     /// Field 3: `outcome`
     #[serde(rename = "outcome", with = "::buffa::json_helpers::proto_enum")]
-    pub outcome: ::buffa::EnumValue<super::super::types::v1alpha1::EffectOutcome>,
+    pub outcome: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::EffectOutcome,
+    >,
     /// Present exactly when the outcome is not CONFIRMED.
     ///
     /// Field 4: `obligation`
@@ -2033,13 +2087,17 @@ pub struct RecordProviderAppCleanup {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub obligation: ::core::option::Option<
-        ::buffa::EnumValue<super::super::types::v1alpha1::CleanupObligationKind>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
+        >,
     >,
     /// Field 5: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RecordProviderAppCleanup {
@@ -2067,7 +2125,9 @@ impl RecordProviderAppCleanup {
     pub fn with_obligation(
         mut self,
         value: impl Into<
-            ::buffa::EnumValue<super::super::types::v1alpha1::CleanupObligationKind>,
+            ::buffa::EnumValue<
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
+            >,
         >,
     ) -> Self {
         self.obligation = Some(value.into());

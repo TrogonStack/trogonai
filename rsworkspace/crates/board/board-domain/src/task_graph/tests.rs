@@ -1,6 +1,6 @@
 use super::*;
 use trogon_decider::testing::TestCase;
-use trogonai_proto::board::tasks::v1::{TaskNeedsAbandoned, TaskNeedsCommitted};
+use trogonai_board_coordination_proto::tasks::v1::{TaskNeedsAbandoned, TaskNeedsCommitted};
 
 fn apply(state: &TaskGraph, event: impl Into<Event>) -> Result<TaskGraph, GraphError> {
     state.clone().evolve(&TaskGraphEvent {

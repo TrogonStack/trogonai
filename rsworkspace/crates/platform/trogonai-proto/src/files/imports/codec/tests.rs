@@ -81,7 +81,7 @@ fn every_file_import_event_roundtrips_through_public_codec() {
     assert_roundtrip(v1alpha1::FileFetchFailed {
         file_import_id: file_import_id(),
         attempt: 2,
-        reason: EnumValue::from(v1alpha1::FetchFailureReason::FETCH_FAILURE_REASON_NOT_FOUND),
+        reason: EnumValue::from(types_v1alpha1::FetchFailureReason::FETCH_FAILURE_REASON_NOT_FOUND),
         ..Default::default()
     });
     assert_roundtrip(v1alpha1::FileImportRetried {

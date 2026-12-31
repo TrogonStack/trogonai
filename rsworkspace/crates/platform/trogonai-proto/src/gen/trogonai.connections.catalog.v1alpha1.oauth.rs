@@ -864,7 +864,9 @@ pub struct OAuthProfile {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec"
     )]
     pub client_authentication_methods: ::buffa::alloc::vec::Vec<
-        ::buffa::EnumValue<super::super::types::v1alpha1::ClientAuthenticationMethod>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ClientAuthenticationMethod,
+        >,
     >,
     /// Field 5: `scope_separator`
     #[serde(
@@ -893,7 +895,7 @@ pub struct OAuthProfile {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub required_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// A grant lacking only these activates with the health reason
     /// SCOPES_REDUCED (ADR#0094 Decision 12).
@@ -906,7 +908,7 @@ pub struct OAuthProfile {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub optional_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// What a token response without a scope means.
     ///
@@ -1474,7 +1476,7 @@ impl<'de> ::serde::Deserialize<'de> for OAuthProfile {
                 let mut __f_client_authentication_methods: ::core::option::Option<
                     ::buffa::alloc::vec::Vec<
                         ::buffa::EnumValue<
-                            super::super::types::v1alpha1::ClientAuthenticationMethod,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ClientAuthenticationMethod,
                         >,
                     >,
                 > = None;
@@ -1486,12 +1488,12 @@ impl<'de> ::serde::Deserialize<'de> for OAuthProfile {
                 > = None;
                 let mut __f_required_scopes: ::core::option::Option<
                     ::buffa::alloc::vec::Vec<
-                        super::super::types::v1alpha1::ProviderScope,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                     >,
                 > = None;
                 let mut __f_optional_scopes: ::core::option::Option<
                     ::buffa::alloc::vec::Vec<
-                        super::super::types::v1alpha1::ProviderScope,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                     >,
                 > = None;
                 let mut __f_scope_omission: ::core::option::Option<
@@ -1554,7 +1556,7 @@ impl<'de> ::serde::Deserialize<'de> for OAuthProfile {
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::alloc::vec::Vec<
                                         ::buffa::EnumValue<
-                                            super::super::types::v1alpha1::ClientAuthenticationMethod,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ClientAuthenticationMethod,
                                         >,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
@@ -1563,7 +1565,7 @@ impl<'de> ::serde::Deserialize<'de> for OAuthProfile {
                                     ) -> ::core::result::Result<
                                         ::buffa::alloc::vec::Vec<
                                             ::buffa::EnumValue<
-                                                super::super::types::v1alpha1::ClientAuthenticationMethod,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ClientAuthenticationMethod,
                                             >,
                                         >,
                                         D::Error,
@@ -1615,14 +1617,14 @@ impl<'de> ::serde::Deserialize<'de> for OAuthProfile {
                                 struct _S;
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::alloc::vec::Vec<
-                                        super::super::types::v1alpha1::ProviderScope,
+                                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
                                         self,
                                         d: D,
                                     ) -> ::core::result::Result<
                                         ::buffa::alloc::vec::Vec<
-                                            super::super::types::v1alpha1::ProviderScope,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                                         >,
                                         D::Error,
                                     > {
@@ -1637,14 +1639,14 @@ impl<'de> ::serde::Deserialize<'de> for OAuthProfile {
                                 struct _S;
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::alloc::vec::Vec<
-                                        super::super::types::v1alpha1::ProviderScope,
+                                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
                                         self,
                                         d: D,
                                     ) -> ::core::result::Result<
                                         ::buffa::alloc::vec::Vec<
-                                            super::super::types::v1alpha1::ProviderScope,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                                         >,
                                         D::Error,
                                     > {
@@ -1870,8 +1872,10 @@ pub struct OAuthEndpoints {
     /// Field 1: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
     /// The authorization endpoint. Absent only when the release offers no
     /// authorization code method.

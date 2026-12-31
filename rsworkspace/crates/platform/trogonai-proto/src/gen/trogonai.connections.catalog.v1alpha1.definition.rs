@@ -1154,7 +1154,7 @@ pub struct ConnectorDefinition {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub egress_hosts: ::buffa::alloc::vec::Vec<
-        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
     >,
     /// Field 6: `identity_probe`
     #[serde(rename = "identityProbe", alias = "identity_probe")]
@@ -1659,8 +1659,10 @@ pub struct CredentialRoleDefinition {
     /// Field 1: `role`
     #[serde(rename = "role")]
     pub role: ::buffa::MessageField<
-        super::super::types::v1alpha1::CredentialRoleName,
-        ::buffa::Inline<super::super::types::v1alpha1::CredentialRoleName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
+        >,
     >,
     /// Field 2: `kind`
     #[serde(rename = "kind", with = "::buffa::json_helpers::proto_enum")]
@@ -1836,7 +1838,7 @@ pub struct IdentityProbe {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub subject_kind: ::buffa::EnumValue<
-        super::super::types::v1alpha1::ProviderSubjectKind,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderSubjectKind,
     >,
     /// Field 3: `fields`
     #[serde(
@@ -2061,7 +2063,7 @@ impl<'de> ::serde::Deserialize<'de> for IdentityProbe {
             ) -> ::core::result::Result<IdentityProbe, A::Error> {
                 let mut __f_subject_kind: ::core::option::Option<
                     ::buffa::EnumValue<
-                        super::super::types::v1alpha1::ProviderSubjectKind,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderSubjectKind,
                     >,
                 > = None;
                 let mut __f_fields: ::core::option::Option<
@@ -2077,14 +2079,14 @@ impl<'de> ::serde::Deserialize<'de> for IdentityProbe {
                                 struct _S;
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::EnumValue<
-                                        super::super::types::v1alpha1::ProviderSubjectKind,
+                                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderSubjectKind,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
                                         self,
                                         d: D,
                                     ) -> ::core::result::Result<
                                         ::buffa::EnumValue<
-                                            super::super::types::v1alpha1::ProviderSubjectKind,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderSubjectKind,
                                         >,
                                         D::Error,
                                     > {
@@ -2348,8 +2350,10 @@ pub struct McpProfile {
     /// Field 1: `specification_revision`
     #[serde(rename = "specificationRevision", alias = "specification_revision")]
     pub specification_revision: ::buffa::MessageField<
-        super::super::types::v1alpha1::McpSpecificationRevision,
-        ::buffa::Inline<super::super::types::v1alpha1::McpSpecificationRevision>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpSpecificationRevision,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpSpecificationRevision,
+        >,
     >,
     /// True when the owner supplies the server URL at connect time. The hosts
     /// then come from the pinned discovery snapshots and the owner acknowledges
@@ -2375,7 +2379,9 @@ pub struct McpProfile {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec"
     )]
     pub executor_profiles: ::buffa::alloc::vec::Vec<
-        ::buffa::EnumValue<super::super::types::v1alpha1::McpExecutorProfile>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutorProfile,
+        >,
     >,
 }
 impl ::core::fmt::Debug for McpProfile {

@@ -281,8 +281,10 @@ pub struct ConnectionGrant {
     /// Field 1: `grant_id`
     #[serde(rename = "grantId", alias = "grant_id")]
     pub grant_id: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ConnectionGrantId,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ConnectionGrantId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        >,
     >,
     /// Field 2: `terms`
     #[serde(rename = "terms")]
@@ -306,8 +308,10 @@ pub struct ConnectionGrant {
     /// Field 5: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectionGrant {

@@ -9,14 +9,18 @@ pub struct FileImportRequested {
     /// Field 1: `file_import_id`
     #[serde(rename = "fileImportId", alias = "file_import_id")]
     pub file_import_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::FileImportId,
-        ::buffa::Inline<super::super::types::v1alpha1::FileImportId>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        >,
     >,
     /// Field 2: `provider_ref`
     #[serde(rename = "providerRef", alias = "provider_ref")]
     pub provider_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderFileRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderFileRef>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ProviderFileRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ProviderFileRef,
+        >,
     >,
     /// Optional location hint for the fetcher; never authority.
     ///
@@ -27,14 +31,18 @@ pub struct FileImportRequested {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub location_hint: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderLocation,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderLocation>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ProviderLocation,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ProviderLocation,
+        >,
     >,
     /// Field 4: `declared`
     #[serde(rename = "declared")]
     pub declared: ::buffa::MessageField<
-        super::super::types::v1alpha1::DeclaredFile,
-        ::buffa::Inline<super::super::types::v1alpha1::DeclaredFile>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::DeclaredFile,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::DeclaredFile,
+        >,
     >,
     /// The credentialed connection the import fetches under, named by its
     /// custody project and id. Only the name is recorded: the worker resolves
@@ -44,16 +52,18 @@ pub struct FileImportRequested {
     /// Field 5: `connection`
     #[serde(rename = "connection")]
     pub connection: ::buffa::MessageField<
-        super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
         ::buffa::Inline<
-            super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
         >,
     >,
     /// Field 6: `requester_ref`
     #[serde(rename = "requesterRef", alias = "requester_ref")]
     pub requester_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::RequesterRef,
-        ::buffa::Inline<super::super::types::v1alpha1::RequesterRef>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::RequesterRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::RequesterRef,
+        >,
     >,
     /// The size cap in force when the import was requested.
     ///

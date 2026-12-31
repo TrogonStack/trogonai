@@ -52,12 +52,12 @@ pub mod acquisition {
         Accepted(::buffa::alloc::boxed::Box<::buffa_types::google::protobuf::Empty>),
         Dispatched(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
             >,
         ),
         OutcomeUnknown(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
             >,
         ),
         Succeeded(

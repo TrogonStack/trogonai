@@ -101,17 +101,17 @@ pub mod grant_client_app {
     pub enum ClientAuthentication {
         ClientSecretBasic(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::secrets::v1alpha1::SecretRef,
+                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
             >,
         ),
         ClientSecretPost(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::secrets::v1alpha1::SecretRef,
+                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
             >,
         ),
         SigningKey(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::secrets::v1alpha1::SecretRef,
+                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
             >,
         ),
     }

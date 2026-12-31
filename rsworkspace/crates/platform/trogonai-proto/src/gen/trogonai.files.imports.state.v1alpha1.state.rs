@@ -14,8 +14,10 @@ pub struct State {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub file_import_id: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::FileImportId,
-        ::buffa::Inline<super::super::super::types::v1alpha1::FileImportId>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        >,
     >,
     /// Field 2: `provider_ref`
     #[serde(
@@ -24,8 +26,10 @@ pub struct State {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub provider_ref: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProviderFileRef,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProviderFileRef>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ProviderFileRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ProviderFileRef,
+        >,
     >,
     /// Field 3: `location_hint`
     #[serde(
@@ -34,8 +38,10 @@ pub struct State {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub location_hint: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProviderLocation,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProviderLocation>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ProviderLocation,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ProviderLocation,
+        >,
     >,
     /// Field 4: `declared`
     #[serde(
@@ -43,8 +49,10 @@ pub struct State {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub declared: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::DeclaredFile,
-        ::buffa::Inline<super::super::super::types::v1alpha1::DeclaredFile>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::DeclaredFile,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::DeclaredFile,
+        >,
     >,
     /// The custody project and connection the import fetches under.
     ///
@@ -54,9 +62,9 @@ pub struct State {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub connection: ::buffa::MessageField<
-        super::super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
         ::buffa::Inline<
-            super::super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
         >,
     >,
     /// Field 6: `max_bytes`
@@ -76,7 +84,7 @@ pub struct State {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub requesters: ::buffa::alloc::vec::Vec<
-        super::super::super::types::v1alpha1::RequesterRef,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::RequesterRef,
     >,
     /// Every attempt in order, numbered from 1. Only the last can be open.
     ///
@@ -886,8 +894,10 @@ pub struct StoredOutcome {
     /// Field 1: `claim_check`
     #[serde(rename = "claimCheck", alias = "claim_check")]
     pub claim_check: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ClaimCheck,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ClaimCheck>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck,
+        >,
     >,
     /// Field 2: `size`
     #[serde(rename = "size", with = "::buffa::json_helpers::uint64")]
@@ -1096,7 +1106,9 @@ pub const __STORED_OUTCOME_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::bu
 pub struct FailedOutcome {
     /// Field 1: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
-    pub reason: ::buffa::EnumValue<super::super::v1alpha1::FetchFailureReason>,
+    pub reason: ::buffa::EnumValue<
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FetchFailureReason,
+    >,
     /// Field 2: `retryable`
     #[serde(rename = "retryable", with = "::buffa::json_helpers::proto_bool")]
     pub retryable: bool,

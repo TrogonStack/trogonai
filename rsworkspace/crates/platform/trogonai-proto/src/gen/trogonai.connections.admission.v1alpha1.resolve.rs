@@ -18,8 +18,10 @@ pub struct ResolveConnectionDeclarationsRequest {
     /// Field 1: `project_id`
     #[serde(rename = "projectId", alias = "project_id")]
     pub project_id: ::buffa::MessageField<
-        super::super::super::projects::projects::v1alpha1::ProjectId,
-        ::buffa::Inline<super::super::super::projects::projects::v1alpha1::ProjectId>,
+        ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        >,
     >,
     /// Field 2: `session_id`
     #[serde(rename = "sessionId", alias = "session_id")]
@@ -33,8 +35,10 @@ pub struct ResolveConnectionDeclarationsRequest {
     /// Field 3: `agent_revision_ref`
     #[serde(rename = "agentRevisionRef", alias = "agent_revision_ref")]
     pub agent_revision_ref: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::AgentRevisionRef,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::AgentRevisionRef>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentRevisionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentRevisionRef,
+        >,
     >,
     /// The declarations exactly as the revision carries them: binding name,
     /// requirement and selector (provider, which equals the ConnectorId, plus
@@ -47,7 +51,7 @@ pub struct ResolveConnectionDeclarationsRequest {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub declarations: ::buffa::alloc::vec::Vec<
-        super::super::super::agents::agents::v1alpha1::ConnectionDeclaration,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ConnectionDeclaration,
     >,
     /// Trusted Session deployment configuration, authorized with this admission
     /// request and frozen into the plan. It never supplies an arbitrary host,
@@ -308,7 +312,9 @@ pub struct ConnectionBindingSelection {
     pub binding_name: ::buffa::alloc::string::String,
     /// Field 2: `mode`
     #[serde(rename = "mode", with = "::buffa::json_helpers::proto_enum")]
-    pub mode: ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseMode>,
+    pub mode: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
+    >,
     /// Absent HTTP selection requires the unique declared default; a sole
     /// nondesignated destination is not silently promoted into the default.
     ///
@@ -319,8 +325,10 @@ pub struct ConnectionBindingSelection {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub api_destination_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ApiDestinationId,
-        ::buffa::Inline<super::super::types::v1alpha1::ApiDestinationId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ApiDestinationId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ApiDestinationId,
+        >,
     >,
     /// No implicit profile or downgrade. Must be release-declared and actually
     /// supported by every participant; otherwise admission fails NOT_PERMITTED.
@@ -333,7 +341,9 @@ pub struct ConnectionBindingSelection {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub mcp_executor_profile: ::core::option::Option<
-        ::buffa::EnumValue<super::super::types::v1alpha1::McpExecutorProfile>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutorProfile,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectionBindingSelection {
@@ -360,7 +370,9 @@ impl ConnectionBindingSelection {
     pub fn with_mcp_executor_profile(
         mut self,
         value: impl Into<
-            ::buffa::EnumValue<super::super::types::v1alpha1::McpExecutorProfile>,
+            ::buffa::EnumValue<
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutorProfile,
+            >,
         >,
     ) -> Self {
         self.mcp_executor_profile = Some(value.into());

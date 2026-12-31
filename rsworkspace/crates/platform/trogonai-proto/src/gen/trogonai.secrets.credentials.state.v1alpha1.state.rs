@@ -282,8 +282,10 @@ pub struct Credential {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `kind`
     #[serde(rename = "kind", with = "::buffa::json_helpers::proto_enum")]
@@ -309,8 +311,10 @@ pub struct Credential {
     /// Field 6: `current_version`
     #[serde(rename = "currentVersion", alias = "current_version")]
     pub current_version: ::buffa::MessageField<
-        super::super::super::v1alpha1::SecretVersionRef,
-        ::buffa::Inline<super::super::super::v1alpha1::SecretVersionRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        >,
     >,
     /// Token set only. The last committed generation; the opener binds it so a
     /// restored older version fails to open (ADR#0095 Decision 4). A staged
@@ -370,7 +374,7 @@ pub struct Credential {
     )]
     pub invalidation_reason: ::core::option::Option<
         ::buffa::EnumValue<
-            super::super::super::super::connections::types::v1alpha1::ConnectionHealthReason,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionHealthReason,
         >,
     >,
     /// Present once SettleProviderRevoke recorded the outcome.
@@ -384,7 +388,7 @@ pub struct Credential {
     )]
     pub provider_revoke_outcome: ::core::option::Option<
         ::buffa::EnumValue<
-            super::super::super::super::connections::types::v1alpha1::EffectOutcome,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::EffectOutcome,
         >,
     >,
     /// Staged bundle only: the probe/consent expiry. It never releases a
@@ -413,15 +417,15 @@ pub struct Credential {
     )]
     pub open_cleanup_debt: ::buffa::alloc::vec::Vec<
         ::buffa::EnumValue<
-            super::super::super::super::connections::types::v1alpha1::CleanupObligationKind,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
         >,
     >,
     /// Field 15: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
     /// Retained across promotion close/destruction for replay. A staged fold with
@@ -434,9 +438,9 @@ pub struct Credential {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub stage_promotion_binding: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::StagePromotionBinding,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionBinding,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::StagePromotionBinding,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionBinding,
         >,
     >,
 }
@@ -491,7 +495,7 @@ impl Credential {
         mut self,
         value: impl Into<
             ::buffa::EnumValue<
-                super::super::super::super::connections::types::v1alpha1::ConnectionHealthReason,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionHealthReason,
             >,
         >,
     ) -> Self {
@@ -505,7 +509,7 @@ impl Credential {
         mut self,
         value: impl Into<
             ::buffa::EnumValue<
-                super::super::super::super::connections::types::v1alpha1::EffectOutcome,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::EffectOutcome,
             >,
         >,
     ) -> Self {
@@ -980,9 +984,9 @@ pub struct UnsettledRefresh {
     /// Field 1: `operation_id`
     #[serde(rename = "operationId", alias = "operation_id")]
     pub operation_id: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Field 2: `expected_bundle_generation`

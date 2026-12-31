@@ -9,8 +9,10 @@ pub struct FileStored {
     /// Field 1: `file_import_id`
     #[serde(rename = "fileImportId", alias = "file_import_id")]
     pub file_import_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::FileImportId,
-        ::buffa::Inline<super::super::types::v1alpha1::FileImportId>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        >,
     >,
     /// Field 2: `attempt`
     #[serde(rename = "attempt", with = "::buffa::json_helpers::uint32")]
@@ -18,8 +20,10 @@ pub struct FileStored {
     /// Field 3: `claim_check`
     #[serde(rename = "claimCheck", alias = "claim_check")]
     pub claim_check: ::buffa::MessageField<
-        super::super::types::v1alpha1::ClaimCheck,
-        ::buffa::Inline<super::super::types::v1alpha1::ClaimCheck>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck,
+        >,
     >,
     /// Stored size in bytes, measured over the fetched bytes.
     ///

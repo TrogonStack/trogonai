@@ -219,8 +219,8 @@ where
     async fn kept_delivery(
         &self,
         binding: &GatewayStreamBinding,
-        record: &trogonai_proto::board::gateway_ingress::state_v1::GatewayPoisonRecord,
-        kept: trogonai_proto::board::gateway_ingress::v1::GatewayPoisonRecorded,
+        record: &trogonai_board_coordination_proto::gateway_ingress::state_v1::GatewayPoisonRecord,
+        kept: trogonai_board_coordination_proto::gateway_ingress::v1::GatewayPoisonRecorded,
     ) -> Result<Result<GatewayDelivery, String>> {
         let mut headers = async_nats::HeaderMap::new();
         for header in &kept.headers {

@@ -1435,7 +1435,7 @@ pub fn authorization_status(
             attempt_id: attempt_id.into(),
         }
         .into(),
-        connection: resources_v1::ConnectionResourceName {
+        connection: types::ConnectionResourceName {
             resource_parent: parent.clone().into(),
             connection_id: connection_id.into(),
         }

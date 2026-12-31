@@ -1,5 +1,5 @@
 use buffa::EnumValue;
-use trogonai_proto::files::imports::v1alpha1 as imports;
+use trogonai_proto::files::types_v1alpha1 as file_types;
 
 /// Why an attempt failed (ADR#0108, section 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,43 +40,43 @@ impl FetchFailureReason {
         }
     }
 
-    pub const fn to_proto_enum(self) -> imports::FetchFailureReason {
+    pub const fn to_proto_enum(self) -> file_types::FetchFailureReason {
         match self {
-            Self::NotFound => imports::FetchFailureReason::FETCH_FAILURE_REASON_NOT_FOUND,
-            Self::AccessDenied => imports::FetchFailureReason::FETCH_FAILURE_REASON_ACCESS_DENIED,
-            Self::TooLarge => imports::FetchFailureReason::FETCH_FAILURE_REASON_TOO_LARGE,
-            Self::UnsupportedSource => imports::FetchFailureReason::FETCH_FAILURE_REASON_UNSUPPORTED_SOURCE,
-            Self::IntegrityMismatch => imports::FetchFailureReason::FETCH_FAILURE_REASON_INTEGRITY_MISMATCH,
-            Self::ConnectionUnavailable => imports::FetchFailureReason::FETCH_FAILURE_REASON_CONNECTION_UNAVAILABLE,
-            Self::CredentialEcho => imports::FetchFailureReason::FETCH_FAILURE_REASON_CREDENTIAL_ECHO,
-            Self::AttemptAbandoned => imports::FetchFailureReason::FETCH_FAILURE_REASON_ATTEMPT_ABANDONED,
-            Self::ProviderUnavailable => imports::FetchFailureReason::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE,
-            Self::StorageUnavailable => imports::FetchFailureReason::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE,
+            Self::NotFound => file_types::FetchFailureReason::FETCH_FAILURE_REASON_NOT_FOUND,
+            Self::AccessDenied => file_types::FetchFailureReason::FETCH_FAILURE_REASON_ACCESS_DENIED,
+            Self::TooLarge => file_types::FetchFailureReason::FETCH_FAILURE_REASON_TOO_LARGE,
+            Self::UnsupportedSource => file_types::FetchFailureReason::FETCH_FAILURE_REASON_UNSUPPORTED_SOURCE,
+            Self::IntegrityMismatch => file_types::FetchFailureReason::FETCH_FAILURE_REASON_INTEGRITY_MISMATCH,
+            Self::ConnectionUnavailable => file_types::FetchFailureReason::FETCH_FAILURE_REASON_CONNECTION_UNAVAILABLE,
+            Self::CredentialEcho => file_types::FetchFailureReason::FETCH_FAILURE_REASON_CREDENTIAL_ECHO,
+            Self::AttemptAbandoned => file_types::FetchFailureReason::FETCH_FAILURE_REASON_ATTEMPT_ABANDONED,
+            Self::ProviderUnavailable => file_types::FetchFailureReason::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE,
+            Self::StorageUnavailable => file_types::FetchFailureReason::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE,
         }
     }
 
-    pub fn to_proto(self) -> EnumValue<imports::FetchFailureReason> {
+    pub fn to_proto(self) -> EnumValue<file_types::FetchFailureReason> {
         EnumValue::from(self.to_proto_enum())
     }
 }
 
-impl TryFrom<&EnumValue<imports::FetchFailureReason>> for FetchFailureReason {
+impl TryFrom<&EnumValue<file_types::FetchFailureReason>> for FetchFailureReason {
     type Error = FetchFailureReasonError;
 
-    fn try_from(value: &EnumValue<imports::FetchFailureReason>) -> Result<Self, Self::Error> {
+    fn try_from(value: &EnumValue<file_types::FetchFailureReason>) -> Result<Self, Self::Error> {
         let unknown = FetchFailureReasonError::Unknown { value: value.to_i32() };
         Ok(match value.as_known().ok_or(unknown)? {
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_NOT_FOUND => Self::NotFound,
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_ACCESS_DENIED => Self::AccessDenied,
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_TOO_LARGE => Self::TooLarge,
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_UNSUPPORTED_SOURCE => Self::UnsupportedSource,
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_INTEGRITY_MISMATCH => Self::IntegrityMismatch,
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_CONNECTION_UNAVAILABLE => Self::ConnectionUnavailable,
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_CREDENTIAL_ECHO => Self::CredentialEcho,
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_ATTEMPT_ABANDONED => Self::AttemptAbandoned,
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE => Self::ProviderUnavailable,
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE => Self::StorageUnavailable,
-            imports::FetchFailureReason::FETCH_FAILURE_REASON_UNSPECIFIED => return Err(unknown),
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_NOT_FOUND => Self::NotFound,
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_ACCESS_DENIED => Self::AccessDenied,
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_TOO_LARGE => Self::TooLarge,
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_UNSUPPORTED_SOURCE => Self::UnsupportedSource,
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_INTEGRITY_MISMATCH => Self::IntegrityMismatch,
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_CONNECTION_UNAVAILABLE => Self::ConnectionUnavailable,
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_CREDENTIAL_ECHO => Self::CredentialEcho,
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_ATTEMPT_ABANDONED => Self::AttemptAbandoned,
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_PROVIDER_UNAVAILABLE => Self::ProviderUnavailable,
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_STORAGE_UNAVAILABLE => Self::StorageUnavailable,
+            file_types::FetchFailureReason::FETCH_FAILURE_REASON_UNSPECIFIED => return Err(unknown),
         })
     }
 }
@@ -99,10 +99,10 @@ impl RecordableFailureReason {
     }
 }
 
-impl TryFrom<&EnumValue<imports::FetchFailureReason>> for RecordableFailureReason {
+impl TryFrom<&EnumValue<file_types::FetchFailureReason>> for RecordableFailureReason {
     type Error = FetchFailureReasonError;
 
-    fn try_from(value: &EnumValue<imports::FetchFailureReason>) -> Result<Self, Self::Error> {
+    fn try_from(value: &EnumValue<file_types::FetchFailureReason>) -> Result<Self, Self::Error> {
         Self::new(FetchFailureReason::try_from(value)?)
     }
 }

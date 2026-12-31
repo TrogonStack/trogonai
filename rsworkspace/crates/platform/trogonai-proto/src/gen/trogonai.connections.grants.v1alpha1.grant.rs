@@ -24,16 +24,20 @@ pub struct SessionAttemptHolder {
     /// Field 3: `agent_revision_ref`
     #[serde(rename = "agentRevisionRef", alias = "agent_revision_ref")]
     pub agent_revision_ref: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::AgentRevisionRef,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::AgentRevisionRef>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentRevisionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentRevisionRef,
+        >,
     >,
     /// The SessionExecutionPlan digest the attempt runs under.
     ///
     /// Field 4: `plan_digest`
     #[serde(rename = "planDigest", alias = "plan_digest")]
     pub plan_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
 }
 impl ::core::fmt::Debug for SessionAttemptHolder {
@@ -230,9 +234,9 @@ pub struct WorkloadHolder {
     /// Field 1: `principal`
     #[serde(rename = "principal")]
     pub principal: ::buffa::MessageField<
-        super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+        ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadPrincipal,
         ::buffa::Inline<
-            super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+            ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadPrincipal,
         >,
     >,
     /// Field 2: `purpose`
@@ -247,8 +251,10 @@ pub struct WorkloadHolder {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub provider_account: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for WorkloadHolder {
@@ -433,8 +439,10 @@ pub struct ConnectionGrantTerms {
     /// Field 5: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
     pub connection_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// The planned generation. A different live generation fails every call with
     /// CONNECTION_SUPERSEDED.
@@ -451,23 +459,29 @@ pub struct ConnectionGrantTerms {
     /// Field 8: `authority_ceiling`
     #[serde(rename = "authorityCeiling", alias = "authority_ceiling")]
     pub authority_ceiling: ::buffa::MessageField<
-        super::super::types::v1alpha1::AuthorityCeiling,
-        ::buffa::Inline<super::super::types::v1alpha1::AuthorityCeiling>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorityCeiling,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorityCeiling,
+        >,
     >,
     /// The use this grant authorizes. HTTP_PROXY is distinct from MCP_SESSION
     /// and optional TOKEN_ISSUANCE. The live permit must still grant it.
     ///
     /// Field 9: `mode`
     #[serde(rename = "mode", with = "::buffa::json_helpers::proto_enum")]
-    pub mode: ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseMode>,
+    pub mode: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
+    >,
     /// The thumbprint of the attempt's confirmation public key, attested by Ready.
     /// A thumbprint, never key material; every call's proof verifies against it.
     ///
     /// Field 10: `confirmation_key_thumbprint`
     #[serde(rename = "confirmationKeyThumbprint", alias = "confirmation_key_thumbprint")]
     pub confirmation_key_thumbprint: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 11: `audience`
     #[serde(rename = "audience", with = "::buffa::json_helpers::proto_enum")]
@@ -477,8 +491,10 @@ pub struct ConnectionGrantTerms {
     /// Field 12: `admitting_permit_ref`
     #[serde(rename = "admittingPermitRef", alias = "admitting_permit_ref")]
     pub admitting_permit_ref: ::buffa::MessageField<
-        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
-        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        >,
     >,
     /// At most five minutes after the issuing or renewing dispatch, and never
     /// beyond the end of the Session attempt or workload credential.
@@ -500,14 +516,18 @@ pub struct ConnectionGrantTerms {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub proxy_binding: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProxyBinding,
-        ::buffa::Inline<super::super::types::v1alpha1::ProxyBinding>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBinding,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBinding,
+        >,
     >,
     /// Field 15: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Exact admission binding, immutable through renewal. Old MCP grants without
     /// it are historical only and cannot execute, activate or renew into authority.
@@ -519,8 +539,10 @@ pub struct ConnectionGrantTerms {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub mcp_binding: ::buffa::MessageField<
-        super::super::types::v1alpha1::McpExecutionBinding,
-        ::buffa::Inline<super::super::types::v1alpha1::McpExecutionBinding>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutionBinding,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutionBinding,
+        >,
     >,
     #[serde(flatten)]
     pub holder: ::core::option::Option<__buffa::oneof::connection_grant_terms::Holder>,
@@ -970,24 +992,32 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
             ) -> ::core::result::Result<ConnectionGrantTerms, A::Error> {
                 let mut __f_connection_ref: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ConnectionRef,
-                        ::buffa::Inline<super::super::types::v1alpha1::ConnectionRef>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+                        >,
                     >,
                 > = None;
                 let mut __f_authorization_generation: ::core::option::Option<u64> = None;
                 let mut __f_authority_ceiling: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::AuthorityCeiling,
-                        ::buffa::Inline<super::super::types::v1alpha1::AuthorityCeiling>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorityCeiling,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorityCeiling,
+                        >,
                     >,
                 > = None;
                 let mut __f_mode: ::core::option::Option<
-                    ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseMode>,
+                    ::buffa::EnumValue<
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
+                    >,
                 > = None;
                 let mut __f_confirmation_key_thumbprint: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::Digest,
-                        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+                        >,
                     >,
                 > = None;
                 let mut __f_audience: ::core::option::Option<
@@ -995,9 +1025,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
                 > = None;
                 let mut __f_admitting_permit_ref: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+                        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
                         ::buffa::Inline<
-                            super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+                            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
                         >,
                     >,
                 > = None;
@@ -1009,23 +1039,25 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
                 > = None;
                 let mut __f_proxy_binding: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ProxyBinding,
-                        ::buffa::Inline<super::super::types::v1alpha1::ProxyBinding>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBinding,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBinding,
+                        >,
                     >,
                 > = None;
                 let mut __f_resource_parent: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ProjectResourceParent,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
                         ::buffa::Inline<
-                            super::super::types::v1alpha1::ProjectResourceParent,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
                         >,
                     >,
                 > = None;
                 let mut __f_mcp_binding: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::McpExecutionBinding,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutionBinding,
                         ::buffa::Inline<
-                            super::super::types::v1alpha1::McpExecutionBinding,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutionBinding,
                         >,
                     >,
                 > = None;
@@ -1039,9 +1071,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ConnectionRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::ConnectionRef,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
                                             >,
                                         >,
                                     >()?,
@@ -1067,9 +1099,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::AuthorityCeiling,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorityCeiling,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::AuthorityCeiling,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorityCeiling,
                                             >,
                                         >,
                                     >()?,
@@ -1080,14 +1112,14 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
                                 struct _S;
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::EnumValue<
-                                        super::super::types::v1alpha1::ConnectionUseMode,
+                                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
                                         self,
                                         d: D,
                                     ) -> ::core::result::Result<
                                         ::buffa::EnumValue<
-                                            super::super::types::v1alpha1::ConnectionUseMode,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
                                         >,
                                         D::Error,
                                     > {
@@ -1102,8 +1134,10 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::Digest,
-                                            ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+                                            ::buffa::Inline<
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+                                            >,
                                         >,
                                     >()?,
                             );
@@ -1131,9 +1165,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+                                            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
                                             ::buffa::Inline<
-                                                super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+                                                ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
                                             >,
                                         >,
                                     >()?,
@@ -1155,8 +1189,10 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ProxyBinding,
-                                            ::buffa::Inline<super::super::types::v1alpha1::ProxyBinding>,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBinding,
+                                            ::buffa::Inline<
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBinding,
+                                            >,
                                         >,
                                     >()?,
                             );
@@ -1166,9 +1202,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ProjectResourceParent,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::ProjectResourceParent,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
                                             >,
                                         >,
                                     >()?,
@@ -1179,9 +1215,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionGrantTerms {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::McpExecutionBinding,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutionBinding,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::McpExecutionBinding,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutionBinding,
                                             >,
                                         >,
                                     >()?,

@@ -10,21 +10,25 @@ pub struct FileImportConnectionChanged {
     /// Field 1: `file_import_id`
     #[serde(rename = "fileImportId", alias = "file_import_id")]
     pub file_import_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::FileImportId,
-        ::buffa::Inline<super::super::types::v1alpha1::FileImportId>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        >,
     >,
     /// Field 2: `requester_ref`
     #[serde(rename = "requesterRef", alias = "requester_ref")]
     pub requester_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::RequesterRef,
-        ::buffa::Inline<super::super::types::v1alpha1::RequesterRef>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::RequesterRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::RequesterRef,
+        >,
     >,
     /// Field 3: `connection`
     #[serde(rename = "connection")]
     pub connection: ::buffa::MessageField<
-        super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
         ::buffa::Inline<
-            super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
         >,
     >,
 }

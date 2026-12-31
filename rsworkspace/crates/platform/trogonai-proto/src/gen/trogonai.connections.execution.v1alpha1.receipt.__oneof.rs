@@ -8,46 +8,32 @@ pub mod execution_authority_ref {
     pub enum Authorization {
         Proxy(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::types::v1alpha1::ProxyBindingRef,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
             >,
         ),
         Mcp(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::types::v1alpha1::McpBindingRef,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingRef,
             >,
         ),
     }
     impl ::buffa::Oneof for Authorization {}
-    impl From<super::super::super::super::super::types::v1alpha1::ProxyBindingRef>
-    for Authorization {
+    impl From<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
+    > for Authorization {
         fn from(
-            v: super::super::super::super::super::types::v1alpha1::ProxyBindingRef,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
         ) -> Self {
             Self::Proxy(::buffa::alloc::boxed::Box::new(v))
         }
     }
-    impl From<super::super::super::super::super::types::v1alpha1::ProxyBindingRef>
-    for ::core::option::Option<Authorization> {
+    impl From<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingRef,
+    > for Authorization {
         fn from(
-            v: super::super::super::super::super::types::v1alpha1::ProxyBindingRef,
-        ) -> Self {
-            Self::Some(Authorization::from(v))
-        }
-    }
-    impl From<super::super::super::super::super::types::v1alpha1::McpBindingRef>
-    for Authorization {
-        fn from(
-            v: super::super::super::super::super::types::v1alpha1::McpBindingRef,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingRef,
         ) -> Self {
             Self::Mcp(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::types::v1alpha1::McpBindingRef>
-    for ::core::option::Option<Authorization> {
-        fn from(
-            v: super::super::super::super::super::types::v1alpha1::McpBindingRef,
-        ) -> Self {
-            Self::Some(Authorization::from(v))
         }
     }
     impl ::serde::Serialize for Authorization {

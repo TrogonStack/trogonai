@@ -8,8 +8,10 @@ pub struct StartConnectRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `mutation`
     #[serde(rename = "mutation")]
@@ -20,8 +22,10 @@ pub struct StartConnectRequest {
     /// Field 3: `owner`
     #[serde(rename = "owner")]
     pub owner: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionOwner,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionOwner>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+        >,
     >,
     /// Field 4: `target`
     #[serde(rename = "target")]
@@ -351,8 +355,10 @@ pub struct ReconnectRequest {
     /// Field 1: `resource`
     #[serde(rename = "resource")]
     pub resource: ::buffa::MessageField<
-        super::super::resources::v1alpha1::ConnectionResourceName,
-        ::buffa::Inline<super::super::resources::v1alpha1::ConnectionResourceName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        >,
     >,
     /// Field 2: `mutation`
     #[serde(rename = "mutation")]
@@ -375,7 +381,7 @@ pub struct ReconnectRequest {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub additional_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
 }
 impl ::core::fmt::Debug for ReconnectRequest {
@@ -698,8 +704,10 @@ pub struct DisconnectRequest {
     /// Field 1: `resource`
     #[serde(rename = "resource")]
     pub resource: ::buffa::MessageField<
-        super::super::resources::v1alpha1::ConnectionResourceName,
-        ::buffa::Inline<super::super::resources::v1alpha1::ConnectionResourceName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        >,
     >,
     /// Field 2: `mutation`
     #[serde(rename = "mutation")]
@@ -1580,8 +1588,10 @@ pub struct GetConnectionStatusRequest {
     /// Field 1: `resource`
     #[serde(rename = "resource")]
     pub resource: ::buffa::MessageField<
-        super::super::resources::v1alpha1::ConnectionResourceName,
-        ::buffa::Inline<super::super::resources::v1alpha1::ConnectionResourceName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        >,
     >,
 }
 impl ::core::fmt::Debug for GetConnectionStatusRequest {
@@ -1826,8 +1836,10 @@ pub struct ListConnectionStatusesRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `filter`
     #[serde(
@@ -2025,8 +2037,10 @@ pub struct ListConnectionStatusesResponse {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `statuses`
     #[serde(
@@ -2262,8 +2276,10 @@ pub struct GetControlRequestRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `request_id`
     #[serde(rename = "requestId", alias = "request_id")]

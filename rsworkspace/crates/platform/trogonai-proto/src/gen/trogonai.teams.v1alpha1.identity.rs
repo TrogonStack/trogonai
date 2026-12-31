@@ -144,8 +144,10 @@ pub struct TeamScope {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub project_id: ::buffa::MessageField<
-        super::super::projects::projects::v1alpha1::ProjectId,
-        ::buffa::Inline<super::super::projects::projects::v1alpha1::ProjectId>,
+        ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        >,
     >,
     /// Field 3: `team_id`
     #[serde(

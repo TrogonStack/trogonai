@@ -6,7 +6,7 @@ use board_runtime::{
     feed::{Cursor, EventFilter, Feed},
 };
 use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
-use trogonai_proto::board::threads::{ConversationActionCase, v1};
+use trogonai_board_threads_proto::threads::{ConversationActionCase, v1};
 
 impl Gateway {
     async fn collaboration_state(

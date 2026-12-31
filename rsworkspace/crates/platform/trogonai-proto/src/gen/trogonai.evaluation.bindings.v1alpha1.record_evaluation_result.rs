@@ -59,8 +59,10 @@ pub struct RecordEvaluationResult {
     /// Field 7: `content_digest`
     #[serde(rename = "contentDigest", alias = "content_digest")]
     pub content_digest: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
     /// What the judge concluded should change. Absent means the judge made no
     /// recommendation, not that nothing could improve.
