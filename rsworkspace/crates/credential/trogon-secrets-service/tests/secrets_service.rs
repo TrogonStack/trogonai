@@ -1048,3 +1048,17 @@ async fn personal_gateway_refuses_disabled_broker_before_opening_provider_or_cus
         ))
     ));
 }
+
+#[cfg(feature = "connector-authority")]
+#[tokio::test]
+async fn stored_workload_oauth_refuses_disabled_broker_before_connecting() {
+    let tenant = KeyPair::new_account().public_key();
+    let service = service_for(&environment(UNREACHABLE_NATS, "http://127.0.0.1:1"), &tenant);
+    let result = Box::pin(service.run_with_configured_workload_oauth(CancellationToken::new())).await;
+    assert!(matches!(
+        result,
+        Err(SecretsServiceError::BrokerStartup(
+            BrokerStartupError::WorkloadOAuthBrokerDisabled
+        ))
+    ));
+}
