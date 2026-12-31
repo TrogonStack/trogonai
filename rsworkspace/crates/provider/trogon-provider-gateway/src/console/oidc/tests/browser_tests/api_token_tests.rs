@@ -15,24 +15,36 @@ const SESSION_ROUTES: [&str; 4] = [
     "/internal/board-credential",
 ];
 
-fn api_app(f: &BrowserFixture) -> Router {
-    let methods = AuthConfig::from(direct_oidc_config(&f.issuer.issuer, CLIENT, CONSOLE).unwrap())
-        .with_bearer(JwtConfig::try_new(&f.issuer.issuer, [API]).unwrap())
+/// The API tokens a relay at `console` accepts beside its browser sign-in.
+pub(super) fn api_tokens(
+    issuer: &str,
+    keys: Value,
+    tenant: &TenantAccount,
+    console: &str,
+    audience: &str,
+) -> ApiTokens {
+    let methods = AuthConfig::from(direct_oidc_config(issuer, CLIENT, console).unwrap())
+        .with_bearer(JwtConfig::try_new(issuer, [audience]).unwrap())
         .unwrap();
     let verifier = JwksOidcVerifier::with_static_jwks(
-        OidcIssuerUrl::parse(&f.issuer.issuer).unwrap(),
-        vec![API.to_owned()],
-        serde_json::from_value(signing_keys(&f.issuer)).unwrap(),
+        OidcIssuerUrl::parse(issuer).unwrap(),
+        vec![audience.to_owned()],
+        serde_json::from_value(keys).unwrap(),
     );
-    let contract = bearer_contract(&methods, CONSOLE).unwrap();
-    let verifier = TrustedProxy::with_verifier(&contract, f.tenant.as_str(), Arc::new(verifier)).unwrap();
+    let contract = bearer_contract(&methods, console).unwrap();
+    let verifier = TrustedProxy::with_verifier(&contract, tenant.as_str(), Arc::new(verifier)).unwrap();
+    ApiTokens::new(methods, verifier)
+}
+
+fn api_app(f: &BrowserFixture) -> Router {
+    let tokens = api_tokens(&f.issuer.issuer, signing_keys(&f.issuer), &f.tenant, CONSOLE, API);
     router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
             oauth: None,
             sessions: f.sessions.clone(),
         },
-        Some(ApiTokens::new(methods, verifier)),
+        Some(tokens),
         Relay {
             tenant: f.tenant.clone(),
             nats: f.relay_nats.clone(),
