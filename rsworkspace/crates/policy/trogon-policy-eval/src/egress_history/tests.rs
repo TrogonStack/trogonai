@@ -1,6 +1,5 @@
-use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, ReadStreamResponse, TestCase, memory::InMemoryStore,
-};
+use trogon_decider_runtime::{AppendStreamRequest, AppendStreamResponse, InMemoryStore, ReadStreamResponse};
+use trogon_decider_testing::TestCase;
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
     EgressDestination as WireDestination, EgressHost,
