@@ -18,7 +18,9 @@ use trogon_std::UuidV7Generator;
 use crate::Store;
 
 mod constants;
+mod overflow;
 pub(super) use constants::PAGE;
+pub(super) use overflow::Overflow;
 type CommandSnapshots<'a> =
     Snapshots<'a, AggregateSnapshot, FrequencySnapshot, TokioSnapshotTaskScheduler, DiscardAndReplaySnapshotFailure>;
 
@@ -26,6 +28,7 @@ type CommandSnapshots<'a> =
 #[derive(Clone)]
 pub(super) struct AggregateSnapshot {
     bucket: kv::Store,
+    overflow: Overflow,
     board: String,
     observed: Arc<AtomicU64>,
 }
@@ -34,6 +37,7 @@ impl Store {
     pub(super) fn snapshot(&self, board: &str) -> AggregateSnapshot {
         AggregateSnapshot {
             bucket: self.snapshots.clone(),
+            overflow: self.overflow.clone(),
             board: board.to_owned(),
             observed: Arc::default(),
         }
@@ -63,13 +67,17 @@ impl AggregateSnapshot {
         <P as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
         <P as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
     {
-        let entry = self.bucket.entry(self.key(id)).await.map_err(io::Error::other)?;
-        self.observed
-            .store(entry.as_ref().map_or(0, |e| e.revision), Ordering::Relaxed);
-        let Some(entry) = entry.filter(|e| e.operation == kv::Operation::Put) else {
+        let key = self.key(id);
+        let entry = self.bucket.entry(key.as_str()).await.map_err(io::Error::other)?;
+        let revision = entry.as_ref().map_or(0, |e| e.revision);
+        self.observed.store(revision, Ordering::Relaxed);
+        let encoded = if let Some(cached) = self.overflow.get(&key, revision) {
+            (*cached).clone()
+        } else if let Some(entry) = entry.filter(|e| e.operation == kv::Operation::Put) {
+            EncodedSnapshot::from_bytes(&entry.value).map_err(io::Error::other)?
+        } else {
             return Ok(None);
         };
-        let encoded = EncodedSnapshot::from_bytes(&entry.value).map_err(io::Error::other)?;
         let snapshot = decode_snapshot::<P>(encoded).map_err(io::Error::other)?;
         ReadFrom::after(snapshot.position).map_err(io::Error::other)?;
         Ok(Some(snapshot))
@@ -96,12 +104,12 @@ impl AggregateSnapshot {
     {
         let snapshot_type = P::snapshot_type().map_err(io::Error::other)?;
         let payload = payload.encode().map_err(io::Error::other)?;
-        let value = EncodedSnapshot::new(snapshot_type.as_str(), position, payload)
-            .into_bytes()
-            .map_err(io::Error::other)?;
-        if value.len() <= 512 * 1024 {
+        let snapshot = EncodedSnapshot::new(snapshot_type.as_str(), position, payload);
+        let key = self.key(id);
+        let revision = self.observed.load(Ordering::Relaxed);
+        if let Some(value) = self.overflow.stage(&key, revision, snapshot)? {
             self.bucket
-                .update(self.key(id), value.into(), self.observed.load(Ordering::Relaxed))
+                .update(key, value.into(), revision)
                 .await
                 .map_err(io::Error::other)?;
         }

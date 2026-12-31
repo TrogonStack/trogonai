@@ -347,6 +347,7 @@ pub struct StoreHandles {
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
     snapshots: kv::Store,
+    overflow: snapshot::Overflow,
     access_cache: kv::Store,
     requests: keyed_streams::KeyedStreams,
     views: keyed_streams::KeyedStreams,
@@ -430,6 +431,7 @@ impl Store {
             js,
             stream,
             snapshots,
+            overflow: Default::default(),
         };
         Ok(Self {
             parent: "default".to_owned(),
