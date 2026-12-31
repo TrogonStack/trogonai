@@ -1,16 +1,14 @@
-use super::SnapshotCadence;
-use std::num::NonZeroU64;
+//! Event counts and repairs under the runtime's built-in snapshot policy.
 
-fn frequency(value: u64) -> NonZeroU64 {
-    NonZeroU64::new(value).expect("non-zero frequency")
-}
+use std::num::NonZeroU64;
+use trogon_decider_runtime::SnapshotCadence;
 
 #[test]
 fn zero_disables_writes() {
     assert_eq!(SnapshotCadence::every_events(0), SnapshotCadence::Never);
     assert_eq!(
-        SnapshotCadence::every_events(3),
-        SnapshotCadence::EveryEvents(frequency(3))
+        SnapshotCadence::every_events(1),
+        SnapshotCadence::EveryEvents(NonZeroU64::MIN)
     );
 }
 
@@ -23,9 +21,9 @@ fn never_reports_no_frequency_and_is_never_due() {
 
 #[test]
 fn every_events_is_due_once_the_frequency_is_reached() {
-    let cadence = SnapshotCadence::EveryEvents(frequency(3));
+    let cadence = SnapshotCadence::every_events(3);
 
-    assert_eq!(cadence.frequency(), Some(frequency(3)));
+    assert_eq!(cadence.frequency(), NonZeroU64::new(3));
     assert!(!cadence.is_due(2));
     assert!(cadence.should_write(2, true));
     assert!(cadence.is_due(3));

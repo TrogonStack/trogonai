@@ -57,6 +57,3 @@ impl<C: Decider> SnapshotPolicy<C> for SnapshotCadence {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

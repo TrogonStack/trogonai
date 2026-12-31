@@ -12708,7 +12708,6 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "trogon-decider",
- "trogon-decider-runtime",
  "trogonai-agent-vault-proto",
  "uuid",
 ]
@@ -13836,7 +13835,6 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "trogon-decider",
- "trogon-decider-runtime",
  "trogonai-project-memberships-proto",
 ]
 

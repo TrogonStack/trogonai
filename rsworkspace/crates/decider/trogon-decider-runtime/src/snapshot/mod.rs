@@ -1,5 +1,7 @@
 mod cadence;
 mod codec;
+mod decide_snapshot;
+mod decision;
 mod policy;
 mod read_snapshot;
 mod write_snapshot;
@@ -12,7 +14,9 @@ pub use codec::{
     SnapshotEnvelopeEncodeError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, decode_snapshot,
     encode_snapshot,
 };
-pub use policy::{DecideSnapshot, SnapshotDecision, SnapshotPolicy};
+pub use decide_snapshot::DecideSnapshot;
+pub use decision::SnapshotDecision;
+pub use policy::SnapshotPolicy;
 pub use read_snapshot::{ReadSnapshotRequest, ReadSnapshotResponse, SnapshotRead};
 pub use trogon_decider_codec::{InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
 pub use write_snapshot::{SnapshotWrite, WriteSnapshotRequest, WriteSnapshotResponse};
