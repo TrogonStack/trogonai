@@ -36,3 +36,34 @@ Pin each fixture's revision, tool versions and expected inventory before trials.
 1. Compare selected results against the full reference inventory and deliberately altered fixtures. Reject an optimization that misses a required change, accepts stale evidence, weakens a witness or bypasses a local restriction.
 
 No performance improvement is claimed yet. Set performance targets after the [baseline work](../../_TODO.md#baseline-and-authoring) identifies the dominant delay.
+
+## Record a baseline
+
+Create a private manifest from the exact checkout that will be measured.
+
+```sh
+python3 -B projects/verification-platform/baseline.py init \
+  --output .trogonai/verification/baseline.manifest.json
+```
+
+The manifest pins the full Git revision, host information, four workloads and
+the four phase slots. A producer may expose only one combined build-and-solver
+command. Keep that limitation as an `unavailable` phase reason instead of
+copying a guessed split into the record.
+
+Capture one or more attempts into a new private file.
+
+```sh
+python3 -B projects/verification-platform/baseline.py run \
+  --manifest .trogonai/verification/baseline.manifest.json \
+  --output .trogonai/verification/baseline.run.json \
+  --repeats 3
+```
+
+The runner refuses a checkout whose revision differs from the manifest. Each
+phase records a monotonic duration, exit status and output digest when it has a
+command. An unavailable phase retains its reason. The runner never stores
+producer output in the baseline record and creates the output with owner-only
+permissions. A complete TODO-001 acceptance still requires a reviewer to fill
+the producer-specific commands, expected inventories, controls and exclusions,
+then reproduce the resulting settings and samples.
