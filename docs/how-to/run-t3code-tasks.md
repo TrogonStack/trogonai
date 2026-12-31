@@ -112,6 +112,10 @@ the task again before sending an `expected_revision`.
 Send `StartTaskRun` with an occurrence built from the delivery's headers. No local
 database is needed.
 
+Leave out `expected_revision` on this command and on `SkipTaskOccurrence`. A revision
+that has gone stale fails every identical retry, and the occurrence already protects
+against a second run.
+
 | `Occurrence` field | Header |
 | --- | --- |
 | `schedule_id` | `Trogon-Schedule-Id` |
