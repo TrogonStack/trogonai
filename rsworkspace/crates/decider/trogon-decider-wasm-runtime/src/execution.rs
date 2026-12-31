@@ -49,8 +49,8 @@ use wasmtime::Store;
 
 use crate::constants::METER_NAME;
 use crate::{
-    EvolveError, GuestCommandError, OpaqueSnapshotPayload, SnapshotRestoreError, WasmCommandSpec, WasmDeciderEngine,
-    WasmDeciderModule, WasmSnapshotId,
+    EvolveError, GuestCommandDiagnostic, OpaqueSnapshotPayload, SnapshotRestoreError, WasmCommandSpec,
+    WasmDeciderEngine, WasmDeciderModule, WasmSnapshotId,
 };
 
 struct WasmExecutionMetrics {
@@ -170,10 +170,10 @@ impl WasmCommandSuccess {
 pub enum WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError> {
     /// The guest rejected the command as a domain failure.
     #[error("command rejected: {0}")]
-    Rejected(#[source] GuestCommandError),
+    Rejected(GuestCommandDiagnostic),
     /// The guest faulted while deciding the command.
     #[error("command faulted: {0}")]
-    Faulted(#[source] GuestCommandError),
+    Faulted(GuestCommandDiagnostic),
     /// The guest's `decide` call reported success but returned zero events,
     /// violating the WIT `decide` contract's non-empty invariant (see
     /// `world.wit`). Rejected before the session is folded, snapshotted, or
@@ -185,7 +185,7 @@ pub enum WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>
     Evolve(#[source] EvolveError),
     /// The guest could not compute the command's stream id.
     #[error("command stream id resolution failed: {0}")]
-    StreamId(#[source] GuestCommandError),
+    StreamId(GuestCommandDiagnostic),
     /// A guest call trapped (fuel exhaustion, memory limit, or ABI failure).
     ///
     /// Wasmtime reports a trap at the host boundary. A guest can return a

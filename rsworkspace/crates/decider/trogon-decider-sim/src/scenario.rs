@@ -2,35 +2,43 @@ use trogon_decider_wit::host;
 
 use crate::host::SimInstance;
 
-/// A guest-reported [`host::CommandError`], kept whole.
-///
-/// The WIT record carries a `details` source chain alongside `code` and `message`, so splitting
-/// it into two strings at the error boundary drops the causes a failing scenario most needs. This
-/// wrapper keeps the record intact and renders the chain in its `Display`.
-#[derive(Debug, Clone, thiserror::Error)]
-#[error("{}: {}{}", .0.code, .0.diagnostic.message, format_details(&.0.diagnostic.details))]
-pub struct GuestCommandError(host::CommandError);
+/// A guest's [`host::CommandDiagnostic`] with the full cause chain in its display text.
+/// The enclosing [`ScenarioError`] identifies the failed expectation.
+#[derive(Debug, Clone)]
+pub struct GuestCommandDiagnostic(host::CommandDiagnostic);
 
-impl GuestCommandError {
-    /// The command error's stable, machine-readable code.
+impl std::fmt::Display for GuestCommandDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: {}{}",
+            self.code(),
+            self.message(),
+            format_details(self.details())
+        )
+    }
+}
+
+impl GuestCommandDiagnostic {
+    /// The stable, machine-readable command code.
     pub fn code(&self) -> &str {
         &self.0.code
     }
 
-    /// The command error's human-readable message.
+    /// The guest's human-readable message.
     pub fn message(&self) -> &str {
         &self.0.diagnostic.message
     }
 
-    /// The error's source chain as ordered key/value pairs, most specific cause last.
+    /// Ordered key/value pairs with the most specific cause last.
     pub fn details(&self) -> &[(String, String)] {
         &self.0.diagnostic.details
     }
 }
 
-impl From<host::CommandError> for GuestCommandError {
-    fn from(error: host::CommandError) -> Self {
-        Self(error)
+impl From<host::CommandDiagnostic> for GuestCommandDiagnostic {
+    fn from(value: host::CommandDiagnostic) -> Self {
+        Self(value)
     }
 }
 
@@ -101,7 +109,7 @@ pub enum ScenarioError {
         /// The error code or message `.then_error(...)` expected.
         expected: String,
         /// The rejection the guest actually reported.
-        error: GuestCommandError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_error(...)` expected a specific error but the command faulted with a different
     /// code or message.
@@ -110,7 +118,7 @@ pub enum ScenarioError {
         /// The error code or message `.then_error(...)` expected.
         expected: String,
         /// The fault the guest actually reported.
-        error: GuestCommandError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_error(...)` expected the command to error but it was accepted instead.
     #[error("expected error '{expected}', got {count} event(s)")]
@@ -130,31 +138,31 @@ pub enum ScenarioError {
     #[error("expected rejection, got fault: {error}")]
     RejectionGotFault {
         /// The fault the guest actually reported.
-        error: GuestCommandError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_accepted()` expected the command to be accepted but it was rejected instead.
     #[error("expected acceptance, got rejection: {error}")]
     AcceptanceGotRejection {
         /// The rejection the guest actually reported.
-        error: GuestCommandError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_accepted()` expected the command to be accepted but it faulted instead.
     #[error("expected acceptance, got fault: {error}")]
     AcceptanceGotFault {
         /// The fault the guest actually reported.
-        error: GuestCommandError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_events(...)` expected specific events but the command was rejected instead.
     #[error("rejected: {error}")]
     EventsGotRejection {
         /// The rejection the guest actually reported.
-        error: GuestCommandError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_events(...)` expected specific events but the command faulted instead.
     #[error("faulted: {error}")]
     EventsGotFault {
         /// The fault the guest actually reported.
-        error: GuestCommandError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_events(...)` expected a different number of events than the command produced.
     #[error("expected {expected} event(s), got {actual}")]
@@ -191,13 +199,13 @@ pub enum ScenarioError {
     #[error("expected a trap, got rejection: {error}")]
     TrapGotRejection {
         /// The rejection the guest actually reported.
-        error: GuestCommandError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_trap()` expected the guest call to trap but the command faulted instead.
     #[error("expected a trap, got fault: {error}")]
     TrapGotFault {
         /// The fault the guest actually reported.
-        error: GuestCommandError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_trap()` was declared on a step that is not the scenario's last. A trap abandons
     /// the session, so no later step could run against it.
@@ -517,7 +525,8 @@ fn check_outcome(
 ) -> Result<Option<Vec<host::AnyEnvelope>>, ScenarioError> {
     match expectation {
         Expectation::Error(expected) => {
-            let matches = |err: &host::CommandError| err.code == expected || err.diagnostic.message == expected;
+            let matches =
+                |report: &host::CommandDiagnostic| report.code == expected || report.diagnostic.message == expected;
             match outcome {
                 Err(host::DecideError::Rejected(err)) | Err(host::DecideError::Faulted(err)) if matches(&err) => {
                     Ok(None)

@@ -1,5 +1,5 @@
-// 0.6.0 distinguishes restoration, replay and command errors. Rebuild the host and guest together.
-package trogon:decider@0.6.0;
+// 0.7.0 names the shared command payload command-diagnostic. Rebuild the host and guest together.
+package trogon:decider@0.7.0;
 
 /// Contract every compiled Trogon decider component exports.
 interface handler {
@@ -45,8 +45,9 @@ interface handler {
     invalid-session(error-details),
   }
 
-  /// A command may carry a module-specific code, including a business rejection.
-  record command-error {
+  /// A module-specific code, message and ordered causes. Only `decide-error`
+  /// classifies the failure as a rejection or a fault.
+  record command-diagnostic {
     code: string,
     diagnostic: error-details,
   }
@@ -106,16 +107,16 @@ interface handler {
   /// Outcome of a failed `session.decide` call.
   variant decide-error {
     /// The command was understood but rejected by domain rules.
-    rejected(command-error),
+    rejected(command-diagnostic),
     /// The guest could not evaluate the command (e.g. a decode failure).
-    faulted(command-error),
+    faulted(command-diagnostic),
   }
 
   /// Returns this module's static identity and the commands it handles.
   descriptor: func() -> module-descriptor;
 
   /// Resolves the stream identifier a command targets, without evaluating it.
-  stream-id: func(command: command-envelope) -> result<string, command-error>;
+  stream-id: func(command: command-envelope) -> result<string, command-diagnostic>;
 
   /// One command's execution lifecycle: replay prior events, decide, then snapshot.
   resource session {

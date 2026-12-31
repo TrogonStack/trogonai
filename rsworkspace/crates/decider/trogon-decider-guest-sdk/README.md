@@ -107,13 +107,13 @@ crate's location.
 
 ## WIT contract summary
 
-The `handler` interface in `trogon:decider@0.6.0` defines one session per
+The `handler` interface in `trogon:decider@0.7.0` defines one session per
 command attempt. Rebuild both the host and guest when upgrading. Existing
 snapshots keep their encoding.
 
 - `descriptor()` returns the module name, version and command specifications.
   Each command declares its type, write precondition and snapshot policy.
-- `stream-id(command)` resolves the target stream or returns a `command-error`.
+- `stream-id(command)` resolves the target stream or returns a `command-diagnostic`.
 - `constructor(snapshot)` returns `result<session, snapshot-restore-error>`.
   Only `none` starts from the initial state. Invalid bytes or a schema mismatch
   return `decode-failed`. A failed `State::try_from` returns `invalid-state`.
@@ -121,14 +121,15 @@ snapshots keep their encoding.
 - `session.evolve(events)` applies recorded events. Its `evolve-error` cases
   are `decode-failed`, `invalid-transition` and `invalid-session`.
 - `session.decide(command)` returns events or a `decide-error`. A business
-  rejection returns `rejected(command-error)`. A processing failure,
-  including a failure applying a proposed event, returns `faulted(command-error)`.
+  rejection returns `rejected(command-diagnostic)`. A processing failure,
+  including a failure applying a proposed event, returns `faulted(command-diagnostic)`.
   A successful decision has already applied the entire batch. A snapshot
   taken now includes those events.
 
 The shared `error-details` record contains a message and the ordered causes
-from the Rust error's source chain. Match the restoration and replay variants
-directly. Command errors add a code for the module's own reasons.
+from the Rust error's source chain. A `command-diagnostic` adds the module's
+code. Match `decide-error` to distinguish a rejection from a fault without
+parsing that code.
 
 The session owns its state, so `State` needs no `Clone` implementation. A failed replay or a
 failed decision after command decoding consumes the attempt. Its snapshot returns `none`

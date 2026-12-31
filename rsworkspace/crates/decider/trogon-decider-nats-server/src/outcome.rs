@@ -15,7 +15,7 @@ use buffa_types::google::protobuf::Any;
 use std::error::Error as StdError;
 use trogon_decider_nats::OptimisticConcurrencyConflictError;
 use trogon_decider_runtime::{Event, StreamPosition};
-use trogon_decider_wasm_runtime::{GuestCommandError, ModuleName, WasmCommandError, WasmCommandSuccess};
+use trogon_decider_wasm_runtime::{GuestCommandDiagnostic, ModuleName, WasmCommandError, WasmCommandSuccess};
 use trogon_semconv::attribute::DecisionOutcome;
 use trogonai_base_proto::google::rpc::Status;
 use trogonai_base_proto::trogonai::decider::v1;
@@ -63,10 +63,15 @@ impl CommandReply {
     /// decided nothing and appended nothing. The code space it reports under is
     /// the module's rather than the host's, which is the whole of what makes it
     /// different from a fault.
-    pub fn rejected(module: &ModuleName, error: &GuestCommandError) -> Self {
+    pub fn rejected(module: &ModuleName, diagnostic: &GuestCommandDiagnostic) -> Self {
         Self::service_error(
             DecisionOutcome::Rejected,
-            status::rejected(module.as_str(), &error.code, error.message.clone(), &error.details),
+            status::rejected(
+                module.as_str(),
+                &diagnostic.code,
+                diagnostic.message.clone(),
+                &diagnostic.details,
+            ),
         )
     }
 

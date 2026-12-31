@@ -178,7 +178,7 @@ struct WireError {
 }
 
 impl DecideErrorView for WireError {
-    fn rejected(parts: CommandErrorParts) -> Self {
+    fn rejected(parts: CommandDiagnosticParts) -> Self {
         Self {
             kind: WireErrorKind::Rejected,
             code: parts.code,
@@ -187,13 +187,13 @@ impl DecideErrorView for WireError {
         }
     }
 
-    fn faulted(parts: CommandErrorParts) -> Self {
+    fn faulted(parts: CommandDiagnosticParts) -> Self {
         parts.into()
     }
 }
 
-impl From<CommandErrorParts> for WireError {
-    fn from(parts: CommandErrorParts) -> Self {
+impl From<CommandDiagnosticParts> for WireError {
+    fn from(parts: CommandDiagnosticParts) -> Self {
         Self {
             kind: WireErrorKind::Faulted,
             code: parts.code,

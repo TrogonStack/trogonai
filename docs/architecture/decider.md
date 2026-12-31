@@ -692,21 +692,27 @@ into `trogon-decider-wit` at that crate's own compile time, so a component crate
 any directory depth relative to it.
 
 The contract in `trogon-decider-wit/wit/world.wit` defines the `decider` world
-and the `handler` interface in `trogon:decider@0.6.0`. The guest and host
+and the `handler` interface in `trogon:decider@0.7.0`. The guest and host
 bindings share the same operations. The descriptor names the module, its
 version and the write precondition and snapshot policy for each command.
 
 | Operation | WIT failure type | What the caller can distinguish |
 | --- | --- | --- |
-| `stream-id(command)` | `command-error` | The guest could not resolve the command's stream. |
+| `stream-id(command)` | `command-diagnostic` | The guest could not resolve the command's stream. |
 | `constructor(snapshot)` | `snapshot-restore-error` | The guest could not decode the snapshot or the decoded state violates an invariant. |
 | `session.evolve(events)` | `evolve-error` | A recorded event could not be decoded or applied, or a previous failure consumed the session. |
 | `session.decide(command)` | `decide-error` | The guest rejected the command or failed to process it, including when applying proposed events. |
 
-`error-details` carries the human-readable message and ordered causes.
-Restoration and replay use typed variants. A `command-error` adds a code
-so each module can name its own business rejections. The `decide-error`
-cases are `rejected(command-error)` and `faulted(command-error)`.
+`command-diagnostic` pairs a module-specific code with `error-details`,
+which carries the message and ordered causes. Stream resolution runs before
+the guest loads state, so a failure returns the diagnostic directly.
+For a decision, match `decide-error` once. A terminal stream produces
+`rejected(command-diagnostic)`. A failure encoding a proposed event
+produces `faulted(command-diagnostic)`.
+
+On the Rust host, `WasmCommandError::StreamId`, `Rejected` and `Faulted`
+each carry a `GuestCommandDiagnostic`. Read its `details` field for the
+ordered guest causes. For these variants, `Error::source()` returns `None`.
 
 A successful `decide` must return a non-empty list of event envelopes. The
 guest SDK enforces this with `Events`. The host returns
@@ -797,8 +803,8 @@ On the host, `execute().await?` yields a `WasmCommandSuccess` with the appended
 events and stream position. The domain state stays in the guest.
 
 Build the guests with `mise run artifacts:wasm-components` and upgrade
-the host and guests together to `trogon:decider@0.6.0`. The new constructor
-and replay error types change the component interface. The persisted
+the host and guests together to `trogon:decider@0.7.0`. The exported
+`command-diagnostic` type changes the component interface. The persisted
 snapshot format is unchanged.
 
 Once the command's outcome is determined, whether it decided events, rejected, or faulted,
@@ -907,7 +913,7 @@ Four layers, from unit-level to conformance-level:
   happened. For example, two runners can both satisfy `StepExpectation::Accepted` and
   still emit different events. `assert_parity` compares the first command's
   `StreamIdResolution` and each step's actual events, rejection or fault. Both runners
-  use `WireCommandError` to compare the error code, message and ordered causes.
+  use `WireCommandDiagnostic` to compare the code, message and ordered causes.
 
   With the `test-support` feature, `SimFixture::schedules()` loads the WASM component
   built by `mise run artifacts:wasm-components` for integration tests.

@@ -160,7 +160,7 @@ impl<T: 'static> SimInstance<T> {
     pub fn stream_id(
         &mut self,
         command: &host::CommandEnvelope,
-    ) -> wasmtime::Result<Result<String, host::CommandError>> {
+    ) -> wasmtime::Result<Result<String, host::CommandDiagnostic>> {
         arm_guest_call(&mut self.store, &self.config)?;
         host::call_stream_id(&self.bindings, &mut self.store, command)
     }

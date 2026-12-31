@@ -9,7 +9,7 @@ use trogon_decider::Decider;
 use trogon_decider_sim::native::run_native;
 use trogon_decider_sim::{
     EvolveError, NativeDecideError, NativeDeciderBundle, NativeRunError, ParityError, ReplayError, ScenarioError,
-    ScenarioIr, SimFixture, SimHost, WireCommandError, WireEnvelope, assert_parity, decode_native_command,
+    ScenarioIr, SimFixture, SimHost, WireCommandDiagnostic, WireEnvelope, assert_parity, decode_native_command,
     native_decide, native_evolve_one,
 };
 use trogon_decider_test::Suite;
@@ -20,8 +20,8 @@ use trogonai_scheduler_proto::{
 
 const BACKUP_STREAM_ID: &str = "0198be07a38479e1a376f250f9181be9";
 
-fn invalid_command(other: &str) -> WireCommandError {
-    WireCommandError {
+fn invalid_command(other: &str) -> WireCommandDiagnostic {
+    WireCommandDiagnostic {
         code: "invalid-command".to_string(),
         message: format!("unknown command type '{other}'"),
         details: Vec::new(),
@@ -36,7 +36,7 @@ struct SchedulesBundle;
 impl NativeDeciderBundle for SchedulesBundle {
     type State = trogon_scheduler_domain::ScheduleState;
 
-    fn stream_id(command: &WireEnvelope) -> Result<String, WireCommandError> {
+    fn stream_id(command: &WireEnvelope) -> Result<String, WireCommandDiagnostic> {
         match command.type_url.as_str() {
             CREATE_SCHEDULE_TYPE_URL => {
                 let command =

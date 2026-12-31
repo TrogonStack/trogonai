@@ -102,7 +102,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                     __trogon_decider_bindings::CommandEnvelope,
                     #proto,
                     #ty,
-                    __trogon_decider_bindings::CommandError,
+                    __trogon_decider_bindings::CommandDiagnostic,
                 >(#type_url, envelope)?;
                 Ok(#stream_id)
             }
@@ -119,11 +119,11 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                     __trogon_decider_bindings::CommandEnvelope,
                     #proto,
                     #ty,
-                    __trogon_decider_bindings::CommandError,
+                    __trogon_decider_bindings::CommandDiagnostic,
                 >(#type_url, envelope)
                 .map_err(__trogon_decider_bindings::DecideError::Faulted)?;
                 let state = __trogon_decider_bindings::take_state(&self.state).map_err(|diagnostic| {
-                    __trogon_decider_bindings::DecideError::Faulted(__trogon_decider_bindings::CommandError {
+                    __trogon_decider_bindings::DecideError::Faulted(__trogon_decider_bindings::CommandDiagnostic {
                         code: "invalid-session".to_string(),
                         diagnostic,
                     })
@@ -255,11 +255,11 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
 
             use ::trogon_decider_guest_sdk as sdk;
             use ::trogon_decider_guest_sdk::{
-                AnyEnvelopeParts, AnyEnvelopeView, CommandEnvelopeView, DecideErrorView, CommandErrorParts,
+                AnyEnvelopeParts, AnyEnvelopeView, CommandEnvelopeView, DecideErrorView, CommandDiagnosticParts,
                 SnapshotPolicyTag, WritePreconditionTag,
             };
             pub use exports::trogon::decider::handler::{
-                AnyEnvelope, CommandEnvelope, CommandError, CommandSpec, DecideError, ErrorDetails,
+                AnyEnvelope, CommandEnvelope, CommandDiagnostic, CommandSpec, DecideError, ErrorDetails,
                 EvolveError, Guest, GuestSession, ModuleDescriptor, SnapshotPolicy, SnapshotRestoreError,
                 WritePrecondition,
             };
@@ -271,8 +271,8 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                 })
             }
 
-            pub(super) fn unknown_command(actual: &str) -> CommandError {
-                CommandErrorParts::from(sdk::CommandBridgeError::UnknownCommandType {
+            pub(super) fn unknown_command(actual: &str) -> CommandDiagnostic {
+                CommandDiagnosticParts::from(sdk::CommandBridgeError::UnknownCommandType {
                     actual: actual.to_owned(),
                 }).into()
             }
@@ -303,8 +303,8 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                 }
             }
 
-            impl From<CommandErrorParts> for CommandError {
-                fn from(value: CommandErrorParts) -> Self {
+            impl From<CommandDiagnosticParts> for CommandDiagnostic {
+                fn from(value: CommandDiagnosticParts) -> Self {
                     Self {
                         code: value.code,
                         diagnostic: value.diagnostic.into(),
@@ -313,11 +313,11 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
             }
 
             impl DecideErrorView for DecideError {
-                fn rejected(parts: CommandErrorParts) -> Self {
+                fn rejected(parts: CommandDiagnosticParts) -> Self {
                     Self::Rejected(parts.into())
                 }
 
-                fn faulted(parts: CommandErrorParts) -> Self {
+                fn faulted(parts: CommandDiagnosticParts) -> Self {
                     Self::Faulted(parts.into())
                 }
             }
@@ -385,7 +385,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
 
             fn stream_id(
                 command: __trogon_decider_bindings::CommandEnvelope,
-            ) -> Result<String, __trogon_decider_bindings::CommandError> {
+            ) -> Result<String, __trogon_decider_bindings::CommandDiagnostic> {
                 let envelope = command;
                 match envelope.type_.as_str() {
                     #(#stream_id_arms,)*

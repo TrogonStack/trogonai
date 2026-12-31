@@ -1,7 +1,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Production host runtime for compiled WASM Trogon decider components.
 //!
-//! This crate loads a compiled `trogon:decider@0.6.0` component, structurally
+//! This crate loads a compiled `trogon:decider@0.7.0` component, structurally
 //! enforces that it declares zero imports, and executes commands against it
 //! end to end: replaying stream history into a fresh guest session, deciding
 //! the command, appending the resulting events, and best-effort snapshotting
@@ -69,7 +69,7 @@ mod command_type;
 mod constants;
 mod engine;
 mod execution;
-mod guest_command_error;
+mod guest_command_diagnostic;
 mod module;
 mod module_name;
 mod module_version;
@@ -95,7 +95,7 @@ pub use execution::{
     WasmLoadReplayError, WasmLoadReplayResult, WasmSnapshotFailureContext, WasmSnapshotFailurePolicy,
     WithSnapshotStore, WithoutSnapshotStore,
 };
-pub use guest_command_error::GuestCommandError;
+pub use guest_command_diagnostic::GuestCommandDiagnostic;
 pub use module::{InvalidDescriptorError, LoadWasmDeciderError, WasmDeciderModule};
 pub use module_name::{ModuleName, ModuleNameError};
 pub use module_version::{ModuleVersion, ModuleVersionError};

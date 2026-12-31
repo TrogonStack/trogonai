@@ -24,9 +24,9 @@ pub trait AnyEnvelopeView {
     fn event_payload(&self) -> &[u8];
 }
 
-/// Command diagnostics for the native runner and the WIT `command-error` record.
+/// Command diagnostics for the native runner and the WIT `command-diagnostic` record.
 /// The module owns its rejection codes. Restoration and replay have separate typed errors.
-pub struct CommandErrorParts {
+pub struct CommandDiagnosticParts {
     /// Stable command error code.
     pub code: String,
     /// Human-readable message and ordered causes.
@@ -36,15 +36,15 @@ pub struct CommandErrorParts {
 /// Projects a command failure into the caller's `decide-error` variant.
 pub trait DecideErrorView {
     /// Builds the caller's error type for a business-rule rejection raised by `decide`.
-    fn rejected(parts: CommandErrorParts) -> Self;
+    fn rejected(parts: CommandDiagnosticParts) -> Self;
     /// Builds the caller's error type for any other processing failure in the bridge pipeline.
-    fn faulted(parts: CommandErrorParts) -> Self;
+    fn faulted(parts: CommandDiagnosticParts) -> Self;
 }
 
 /// Failures while resolving or deciding a command.
 ///
 /// Each variant maps to a stable wire `code`. The human-readable `message` is rendered from
-/// `Display` only when projecting into [`CommandErrorParts`] at the WIT boundary.
+/// `Display` only when projecting into [`CommandDiagnosticParts`] at the WIT boundary.
 #[derive(Debug, thiserror::Error)]
 pub enum CommandBridgeError {
     /// The incoming command envelope's type URL did not match this decider's expected command
@@ -99,7 +99,7 @@ impl CommandBridgeError {
     }
 }
 
-impl From<CommandBridgeError> for CommandErrorParts {
+impl From<CommandBridgeError> for CommandDiagnosticParts {
     fn from(error: CommandBridgeError) -> Self {
         Self {
             code: error.code().to_owned(),
@@ -108,9 +108,9 @@ impl From<CommandBridgeError> for CommandErrorParts {
     }
 }
 
-/// Project a [`CommandBridgeError`] into a caller-facing error built from [`CommandErrorParts`].
-fn into_view<E: From<CommandErrorParts>>(error: CommandBridgeError) -> E {
-    CommandErrorParts::from(error).into()
+/// Project a [`CommandBridgeError`] into a caller-facing error built from [`CommandDiagnosticParts`].
+fn into_view<E: From<CommandDiagnosticParts>>(error: CommandBridgeError) -> E {
+    CommandDiagnosticParts::from(error).into()
 }
 
 /// Project a [`CommandBridgeError`] into a [`DecideErrorView`], routing business rejections to
@@ -124,7 +124,7 @@ fn into_decide_error<D: DecideErrorView>(error: CommandBridgeError) -> D {
 }
 
 /// Wire-agnostic bag of an event's type name and encoded payload bytes, the encoded-event
-/// counterpart to [`CommandErrorParts`]. A caller's own event-envelope type is built
+/// counterpart to [`CommandDiagnosticParts`]. A caller's own event-envelope type is built
 /// `From<AnyEnvelopeParts>`.
 pub struct AnyEnvelopeParts {
     /// The event's persistent type name.
@@ -135,13 +135,13 @@ pub struct AnyEnvelopeParts {
 
 /// Decodes and converts an incoming command envelope into the caller's typed command `Cmd`,
 /// checking the envelope's type URL first and returning the caller's error type `E` (built via
-/// [`CommandErrorParts`]) on any failure.
+/// [`CommandDiagnosticParts`]) on any failure.
 pub fn decode_command<Env, Proto, Cmd, E>(expected_type_url: &str, envelope: Env) -> Result<Cmd, E>
 where
     Env: CommandEnvelopeView,
     Proto: buffa::Message,
     Cmd: TryFrom<Proto, Error: std::error::Error + 'static>,
-    E: From<CommandErrorParts>,
+    E: From<CommandDiagnosticParts>,
 {
     if envelope.command_type() != expected_type_url {
         return Err(into_view(CommandBridgeError::UnknownCommandType {

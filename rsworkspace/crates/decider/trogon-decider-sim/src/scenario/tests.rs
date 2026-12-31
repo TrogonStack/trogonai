@@ -14,8 +14,8 @@ fn command(type_: &str) -> host::CommandEnvelope {
     }
 }
 
-fn command_error(code: &str, message: &str, details: &[(&str, &str)]) -> host::CommandError {
-    host::CommandError {
+fn command_diagnostic(code: &str, message: &str, details: &[(&str, &str)]) -> host::CommandDiagnostic {
+    host::CommandDiagnostic {
         code: code.to_string(),
         diagnostic: host::ErrorDetails {
             message: message.to_string(),
@@ -28,40 +28,40 @@ fn command_error(code: &str, message: &str, details: &[(&str, &str)]) -> host::C
 }
 
 #[test]
-fn a_guest_command_error_keeps_every_field_of_the_wit_record() {
-    let error = GuestCommandError::from(command_error(
+fn a_guest_command_diagnostic_keeps_every_field_of_the_wit_record() {
+    let diagnostic = GuestCommandDiagnostic::from(command_diagnostic(
         "order.already_placed",
         "order 7 was already placed",
         &[("cause", "duplicate submission")],
     ));
 
-    assert_eq!(error.code(), "order.already_placed");
-    assert_eq!(error.message(), "order 7 was already placed");
+    assert_eq!(diagnostic.code(), "order.already_placed");
+    assert_eq!(diagnostic.message(), "order 7 was already placed");
     assert_eq!(
-        error.details(),
+        diagnostic.details(),
         [("cause".to_string(), "duplicate submission".to_string())]
     );
 }
 
 #[test]
-fn a_guest_command_error_renders_its_source_chain_after_the_message() {
-    let error = GuestCommandError::from(command_error(
+fn a_guest_command_diagnostic_renders_its_source_chain_after_the_message() {
+    let diagnostic = GuestCommandDiagnostic::from(command_diagnostic(
         "order.rejected",
         "order 7 was rejected",
         &[("cause", "stock exhausted"), ("root", "warehouse offline")],
     ));
 
     assert_eq!(
-        error.to_string(),
+        diagnostic.to_string(),
         "order.rejected: order 7 was rejected (cause: stock exhausted) (root: warehouse offline)"
     );
 }
 
 #[test]
-fn a_guest_command_error_without_causes_renders_code_and_message_only() {
-    let error = GuestCommandError::from(command_error("order.rejected", "order 7 was rejected", &[]));
+fn a_guest_command_diagnostic_without_causes_renders_code_and_message_only() {
+    let diagnostic = GuestCommandDiagnostic::from(command_diagnostic("order.rejected", "order 7 was rejected", &[]));
 
-    assert_eq!(error.to_string(), "order.rejected: order 7 was rejected");
+    assert_eq!(diagnostic.to_string(), "order.rejected: order 7 was rejected");
 }
 
 #[test]
@@ -146,14 +146,14 @@ fn a_trap_expectation_reports_what_it_got_instead() {
     ));
     assert!(matches!(
         check_outcome(
-            Err(host::DecideError::Rejected(command_error("rejected", "no", &[]))),
+            Err(host::DecideError::Rejected(command_diagnostic("rejected", "no", &[]))),
             Expectation::Trap
         ),
         Err(ScenarioError::TrapGotRejection { error }) if error.code() == "rejected"
     ));
     assert!(matches!(
         check_outcome(
-            Err(host::DecideError::Faulted(command_error("faulted", "no", &[]))),
+            Err(host::DecideError::Faulted(command_diagnostic("faulted", "no", &[]))),
             Expectation::Trap
         ),
         Err(ScenarioError::TrapGotFault { error }) if error.code() == "faulted"

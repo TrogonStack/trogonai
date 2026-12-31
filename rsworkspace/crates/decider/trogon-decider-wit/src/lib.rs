@@ -10,7 +10,7 @@
 //!   for the runtimes that load and drive those components.
 //!
 //! Both sides re-export the same WIT-derived types (`AnyEnvelope`, `CommandEnvelope`,
-//! `CommandSpec`, `CommandError`, `DecideError`, `ErrorDetails`, `EvolveError`, `SnapshotRestoreError`,
+//! `CommandSpec`, `CommandDiagnostic`, `DecideError`, `ErrorDetails`, `EvolveError`, `SnapshotRestoreError`,
 //! `SnapshotPolicy`, `WritePrecondition`) so application code can reason about one contract
 //! regardless of which side it is compiled into.
 
@@ -40,7 +40,7 @@ pub mod guest {
     }
 
     pub use bindings::exports::trogon::decider::handler::{
-        AnyEnvelope, CommandEnvelope, CommandError, CommandSpec, DecideError, ErrorDetails, EvolveError, Guest,
+        AnyEnvelope, CommandDiagnostic, CommandEnvelope, CommandSpec, DecideError, ErrorDetails, EvolveError, Guest,
         GuestSession, ModuleDescriptor, SnapshotPolicy, SnapshotRestoreError, WritePrecondition,
     };
 }
@@ -70,7 +70,7 @@ pub mod host {
         });
 
         use exports::trogon::decider::handler::{
-            AnyEnvelope, CommandEnvelope, CommandError, DecideError, EvolveError, ModuleDescriptor,
+            AnyEnvelope, CommandDiagnostic, CommandEnvelope, DecideError, EvolveError, ModuleDescriptor,
             SnapshotRestoreError,
         };
 
@@ -87,7 +87,7 @@ pub mod host {
             bindings: &Decider,
             store: &mut wasmtime::Store<T>,
             command: &CommandEnvelope,
-        ) -> wasmtime::Result<Result<String, CommandError>> {
+        ) -> wasmtime::Result<Result<String, CommandDiagnostic>> {
             bindings.interface0.call_stream_id(store, command)
         }
 
@@ -140,7 +140,7 @@ pub mod host {
     }
 
     pub use bindings::exports::trogon::decider::handler::{
-        AnyEnvelope, CommandEnvelope, CommandError, CommandSpec, DecideError, ErrorDetails, EvolveError, Guest,
+        AnyEnvelope, CommandDiagnostic, CommandEnvelope, CommandSpec, DecideError, ErrorDetails, EvolveError, Guest,
         GuestSession, ModuleDescriptor, SnapshotPolicy, SnapshotRestoreError, WritePrecondition,
     };
 

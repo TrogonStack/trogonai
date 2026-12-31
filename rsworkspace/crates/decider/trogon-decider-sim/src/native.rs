@@ -9,12 +9,12 @@
 
 use trogon_decider::{Decider, EventDecode, EventEncode, EventType, EvolveError};
 use trogon_decider_guest_sdk::{
-    AnyEnvelopeParts, AnyEnvelopeView, CommandEnvelopeView, CommandErrorParts, DecideErrorView, decide_command,
+    AnyEnvelopeParts, AnyEnvelopeView, CommandDiagnosticParts, CommandEnvelopeView, DecideErrorView, decide_command,
     decode_command, evolve_one,
 };
 
 use crate::ReplayError;
-use crate::ir::{ScenarioIr, ScenarioRun, StepOutcome, StreamIdResolution, WireCommandError, WireEnvelope};
+use crate::ir::{ScenarioIr, ScenarioRun, StepOutcome, StreamIdResolution, WireCommandDiagnostic, WireEnvelope};
 
 impl CommandEnvelopeView for &WireEnvelope {
     fn command_type(&self) -> &str {
@@ -45,8 +45,8 @@ impl From<AnyEnvelopeParts> for WireEnvelope {
     }
 }
 
-impl From<CommandErrorParts> for WireCommandError {
-    fn from(value: CommandErrorParts) -> Self {
+impl From<CommandDiagnosticParts> for WireCommandDiagnostic {
+    fn from(value: CommandDiagnosticParts) -> Self {
         Self {
             code: value.code,
             message: value.diagnostic.message,
@@ -59,17 +59,17 @@ impl From<CommandErrorParts> for WireCommandError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NativeDecideError {
     /// The command was rejected by a business rule.
-    Rejected(WireCommandError),
+    Rejected(WireCommandDiagnostic),
     /// The command failed for a reason other than a business rule.
-    Faulted(WireCommandError),
+    Faulted(WireCommandDiagnostic),
 }
 
 impl DecideErrorView for NativeDecideError {
-    fn rejected(parts: CommandErrorParts) -> Self {
+    fn rejected(parts: CommandDiagnosticParts) -> Self {
         Self::Rejected(parts.into())
     }
 
-    fn faulted(parts: CommandErrorParts) -> Self {
+    fn faulted(parts: CommandDiagnosticParts) -> Self {
         Self::Faulted(parts.into())
     }
 }
@@ -82,12 +82,12 @@ impl DecideErrorView for NativeDecideError {
 pub fn decode_native_command<Proto, Cmd>(
     expected_type_url: &str,
     envelope: &WireEnvelope,
-) -> Result<Cmd, WireCommandError>
+) -> Result<Cmd, WireCommandDiagnostic>
 where
     Proto: buffa::Message,
     Cmd: TryFrom<Proto, Error: std::error::Error + 'static>,
 {
-    decode_command::<&WireEnvelope, Proto, Cmd, WireCommandError>(expected_type_url, envelope)
+    decode_command::<&WireEnvelope, Proto, Cmd, WireCommandDiagnostic>(expected_type_url, envelope)
 }
 
 /// Folds one wire event envelope into a decider's state.
@@ -126,7 +126,7 @@ pub trait NativeDeciderBundle {
     type State: Default;
 
     /// Resolves the stream id a command envelope targets.
-    fn stream_id(command: &WireEnvelope) -> Result<String, WireCommandError>;
+    fn stream_id(command: &WireEnvelope) -> Result<String, WireCommandDiagnostic>;
 
     /// Folds one wire event envelope into the bundle's state.
     fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, ReplayError>;

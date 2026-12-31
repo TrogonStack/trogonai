@@ -1,23 +1,23 @@
 use trogon_decider::{Decider, Decision, EventData, EventDecode, EventEncode, EventType, WritePrecondition};
-use trogon_decider_guest_sdk::CommandErrorParts;
+use trogon_decider_guest_sdk::CommandDiagnosticParts;
 
 use super::*;
 use crate::ir::{ScenarioStep, StepExpectation};
 
 #[test]
-fn native_and_wasm_errors_preserve_the_same_ordered_causes() {
+fn native_and_wasm_command_diagnostics_preserve_the_same_ordered_causes() {
     let details = vec![
         ("cause.0".to_string(), "duplicate schedule".to_string()),
         ("cause.1".to_string(), "id in use".to_string()),
     ];
-    let native = WireCommandError::from(CommandErrorParts {
+    let native = WireCommandDiagnostic::from(CommandDiagnosticParts {
         code: "already-exists".to_string(),
         diagnostic: trogon_decider_guest_sdk::ErrorDetails {
             message: "schedule already exists".to_string(),
             details: details.clone(),
         },
     });
-    let wasm = WireCommandError::from(trogon_decider_wit::host::CommandError {
+    let wasm = WireCommandDiagnostic::from(trogon_decider_wit::host::CommandDiagnostic {
         code: "already-exists".to_string(),
         diagnostic: trogon_decider_wit::host::ErrorDetails {
             message: "schedule already exists".to_string(),
@@ -29,8 +29,8 @@ fn native_and_wasm_errors_preserve_the_same_ordered_causes() {
     assert_eq!(native.to_string(), "already-exists: schedule already exists");
 }
 
-fn command_error_parts() -> CommandErrorParts {
-    CommandErrorParts {
+fn command_diagnostic_parts() -> CommandDiagnosticParts {
+    CommandDiagnosticParts {
         code: "rejected".to_string(),
         diagnostic: trogon_decider_guest_sdk::ErrorDetails {
             message: "nope".to_string(),
@@ -42,11 +42,11 @@ fn command_error_parts() -> CommandErrorParts {
 #[test]
 fn native_decide_error_view_routes_rejected_and_faulted() {
     assert!(matches!(
-        NativeDecideError::rejected(command_error_parts()),
+        NativeDecideError::rejected(command_diagnostic_parts()),
         NativeDecideError::Rejected(_)
     ));
     assert!(matches!(
-        NativeDecideError::faulted(command_error_parts()),
+        NativeDecideError::faulted(command_diagnostic_parts()),
         NativeDecideError::Faulted(_)
     ));
 }
@@ -155,7 +155,7 @@ struct CounterBundle;
 impl NativeDeciderBundle for CounterBundle {
     type State = CounterState;
 
-    fn stream_id(_command: &WireEnvelope) -> Result<String, WireCommandError> {
+    fn stream_id(_command: &WireEnvelope) -> Result<String, WireCommandDiagnostic> {
         Ok("counter".to_string())
     }
 
@@ -171,7 +171,7 @@ impl NativeDeciderBundle for CounterBundle {
             .payload
             .as_slice()
             .try_into()
-            .map_err(|_| NativeDecideError::faulted(command_error_parts()))?;
+            .map_err(|_| NativeDecideError::faulted(command_diagnostic_parts()))?;
         let amount = u32::from_le_bytes(bytes);
         native_decide(&Increment { amount }, state)
     }
