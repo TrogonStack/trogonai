@@ -103,10 +103,15 @@ In `trusted-proxy` mode, the relay accepts application requests only from
 when deciding whether to trust the connection. Run the Console web server
 in the same network namespace as the relay.
 
-For `direct-oidc`, the verifier caches signing keys for five minutes and
-refreshes on an unfamiliar key ID (`kid`). It rate-limits these on-demand
+For `direct-oidc` sign-in, the verifier caches signing keys for five minutes
+and refreshes on an unfamiliar key ID (`kid`). It rate-limits these on-demand
 refreshes to one per ten seconds. Publish a new key with a distinct ID
 before using it and keep the old key available until its tokens expire.
+
+Bearer tokens in every mode, including those `--api-audience` accepts, are
+verified with keys fetched from the issuer on each request. The issuer must be
+reachable for every call. When clients reach the Console directly, rate-limit
+requests at the ingress so that invalid tokens cannot flood the issuer.
 
 Examples:
 

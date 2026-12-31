@@ -162,7 +162,7 @@ assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | (
   ([.volumes[] | select(.name == "proxy-ca")] | length) == 0 and
   ([.containers[].env[] | select(.name == "TROGONAI_CONSOLE_PROXY_CA_FILE")] | length) == 0 and
-  ([.containers[].env[] | select(.name == "TROGONAI_CONSOLE_API_TOKENS")] | length) == 0 and
+  (.containers[0].env[] | select(.name == "TROGONAI_CONSOLE_API_TOKENS") | .value == "false") and
   (.containers[0].env[] | select(.name == "TROGONAI_CONSOLE_AUTH_MODE") | .value == "direct-oidc") and
   (.containers[1].args | join(" ")) == "serve-provider-console --origin https://console.example.com --issuer https://identity.example.com --auth-mode direct-oidc --client-id=console --tenant TENANT_ACCOUNT --port 8316")
 ' "${work}/direct.yaml"

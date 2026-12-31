@@ -7,9 +7,10 @@ session cookie. Board verifies the token and checks project permissions
 on each request.
 
 The Console chart installs the web server and its relay from one image.
-Deploy Board, NATS and your identity provider separately. The chart requires
-an authenticating proxy for hosted sign-in. If your organization runs one,
-follow [Use a trusted proxy](#use-a-trusted-proxy) before upgrading.
+Deploy Board, NATS and your identity provider separately. Hosted sign-in
+goes through an authenticating proxy or directly to your identity provider.
+The values below use a proxy. If your organization runs one, follow
+[Use a trusted proxy](#use-a-trusted-proxy) before upgrading.
 
 ## Prepare Board and the OIDC client
 
@@ -67,7 +68,9 @@ relay:
   For mutual TLS instead, omit the credentials Secret and set
   `natsTLS.existingSecret` to a Secret with `ca.crt`, `tls.crt` and `tls.key`.
 - `relay.oidc.proxyAudience` is the audience the authenticating proxy places in
-  the forwarded token. The chart no longer accepts `clientId` here.
+  the forwarded token. For direct sign-in without a proxy, set
+  `relay.oidc.clientId` to the public client ID instead. The chart accepts
+  exactly one of the two.
 - `console.board.upstreamUrl` enables Board alongside Provider settings.
   Hosted sign-in leaves the sandbox terminal off. It never grants
   a shared sandbox key to everyone who can sign in.
@@ -143,9 +146,9 @@ release. The existing claim retains the run history.
 
 The relay verifies the forwarded token's signature, issuer, audience, subject
 and expiry. Apply group, authentication-method and verified-email restrictions
-at the authenticating proxy. The Console values no longer accept
-`requiredClaims`, `requiredClaim`, `requireVerifiedEmail` or `clientId` under
-`relay.oidc`.
+at the authenticating proxy. With `proxyAudience`, the chart refuses
+`requiredClaims`, `requiredClaim` and `requireVerifiedEmail` under
+`relay.oidc`. They check the ID token of a direct sign-in.
 
 ### Example with Keycloak
 
@@ -170,6 +173,11 @@ A Console with direct sign-in can also serve scripts and other API clients that
 send their own bearer token. Set `relay.oidc.apiAudience` beside
 `relay.oidc.clientId`. It is off by default and does not work with
 `proxyAudience`.
+
+If your values set `proxyAudience`, switch to direct sign-in first. Replace
+`relay.oidc.proxyAudience` with `relay.oidc.clientId`, remove
+`console.tls.proxyCASecret` and `console.board.terminalUpstreamUrl`, and route
+the public hostname to the Console instead of the proxy.
 
 ```yaml
 relay:

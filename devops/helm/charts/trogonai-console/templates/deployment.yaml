@@ -82,10 +82,9 @@ spec:
           env:
             - name: TROGONAI_CONSOLE_AUTH_MODE
               value: {{ $mode }}
-            {{- if .Values.relay.oidc.apiAudience }}
+            # Always set, so a value imported through extraEnvFrom cannot turn API tokens on.
             - name: TROGONAI_CONSOLE_API_TOKENS
-              value: "true"
-            {{- end }}
+              value: {{ .Values.relay.oidc.apiAudience | empty | not | quote }}
             {{- if not $direct }}
             - name: TROGONAI_CONSOLE_PROXY_CA_FILE
               value: /var/run/console/proxy-ca/ca.crt
