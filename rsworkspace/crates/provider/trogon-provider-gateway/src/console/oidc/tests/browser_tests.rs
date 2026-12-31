@@ -13,7 +13,7 @@ use tower::ServiceExt;
 use trogon_dashboard_auth::{AUTHENTICATION_CONFIG_PATH, WELL_KNOWN_AUTHENTICATION_PATH};
 use trogon_model_access::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use trogon_nats::{Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, test_support::TlsTestServer};
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     ListEligibleCredentialsRequest, ListEligibleCredentialsResponse,
 };
 

@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use trogonai_policy_proto::connection_permissions::v1alpha1::{WorkloadPurpose, connection_target};
 use trogonai_proto::connections::catalog::v1alpha1 as catalog;
 use trogonai_proto::connections::connections::v1alpha1 as connections;
 use trogonai_proto::connections::grants::state::v1alpha1 as state;
 use trogonai_proto::connections::types::v1alpha1 as types;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{WorkloadPurpose, connection_target};
 use trogonai_proto::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
 
 use super::{

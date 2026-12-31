@@ -3,7 +3,7 @@ use std::time::SystemTime;
 use buffa::{Message, MessageField};
 use buffa_types::google::protobuf::Timestamp;
 use trogon_nats::NatsToken;
-use trogonai_proto::platform::audit::v1::CheckpointStatement;
+use trogonai_platform_audit_proto::v1::CheckpointStatement;
 
 use crate::chain_head::ChainHead;
 use crate::chain_key::ChainKey;

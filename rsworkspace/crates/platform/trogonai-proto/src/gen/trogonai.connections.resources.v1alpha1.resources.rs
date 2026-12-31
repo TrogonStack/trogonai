@@ -1259,9 +1259,9 @@ pub struct ConnectionPermissionResource {
     /// Field 2: `state`
     #[serde(rename = "state")]
     pub state: ::buffa::MessageField<
-        super::super::super::policy::connection_permissions::state::v1alpha1::InitializedConnectionPermission,
+        ::trogonai_policy_proto::trogonai::policy::connection_permissions::state::v1alpha1::InitializedConnectionPermission,
         ::buffa::Inline<
-            super::super::super::policy::connection_permissions::state::v1alpha1::InitializedConnectionPermission,
+            ::trogonai_policy_proto::trogonai::policy::connection_permissions::state::v1alpha1::InitializedConnectionPermission,
         >,
     >,
     /// Field 3: `stream_revision`

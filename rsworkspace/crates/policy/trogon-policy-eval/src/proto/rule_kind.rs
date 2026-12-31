@@ -1,4 +1,4 @@
-use trogonai_proto::policy::subjects::v1alpha1 as proto;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1 as proto;
 
 use super::ProtoConversionError;
 use crate::rule_kind::RuleKind;

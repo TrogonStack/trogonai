@@ -1,7 +1,7 @@
 use buffa::MessageField;
+use trogonai_policy_proto::connection_permissions::v1alpha1::{ConnectionCeiling, WorkloadPurpose, connection_target};
 use trogonai_proto::connections::types::v1alpha1::{ApiDestinationId, ProjectOwner, ProxyBindingId};
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionCeiling, WorkloadPurpose, connection_target};
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, policy_subject};
 
@@ -401,7 +401,7 @@ fn permit_targets_match_the_exact_connection_or_custody_project() {
     let mut permit = base_permit();
     permit.target = ConnectionTarget {
         target: Some(connection_target::Target::Under(Box::new(
-            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+            trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionsUnder {
                 project_id: MessageField::some(parent().project_id.as_option().unwrap().clone()),
             },
         ))),
@@ -426,7 +426,7 @@ fn permit_targets_match_the_exact_connection_or_custody_project() {
     let mut permit = base_permit();
     permit.target = ConnectionTarget {
         target: Some(connection_target::Target::Under(Box::new(
-            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+            trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionsUnder {
                 project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
                     value: "other-project".to_owned(),
                 }),
@@ -444,7 +444,7 @@ fn permit_targets_match_the_exact_connection_or_custody_project() {
     let mut permit = base_permit();
     permit.target = ConnectionTarget {
         target: Some(connection_target::Target::Under(Box::new(
-            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+            trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionsUnder {
                 project_id: MessageField::some(parent().project_id.as_option().unwrap().clone()),
             },
         ))),

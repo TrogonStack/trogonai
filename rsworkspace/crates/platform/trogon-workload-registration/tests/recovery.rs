@@ -17,7 +17,9 @@ use trogon_workload_registration::{
     ApprovedRegistration, MAX_SNAPSHOT_BYTES, ProducerConfig, ProducerStatus, RegistrationError, RegistrationProducer,
     RegistrationRole, StreamProfile, approval_signing_bytes, emergency_withdrawal, provision_streams,
 };
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, RegistrationSnapshot, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    RegistrationBinding, RegistrationSnapshot, WorkloadRole,
+};
 
 #[path = "recovery/head_failure.rs"]
 mod head_failure;

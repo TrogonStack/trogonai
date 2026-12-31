@@ -6587,17 +6587,17 @@ pub struct CreateConnectionPermissionRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::super::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
+        ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
         ::buffa::Inline<
-            super::super::super::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
+            ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
         >,
     >,
     /// Field 2: `command`
     #[serde(rename = "command")]
     pub command: ::buffa::MessageField<
-        super::super::super::policy::connection_permissions::v1alpha1::InitializeConnectionPermission,
+        ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::InitializeConnectionPermission,
         ::buffa::Inline<
-            super::super::super::policy::connection_permissions::v1alpha1::InitializeConnectionPermission,
+            ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::InitializeConnectionPermission,
         >,
     >,
 }
@@ -6894,9 +6894,9 @@ pub struct ListConnectionPermissionsRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::super::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
+        ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
         ::buffa::Inline<
-            super::super::super::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
+            ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
         >,
     >,
 }
@@ -7019,9 +7019,9 @@ pub struct ListConnectionPermissionsResponse {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::super::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
+        ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
         ::buffa::Inline<
-            super::super::super::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
+            ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
         >,
     >,
     /// Field 2: `resources`

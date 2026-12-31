@@ -72,8 +72,10 @@ pub struct GatewayDecision {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub session: ::buffa::MessageField<
-        super::super::super::session::sessions::v1alpha1::SessionId,
-        ::buffa::Inline<super::super::super::session::sessions::v1alpha1::SessionId>,
+        ::trogonai_session_references_proto::trogonai::session::sessions::v1alpha1::SessionId,
+        ::buffa::Inline<
+            ::trogonai_session_references_proto::trogonai::session::sessions::v1alpha1::SessionId,
+        >,
     >,
     /// Field 9: `workload_peer`
     #[serde(

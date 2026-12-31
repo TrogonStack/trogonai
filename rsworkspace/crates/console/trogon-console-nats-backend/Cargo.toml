@@ -47,4 +47,4 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 testcontainers-modules = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
-trogonai-proto = { workspace = true, features = ["audit"] }
+trogonai-platform-audit-proto = { workspace = true }

@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use trogon_std::CapturedEvents;
 use trogon_std::log_capture::{CapturedLogs, LevelFilter};
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::platform::audit::v1::AuditClass;
+use trogonai_platform_audit_proto::v1::AuditClass;
 
 use super::*;
 use crate::chain_anchor::ChainAnchor;

@@ -1,6 +1,6 @@
 //! The one binding authentication that managed execution accepts, and why each other one is refused.
 
-use trogonai_proto::model_access::provider_connections::v1alpha1;
+use trogonai_model_access_proto::provider_connections::v1alpha1;
 use v1alpha1::credential_binding_configuration::Authentication;
 use v1alpha1::gateway_authentication::Mode;
 

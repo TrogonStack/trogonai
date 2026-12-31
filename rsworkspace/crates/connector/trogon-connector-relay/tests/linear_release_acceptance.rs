@@ -49,7 +49,7 @@ use trogonai_proto::secrets::broker::v1alpha1::{
     StaticCredentialAcquisition, StaticCredentialKind, acquisition_method, acquisition_purpose,
     connector_credential_use, credential_reply,
 };
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 const SERVICE: &str = "connection-relay";
 const PROJECT: &str = "execution";

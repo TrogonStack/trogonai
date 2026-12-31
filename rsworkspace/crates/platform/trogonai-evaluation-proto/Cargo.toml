@@ -1,0 +1,17 @@
+[package]
+name = "trogonai-evaluation-proto"
+version = "0.1.0"
+edition = "2024"
+description = "Generated protobuf types of agent evaluation: rubrics, bindings, results, proposals and verdict authorities"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+serde = { workspace = true }
+trogonai-identity-proto = { workspace = true }
+trogonai-session-references-proto = { workspace = true }

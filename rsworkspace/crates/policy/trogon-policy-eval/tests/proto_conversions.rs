@@ -11,15 +11,15 @@ use trogon_policy_eval::{
     EgressPermission, Hold, HoldName, HoldScope, IdentifierError, ModelCeiling, ModelId, NodeId, PolicySnapshot,
     PortError, ProtoConversionError, RuleKind, RuleRef, StreamRevision, Subject, WorkloadRole,
 };
-use trogonai_proto::agents::agents::v1alpha1 as agents;
-use trogonai_proto::hierarchy::v1alpha1 as hierarchy;
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole as ProtoWorkloadRole;
-use trogonai_proto::policy::delegation_permissions::v1alpha1 as delegation;
-use trogonai_proto::policy::egress_permissions::v1alpha1 as egress;
-use trogonai_proto::policy::holds::v1alpha1 as holds;
-use trogonai_proto::policy::model_ceilings::v1alpha1 as ceilings;
-use trogonai_proto::policy::subjects::v1alpha1 as subjects;
-use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind as Kind;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1 as hierarchy;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1 as egress;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1 as agents;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole as ProtoWorkloadRole;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1 as subjects;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleKind as Kind;
+use trogonai_policy_proto::delegation_permissions::v1alpha1 as delegation;
+use trogonai_policy_proto::holds::v1alpha1 as holds;
+use trogonai_policy_proto::model_ceilings::v1alpha1 as ceilings;
 
 fn proto_agent(value: &str) -> agents::AgentId {
     agents::AgentId {

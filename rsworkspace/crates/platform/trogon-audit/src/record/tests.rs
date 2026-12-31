@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
-use trogonai_proto::platform::audit::v1::{AuditClass, AuditDecision, EnforcementMode};
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
+use trogonai_platform_audit_proto::v1::{AuditClass, AuditDecision, EnforcementMode};
 
 use super::*;
 use crate::consistency_token::ConsistencyToken;

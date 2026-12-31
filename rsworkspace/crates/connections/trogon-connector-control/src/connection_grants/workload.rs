@@ -8,14 +8,14 @@ pub use model::{WorkloadModelReleaseFacts, valid_model_grant_terms, valid_model_
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
+use trogonai_policy_proto::connection_permissions::v1alpha1::{
+    ConnectionCeiling, ConnectionTarget, WorkloadPurpose, connection_target,
+};
 use trogonai_proto::connections::grants::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1::{
     self as types, ConnectionOwner, ConnectionUseMode, ProviderAccountRef,
 };
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::connection_permissions::v1alpha1::{
-    ConnectionCeiling, ConnectionTarget, WorkloadPurpose, connection_target,
-};
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleRef, PolicySubject, policy_subject};
 
 use super::constants::{MAX_SLACK_TEAM_ID_LEN, WORKLOAD_GRANT_MAX_LIFETIME_SECONDS};

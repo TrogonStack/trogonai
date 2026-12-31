@@ -14,11 +14,11 @@ use trogon_connector_control::connection_permissions_writer::{
 use trogon_decider_runtime::CommandId;
 use trogon_identity_types::{PrincipalId as IdentityPrincipalId, SubjectPrincipalId};
 use trogon_nats::test_support::JetStreamTestServer;
+use trogonai_policy_proto::connection_permissions::v1alpha1 as v1;
 use trogonai_proto::agents::agents::v1alpha1::AgentId;
 use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1 as v1;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
