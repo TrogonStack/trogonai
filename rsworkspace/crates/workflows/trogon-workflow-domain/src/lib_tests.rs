@@ -6,7 +6,7 @@
     reason = "tests call the decider and panic on expectation failures by design"
 )]
 
-use trogon_decider::{Decider, Decision, Evolve, evaluate_decision};
+use trogon_decider::{Decider, Decision, Evolve, EventDecode, EventEncode, EventType, evaluate_decision};
 
 use super::*;
 
@@ -109,7 +109,6 @@ fn output_larger_than_budget_is_rejected() {
 
 #[test]
 fn events_round_trip_through_the_wire_codec() {
-    use trogon_decider::{EventDecode, EventEncode, EventType};
     let event = WorkflowEvent::NodeEntered {
         node_id: "draft".into(),
         prompt: "draft it".into(),
