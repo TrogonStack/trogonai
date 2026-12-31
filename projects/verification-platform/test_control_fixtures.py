@@ -9,6 +9,31 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import control_fixtures as fixtures
+from test_repository_project import RepositoryCase
+
+
+class ProducerRevisionTests(RepositoryCase):
+    def test_committed_and_local_inputs_must_both_match_the_recording(self):
+        source = self.root / "producer"
+        source.write_text("recorded")
+        self.commit()
+        revision = self.git("rev-parse", "HEAD").decode().strip()
+        with (
+            patch.object(fixtures, "ROOT", self.root),
+            patch.object(fixtures, "REVISION", revision),
+        ):
+            (self.root / "unrelated").write_text("change")
+            self.commit()
+            fixtures.check_revision([source.name])
+
+            source.write_text("changed")
+            with self.assertRaisesRegex(ValueError, "revision"):
+                fixtures.check_revision([source.name])
+
+            self.commit()
+            source.write_text("recorded")
+            with self.assertRaisesRegex(ValueError, "revision"):
+                fixtures.check_revision([source.name])
 
 
 class ControlFixtureTests(unittest.TestCase):
@@ -104,9 +129,12 @@ class ControlFixtureTests(unittest.TestCase):
             "0 measured; 3 filtered out; finished in 0.00s"
         )
         fixtures.check_output(case, text)
+        start, result = text.splitlines()
+        fixtures.check_output(case, f"launcher\n{start}\n\n{result}\nfinished")
         self.assertEqual(case["exit"], 0)
         self.assertIn("inconclusive", case["interpretation"])
         for bad in (
+            f"launcher\n{result}\n\n{start}\nfinished",
             "running 0 tests",
             text.replace("3 filtered", "0 filtered"),
             text + "\nexhaustive inputs: 3",

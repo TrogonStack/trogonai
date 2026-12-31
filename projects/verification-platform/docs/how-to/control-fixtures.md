@@ -13,8 +13,9 @@ For a live replay, use a local machine with Docker, the pinned Lean toolchain
 and the [Hydro prerequisites](../../../hydro-verification/README.md). The Git
 history must contain the manifest's `producer_revision`. Use the checkout
 containing the controls and matching producer sources. A shallow clone may
-need additional history. The runner compares tracked producer inputs against
-the recorded revision and refuses replay in CI.
+need additional history. Tracked producer inputs in both `HEAD` and the
+working tree must match the recorded revision. Unrelated changes are allowed.
+The runner refuses replay in CI.
 
 ```sh
 mise exec -- python3 -B projects/verification-platform/control_fixtures.py --replay
@@ -33,7 +34,7 @@ logs, temporary paths, timings and variable counterexample search counts.
   sending SIGINT to its own process group. Exit `-2` records the signal.
 - The Hydro launcher passes an exact filter that selects no scenarios.
   Libtest exits successfully even though the run is inconclusive. A complete
-  report must show zero tests and a positive filtered count.
+  report must show zero tests before the summary with a positive filtered count.
 
 Treat missing tools, incomplete output and source drift as replay failures.
 These controls provide examples for interpreting results. A replay produces

@@ -114,8 +114,8 @@ def check_output(case, text):
         if len(re.findall(r"^(?:FAIL|ok) +.*\.cfg:", text, re.MULTILINE)) != 1:
             raise ValueError("ambiguous TLC result")
     elif kind == "zero-scenarios":
-        ev.single(r"^running 0 tests$", text)
         ev.single(
+            r"^running 0 tests\n+"
             r"^test result: ok\. 0 passed; 0 failed; 0 ignored; 0 measured; [1-9]\d* filtered out;.*$",
             text,
         )
@@ -208,12 +208,15 @@ def replay_all():
 
 
 def check_revision(inputs):
-    if subprocess.run(
-        ["git", "diff", "--quiet", REVISION, "--", *inputs], cwd=ROOT, check=False
-    ).returncode:
-        raise ValueError(
-            "producer sources differ from the recorded revision or history is unavailable"
-        )
+    for target in (["HEAD"], []):
+        if subprocess.run(
+            ["git", "diff", "--quiet", REVISION, *target, "--", *inputs],
+            cwd=ROOT,
+            check=False,
+        ).returncode:
+            raise ValueError(
+                "producer sources differ from the recorded revision or history is unavailable"
+            )
 
 
 if __name__ == "__main__":
