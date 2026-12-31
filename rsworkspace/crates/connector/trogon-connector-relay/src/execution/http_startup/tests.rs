@@ -182,12 +182,12 @@ fn profile(provider_port: u16) -> ProxyProfile {
 fn response_policy_ref() -> ResponsePolicyRef {
     ResponsePolicyRef {
         policy_id: ResponsePolicyId {
-            value: super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_ID.to_owned(),
+            value: super::super::response_policy::LINEAR_RESPONSE_POLICY_ID.to_owned(),
         }
         .into(),
         policy_digest: Digest {
             algorithm: "sha256".to_owned(),
-            value: super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_SHA256.to_vec(),
+            value: super::super::response_policy::LINEAR_RESPONSE_POLICY_SHA256.to_vec(),
         }
         .into(),
     }
@@ -591,7 +591,7 @@ fn response_policy_registration_is_required_and_digest_pinned() {
     .with_registered_response_policy(RegisteredResponsePolicy::new(b"not the reviewed policy".to_vec()));
     assert!(matches!(
         wrong_bytes.validate().unwrap_err(),
-        RelayStartupError::ResponsePolicy(LinearResponsePolicyError::DigestMismatch)
+        RelayStartupError::ResponsePolicy(ResponsePolicyError::DigestMismatch)
     ));
 
     let validated = RelayStartupConfig::new(
@@ -603,11 +603,42 @@ fn response_policy_registration_is_required_and_digest_pinned() {
         profile,
     )
     .with_registered_response_policy(RegisteredResponsePolicy::new(
-        super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec(),
+        super::super::response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec(),
     ))
     .validate()
     .unwrap();
     assert!(validated.effect_bindings[0].response_policy().is_some());
+}
+
+#[test]
+fn startup_requires_response_policy_for_reviewed_host_even_when_profile_omits_it() {
+    let pki = pki("relay.example.invalid");
+    let mut bindings = proxy_bindings(&fixture(), 443);
+    bindings[0].upstream = EgressHost {
+        host: "api.linear.app".into(),
+        port: 443,
+    }
+    .into();
+    let mut release = profile(443);
+    release.api_destinations[0].upstream = bindings[0].upstream.clone();
+    release.restrictions = None.into();
+    let listener = HttpsListenerConfig::new(
+        TrustedHttpsOrigin::parse(RELAY_ORIGIN).unwrap(),
+        OwnerFence::new(7).unwrap(),
+        IngressLimits::default(),
+    );
+    let config = RelayStartupConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        pki.files.clone(),
+        listener,
+        TENANT,
+        bindings,
+        release,
+    );
+    assert!(matches!(
+        config.validate(),
+        Err(RelayStartupError::ResponsePolicyRequired)
+    ));
 }
 
 #[test]
@@ -638,7 +669,7 @@ fn startup_keeps_response_policy_with_its_pinned_binding() {
     )
     .with_binding_profiles(vec![
         RelayBindingProfile::new(first_binding, first_profile).with_registered_response_policy(
-            RegisteredResponsePolicy::new(super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec()),
+            RegisteredResponsePolicy::new(super::super::response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec()),
         ),
         RelayBindingProfile::new(second_binding, second_profile),
     ])
@@ -668,7 +699,7 @@ fn startup_rejects_unregistered_policy_and_destination_mismatch() {
         profile(9),
     )
     .with_registered_response_policy(RegisteredResponsePolicy::new(
-        super::super::linear_response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec(),
+        super::super::response_policy::LINEAR_RESPONSE_POLICY_BYTES.to_vec(),
     ));
     assert!(matches!(
         unexpected.validate().unwrap_err(),
