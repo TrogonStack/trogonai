@@ -32,8 +32,8 @@ use trogon_provider_gateway::operator::{OperatorError, connect_operator, validat
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey, TenantAccount};
 use trogon_std::env::SystemEnv;
 use trogon_std::time::SystemClock;
+use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 use trogonai_proto::agents::agents::v1alpha1::Digest;
-use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use crate::constants::{MAX_REQUEST_BYTES, NATS_TIMEOUT, PROVIDER_TIMEOUT};

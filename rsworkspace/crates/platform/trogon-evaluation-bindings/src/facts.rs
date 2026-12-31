@@ -4,7 +4,7 @@
 //! stream or in a definition, so the dispatcher reads it, proves it, and hands it over as data.
 //! `decide` never reaches for it itself.
 
-use trogonai_proto::agents::agents::v1alpha1::EditableSurface;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::EditableSurface;
 
 /// What the rubrics stream says about the version a binding pins, at dispatch time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -10,8 +10,8 @@ use trogon_decider_nats::{StreamStoreError, StreamSubject, append_stream};
 use trogon_decider_runtime::{CommandId, Event, EventId, StreamEvent, StreamPosition};
 use trogon_nats::jetstream::JetStreamPublishMessage;
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::model_access::provider_connections::v1alpha1;
-use trogonai_proto::model_access::provider_connections::v1alpha1::provider_connection_event::Event as Transition;
+use trogonai_model_access_proto::provider_connections::v1alpha1;
+use trogonai_model_access_proto::provider_connections::v1alpha1::provider_connection_event::Event as Transition;
 
 use super::commands::domain::{ProviderConnectionId, ProviderValidationId};
 use super::commands::{

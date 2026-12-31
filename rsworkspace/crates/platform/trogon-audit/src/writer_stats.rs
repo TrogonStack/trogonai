@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use trogonai_proto::platform::audit::v1::AuditClass;
+use trogonai_platform_audit_proto::v1::AuditClass;
 
 use crate::failure_reason::FailureReason;
 

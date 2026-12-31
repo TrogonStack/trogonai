@@ -1,8 +1,10 @@
 use buffa::{EnumValue, Message, MessageField};
 use buffa_types::google::protobuf::Timestamp;
-use trogonai_proto::platform::audit::v1::AuditClass;
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
-use trogonai_proto::platform::workload_identity::v1alpha1::{CredentialActivation, RegistrationBinding, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    CredentialActivation, RegistrationBinding, WorkloadRole,
+};
+use trogonai_platform_audit_proto::v1::AuditClass;
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
 
 use crate::fixtures::{body, identity, name, resealed, scope, stamper, token};
 use crate::{

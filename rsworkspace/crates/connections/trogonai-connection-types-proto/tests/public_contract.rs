@@ -1,12 +1,11 @@
-#![cfg(feature = "policy")]
 #![allow(clippy::expect_used)]
 
 use buffa::Message;
-use trogonai_proto::connections::types::v1alpha1::ConnectionId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressPermissionPolicy;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressPermissionPolicy;
 
 #[test]
-fn policy_feature_preserves_public_connection_identity_wire_contract() {
+fn crate_preserves_public_connection_identity_wire_contract() {
     let connection = ConnectionId {
         value: "c1".to_string(),
     };
@@ -20,7 +19,7 @@ fn policy_feature_preserves_public_connection_identity_wire_contract() {
 }
 
 #[test]
-fn policy_feature_preserves_public_egress_policy_wire_contract() {
+fn crate_preserves_public_egress_policy_wire_contract() {
     let json = serde_json::json!({
         "permitted": [{"host": {"host": "a.io", "port": 443}}]
     });

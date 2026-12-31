@@ -36,7 +36,9 @@ trogon-nats = { workspace = true }
 trogon-policy-eval = { workspace = true, features = ["egress-history"] }
 trogon-project-membership-domain = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
+trogonai-policy-proto = { workspace = true }
 trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro"] }
+trogonai-session-references-proto = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }

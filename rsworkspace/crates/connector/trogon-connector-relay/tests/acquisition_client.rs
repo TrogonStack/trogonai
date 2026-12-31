@@ -41,7 +41,7 @@ use trogonai_proto::secrets::broker::v1alpha1::{
     acquisition_status, connector_credential_use, credential_reply, get_credential_acquisition_response,
 };
 use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 const SERVICE: &str = "connection-relay";
 const PROJECT: &str = "execution";

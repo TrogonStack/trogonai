@@ -5,8 +5,8 @@ use trogon_audit::constants::DESTINATION_TOO_LONG;
 use trogon_audit::{Obligation, Stamper};
 use trogon_std::time::SystemClock;
 use trogon_std::uuid::UuidV7Generator;
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
-use trogonai_proto::platform::audit::v1::{
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
+use trogonai_platform_audit_proto::v1::{
     AuditClass, AuditDecision, EnforcementMode, GatewayDecision, GatewaySurface, TlsMode as ProtoTlsMode,
 };
 

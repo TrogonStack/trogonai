@@ -25,7 +25,7 @@ use trogonai_base_proto::google::rpc::Code;
 use trogonai_nats_administration_proto::v1alpha1::{
     EnvironmentHealthState, GetEnvironmentInventoryRequest, GetEnvironmentInventoryResponse, InventorySectionState,
 };
-use trogonai_proto::platform::audit::v1::AuditRecord;
+use trogonai_platform_audit_proto::v1::AuditRecord;
 
 use super::*;
 
