@@ -23,7 +23,7 @@ use trogon_decider_runtime::{
     snapshot::{EncodedSnapshot, decode_snapshot},
 };
 use trogon_std::UuidV7Generator;
-use trogonai_proto::board::relationships::state_v1::IssueGraphSnapshot;
+use trogonai_board_proto::relationships::state_v1::IssueGraphSnapshot;
 
 use super::constants::{EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT, FILTER, MAX_SNAPSHOT_BYTES, SNAPSHOT};
 use crate::Store;

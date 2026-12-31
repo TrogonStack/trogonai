@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use trogonai_proto::agent_vault::types_v1alpha1 as types;
+use trogonai_agent_vault_proto::types_v1alpha1 as types;
 use uuid::Uuid;
 
 use super::UseKind;
@@ -244,6 +244,9 @@ uuid_id!(
 );
 
 impl VaultId {
+    /// The rule `for_owner` applies.
+    pub const IDENTITY_VERSION: types::VaultIdentityVersion = types::VaultIdentityVersion::VAULT_IDENTITY_VERSION_V1;
+
     /// Derives the vault of `owner` in `project`.
     pub fn for_owner(project: &ProjectId, owner: &PrincipalId) -> Self {
         let mut name = Vec::new();
@@ -255,6 +258,9 @@ impl VaultId {
 }
 
 impl GrantId {
+    /// The rule `for_use` applies.
+    pub const IDENTITY_VERSION: types::GrantIdentityVersion = types::GrantIdentityVersion::GRANT_IDENTITY_VERSION_V1;
+
     /// Derives the grant of `use_kind` on `item` to `agent`.
     pub fn for_use(item: &ItemId, agent: &AgentId, use_kind: UseKind) -> Self {
         let mut name = Vec::new();

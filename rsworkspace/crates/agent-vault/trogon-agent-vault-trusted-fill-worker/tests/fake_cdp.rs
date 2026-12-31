@@ -13,9 +13,9 @@ use support::{
 };
 use trogon_agent_vault_trusted_fill_worker::TrustedFillWorker;
 use trogon_agent_vault_trusted_fill_worker::directory::TemplateDirectory;
-use trogonai_proto::agent_vault::TrustedFillReplyCase;
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
-use trogonai_proto::agent_vault::types_v1alpha1::VaultUseFailureReason;
+use trogonai_agent_vault_proto::TrustedFillReplyCase;
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::types_v1alpha1::VaultUseFailureReason;
 
 const SIGNED_IN: &str = "https://example.com/account";
 const LOGIN: &str = "https://example.com/login";
@@ -392,7 +392,7 @@ async fn a_contact_with_no_address_fills_only_the_fields_it_carries() {
         .with_contact_field("name", 1)
         .with_contact_field("email", 1);
     let mut request = contact_request("c1", "page-1", ORIGIN, false);
-    if let Some(trogonai_proto::agent_vault::TrustedFillRequestCase::FillContact(contact)) = &mut request.action {
+    if let Some(trogonai_agent_vault_proto::TrustedFillRequestCase::FillContact(contact)) = &mut request.action {
         contact.phone = None;
         contact.postal_address = Default::default();
     }
@@ -442,7 +442,7 @@ async fn a_contact_request_without_an_origin_or_any_field_is_refused() {
     let browser = contact_page().await;
     let worker = worker(&browser, &FakePasswords::empty());
     let mut request = contact_request("c1", "page-1", ORIGIN, false);
-    if let Some(trogonai_proto::agent_vault::TrustedFillRequestCase::FillContact(contact)) = &mut request.action {
+    if let Some(trogonai_agent_vault_proto::TrustedFillRequestCase::FillContact(contact)) = &mut request.action {
         contact.allowed_origin = None;
     }
     let reply = worker.execute(request).await;

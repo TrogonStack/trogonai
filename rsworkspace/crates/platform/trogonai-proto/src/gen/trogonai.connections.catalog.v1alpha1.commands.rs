@@ -25,8 +25,10 @@ pub struct PublishConnectorRelease {
     /// Field 1: `release_id`
     #[serde(rename = "releaseId", alias = "release_id")]
     pub release_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseId,
+        >,
     >,
     /// Field 3: `definition`
     #[serde(rename = "definition")]
@@ -37,8 +39,10 @@ pub struct PublishConnectorRelease {
     /// Field 4: `definition_digest`
     #[serde(rename = "definitionDigest", alias = "definition_digest")]
     pub definition_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 5: `definition_bytes`
     #[serde(
@@ -50,8 +54,10 @@ pub struct PublishConnectorRelease {
     /// Field 6: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for PublishConnectorRelease {
@@ -275,8 +281,10 @@ pub struct DeprecateConnectorRelease {
     /// Field 1: `release_id`
     #[serde(rename = "releaseId", alias = "release_id")]
     pub release_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseId,
+        >,
     >,
     /// Field 2: `notice`
     #[serde(rename = "notice")]
@@ -287,8 +295,10 @@ pub struct DeprecateConnectorRelease {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for DeprecateConnectorRelease {
@@ -473,8 +483,10 @@ pub struct BlockConnectorRelease {
     /// Field 1: `release_id`
     #[serde(rename = "releaseId", alias = "release_id")]
     pub release_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseId,
+        >,
     >,
     /// Field 2: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
@@ -482,8 +494,10 @@ pub struct BlockConnectorRelease {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for BlockConnectorRelease {

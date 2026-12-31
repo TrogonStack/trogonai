@@ -17,9 +17,9 @@ use trogon_agent_vault_service::adapters::sandbox_binding::{NatsSandboxBinding, 
 use trogon_agent_vault_service::adapters::trusted_fill::{NatsTrustedFill, TRUSTED_FILL_SUBJECT};
 use trogon_agent_vault_service::ports::{Profile, SandboxBindingProcessor, TrustedFillProcessor};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
-use trogonai_proto::agent_vault::types_v1alpha1::VaultUseFailureReason;
-use trogonai_proto::agent_vault::{SandboxBindReplyCase, TrustedFillReplyCase, TrustedFillRequestCase};
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::types_v1alpha1::VaultUseFailureReason;
+use trogonai_agent_vault_proto::{SandboxBindReplyCase, TrustedFillReplyCase, TrustedFillRequestCase};
 
 type Seen = Arc<Mutex<Vec<Vec<u8>>>>;
 

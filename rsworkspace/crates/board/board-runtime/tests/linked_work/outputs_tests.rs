@@ -244,7 +244,7 @@ async fn racing_identical_completions_return_one_receipt() -> Result<()> {
                 .change()
                 .and_then(|change| change.task_event())
                 .and_then(|task| task.case()),
-            Some(trogonai_proto::board::threads::TaskEventCase::Completed(_))
+            Some(trogonai_board_threads_proto::threads::TaskEventCase::Completed(_))
         ) {
             completions += 1;
         }

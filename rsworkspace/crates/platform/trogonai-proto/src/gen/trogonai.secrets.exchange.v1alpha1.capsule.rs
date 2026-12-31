@@ -13,9 +13,9 @@ pub struct OpenTransactionCapsuleRequest {
     /// Field 1: `attempt_ref`
     #[serde(rename = "attemptRef", alias = "attempt_ref")]
     pub attempt_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         >,
     >,
     /// The attempt's expiry; the capsule expires with it (ADR#0094 Decision 1).
@@ -453,8 +453,10 @@ pub struct TransactionCapsule {
     /// Field 1: `capsule_ref`
     #[serde(rename = "capsuleRef", alias = "capsule_ref")]
     pub capsule_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// BASE64URL(SHA256(verifier)) per RFC 7636, 43 characters.
     ///
@@ -621,15 +623,17 @@ pub struct ConsumeTransactionCapsuleRequest {
     /// Field 1: `capsule_ref`
     #[serde(rename = "capsuleRef", alias = "capsule_ref")]
     pub capsule_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `attempt_ref`
     #[serde(rename = "attemptRef", alias = "attempt_ref")]
     pub attempt_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         >,
     >,
     /// Field 3: `requester_xkey`

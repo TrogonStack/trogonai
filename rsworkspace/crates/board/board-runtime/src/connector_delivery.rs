@@ -9,7 +9,7 @@ use board_domain::{
     },
 };
 use serde::Serialize;
-use trogonai_proto::board::threads::{
+use trogonai_board_threads_proto::threads::{
     ConnectorDeliveryActionCase,
     v1::{self},
 };
@@ -205,7 +205,7 @@ fn delivery_from(
     };
     ensure!(!invalid, ConnectorDeliveryError::Invalid);
     Ok(ConnectorDelivery {
-        owner: trogonai_proto::board::v1::PrincipalId {
+        owner: trogonai_board_proto::v1::PrincipalId {
             value: owner.as_str().to_owned(),
         }
         .into(),
@@ -278,7 +278,7 @@ impl Store {
             let (root, state, channel, keys) = Box::pin(self.retained_delivery_state(board, caller, id)).await?;
             let link = Self::delivery_view(caller, &root, &state, channel, &keys)?;
             let copies = Self::delivery_copies(caller, &state, id, &keys)?;
-            let delivery_owner = trogonai_proto::board::v1::PrincipalId {
+            let delivery_owner = trogonai_board_proto::v1::PrincipalId {
                 value: owner(caller)?.as_str().to_owned(),
             };
             let undelivered = state
@@ -488,7 +488,7 @@ impl Store {
         channel: ChannelPath,
         keys: &[SyncedKey],
     ) -> Result<ConnectorThreadLink> {
-        let owner = trogonai_proto::board::v1::PrincipalId {
+        let owner = trogonai_board_proto::v1::PrincipalId {
             value: owner(caller)?.as_str().to_owned(),
         };
         let allowed = |target: &ConnectorTarget| keys.iter().any(|key| key.as_str() == target.key());
@@ -545,7 +545,7 @@ impl Store {
         id: &str,
         keys: &[SyncedKey],
     ) -> Result<BTreeMap<String, ConnectorCopyRecord>> {
-        let owner = trogonai_proto::board::v1::PrincipalId {
+        let owner = trogonai_board_proto::v1::PrincipalId {
             value: owner(caller)?.as_str().to_owned(),
         };
         let mut copies = BTreeMap::new();

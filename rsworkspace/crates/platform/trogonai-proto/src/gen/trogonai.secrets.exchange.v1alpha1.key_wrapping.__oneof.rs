@@ -8,7 +8,7 @@ pub mod key_wrapping_target {
     pub enum Selection {
         ExactKeyRef(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::platform::key_custody::v1alpha1::KeyRef,
+                ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
             >,
         ),
         TenantDefault(
@@ -17,21 +17,12 @@ pub mod key_wrapping_target {
     }
     impl ::buffa::Oneof for Selection {}
     impl From<
-        super::super::super::super::super::super::platform::key_custody::v1alpha1::KeyRef,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
     > for Selection {
         fn from(
-            v: super::super::super::super::super::super::platform::key_custody::v1alpha1::KeyRef,
+            v: ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
         ) -> Self {
             Self::ExactKeyRef(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::platform::key_custody::v1alpha1::KeyRef,
-    > for ::core::option::Option<Selection> {
-        fn from(
-            v: super::super::super::super::super::super::platform::key_custody::v1alpha1::KeyRef,
-        ) -> Self {
-            Self::Some(Selection::from(v))
         }
     }
     impl From<::buffa_types::google::protobuf::Empty> for Selection {

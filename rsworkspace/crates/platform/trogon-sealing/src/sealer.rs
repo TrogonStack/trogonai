@@ -1,5 +1,5 @@
 use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
-use trogonai_proto::sealing::v1::SealedContent;
+use trogonai_key_custody_proto::sealing::v1::SealedContent;
 use zeroize::Zeroizing;
 
 use crate::context::SealingContext;

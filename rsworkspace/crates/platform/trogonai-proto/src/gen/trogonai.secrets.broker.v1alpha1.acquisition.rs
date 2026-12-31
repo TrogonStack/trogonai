@@ -110,17 +110,17 @@ pub struct AcquisitionRef {
     /// Field 1: `tenant_id`
     #[serde(rename = "tenantId", alias = "tenant_id")]
     pub tenant_id: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// A workload uses its custody project. Session custody may be in another project.
     ///
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         >,
     >,
     /// Field 3: `acquisition_id`
@@ -481,12 +481,12 @@ impl<'de> ::serde::Deserialize<'de> for ConnectorCredentialUse {
                     match key.as_str() {
                         "httpProxy" | "http_proxy" => {
                             let v: ::core::option::Option<
-                                super::super::super::connections::types::v1alpha1::ProxyBindingRef,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::connections::types::v1alpha1::ProxyBindingRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -996,8 +996,10 @@ pub struct AcquisitionRecipient {
     /// Field 1: `principal_id`
     #[serde(rename = "principalId", alias = "principal_id")]
     pub principal_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::PrincipalId,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::PrincipalId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+        >,
     >,
     /// Field 2: `registration_revision`
     #[serde(
@@ -1200,8 +1202,10 @@ pub struct AcquisitionAcceptance {
     /// Field 4: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
     pub connection_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// Field 5: `authorization_generation`
     #[serde(
@@ -1213,17 +1217,17 @@ pub struct AcquisitionAcceptance {
     /// Field 6: `credential_role`
     #[serde(rename = "credentialRole", alias = "credential_role")]
     pub credential_role: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialRoleName,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialRoleName,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
         >,
     >,
     /// Field 7: `destination`
     #[serde(rename = "destination")]
     pub destination: ::buffa::MessageField<
-        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         ::buffa::Inline<
-            super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+            ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         >,
     >,
     /// Field 8: `method`
@@ -1241,16 +1245,18 @@ pub struct AcquisitionAcceptance {
     /// Field 10: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
     /// Field 11: `invocation_id`
     #[serde(rename = "invocationId", alias = "invocation_id")]
     pub invocation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::InvocationId,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::InvocationId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        >,
     >,
     /// Digest of the exact admitted broker request bytes. The request carries
     /// only typed references and control fields. No upstream request body,
@@ -1259,8 +1265,10 @@ pub struct AcquisitionAcceptance {
     /// Field 12: `request_digest`
     #[serde(rename = "requestDigest", alias = "request_digest")]
     pub request_digest: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 13: `deadline`
     #[serde(rename = "deadline")]
@@ -1277,14 +1285,18 @@ pub struct AcquisitionAcceptance {
     /// Field 15: `permit_ref`
     #[serde(rename = "permitRef", alias = "permit_ref")]
     pub permit_ref: ::buffa::MessageField<
-        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
-        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        >,
     >,
     /// Field 16: `egress_policy_ref`
     #[serde(rename = "egressPolicyRef", alias = "egress_policy_ref")]
     pub egress_policy_ref: ::buffa::MessageField<
-        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
-        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for AcquisitionAcceptance {
@@ -1854,8 +1866,10 @@ pub struct AcquisitionEvidence {
     /// Field 4: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
     pub connection_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// Field 5: `authorization_generation`
     #[serde(
@@ -1867,17 +1881,17 @@ pub struct AcquisitionEvidence {
     /// Field 6: `credential_role`
     #[serde(rename = "credentialRole", alias = "credential_role")]
     pub credential_role: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialRoleName,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialRoleName,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
         >,
     >,
     /// Field 7: `destination`
     #[serde(rename = "destination")]
     pub destination: ::buffa::MessageField<
-        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         ::buffa::Inline<
-            super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+            ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         >,
     >,
     /// Field 8: `method`
@@ -1895,16 +1909,18 @@ pub struct AcquisitionEvidence {
     /// Field 10: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
     /// Field 11: `invocation_id`
     #[serde(rename = "invocationId", alias = "invocation_id")]
     pub invocation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::InvocationId,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::InvocationId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        >,
     >,
     /// Digest of the exact admitted broker request bytes. The request carries
     /// only typed references and control fields. No upstream request body,
@@ -1913,8 +1929,10 @@ pub struct AcquisitionEvidence {
     /// Field 12: `request_digest`
     #[serde(rename = "requestDigest", alias = "request_digest")]
     pub request_digest: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 13: `deadline`
     #[serde(rename = "deadline")]
@@ -1931,14 +1949,18 @@ pub struct AcquisitionEvidence {
     /// Field 15: `permit_ref`
     #[serde(rename = "permitRef", alias = "permit_ref")]
     pub permit_ref: ::buffa::MessageField<
-        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
-        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        >,
     >,
     /// Field 16: `egress_policy_ref`
     #[serde(rename = "egressPolicyRef", alias = "egress_policy_ref")]
     pub egress_policy_ref: ::buffa::MessageField<
-        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
-        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        >,
     >,
     /// Field 17: `workload_use`
     #[serde(
@@ -2533,8 +2555,10 @@ pub struct AcquiredAccessMetadata {
     /// Field 2: `provider_expiry`
     #[serde(rename = "providerExpiry", alias = "provider_expiry")]
     pub provider_expiry: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AccessExpiry,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::AccessExpiry>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AccessExpiry,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AccessExpiry,
+        >,
     >,
     /// Field 3: `valid_until`
     #[serde(rename = "validUntil", alias = "valid_until")]

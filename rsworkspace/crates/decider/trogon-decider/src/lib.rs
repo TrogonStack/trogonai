@@ -106,7 +106,6 @@ mod decision;
 pub mod event;
 mod events;
 mod snapshot_cadence;
-mod state_snapshot;
 #[cfg(feature = "test-support")]
 pub mod testing;
 mod write_precondition;
@@ -121,9 +120,9 @@ pub use decision::{DecisionError, DecisionResult, evaluate_decision};
 pub use event::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
 pub use events::Events;
 pub use snapshot_cadence::SnapshotCadence;
-pub use state_snapshot::StateSnapshot;
 #[cfg(feature = "test-support")]
 pub use testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
+pub use trogon_decider_codec::StateSnapshot;
 pub use write_precondition::WritePrecondition;
 
 /// Replays an event into the state selected by a decider.

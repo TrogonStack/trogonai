@@ -5,11 +5,11 @@ use board_domain::{
     thread::{Labels, ThreadAction, ThreadCommand},
 };
 use serde_json::{Value, json};
-use trogonai_proto::board::threads::{
+use trogonai_board_proto::v1::__buffa::oneof::{principal::Kind as PrincipalKind, target::Target as TargetKind};
+use trogonai_board_threads_proto::threads::{
     ThreadChangeCase,
     v1::{self as threads_v1, __buffa::oneof::attachment::Source},
 };
-use trogonai_proto::board::v1::__buffa::oneof::{principal::Kind as PrincipalKind, target::Target as TargetKind};
 
 use super::*;
 use crate::test_support::Server;

@@ -299,8 +299,10 @@ pub struct ActivateAppRegistration {
     /// Field 1: `connector_release`
     #[serde(rename = "connectorRelease", alias = "connector_release")]
     pub connector_release: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        >,
     >,
     /// Field 2: `registration`
     #[serde(rename = "registration")]
@@ -694,12 +696,12 @@ impl<'de> ::serde::Deserialize<'de> for RotateAppRegistrationCredential {
                         }
                         "written" => {
                             let v: ::core::option::Option<
-                                super::super::super::secrets::v1alpha1::SecretVersionRef,
+                                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::secrets::v1alpha1::SecretVersionRef,
+                                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -720,12 +722,12 @@ impl<'de> ::serde::Deserialize<'de> for RotateAppRegistrationCredential {
                         }
                         "externalReference" | "external_reference" => {
                             let v: ::core::option::Option<
-                                super::super::super::secrets::v1alpha1::SecretRef,
+                                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::secrets::v1alpha1::SecretRef,
+                                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -1633,8 +1635,10 @@ pub struct ListProviderAppsResponse {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
     /// Field 2: `apps`
     #[serde(

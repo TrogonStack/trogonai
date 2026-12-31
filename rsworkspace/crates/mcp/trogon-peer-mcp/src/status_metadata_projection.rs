@@ -1,5 +1,5 @@
 use serde::Serialize;
-use trogonai_proto::peers::v1alpha1::MessageStatus;
+use trogonai_peers_proto::v1alpha1::MessageStatus;
 
 use crate::message_metadata_projection::MessageMetadataProjection;
 

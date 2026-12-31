@@ -3,7 +3,7 @@ use buffa::Enumeration as _;
 use grpc_nats_micro::{ServiceErrorCode, ServiceFault};
 use trogon_decider_runtime::CommandError;
 use trogon_peer_service::{EnrollServiceError, ExecutionError, HistoryError, PeerApplicationError, PeerPortError};
-use trogonai_proto::google::rpc::{Code, Status};
+use trogonai_base_proto::google::rpc::{Code, Status};
 
 fn fault(code: Code, message: &'static str) -> ServiceFault {
     ServiceFault::with_code(

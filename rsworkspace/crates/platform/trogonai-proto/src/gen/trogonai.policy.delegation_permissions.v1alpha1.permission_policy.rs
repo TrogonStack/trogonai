@@ -181,12 +181,12 @@ impl<'de> ::serde::Deserialize<'de> for DelegationTarget {
                     match key.as_str() {
                         "agentId" | "agent_id" => {
                             let v: ::core::option::Option<
-                                super::super::super::agents::agents::v1alpha1::AgentId,
+                                ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::agents::agents::v1alpha1::AgentId,
+                                            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
                                         >::new(),
                                     ),
                                 )?;
@@ -207,12 +207,12 @@ impl<'de> ::serde::Deserialize<'de> for DelegationTarget {
                         }
                         "agentsUnder" | "agents_under" => {
                             let v: ::core::option::Option<
-                                super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                         >::new(),
                                     ),
                                 )?;

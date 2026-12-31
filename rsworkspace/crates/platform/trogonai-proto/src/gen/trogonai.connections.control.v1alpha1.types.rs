@@ -1370,7 +1370,7 @@ pub struct OAuthConnectOptions {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub optional_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
 }
 impl ::core::fmt::Debug for OAuthConnectOptions {
@@ -1500,8 +1500,10 @@ pub struct GrantAppSelection {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub requester: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        >,
     >,
     /// Eligible only for the pinned RFC 8693 actor profile.
     ///
@@ -1511,8 +1513,10 @@ pub struct GrantAppSelection {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub actor: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for GrantAppSelection {
@@ -1668,7 +1672,7 @@ pub struct OwnGrantConnectOptions {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub optional_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// Field 2: `apps`
     #[serde(
@@ -1829,8 +1833,10 @@ pub struct McpConnectOptions {
     /// Field 1: `resource_uri`
     #[serde(rename = "resourceUri", alias = "resource_uri")]
     pub resource_uri: ::buffa::MessageField<
-        super::super::types::v1alpha1::CanonicalResourceUri,
-        ::buffa::Inline<super::super::types::v1alpha1::CanonicalResourceUri>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
+        >,
     >,
     /// Field 2: `optional_scopes`
     #[serde(
@@ -1840,7 +1846,7 @@ pub struct McpConnectOptions {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub optional_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
 }
 impl ::core::fmt::Debug for McpConnectOptions {
@@ -1994,8 +2000,10 @@ pub struct ConnectTarget {
     /// Field 1: `connector_release`
     #[serde(rename = "connectorRelease", alias = "connector_release")]
     pub connector_release: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        >,
     >,
     #[serde(flatten)]
     pub method: ::core::option::Option<__buffa::oneof::connect_target::Method>,
@@ -2232,9 +2240,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectTarget {
             ) -> ::core::result::Result<ConnectTarget, A::Error> {
                 let mut __f_connector_release: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ConnectorReleaseRef,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
                         ::buffa::Inline<
-                            super::super::types::v1alpha1::ConnectorReleaseRef,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
                         >,
                     >,
                 > = None;
@@ -2248,9 +2256,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectTarget {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ConnectorReleaseRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::ConnectorReleaseRef,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
                                             >,
                                         >,
                                     >()?,

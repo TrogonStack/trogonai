@@ -194,8 +194,8 @@ pub struct AgentBudgetLimit {
     /// Field 2: `maximum`
     #[serde(rename = "maximum")]
     pub maximum: ::buffa::MessageField<
-        super::super::super::super::google::r#type::Money,
-        ::buffa::Inline<super::super::super::super::google::r#type::Money>,
+        ::trogonai_base_proto::google::r#type::Money,
+        ::buffa::Inline<::trogonai_base_proto::google::r#type::Money>,
     >,
 }
 impl ::core::fmt::Debug for AgentBudgetLimit {

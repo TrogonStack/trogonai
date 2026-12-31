@@ -1,5 +1,5 @@
 use trogon_decider::Evolve;
-use trogonai_proto::convert::timestamp_from_datetime;
+use trogonai_base_proto::convert::timestamp_from_datetime;
 
 use super::*;
 use crate::commands::domain::FetchFailureReason;

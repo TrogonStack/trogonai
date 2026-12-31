@@ -61,7 +61,7 @@ pub struct Attribution {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub policy_rule_refs: ::buffa::alloc::vec::Vec<
-        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
     >,
     /// Where the policy came from, as a closed name owned by the surface.
     ///

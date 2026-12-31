@@ -15,8 +15,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use trogon_nats::AdvancedMockNatsClient;
 use trogon_peer::{CallerId, TenantId, TrustedPeerOwner};
 use trogon_peer_nats::{PeerAccount, PeerIngress, PeerMethod, PeerRpcAdmission, PeerRpcOperation, PeerTenant};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
-use trogonai_proto::{nats::micro::v1alpha1::ServiceOptions, peers::v1alpha1 as proto};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::ServiceOptions;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 type InlineField<T> = MessageField<T, buffa::Inline<T>>;
 

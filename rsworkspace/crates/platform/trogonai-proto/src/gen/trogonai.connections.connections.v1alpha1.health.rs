@@ -18,7 +18,7 @@ pub struct HealthObservation {
     /// Field 1: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
     pub reason: ::buffa::EnumValue<
-        super::super::types::v1alpha1::ConnectionHealthReason,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionHealthReason,
     >,
     /// For SCOPES_REDUCED: the requested optional scopes the grant lacks. For
     /// SCOPE_STEP_UP: the scopes the provider's insufficient_scope challenge
@@ -32,7 +32,9 @@ pub struct HealthObservation {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
-    pub scopes: ::buffa::alloc::vec::Vec<super::super::types::v1alpha1::ProviderScope>,
+    pub scopes: ::buffa::alloc::vec::Vec<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
+    >,
     /// The narrower authority a refresh reported, which replaces the recorded
     /// granted authority (R7, ADR#0095 Decision 3). Present only when custody
     /// reports SCOPES_REDUCED; the exchange-time reduction is already recorded on
@@ -45,8 +47,10 @@ pub struct HealthObservation {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub granted_authority: ::buffa::MessageField<
-        super::super::types::v1alpha1::GrantedAuthority,
-        ::buffa::Inline<super::super::types::v1alpha1::GrantedAuthority>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
+        >,
     >,
     /// When the provider answered, or custody settled the refresh, that led to
     /// this observation. A domain fact, not the append time.

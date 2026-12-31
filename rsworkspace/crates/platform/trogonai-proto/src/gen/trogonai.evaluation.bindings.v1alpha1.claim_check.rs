@@ -118,8 +118,10 @@ pub struct ClaimCheck {
     /// Field 2: `digest`
     #[serde(rename = "digest")]
     pub digest: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ClaimCheck {

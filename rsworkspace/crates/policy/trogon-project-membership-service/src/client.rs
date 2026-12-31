@@ -9,9 +9,9 @@ use bytes::Bytes;
 use trogon_decider_nats_server::{PrincipalPrefix, PrincipalPrefixError, SubjectPrefix, find_detail};
 use trogon_decider_runtime::{PrincipalId, PrincipalIdError, PrincipalKind};
 use trogon_nats::subject_token_violation::SubjectTokenViolationError;
-use trogonai_proto::google::rpc::{ErrorInfo, Status};
-use trogonai_proto::project_memberships::service_v1alpha1 as proto;
-use trogonai_proto::project_memberships::{ProjectMembershipRequestCase, v1alpha1};
+use trogonai_base_proto::google::rpc::{ErrorInfo, Status};
+use trogonai_project_memberships_proto::service_v1alpha1 as proto;
+use trogonai_project_memberships_proto::{ProjectMembershipRequestCase, v1alpha1};
 
 use crate::constants::{
     ALREADY_ESTABLISHED, ERROR_DOMAIN, EXECUTE_METHOD_NAME, NATS_SERVICE_ERROR_CODE_HEADER, PROTOBUF_CONTENT_TYPE,

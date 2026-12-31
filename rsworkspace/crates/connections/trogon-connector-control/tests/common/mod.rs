@@ -254,7 +254,7 @@ pub fn start_request(request_id: &str) -> control_v1::StartConnectRequest {
 
 pub fn reconnect_request(request_id: &str, revision: u64) -> control_v1::ReconnectRequest {
     control_v1::ReconnectRequest {
-        resource: resources_v1::ConnectionResourceName {
+        resource: types::ConnectionResourceName {
             resource_parent: parent().into(),
             connection_id: types::ConnectionId {
                 value: CONNECTION.to_owned(),

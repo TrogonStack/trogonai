@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use trogon_decider::{EventData, EventDecode, Events, Evolve};
 use trogon_decider_nats::{TROGON_EVENT_TYPE, subject_current_position};
 use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult, Headers, StreamPosition};
-use trogonai_proto::board::tasks::v1::{self, __buffa::oneof::task_graph_event::Event};
+use trogonai_board_coordination_proto::tasks::v1::{self, __buffa::oneof::task_graph_event::Event};
 
 fn graph_error(error: &anyhow::Error) -> Option<&GraphError> {
     error.chain().find_map(|cause| cause.downcast_ref::<GraphError>())

@@ -2,16 +2,14 @@
 //! kind, so one live grant per combination is a stream rule.
 
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
-use trogonai_proto::agent_vault::v1alpha1;
+use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::GrantState;
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{AgentId, GrantId, ItemKind, UseKind};
 use crate::evidence::GrantEvidence;
 
-fn grant_event(
-    payload: impl Into<trogonai_proto::agent_vault::VaultUseGrantEventCase>,
-) -> v1alpha1::VaultUseGrantEvent {
+fn grant_event(payload: impl Into<trogonai_agent_vault_proto::VaultUseGrantEventCase>) -> v1alpha1::VaultUseGrantEvent {
     v1alpha1::VaultUseGrantEvent {
         event: Some(payload.into()),
     }
@@ -94,6 +92,7 @@ impl Decider for GrantVaultUse {
             item_id: command.evidence.item_id().to_proto().into(),
             agent_id: command.agent_id.to_proto().into(),
             use_kind: command.use_kind.to_proto(),
+            identity_version: Some(GrantId::IDENTITY_VERSION.into()),
         })))
     }
 }

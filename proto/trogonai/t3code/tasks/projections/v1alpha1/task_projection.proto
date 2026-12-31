@@ -1,0 +1,20 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.projections.v1alpha1;
+
+import "trogonai/t3code/tasks/state/v1alpha1/task_state.proto";
+
+// One row of the task read model, which also seeds command replay.
+message TaskProjection {
+  trogonai.t3code.tasks.state.v1alpha1.TaskState state = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Stream position of the last event folded into the state.
+  uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
+  // Newest accepted commands, so a retry finds its acceptance.
+  repeated AcceptedCommand accepted = 3;
+
+  message AcceptedCommand {
+    string event_id = 1 [features.field_presence = LEGACY_REQUIRED];
+    string fingerprint = 2 [features.field_presence = LEGACY_REQUIRED];
+    uint64 stream_position = 3 [features.field_presence = LEGACY_REQUIRED];
+  }
+}

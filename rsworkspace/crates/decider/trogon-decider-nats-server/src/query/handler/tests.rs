@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_nats::HeaderMap;
 use futures::future::BoxFuture;
 use trogon_decider_runtime::{AuthorizationDeniedError, CommandPrincipal, PrincipalKind, UnauthorizedError};
-use trogonai_proto::google::rpc::Code;
+use trogonai_base_proto::google::rpc::Code;
 
 use super::{QueryDispatcher, QueryHandler};
 use crate::constants::{CONTENT_TYPE_HEADER, DEFAULT_SUBJECT_PREFIX};
@@ -12,7 +12,7 @@ use crate::endpoint::SubjectPrefix;
 use crate::query::{QueryEndpoint, QueryReply, QueryRequest};
 use crate::status::find_detail;
 use crate::tenant_position::TenantPosition;
-use trogonai_proto::google::rpc::ErrorInfo;
+use trogonai_base_proto::google::rpc::ErrorInfo;
 
 struct Echo {
     endpoint: QueryEndpoint,

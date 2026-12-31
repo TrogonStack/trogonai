@@ -15,10 +15,12 @@ use board_domain::thread::{
     ActorProfile, Content, Message, SlackImportOrigin, ThreadAction, ThreadCommand, ThreadState,
 };
 use tokio::time::{sleep, timeout};
-use trogonai_proto::board::threads::v1::{
+use trogonai_board_threads_proto::threads::v1::{
     __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
 };
-use trogonai_proto::files::types_v1alpha1::{__buffa::oneof::provider_file_ref::Kind, SlackFileRef};
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::{
+    __buffa::oneof::provider_file_ref::Kind, SlackFileRef,
+};
 
 use crate::access::Caller;
 use crate::connector_identity::root_id;

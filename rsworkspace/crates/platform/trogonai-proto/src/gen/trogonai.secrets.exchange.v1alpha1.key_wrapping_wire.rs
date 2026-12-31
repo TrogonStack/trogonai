@@ -203,23 +203,23 @@ pub struct KeyWrappingContext {
     /// Field 1: `operation_id`
     #[serde(rename = "operationId", alias = "operation_id")]
     pub operation_id: ::buffa::MessageField<
-        super::super::super::platform::key_custody::v1alpha1::OperationId,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationId,
         ::buffa::Inline<
-            super::super::super::platform::key_custody::v1alpha1::OperationId,
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationId,
         >,
     >,
     /// Field 2: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::platform::key_custody::audit::v1alpha1::CorrelationId,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::audit::v1alpha1::CorrelationId,
         ::buffa::Inline<
-            super::super::super::platform::key_custody::audit::v1alpha1::CorrelationId,
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::audit::v1alpha1::CorrelationId,
         >,
     >,
     /// Field 3: `operation`
     #[serde(rename = "operation", with = "::buffa::json_helpers::proto_enum")]
     pub operation: ::buffa::EnumValue<
-        super::super::super::platform::key_custody::v1alpha1::KeyOperationKind,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyOperationKind,
     >,
     /// Field 4: `binding`
     #[serde(rename = "binding")]
@@ -565,9 +565,9 @@ pub struct KeyWrappingFailure {
     /// Field 1: `failure`
     #[serde(rename = "failure")]
     pub failure: ::buffa::MessageField<
-        super::super::super::platform::key_custody::v1alpha1::OperationFailure,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationFailure,
         ::buffa::Inline<
-            super::super::super::platform::key_custody::v1alpha1::OperationFailure,
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationFailure,
         >,
     >,
     /// Field 2: `effect`
@@ -1365,8 +1365,10 @@ pub struct WrapDekOutput {
     /// Field 2: `key_ref`
     #[serde(rename = "keyRef", alias = "key_ref")]
     pub key_ref: ::buffa::MessageField<
-        super::super::super::platform::key_custody::v1alpha1::KeyRef,
-        ::buffa::Inline<super::super::super::platform::key_custody::v1alpha1::KeyRef>,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
+        ::buffa::Inline<
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
+        >,
     >,
     /// Field 3: `wrapped_dek`
     #[serde(rename = "wrappedDek", alias = "wrapped_dek")]
@@ -1701,8 +1703,10 @@ pub struct UnwrapDekInput {
     /// Field 2: `key_ref`
     #[serde(rename = "keyRef", alias = "key_ref")]
     pub key_ref: ::buffa::MessageField<
-        super::super::super::platform::key_custody::v1alpha1::KeyRef,
-        ::buffa::Inline<super::super::super::platform::key_custody::v1alpha1::KeyRef>,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
+        ::buffa::Inline<
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
+        >,
     >,
     /// Field 3: `wrapped_dek`
     #[serde(rename = "wrappedDek", alias = "wrapped_dek")]
@@ -2205,8 +2209,10 @@ pub struct UnwrapDekOutput {
     /// Field 2: `key_ref`
     #[serde(rename = "keyRef", alias = "key_ref")]
     pub key_ref: ::buffa::MessageField<
-        super::super::super::platform::key_custody::v1alpha1::KeyRef,
-        ::buffa::Inline<super::super::super::platform::key_custody::v1alpha1::KeyRef>,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
+        ::buffa::Inline<
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
+        >,
     >,
     /// Field 3: `dek`
     #[serde(rename = "dek")]

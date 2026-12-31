@@ -139,8 +139,8 @@ pub struct ProviderConfigurationSpecification {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub parent: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 4: `provider`
     #[serde(
@@ -681,8 +681,10 @@ pub struct ProviderConfigurationArtifact {
     /// Field 3: `configuration_digest`
     #[serde(rename = "configurationDigest", alias = "configuration_digest")]
     pub configuration_digest: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
     /// Field 4: `required_features`
     #[serde(

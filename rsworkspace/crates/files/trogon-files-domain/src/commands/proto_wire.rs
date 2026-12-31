@@ -4,8 +4,8 @@
 
 use buffa::{MessageField, ProtoBox};
 use chrono::{DateTime, Utc};
-use trogonai_proto::convert::{datetime_from_timestamp, std_from_duration};
-use trogonai_proto::files::imports::v1alpha1;
+use trogonai_base_proto::convert::{datetime_from_timestamp, std_from_duration};
+use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{
     AbandonmentCause, AbandonmentCauseError, AttemptNumber, AttemptNumberError, ClaimCheck, ClaimCheckError,
@@ -68,8 +68,8 @@ fn timestamp<P: ProtoBox<buffa_types::google::protobuf::Timestamp>>(
     datetime_from_timestamp(required(field, name)?).map_err(|_| CommandWireError::InvalidTimestamp { field: name })
 }
 
-fn file_import_id<P: ProtoBox<trogonai_proto::files::types_v1alpha1::FileImportId>>(
-    field: &MessageField<trogonai_proto::files::types_v1alpha1::FileImportId, P>,
+fn file_import_id<P: ProtoBox<trogonai_files_proto::types_v1alpha1::FileImportId>>(
+    field: &MessageField<trogonai_files_proto::types_v1alpha1::FileImportId, P>,
 ) -> Result<FileImportId, CommandWireError> {
     Ok(FileImportId::try_from(required(field, "file_import_id")?)?)
 }

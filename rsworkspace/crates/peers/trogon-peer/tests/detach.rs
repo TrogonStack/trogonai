@@ -8,8 +8,8 @@ use trogon_peer::{
     Attach, AttachmentRef, CallerId, CollaborationRef, ConnectorId, Detach, DetachError, EnrollmentIdentity, Heartbeat,
     HeartbeatError, InstallationId, NativeSessionId, PeerId, PeerObservation, TenantId, TrustedPeerOwner,
 };
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::peers::{state_v1alpha1 as state, v1alpha1 as proto};
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_peers_proto::{state_v1alpha1 as state, v1alpha1 as proto};
 
 fn identity() -> EnrollmentIdentity {
     EnrollmentIdentity::new(
@@ -49,6 +49,7 @@ fn state(now: DateTime<Utc>) -> PeerState {
             collaboration_ref: Some("collaboration".to_owned()),
             display_name: Some("Peer".to_owned()),
             enrolled_at: MessageField::some(timestamp_from_datetime(&now)),
+            identity_version: Some(proto::PeerIdentityVersion::PEER_IDENTITY_VERSION_V1.into()),
         }),
         attachment: MessageField::some(attachment(&identity, "old_connector", 1, now)),
         availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),

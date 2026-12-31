@@ -1,7 +1,7 @@
 use super::ServiceFault;
 use crate::service_error_code::{ServiceErrorCode, ServiceErrorCodeError};
 use buffa::Enumeration as _;
-use trogonai_proto::google::rpc::{Code, Status};
+use trogonai_base_proto::google::rpc::{Code, Status};
 
 #[test]
 fn rejects_an_ok_coded_status() {

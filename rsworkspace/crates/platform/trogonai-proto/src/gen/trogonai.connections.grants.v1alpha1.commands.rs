@@ -32,8 +32,10 @@ pub struct PrepareConnectionGrant {
     /// Field 1: `grant_id`
     #[serde(rename = "grantId", alias = "grant_id")]
     pub grant_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionGrantId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        >,
     >,
     /// Field 2: `terms`
     #[serde(rename = "terms")]
@@ -44,8 +46,10 @@ pub struct PrepareConnectionGrant {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for PrepareConnectionGrant {
@@ -230,14 +234,18 @@ pub struct ActivateConnectionGrant {
     /// Field 1: `grant_id`
     #[serde(rename = "grantId", alias = "grant_id")]
     pub grant_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionGrantId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        >,
     >,
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ActivateConnectionGrant {
@@ -393,8 +401,10 @@ pub struct RenewConnectionGrant {
     /// Field 1: `grant_id`
     #[serde(rename = "grantId", alias = "grant_id")]
     pub grant_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionGrantId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        >,
     >,
     /// Field 2: `expires_at`
     #[serde(rename = "expiresAt", alias = "expires_at")]
@@ -405,8 +415,10 @@ pub struct RenewConnectionGrant {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RenewConnectionGrant {
@@ -592,8 +604,10 @@ pub struct RevokeConnectionGrant {
     /// Field 1: `grant_id`
     #[serde(rename = "grantId", alias = "grant_id")]
     pub grant_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionGrantId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        >,
     >,
     /// Field 2: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
@@ -601,8 +615,10 @@ pub struct RevokeConnectionGrant {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RevokeConnectionGrant {
@@ -773,14 +789,18 @@ pub struct ExpireConnectionGrant {
     /// Field 1: `grant_id`
     #[serde(rename = "grantId", alias = "grant_id")]
     pub grant_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionGrantId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        >,
     >,
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ExpireConnectionGrant {
@@ -935,14 +955,18 @@ pub struct RevokeOrphanedConnectionGrant {
     /// Field 1: `grant_id`
     #[serde(rename = "grantId", alias = "grant_id")]
     pub grant_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionGrantId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        >,
     >,
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RevokeOrphanedConnectionGrant {

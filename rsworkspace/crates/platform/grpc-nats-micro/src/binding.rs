@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use trogonai_proto::nats::micro::v1alpha1::{MethodOptions, ServiceOptions, SubjectLayout};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{MethodOptions, ServiceOptions, SubjectLayout};
 
 use crate::discovery_metadata::DiscoveryMetadata;
 use crate::discovery_metadata_input::DiscoveryMetadataInput;

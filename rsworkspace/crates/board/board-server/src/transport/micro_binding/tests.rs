@@ -1,5 +1,5 @@
 use super::*;
-use trogonai_proto::nats::micro::v1alpha1::{MethodOptions, SubjectLayout};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{MethodOptions, SubjectLayout};
 
 #[test]
 fn board_keeps_its_discovery_identity_and_existing_subjects() {

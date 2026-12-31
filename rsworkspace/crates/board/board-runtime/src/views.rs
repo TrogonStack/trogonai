@@ -14,7 +14,7 @@ use board_domain::{
 use sha2::{Digest, Sha256};
 use trogon_decider::Decider;
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
-use trogonai_proto::board::views::v1;
+use trogonai_board_coordination_proto::views::v1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ViewError {

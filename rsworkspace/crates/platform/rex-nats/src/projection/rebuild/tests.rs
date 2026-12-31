@@ -6,7 +6,7 @@ use buffa::Message;
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::rex::v1::{
+use trogonai_rex_proto::v1::{
     BlockSummary, EventEnvelope, HostSnapshot, Principal, ProgramStatusRecord, SessionCreated, SessionView,
     event_envelope,
 };

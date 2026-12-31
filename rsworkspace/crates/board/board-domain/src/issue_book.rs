@@ -94,7 +94,7 @@ impl TransferIdentity {
     }
 
     pub fn id(&self) -> TransferId {
-        TransferId(trogonai_proto::issues::transfer_identity_digest(
+        TransferId(trogonai_board_issues_proto::transfer_identity_digest(
             &self.source.board,
             &self.source.id,
             self.source.number,

@@ -1,7 +1,7 @@
 use super::{ServiceErrorCode, ServiceErrorCodeError};
 use crate::service_error_code_input::ServiceErrorCodeInput;
 use buffa::Enumeration as _;
-use trogonai_proto::google::rpc::Code;
+use trogonai_base_proto::google::rpc::Code;
 
 #[test]
 fn accepts_a_known_fault_code() {

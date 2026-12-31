@@ -24,7 +24,7 @@ use trogon_key_management_openbao::{
     ClientIdentity, ClientIdentitySource, DnsResolver, EgressPolicy, ExecuteHttp, JwtAssertionSource, OpenBaoEndpoint,
     OpenBaoHttpClient, OpenBaoLoginClient, OpenBaoLoginError, OpenBaoLoginToken, OpenBaoTransportError, TrustRoots,
 };
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 use zeroize::Zeroizing;
 
 use super::{OpenBaoTokenScope, OpenBaoTokenSource};

@@ -28,6 +28,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "tim
 trogon-dashboard-auth.workspace = true
 trogon-github-workflows = { path = "../../connector/trogon-github-workflows" }
 trogon-nats.workspace = true
+trogon-scheduler-domain.workspace = true
 trogon-std.workspace = true
 trogon-workflows = { path = "../trogon-workflows" }
 ulid.workspace = true

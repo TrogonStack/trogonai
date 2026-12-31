@@ -566,8 +566,8 @@ pub struct ManagedProviderServiceOverview {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub balance: ::buffa::MessageField<
-        super::super::super::super::google::r#type::Money,
-        ::buffa::Inline<super::super::super::super::google::r#type::Money>,
+        ::trogonai_base_proto::google::r#type::Money,
+        ::buffa::Inline<::trogonai_base_proto::google::r#type::Money>,
     >,
     /// Field 3: `credit_kind`
     #[serde(
@@ -1303,8 +1303,10 @@ pub struct ProviderSavedRouteProjection {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub configuration_digest: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
     /// Field 3: `observed_revision`
     #[serde(

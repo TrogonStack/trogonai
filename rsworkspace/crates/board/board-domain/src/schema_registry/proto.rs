@@ -2,7 +2,7 @@
 
 use buffa::MessageField;
 use serde_json::Value;
-use trogonai_proto::board::schemas::{BoardSchemaEventCase, SchemaEventCase, v1};
+use trogonai_board_threads_proto::schemas::{BoardSchemaEventCase, SchemaEventCase, v1};
 
 use super::{SchemaEvolveError, registered::RegisteredBoardSchema};
 use crate::principal_proto::{principal_from_proto, principal_to_proto};

@@ -1,0 +1,29 @@
+[
+  {
+    "name": "A missing schedule is an explicit state",
+    "type": "trogonai.scheduler.schedules.state.v1.State",
+    "message": { "state": "STATE_VALUE_MISSING" },
+    "valid": true
+  },
+  {
+    "name": "An absent state field is not a missing schedule",
+    "type": "trogonai.scheduler.schedules.state.v1.State",
+    "message": {},
+    "valid": false,
+    "expectedViolations": [{ "ruleId": "required", "fieldPath": [{ "fieldName": "state" }] }]
+  },
+  {
+    "name": "The zero state is unspecified",
+    "type": "trogonai.scheduler.schedules.state.v1.State",
+    "message": { "state": "STATE_VALUE_UNSPECIFIED" },
+    "valid": false,
+    "expectedViolations": [{ "ruleId": "enum.not_in", "fieldPath": [{ "fieldName": "state" }] }]
+  },
+  {
+    "name": "An unknown state number is rejected",
+    "type": "trogonai.scheduler.schedules.state.v1.State",
+    "message": { "state": -7 },
+    "valid": false,
+    "expectedViolations": [{ "ruleId": "enum.defined_only", "fieldPath": [{ "fieldName": "state" }] }]
+  }
+]

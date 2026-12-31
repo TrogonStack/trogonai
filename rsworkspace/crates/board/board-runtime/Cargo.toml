@@ -13,7 +13,14 @@ test-support = ["trogon-nats/test-support"]
 
 [dependencies]
 board-domain = { workspace = true }
-trogonai-proto = { workspace = true, features = ["board", "board-issues", "decider", "files", "tenants"] }
+trogonai-base-proto = { workspace = true }
+trogonai-board-coordination-proto = { workspace = true }
+trogonai-board-issues-proto = { workspace = true }
+trogonai-board-proto = { workspace = true }
+trogonai-board-threads-proto = { workspace = true }
+trogonai-connection-types-proto = { workspace = true }
+trogonai-identity-proto = { workspace = true }
+trogonai-files-proto = { workspace = true }
 buffa = { workspace = true }
 buffa-types = { workspace = true }
 trogon-decider = { workspace = true }

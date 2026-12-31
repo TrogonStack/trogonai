@@ -724,7 +724,9 @@ pub struct AuthorizationFailure {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec"
     )]
     pub cleanup_obligations: ::buffa::alloc::vec::Vec<
-        ::buffa::EnumValue<super::super::types::v1alpha1::CleanupObligationKind>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
+        >,
     >,
 }
 impl ::core::fmt::Debug for AuthorizationFailure {

@@ -17,8 +17,8 @@ use trogon_decider_nats::OptimisticConcurrencyConflictError;
 use trogon_decider_runtime::Event;
 use trogon_decider_wasm_runtime::{GuestDomainError, ModuleName, WasmCommandError, WasmExecutionResult};
 use trogon_semconv::attribute::DecisionOutcome;
-use trogonai_proto::decider::v1;
-use trogonai_proto::google::rpc::Status;
+use trogonai_base_proto::google::rpc::Status;
+use trogonai_base_proto::trogonai::decider::v1;
 
 use crate::constants::TYPE_URL_PREFIX;
 use crate::status::{self, FaultClass};

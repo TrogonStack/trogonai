@@ -20,7 +20,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["time", "rt"] }
 tracing = { workspace = true }
 trogon-nats = { workspace = true }
-trogonai-proto = { workspace = true, features = ["grpc-nats-micro"] }
+trogonai-base-proto = { workspace = true }
 
 [dev-dependencies]
 buffa-types = { workspace = true }

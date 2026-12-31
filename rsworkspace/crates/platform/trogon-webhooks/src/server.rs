@@ -14,7 +14,7 @@ use sha2::{Digest as _, Sha256};
 use trogon_nats::jetstream::{ClaimCheckPublisher, JetStreamPublisher, ObjectStorePut, PublishOutcome};
 use trogon_nats::{DottedNatsToken, MAX_SUBJECT_BYTES};
 use trogon_std::NonZeroDuration;
-use trogonai_proto::gateway::webhooks::v1;
+use trogonai_gateway_proto::webhooks::v1;
 
 use crate::headers::single_header;
 use crate::{AuthenticationError, DeliveryId, EndpointId, EndpointLookup, EndpointStatus, WebhookVerifier};

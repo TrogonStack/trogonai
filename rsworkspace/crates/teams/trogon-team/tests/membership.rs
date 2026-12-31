@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 use buffa::MessageField;
 use trogon_decider::{Decider, Evolve, TestCase, WritePrecondition};
 use trogon_team::{AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamState, TeamStreamId};
-use trogonai_proto::teams::{
+use trogonai_teams_proto::{
     AgentId, MemberAdded, MemberRemoved, ProjectId, TeamCreated, TeamEvent, TeamId, TeamScope, TeamStateSnapshot,
     TenantId,
 };

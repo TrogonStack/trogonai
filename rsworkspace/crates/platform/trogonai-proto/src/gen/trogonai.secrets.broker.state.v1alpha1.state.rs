@@ -683,12 +683,12 @@ impl<'de> ::serde::Deserialize<'de> for Acquisition {
                         }
                         "dispatched" => {
                             let v: ::core::option::Option<
-                                super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
                                         >::new(),
                                     ),
                                 )?;
@@ -709,12 +709,12 @@ impl<'de> ::serde::Deserialize<'de> for Acquisition {
                         }
                         "outcomeUnknown" | "outcome_unknown" => {
                             let v: ::core::option::Option<
-                                super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
                                         >::new(),
                                     ),
                                 )?;
@@ -838,9 +838,9 @@ pub struct SuccessfulAcquisition {
     /// Field 1: `credential_operation_id`
     #[serde(rename = "credentialOperationId", alias = "credential_operation_id")]
     pub credential_operation_id: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Field 2: `access_metadata`
@@ -1176,9 +1176,9 @@ impl<'de> ::serde::Deserialize<'de> for SuccessfulAcquisition {
             ) -> ::core::result::Result<SuccessfulAcquisition, A::Error> {
                 let mut __f_credential_operation_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
                         ::buffa::Inline<
-                            super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
                         >,
                     >,
                 > = None;
@@ -1198,9 +1198,9 @@ impl<'de> ::serde::Deserialize<'de> for SuccessfulAcquisition {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
                                             ::buffa::Inline<
-                                                super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
                                             >,
                                         >,
                                     >()?,

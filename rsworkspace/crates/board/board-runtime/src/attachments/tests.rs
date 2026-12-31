@@ -3,7 +3,7 @@ use std::io::Cursor;
 
 use async_nats::jetstream::object_store::ObjectMetadata;
 use board_domain::board::{AccessContext, BoardAction, Permission, Principal};
-use trogonai_proto::board::threads::v1::Attachment;
+use trogonai_board_threads_proto::threads::v1::Attachment;
 
 use super::{generate_id, principal_to_proto, valid_attachment_id};
 use crate::Store;

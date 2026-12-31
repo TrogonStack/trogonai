@@ -1,15 +1,22 @@
-//! Decode scheduler command protos into domain command types.
+//! Scheduler wire conversions shared by the generated command adapters.
 
-use trogonai_proto::content::v1alpha1 as content_v1alpha1;
-use trogonai_proto::convert::{TimestampConversionError, datetime_from_timestamp, std_from_duration};
-use trogonai_proto::scheduler::schedules::v1;
+mod generated;
+
+use trogonai_base_proto::convert::{
+    DurationConversionError as EncodeError, TimestampConversionError, datetime_from_timestamp, duration_from_std,
+    std_from_duration,
+};
+use trogonai_base_proto::trogon::content::v1alpha1 as content_v1alpha1;
+use trogonai_scheduler_proto::{state_v1 as state_wire, v1};
+use v1 as wire;
 
 use super::domain::{
-    CatchupWindow, Delivery, DeliveryRoute, EveryDuration, EveryStartsAt, MessageContent, MessageHeaders,
-    RRuleDateTime, RRuleExpression, RRuleTimezone, SamplingSource, SamplingSubject, Schedule, ScheduleEventStatus,
-    ScheduleHeaders, ScheduleId, ScheduleMessage, TtlDuration,
+    CatchupWindow, Delivery, DeliveryRoute, EveryDuration, EveryStartsAt, MessageContent, MessageEnvelope,
+    MessageHeaders, RRuleDateTime, RRuleExpression, RRuleTimezone, SamplingSource, SamplingSubject, Schedule,
+    ScheduleEventDelivery, ScheduleEventSchedule, ScheduleHeaders, ScheduleMessage, TtlDuration,
 };
-use super::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule};
+#[cfg(test)]
+use super::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule, domain::ScheduleEventStatus};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CommandWireError {
@@ -26,7 +33,7 @@ pub enum CommandWireError {
     #[error("invalid ttl duration: {0}")]
     InvalidTtl(#[from] super::domain::TtlDurationError),
     #[error("invalid catch-up window: {0}")]
-    InvalidCatchupWindow(#[from] trogonai_proto::convert::DurationConversionError),
+    InvalidCatchupWindow(#[from] trogonai_base_proto::convert::DurationConversionError),
     #[error("invalid every duration: {0}")]
     InvalidEvery(#[from] super::domain::EveryDurationError),
     #[error("invalid every starts_at: {0}")]
@@ -46,96 +53,29 @@ pub enum CommandWireError {
     #[error("invalid timestamp: {0}")]
     InvalidTimestamp(#[from] TimestampConversionError),
     #[error("invalid duration")]
-    InvalidDuration(#[from] trogonai_proto::convert::StdDurationConversionError),
+    InvalidDuration(#[from] trogonai_base_proto::convert::StdDurationConversionError),
     #[error("message content is not valid utf-8: {0}")]
     InvalidMessageContentUtf8(#[from] std::str::Utf8Error),
 }
 
-impl TryFrom<v1::CreateSchedule> for CreateSchedule {
-    type Error = CommandWireError;
-
-    fn try_from(value: v1::CreateSchedule) -> Result<Self, Self::Error> {
-        if value.schedule_id.is_empty() {
-            return Err(CommandWireError::MissingField("schedule_id"));
-        }
-
-        let schedule = value
-            .schedule
-            .as_option()
-            .ok_or(CommandWireError::MissingField("schedule"))?;
-        Ok(Self {
-            id: ScheduleId::parse(&value.schedule_id)?,
-            status: status_from_proto(
-                value
-                    .status
-                    .as_option()
-                    .ok_or(CommandWireError::MissingField("status"))?,
-            )?,
-            catchup_window: schedule
-                .catchup_window
-                .as_option()
-                .map(std_from_duration)
-                .transpose()?
-                .map(CatchupWindow::new)
-                .transpose()?,
-            schedule: schedule_from_proto(schedule)?,
-            delivery: delivery_from_proto(
-                value
-                    .delivery
-                    .as_option()
-                    .ok_or(CommandWireError::MissingField("delivery"))?,
-            )?,
-            message: message_from_proto(
-                value
-                    .message
-                    .as_option()
-                    .ok_or(CommandWireError::MissingField("message"))?,
-            )?,
-        })
-    }
+fn catchup_window_from_proto(schedule: &wire::Schedule) -> Result<Option<CatchupWindow>, CommandWireError> {
+    schedule
+        .catchup_window
+        .as_option()
+        .map(|duration| Ok(CatchupWindow::new(std_from_duration(duration)?)?))
+        .transpose()
 }
 
-impl TryFrom<v1::PauseSchedule> for PauseSchedule {
-    type Error = CommandWireError;
-
-    fn try_from(value: v1::PauseSchedule) -> Result<Self, Self::Error> {
-        if value.schedule_id.is_empty() {
-            return Err(CommandWireError::MissingField("schedule_id"));
-        }
-        Ok(PauseSchedule::new(ScheduleId::parse(&value.schedule_id)?))
-    }
-}
-
-impl TryFrom<v1::RemoveSchedule> for RemoveSchedule {
-    type Error = CommandWireError;
-
-    fn try_from(value: v1::RemoveSchedule) -> Result<Self, Self::Error> {
-        if value.schedule_id.is_empty() {
-            return Err(CommandWireError::MissingField("schedule_id"));
-        }
-        Ok(RemoveSchedule::new(ScheduleId::parse(&value.schedule_id)?))
-    }
-}
-
-impl TryFrom<v1::ResumeSchedule> for ResumeSchedule {
-    type Error = CommandWireError;
-
-    fn try_from(value: v1::ResumeSchedule) -> Result<Self, Self::Error> {
-        if value.schedule_id.is_empty() {
-            return Err(CommandWireError::MissingField("schedule_id"));
-        }
-        Ok(ResumeSchedule::new(ScheduleId::parse(&value.schedule_id)?))
-    }
-}
-
-fn status_from_proto(status: &v1::ScheduleStatus) -> Result<ScheduleEventStatus, CommandWireError> {
-    let Some(kind) = status.kind.as_ref() else {
-        return Err(CommandWireError::InvalidStatus);
-    };
-    Ok(match kind {
-        v1::schedule_status::Kind::Scheduled(_) => ScheduleEventStatus::Scheduled,
-        v1::schedule_status::Kind::Paused(_) => ScheduleEventStatus::Paused,
-    })
+fn schedule_to_proto(
+    schedule: &Schedule,
+    catchup_window: Option<&CatchupWindow>,
+) -> Result<wire::Schedule, EncodeError> {
+    let mut wire = v1::Schedule::try_from(&ScheduleEventSchedule::from(schedule))?;
+    wire.catchup_window = catchup_window
+        .map(|window| duration_from_std(window.as_duration()))
+        .transpose()?
+        .into();
+    Ok(wire)
 }
 
 fn schedule_from_proto(schedule: &v1::Schedule) -> Result<Schedule, CommandWireError> {
@@ -204,8 +144,12 @@ fn schedule_from_proto(schedule: &v1::Schedule) -> Result<Schedule, CommandWireE
     }
 }
 
-fn timezone_id_from_proto(timezone: Option<&trogonai_proto::google::r#type::TimeZone>) -> Option<String> {
+fn timezone_id_from_proto(timezone: Option<&trogonai_base_proto::google::r#type::TimeZone>) -> Option<String> {
     timezone.map(|value| value.id.clone()).filter(|id| !id.is_empty())
+}
+
+fn delivery_to_proto(delivery: &Delivery) -> Result<wire::Delivery, EncodeError> {
+    wire::Delivery::try_from(&ScheduleEventDelivery::from(delivery))
 }
 
 fn delivery_from_proto(delivery: &v1::Delivery) -> Result<Delivery, CommandWireError> {
@@ -234,6 +178,10 @@ fn delivery_from_proto(delivery: &v1::Delivery) -> Result<Delivery, CommandWireE
         ttl,
         source,
     })
+}
+
+fn message_to_proto(message: &ScheduleMessage) -> Result<wire::Message, EncodeError> {
+    Ok(wire::Message::from(&MessageEnvelope::from(message)))
 }
 
 fn message_from_proto(message: &v1::Message) -> Result<ScheduleMessage, CommandWireError> {

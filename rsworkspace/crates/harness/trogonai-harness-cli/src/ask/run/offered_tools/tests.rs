@@ -138,3 +138,25 @@ fn withholding_shell_withholds_shell_session_too() {
     assert!(registered(&registry).contains(&"shell"));
     assert!(!registered(&registry).contains(&"shell_session"));
 }
+
+#[test]
+fn only_tools_rejects_adjustments_duplicates_and_empty_names() {
+    for value in [
+        "only:",
+        "only:skill,",
+        "only:+skill",
+        "only:skill,-memory",
+        "only:skill, skill",
+    ] {
+        assert!(OfferedTools::parse(value).is_err(), "{value}");
+    }
+}
+
+#[test]
+fn only_tools_removes_every_other_entry() {
+    let mut registry = builtin_registry();
+    OfferedTools::parse("only:memory,file_info")
+        .unwrap()
+        .apply(&mut registry);
+    assert_eq!(registered(&registry), ["file_info", "memory"]);
+}

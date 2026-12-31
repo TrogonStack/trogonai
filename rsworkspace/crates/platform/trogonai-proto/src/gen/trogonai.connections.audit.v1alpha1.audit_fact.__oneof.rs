@@ -14,7 +14,7 @@ pub mod connection_audit_fact {
         ),
         IdentityProbe(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::types::v1alpha1::AuthorizationAttemptRef,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
             >,
         ),
     }
@@ -53,21 +53,12 @@ pub mod connection_audit_fact {
         }
     }
     impl From<
-        super::super::super::super::super::types::v1alpha1::AuthorizationAttemptRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
     > for Authorization {
         fn from(
-            v: super::super::super::super::super::types::v1alpha1::AuthorizationAttemptRef,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         ) -> Self {
             Self::IdentityProbe(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::types::v1alpha1::AuthorizationAttemptRef,
-    > for ::core::option::Option<Authorization> {
-        fn from(
-            v: super::super::super::super::super::types::v1alpha1::AuthorizationAttemptRef,
-        ) -> Self {
-            Self::Some(Authorization::from(v))
         }
     }
     impl ::serde::Serialize for Authorization {
@@ -166,7 +157,7 @@ pub mod connection_use_completed {
     pub enum ProviderRequest {
         ProviderRequestId(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::types::v1alpha1::ProviderRequestId,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderRequestId,
             >,
         ),
         ProviderRequestAbsence(
@@ -174,20 +165,13 @@ pub mod connection_use_completed {
         ),
     }
     impl ::buffa::Oneof for ProviderRequest {}
-    impl From<super::super::super::super::super::types::v1alpha1::ProviderRequestId>
-    for ProviderRequest {
+    impl From<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderRequestId,
+    > for ProviderRequest {
         fn from(
-            v: super::super::super::super::super::types::v1alpha1::ProviderRequestId,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderRequestId,
         ) -> Self {
             Self::ProviderRequestId(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::types::v1alpha1::ProviderRequestId>
-    for ::core::option::Option<ProviderRequest> {
-        fn from(
-            v: super::super::super::super::super::types::v1alpha1::ProviderRequestId,
-        ) -> Self {
-            Self::Some(ProviderRequest::from(v))
         }
     }
     impl ::serde::Serialize for ProviderRequest {

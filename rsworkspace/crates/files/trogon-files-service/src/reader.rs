@@ -11,7 +11,7 @@ use trogon_decider_runtime::{
 };
 use trogon_files_domain::domain::FileImportId;
 use trogon_files_domain::{EvolveError, FileImportState};
-use trogonai_proto::files::imports::{FileImportEventPayloadError, v1alpha1};
+use trogonai_files_proto::imports::{FileImportEventPayloadError, v1alpha1};
 
 use crate::subjects::{FileImportSubjectError, FileImportSubjects};
 

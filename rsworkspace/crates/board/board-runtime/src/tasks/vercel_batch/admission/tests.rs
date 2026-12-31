@@ -1,6 +1,6 @@
 use super::*;
 use trogon_decider::testing::TestCase;
-use trogonai_proto::board::threads::v1::TaskBatchItem;
+use trogonai_board_threads_proto::threads::v1::TaskBatchItem;
 
 fn attempt(id: &str) -> TaskBatchReservationAttempt {
     TaskBatchReservationAttempt {

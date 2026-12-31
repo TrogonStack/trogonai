@@ -66,28 +66,19 @@ pub mod protect_stage_promotion_response {
     pub enum Result {
         Protection(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
             >,
         ),
         Failure(::buffa::alloc::boxed::Box<super::super::super::ResolveFailure>),
     }
     impl ::buffa::Oneof for Result {}
     impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
     > for Result {
         fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
         ) -> Self {
             Self::Protection(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::StagePromotionProtection,
-    > for ::core::option::Option<Result> {
-        fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::StagePromotionProtection,
-        ) -> Self {
-            Self::Some(Result::from(v))
         }
     }
     impl From<super::super::super::ResolveFailure> for Result {
@@ -175,50 +166,32 @@ pub mod close_stage_request {
     pub enum Evidence {
         Promotion(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
             >,
         ),
         Discard(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
             >,
         ),
     }
     impl ::buffa::Oneof for Evidence {}
     impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
     > for Evidence {
         fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
         ) -> Self {
             Self::Promotion(::buffa::alloc::boxed::Box::new(v))
         }
     }
     impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::StagePromotionProtection,
-    > for ::core::option::Option<Evidence> {
-        fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::StagePromotionProtection,
-        ) -> Self {
-            Self::Some(Evidence::from(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
     > for Evidence {
         fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
         ) -> Self {
             Self::Discard(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
-    > for ::core::option::Option<Evidence> {
-        fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
-        ) -> Self {
-            Self::Some(Evidence::from(v))
         }
     }
     impl ::serde::Serialize for Evidence {

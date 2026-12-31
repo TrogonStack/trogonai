@@ -14,6 +14,7 @@ use trogon_connector_control::connection_grants::{ConnectionGrantRead, Connectio
 use trogon_connector_control::connection_permissions::{ConnectionPermissionRead, ConnectionPermissionState};
 use trogon_connector_control::runtime::ConnectorRuntime;
 use trogon_nats::test_support::JetStreamTestServer;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
 use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentId, AgentRevisionRef};
 use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
 use trogonai_proto::connections::audit::v1alpha1::{
@@ -33,7 +34,6 @@ use trogonai_proto::connections::types::v1alpha1::{
     InvocationId, ProjectResourceParent, ProviderAccountRef, ProviderScope, ProxyBinding, ProxyBindingId,
     ProxyBindingRef, connection_owner, provider_account_ref,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
 use trogonai_proto::policy::connection_permissions::state::v1alpha1 as permission_state;
 use trogonai_proto::policy::connection_permissions::v1alpha1::{

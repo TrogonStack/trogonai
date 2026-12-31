@@ -1,7 +1,7 @@
 //! Conversions between reactor values and their stored protobuf form.
 
 use buffa::{EnumValue, MessageField};
-use trogonai_proto::board::reactors::{ReactorEventCase, state_v1, v1};
+use trogonai_board_coordination_proto::reactors::{ReactorEventCase, state_v1, v1};
 
 use super::{
     ReactorEvolveError,

@@ -1,0 +1,21 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.queries.v1alpha1;
+
+import "trogon/nats/micro/v1alpha1/options.proto";
+import "trogonai/t3code/tasks/queries/v1alpha1/get_task_request.proto";
+import "trogonai/t3code/tasks/queries/v1alpha1/get_task_response.proto";
+import "trogonai/t3code/tasks/queries/v1alpha1/list_tasks_request.proto";
+import "trogonai/t3code/tasks/queries/v1alpha1/list_tasks_response.proto";
+
+// The caller's principal comes from the delivered subject (ADR#0082).
+service TaskQueryService {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "1.0.0"
+    description: "Reads tasks belonging to the caller"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+}

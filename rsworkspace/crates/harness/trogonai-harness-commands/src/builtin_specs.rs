@@ -41,7 +41,7 @@ pub static TOP_LEVEL_SPECS: [TopLevelSpec; 28] = [
             "--prompt-permissions",
             "Let JSON and --quiet runs ask for permission when stdin is a terminal",
         ),
-        OptionDoc::new("--tools <all|+name,-name>", "Offer every tool, or add and remove tools from the default set"),
+        OptionDoc::new("--tools <all|only:name,...|+name,-name>", "Offer every tool, only named tools, or adjust the default set"),
         OptionDoc::new(
             "--timeout SECS",
             "Stop a shell command after SECS when the command sets no timeout of its own",

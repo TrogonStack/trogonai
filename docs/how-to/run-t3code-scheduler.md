@@ -2,7 +2,9 @@
 
 `t3code-scheduler` runs outside T3 Code. It stores schedules, answers NATS
 requests and publishes a message when a task is due. The application that
-owns the task still starts the work and records its outcome.
+owns the task still starts the work and records its outcome. The
+[T3 Code task service](./run-t3code-tasks.md) can keep the task definitions,
+run history and timers for it.
 
 ## Prepare a NATS account
 

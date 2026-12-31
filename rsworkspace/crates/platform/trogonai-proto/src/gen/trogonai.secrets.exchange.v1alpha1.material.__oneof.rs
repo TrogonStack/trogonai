@@ -8,25 +8,18 @@ pub mod submit_material_response {
     pub enum Result {
         Written(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::v1alpha1::SecretVersionRef,
+                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
             >,
         ),
         Failure(::buffa::alloc::boxed::Box<super::super::super::ResolveFailure>),
     }
     impl ::buffa::Oneof for Result {}
-    impl From<super::super::super::super::super::v1alpha1::SecretVersionRef> for Result {
+    impl From<::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef>
+    for Result {
         fn from(
-            v: super::super::super::super::super::v1alpha1::SecretVersionRef,
+            v: ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
         ) -> Self {
             Self::Written(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::v1alpha1::SecretVersionRef>
-    for ::core::option::Option<Result> {
-        fn from(
-            v: super::super::super::super::super::v1alpha1::SecretVersionRef,
-        ) -> Self {
-            Self::Some(Result::from(v))
         }
     }
     impl From<super::super::super::ResolveFailure> for Result {

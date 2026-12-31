@@ -1,4 +1,5 @@
 mod gateway;
+mod schedules;
 
 use super::{Engine, GitHubSettings};
 use crate::api::{ControlRunRequest, Run, SaveWorkflowRequest, StartRunRequest, Workflow};

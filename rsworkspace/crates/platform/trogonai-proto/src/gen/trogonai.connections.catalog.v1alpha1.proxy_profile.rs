@@ -22,8 +22,10 @@ pub struct ProxyProfile {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub restrictions: ::buffa::MessageField<
-        super::super::types::v1alpha1::HttpRequestRestrictions,
-        ::buffa::Inline<super::super::types::v1alpha1::HttpRequestRestrictions>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions,
+        >,
     >,
     /// Field 3: `limits`
     #[serde(
@@ -61,7 +63,7 @@ pub struct ProxyProfile {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub transport_profile: ::buffa::EnumValue<
-        super::super::types::v1alpha1::HttpTransportProfile,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpTransportProfile,
     >,
     /// Exact bytes of a reviewed versioned declarative policy. Missing runtime
     /// support, unknown id or digest mismatch fails admission, never falls back
@@ -483,8 +485,10 @@ pub struct ResponsePolicyRef {
     /// Field 2: `policy_digest`
     #[serde(rename = "policyDigest", alias = "policy_digest")]
     pub policy_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ResponsePolicyRef {
@@ -638,15 +642,17 @@ pub struct ApiDestination {
     /// Field 1: `id`
     #[serde(rename = "id")]
     pub id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ApiDestinationId,
-        ::buffa::Inline<super::super::types::v1alpha1::ApiDestinationId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ApiDestinationId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ApiDestinationId,
+        >,
     >,
     /// Field 2: `upstream`
     #[serde(rename = "upstream")]
     pub upstream: ::buffa::MessageField<
-        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         ::buffa::Inline<
-            super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+            ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         >,
     >,
     /// When no destination id was selected, only this entry may be used for its
@@ -670,8 +676,10 @@ pub struct ApiDestination {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub file_import_rules: ::buffa::MessageField<
-        super::super::types::v1alpha1::HttpRequestRestrictions,
-        ::buffa::Inline<super::super::types::v1alpha1::HttpRequestRestrictions>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions,
+        >,
     >,
     #[serde(flatten)]
     pub authentication: ::core::option::Option<
@@ -945,24 +953,26 @@ impl<'de> ::serde::Deserialize<'de> for ApiDestination {
             ) -> ::core::result::Result<ApiDestination, A::Error> {
                 let mut __f_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ApiDestinationId,
-                        ::buffa::Inline<super::super::types::v1alpha1::ApiDestinationId>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ApiDestinationId,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ApiDestinationId,
+                        >,
                     >,
                 > = None;
                 let mut __f_upstream: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+                        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
                         ::buffa::Inline<
-                            super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+                            ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
                         >,
                     >,
                 > = None;
                 let mut __f_default_for_authentication: ::core::option::Option<bool> = None;
                 let mut __f_file_import_rules: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::HttpRequestRestrictions,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions,
                         ::buffa::Inline<
-                            super::super::types::v1alpha1::HttpRequestRestrictions,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions,
                         >,
                     >,
                 > = None;
@@ -976,9 +986,9 @@ impl<'de> ::serde::Deserialize<'de> for ApiDestination {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ApiDestinationId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ApiDestinationId,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::ApiDestinationId,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ApiDestinationId,
                                             >,
                                         >,
                                     >()?,
@@ -989,9 +999,9 @@ impl<'de> ::serde::Deserialize<'de> for ApiDestination {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+                                            ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
                                             ::buffa::Inline<
-                                                super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+                                                ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
                                             >,
                                         >,
                                     >()?,
@@ -1017,9 +1027,9 @@ impl<'de> ::serde::Deserialize<'de> for ApiDestination {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::HttpRequestRestrictions,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::HttpRequestRestrictions,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions,
                                             >,
                                         >,
                                     >()?,
@@ -1027,12 +1037,12 @@ impl<'de> ::serde::Deserialize<'de> for ApiDestination {
                         }
                         "credentialRole" | "credential_role" => {
                             let v: ::core::option::Option<
-                                super::super::types::v1alpha1::CredentialRoleName,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::types::v1alpha1::CredentialRoleName,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
                                         >::new(),
                                     ),
                                 )?;
@@ -1140,8 +1150,10 @@ pub struct CredentialInjection {
     /// Field 1: `role`
     #[serde(rename = "role")]
     pub role: ::buffa::MessageField<
-        super::super::types::v1alpha1::CredentialRoleName,
-        ::buffa::Inline<super::super::types::v1alpha1::CredentialRoleName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
+        >,
     >,
     #[serde(flatten)]
     pub placement: ::core::option::Option<
@@ -1384,9 +1396,9 @@ impl<'de> ::serde::Deserialize<'de> for CredentialInjection {
             ) -> ::core::result::Result<CredentialInjection, A::Error> {
                 let mut __f_role: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::CredentialRoleName,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
                         ::buffa::Inline<
-                            super::super::types::v1alpha1::CredentialRoleName,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
                         >,
                     >,
                 > = None;
@@ -1400,9 +1412,9 @@ impl<'de> ::serde::Deserialize<'de> for CredentialInjection {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::CredentialRoleName,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::CredentialRoleName,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
                                             >,
                                         >,
                                     >()?,
@@ -1673,9 +1685,9 @@ pub struct IdentityHttpGet {
     /// Field 1: `host`
     #[serde(rename = "host")]
     pub host: ::buffa::MessageField<
-        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         ::buffa::Inline<
-            super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+            ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         >,
     >,
     /// Field 2: `path`
@@ -1816,9 +1828,9 @@ pub struct IdentityGraphqlQuery {
     /// Field 1: `host`
     #[serde(rename = "host")]
     pub host: ::buffa::MessageField<
-        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         ::buffa::Inline<
-            super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+            ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         >,
     >,
     /// Field 2: `path`
