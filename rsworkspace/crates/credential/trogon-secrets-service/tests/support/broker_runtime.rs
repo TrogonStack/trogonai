@@ -88,11 +88,9 @@ use openbao_fixture::OpenBaoFixture;
 mod broker_reopen;
 use broker_reopen::{BrokerAuthorization, BrokerSetup, BrokerTransport};
 
-const SERVICE: &str = "relay";
-const GRANT: &str = "grant";
-const MODELS: &str = "models";
-const OPENROUTER_KEY: &str = "key";
-const OPENROUTER_LIFETIME: Duration = Duration::from_secs(3600);
+#[path = "broker_runtime/constants.rs"]
+mod runtime_constants;
+use runtime_constants::{BINDING, CORRELATION, GRANT, MODELS, OPENROUTER_KEY, OPENROUTER_LIFETIME, PROJECT, SERVICE};
 
 // The signed HTTP binding in the relay restricts method and path. Custody
 // independently matches the full project/grant/binding and pins the host.
@@ -241,9 +239,6 @@ impl GrantPins {
         Ok(pin.id.clone())
     }
 }
-const BINDING: &str = "binding";
-const PROJECT: &str = "project";
-const CORRELATION: &str = "correlation-1";
 
 type History = CredentialHistoryStore<JetStreamStore<CredentialHistorySubjects>>;
 

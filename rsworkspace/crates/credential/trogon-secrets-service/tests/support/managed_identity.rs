@@ -15,8 +15,21 @@ use trogon_secrets_service::{
 use trogonai_proto::connections::{connections::state::v1alpha1::Connection, types::v1alpha1 as types};
 use zeroize::Zeroizing;
 
-const KEY: &str = "provider-identity";
-const POLICY: &str = r#"path "token-set-test/hmac/provider-identity/sha2-256" { capabilities = ["update"] }"#;
+#[path = "managed_identity/constants.rs"]
+mod managed_identity_constants;
+use managed_identity_constants::{KEY, POLICY};
+
+#[derive(serde::Serialize)]
+struct CreateHmacKeyRequest {
+    r#type: &'static str,
+    key_size: u8,
+}
+
+#[derive(serde::Serialize)]
+struct HmacRequest {
+    input: String,
+    key_version: u8,
+}
 
 pub(super) struct Setup {
     pub address: String,
@@ -54,7 +67,10 @@ impl Setup {
             client
                 .post(&url)
                 .header("X-Vault-Token", self.admin.as_str())
-                .json(&serde_json::json!({"type":"hmac","key_size":32}))
+                .json(&CreateHmacKeyRequest {
+                    r#type: "hmac",
+                    key_size: 32,
+                })
                 .send()
                 .await
                 .map_err(|_| ())?
@@ -116,7 +132,10 @@ impl Identity {
             .client
             .post(format!("{}/v1/token-set-test/hmac/{KEY}/sha2-256", self.address))
             .header("X-Vault-Token", self.token.as_str())
-            .json(&serde_json::json!({"input": STANDARD.encode(framed), "key_version": 1}))
+            .json(&HmacRequest {
+                input: STANDARD.encode(framed),
+                key_version: 1,
+            })
             .send()
             .await
             .map_err(|_| ())?
