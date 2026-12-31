@@ -101,6 +101,13 @@ async fn proxy_publishes_external_authentication_and_only_a_verified_public_sess
         tenant: tenant(),
         nats: NatsConfig::from_url("nats://localhost:4222"),
     };
+    let claims = proxy_claims(&issuer);
+    let member = TenantMembership::for_oidc_subject(
+        a2a_auth_callout::TenantAccount::parse(relay.tenant.as_str()).unwrap(),
+        &OidcIssuerUrl::parse(&issuer.issuer).unwrap(),
+        &ExternalSubject::new(claims["sub"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
     let app = proxy_app(&issuer, relay, None);
     for path in [WELL_KNOWN_AUTHENTICATION_PATH, AUTHENTICATION_CONFIG_PATH] {
         let reply = send(&app, get(&format!("{path}?v=1")), StatusCode::OK).await;
@@ -127,7 +134,6 @@ async fn proxy_publishes_external_authentication_and_only_a_verified_public_sess
     }
     send(&app, get("/auth/callback"), StatusCode::NOT_FOUND).await;
     let session = || get("/auth/session");
-    let claims = proxy_claims(&issuer);
     let token = sign(&issuer, &claims);
     let mut untrusted = session();
     untrusted
@@ -165,7 +171,7 @@ async fn proxy_publishes_external_authentication_and_only_a_verified_public_sess
     assert_eq!(value["external"], true);
     assert_eq!(value["issuer"], issuer.issuer);
     assert_eq!(value["subject"], claims["sub"]);
-    assert_eq!(value["principal"], "alice");
+    assert_eq!(value["principal"], member.principal().id().as_str());
     assert_eq!(value["displayName"], "Reader");
     assert_eq!(value["expiresAtMs"], claims["exp"].as_u64().unwrap() * 1000);
     let tag = value["sessionTag"].as_str().unwrap();
