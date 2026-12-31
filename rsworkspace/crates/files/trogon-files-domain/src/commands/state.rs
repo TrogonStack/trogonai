@@ -3,9 +3,9 @@ use std::ops::Deref;
 use buffa::{MessageField, ProtoBox};
 use chrono::{DateTime, Utc};
 use trogon_decider::{Evolve, StateSnapshot};
-use trogonai_proto::convert::datetime_from_timestamp;
-use trogonai_proto::files::imports::{AttemptOutcomeKind, FileImportEventCase, state_v1alpha1 as state, v1alpha1};
-use trogonai_proto::files::types_v1alpha1 as types;
+use trogonai_base_proto::convert::datetime_from_timestamp;
+use trogonai_files_proto::imports::{AttemptOutcomeKind, FileImportEventCase, state_v1alpha1 as state, v1alpha1};
+use trogonai_files_proto::types_v1alpha1 as types;
 
 use super::domain::{AttemptNumber, ConnectionResourceName, FetchFailureReason, ProviderFileRef, RequesterRef};
 

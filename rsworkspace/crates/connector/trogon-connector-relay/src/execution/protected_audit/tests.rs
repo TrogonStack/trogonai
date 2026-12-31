@@ -17,6 +17,7 @@ use trogon_secrets_service::broker::admission::{
     AdmissionError, ConnectionAuditHistory, ConnectionGrantRecord, ConnectionGrantStateSource, InvocationAuditSource,
     InvocationQuery,
 };
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
 use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentRevisionRef};
 use trogonai_proto::connections::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, ModelInferenceUse, ProviderRequestAbsence, WorkloadUse,
@@ -31,7 +32,6 @@ use trogonai_proto::connections::types::v1alpha1::{
     ConnectionUseResult, ConnectorId, ConnectorReleaseId, ConnectorReleaseRef, Digest, InvocationId, McpBindingId,
     McpToolName, PrincipalId, ProjectResourceParent, ProviderAccountRef, ProxyBindingId, provider_account_ref,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
 use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;

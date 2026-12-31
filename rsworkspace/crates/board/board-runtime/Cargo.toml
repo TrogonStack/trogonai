@@ -20,7 +20,7 @@ trogonai-board-proto = { workspace = true }
 trogonai-board-threads-proto = { workspace = true }
 trogonai-connection-types-proto = { workspace = true }
 trogonai-identity-proto = { workspace = true }
-trogonai-proto = { workspace = true, features = ["files"] }
+trogonai-files-proto = { workspace = true }
 buffa = { workspace = true }
 buffa-types = { workspace = true }
 trogon-decider = { workspace = true }

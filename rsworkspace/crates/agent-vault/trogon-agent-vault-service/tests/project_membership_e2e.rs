@@ -28,8 +28,8 @@ use trogon_project_membership_service::service::MembershipService;
 use trogon_project_membership_service::subjects::MembershipSubjects;
 use trogon_project_membership_service::{host, serve, topology};
 use trogonai_base_proto::google::rpc::Status;
-use trogonai_proto::project_memberships::service_v1alpha1 as proto;
-use trogonai_proto::project_memberships::{ProjectMembershipRequestCase, v1alpha1};
+use trogonai_project_memberships_proto::service_v1alpha1 as proto;
+use trogonai_project_memberships_proto::{ProjectMembershipRequestCase, v1alpha1};
 
 const PROJECT: &str = "project-1";
 const WAIT: Duration = Duration::from_secs(20);

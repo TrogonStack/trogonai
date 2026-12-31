@@ -2,8 +2,8 @@ use buffa::{EnumValue, Message, MessageField, MessageName};
 use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType};
 
-use crate::files::imports::{FileImportEventCase, FileImportEventPayloadError, state_v1alpha1, v1alpha1};
-use crate::files::types_v1alpha1;
+use crate::imports::{FileImportEventCase, FileImportEventPayloadError, state_v1alpha1, v1alpha1};
+use crate::types_v1alpha1;
 
 const FILE_IMPORT_ID: &str = "00000000-0000-5000-8000-000000000001";
 

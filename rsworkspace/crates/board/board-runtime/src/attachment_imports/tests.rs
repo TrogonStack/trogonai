@@ -30,13 +30,13 @@ use trogonai_board_threads_proto::threads::v1::{
     AttachmentAvailability, ProviderSource, ThreadChange, ThreadEvent, TransferFenceDeclined,
     transfer_fence_declined::Reason,
 };
+use trogonai_files_proto::imports::v1alpha1::{
+    __buffa::oneof::file_import_status::Kind as StatusKind, FileImportFailedStatus, FileImportPending,
+    FileImportStatus, FileImportStoredStatus, GetFileImportRequest, GetFileImportResponse, ImportFile, RetryFileImport,
+};
 use trogonai_identity_proto::trogonai::files::types::v1alpha1::__buffa::oneof::provider_file_ref::Kind;
 use trogonai_identity_proto::trogonai::files::types::v1alpha1::{
     ClaimCheck, DeclaredFile, FetchFailureReason, ProviderFileRef as ProtoProviderFileRef, SlackFileRef,
-};
-use trogonai_proto::files::imports::v1alpha1::{
-    __buffa::oneof::file_import_status::Kind as StatusKind, FileImportFailedStatus, FileImportPending,
-    FileImportStatus, FileImportStoredStatus, GetFileImportRequest, GetFileImportResponse, ImportFile, RetryFileImport,
 };
 use uuid::Uuid;
 
@@ -447,7 +447,7 @@ fn wake_message(store: &Store, import_id: &str) -> async_nats::jetstream::Messag
     let mut headers = async_nats::HeaderMap::new();
     headers.insert(
         trogon_decider_nats::TROGON_EVENT_TYPE,
-        trogonai_proto::files::imports::v1alpha1::FileStored::FULL_NAME,
+        trogonai_files_proto::imports::v1alpha1::FileStored::FULL_NAME,
     );
     async_nats::jetstream::Message {
         message: async_nats::Message {
@@ -1186,7 +1186,7 @@ async fn a_files_outcome_event_wakes_the_process_manager_without_supplying_the_o
     let mut headers = async_nats::HeaderMap::new();
     headers.insert(
         trogon_decider_nats::TROGON_EVENT_TYPE,
-        trogonai_proto::files::imports::v1alpha1::FileStored::FULL_NAME,
+        trogonai_files_proto::imports::v1alpha1::FileStored::FULL_NAME,
     );
     store
         .js

@@ -17,7 +17,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
 use trogon_key_management_openbao::{DnsResolver, EgressPolicy, JwtAssertionSource};
 use trogon_std::ReadFile;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 use zeroize::Zeroizing;
 
 use crate::openbao_binding_validation::{

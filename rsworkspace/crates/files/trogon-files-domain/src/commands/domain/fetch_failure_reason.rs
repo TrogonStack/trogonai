@@ -1,5 +1,5 @@
 use buffa::EnumValue;
-use trogonai_proto::files::types_v1alpha1 as file_types;
+use trogonai_files_proto::types_v1alpha1 as file_types;
 
 /// Why an attempt failed (ADR#0108, section 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

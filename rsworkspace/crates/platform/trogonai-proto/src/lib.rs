@@ -10,12 +10,9 @@
 )]
 #[cfg(any(
     feature = "domain-codegen",
-    feature = "files",
-    feature = "project-memberships",
     feature = "policy",
     feature = "model-access",
     feature = "audit",
-    feature = "sealing",
     feature = "secrets-exchange",
     feature = "evaluation"
 ))]
@@ -49,12 +46,6 @@ pub mod scheduler;
 #[cfg(feature = "decider")]
 pub use trogonai_base_proto::trogonai::decider;
 
-#[cfg(feature = "files")]
-pub mod files;
-
-#[cfg(feature = "project-memberships")]
-pub mod project_memberships;
-
 #[cfg(feature = "schedules")]
 pub use trogonai_base_proto::trogon::content;
 
@@ -74,14 +65,9 @@ pub mod policy;
 
 #[cfg(feature = "model-access")]
 pub use crate::r#gen::trogonai::model_access;
+
 #[cfg(any(feature = "audit", feature = "policy"))]
 pub mod platform;
-
-#[cfg(feature = "sealing")]
-pub use crate::r#gen::trogonai::platform::sealing;
-
-#[cfg(feature = "key-custody")]
-pub use crate::r#gen::trogonai::platform::key_custody;
 
 #[cfg(any(feature = "audit", feature = "credential-broker", feature = "evaluation"))]
 pub use crate::r#gen::trogonai::session;
@@ -92,18 +78,13 @@ pub mod secrets;
 #[cfg(feature = "evaluation")]
 pub mod evaluation;
 
-#[cfg(any(feature = "policy", feature = "model-access", feature = "files"))]
+#[cfg(any(feature = "policy", feature = "model-access"))]
 pub mod connections;
 
 #[cfg(feature = "credential-broker")]
 pub use trogonai_identity_proto::trogonai::tools;
 
-#[cfg(any(
-    feature = "policy",
-    feature = "model-access",
-    feature = "files",
-    feature = "project-memberships"
-))]
+#[cfg(any(feature = "policy", feature = "model-access"))]
 pub use trogonai_identity_proto::trogonai::projects;
 
 #[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]

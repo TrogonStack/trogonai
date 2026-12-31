@@ -11,7 +11,7 @@ use buffa::Message as _;
 use tokio::sync::Barrier;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sealing::{KekRef, ShareWrap, WrappedDek, WrappingAlgorithm};
-use trogonai_proto::sealing::v1::{FilesGenerationRecord, files_generation_record};
+use trogonai_key_custody_proto::sealing::v1::{FilesGenerationRecord, files_generation_record};
 
 use super::*;
 
