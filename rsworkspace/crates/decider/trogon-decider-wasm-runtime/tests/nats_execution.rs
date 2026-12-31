@@ -20,7 +20,7 @@ use trogon_decider_wasm_runtime::{
 };
 use trogon_decider_wit::host::CommandEnvelope;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::scheduler::schedules::{CREATE_SCHEDULE_TYPE_URL, v1};
+use trogonai_scheduler_proto::{CREATE_SCHEDULE_TYPE_URL, v1};
 
 const EVENTS_STREAM: &str = "WASM_EXECUTION_EVENTS";
 const EVENTS_SUBJECT: &str = "wasm.execution.events.>";
@@ -100,7 +100,7 @@ fn create_command(id: &str) -> CommandEnvelope {
                 ),
             }),
             message: buffa::MessageField::some(v1::Message {
-                content: buffa::MessageField::some(trogonai_proto::content::v1alpha1::Content {
+                content: buffa::MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
                     content_type: "application/json".to_string(),
                     data: br#"{"kind":"heartbeat"}"#.to_vec(),
                 }),

@@ -23,7 +23,7 @@ fuzzing = []
 # Answers the Agent Vault's sandbox bind request (`agent_vault.processor.sandbox_binding.Bind`) from inside the
 # proxy: it reads the secret through a `SecretValueSource` and adds a masked binding to the running lease. Off by
 # default because it links the Agent Vault contract and the secret store ports.
-vault-binding = ["dep:buffa", "dep:bytes", "dep:trogon-credential-domain", "dep:trogon-secret-store", "dep:trogonai-proto"]
+vault-binding = ["dep:buffa", "dep:bytes", "dep:trogon-credential-domain", "dep:trogon-secret-store", "dep:trogonai-agent-vault-proto"]
 
 [dependencies]
 aho-corasick = { workspace = true }
@@ -60,7 +60,7 @@ trogon-sandbox-credential-client = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
 trogon-secret-store = { workspace = true, optional = true }
 trogon-std = { workspace = true, features = ["tls"] }
-trogonai-proto = { workspace = true, features = ["agent-vault"], optional = true }
+trogonai-agent-vault-proto = { workspace = true, optional = true }
 url = { workspace = true }
 x509-parser = { workspace = true }
 

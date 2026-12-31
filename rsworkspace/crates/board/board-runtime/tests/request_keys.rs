@@ -12,7 +12,7 @@ use board_domain::{
 use board_runtime::{Store, access::Caller};
 use buffa::Message as _;
 use std::collections::BTreeSet;
-use trogonai_proto::board::requests;
+use trogonai_board_coordination_proto::requests;
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
 const OTHER: &str = "brd_01jd0000000000000000000001";

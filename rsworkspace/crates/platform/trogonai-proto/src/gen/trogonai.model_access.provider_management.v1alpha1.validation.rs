@@ -927,8 +927,10 @@ pub struct ProviderProbeObservation {
     /// Field 2: `configuration_digest`
     #[serde(rename = "configurationDigest", alias = "configuration_digest")]
     pub configuration_digest: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
     /// Field 3: `connection_id`
     #[serde(
@@ -1016,8 +1018,10 @@ pub struct ProviderProbeObservation {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub binding_configuration_digest: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProviderProbeObservation {

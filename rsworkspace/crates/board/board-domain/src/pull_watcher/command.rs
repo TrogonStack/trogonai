@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_proto::board::pull_watchers::{PullWatcherEventCase, v1};
+use trogonai_board_coordination_proto::pull_watchers::{PullWatcherEventCase, v1};
 
 use super::{
     PullWatcherDecideError,

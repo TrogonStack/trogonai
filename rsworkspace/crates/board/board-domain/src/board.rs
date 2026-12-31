@@ -16,8 +16,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::OnceLock,
 };
-pub use trogonai_proto::board::v1::BoardEvent;
-pub use trogonai_proto::board::{BoardEventCase, state_v1, v1};
+pub use trogonai_board_proto::v1::BoardEvent;
+pub use trogonai_board_proto::{BoardEventCase, state_v1, v1};
 
 mod authorization_changes;
 mod codec;

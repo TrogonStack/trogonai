@@ -7,7 +7,7 @@ use trogon_decider_runtime::{
     snapshot::{EncodedSnapshot, decode_snapshot},
 };
 use trogon_std::{NowV7, UuidV7Generator};
-use trogonai_proto::issues::state_v1;
+use trogonai_board_issues_proto::state_v1;
 
 const DUPLICATES: &str = "tenant.issue_duplicates.v2";
 const OWNERS: &str = "tenant.issue_transfers.v1";

@@ -1,5 +1,5 @@
 use trogon_credential_domain::CredentialRef;
-use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, state_v1};
+use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, state_v1};
 
 use crate::CredentialProtoDecodeError;
 use crate::proto::{active_credential_ref, decode_message_field};

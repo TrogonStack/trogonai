@@ -38,7 +38,8 @@ testcontainers-modules = { workspace = true, features = ["postgres"] }
 tokio = { workspace = true, features = ["net", "process"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
-trogonai-proto = { workspace = true, features = ["decider", "schedules"] }
+trogonai-base-proto = { workspace = true, features = ["chrono"] }
+trogonai-scheduler-proto = { workspace = true }
 uuid = { workspace = true }
 
 # The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.

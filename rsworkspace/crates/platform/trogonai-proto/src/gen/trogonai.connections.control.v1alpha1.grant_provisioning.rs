@@ -11,20 +11,26 @@ pub struct NewGrantConnection {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `owner`
     #[serde(rename = "owner")]
     pub owner: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionOwner,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionOwner>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+        >,
     >,
     /// Field 3: `connector_release`
     #[serde(rename = "connectorRelease", alias = "connector_release")]
     pub connector_release: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        >,
     >,
     /// Field 4: `optional_scopes`
     #[serde(
@@ -34,7 +40,7 @@ pub struct NewGrantConnection {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub optional_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// Field 8: `apps`
     #[serde(
@@ -405,29 +411,31 @@ impl<'de> ::serde::Deserialize<'de> for NewGrantConnection {
             ) -> ::core::result::Result<NewGrantConnection, A::Error> {
                 let mut __f_parent: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ProjectResourceParent,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
                         ::buffa::Inline<
-                            super::super::types::v1alpha1::ProjectResourceParent,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
                         >,
                     >,
                 > = None;
                 let mut __f_owner: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ConnectionOwner,
-                        ::buffa::Inline<super::super::types::v1alpha1::ConnectionOwner>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+                        >,
                     >,
                 > = None;
                 let mut __f_connector_release: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ConnectorReleaseRef,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
                         ::buffa::Inline<
-                            super::super::types::v1alpha1::ConnectorReleaseRef,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
                         >,
                     >,
                 > = None;
                 let mut __f_optional_scopes: ::core::option::Option<
                     ::buffa::alloc::vec::Vec<
-                        super::super::types::v1alpha1::ProviderScope,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                     >,
                 > = None;
                 let mut __f_apps: ::core::option::Option<
@@ -446,9 +454,9 @@ impl<'de> ::serde::Deserialize<'de> for NewGrantConnection {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ProjectResourceParent,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::ProjectResourceParent,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
                                             >,
                                         >,
                                     >()?,
@@ -459,9 +467,9 @@ impl<'de> ::serde::Deserialize<'de> for NewGrantConnection {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ConnectionOwner,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::ConnectionOwner,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
                                             >,
                                         >,
                                     >()?,
@@ -472,9 +480,9 @@ impl<'de> ::serde::Deserialize<'de> for NewGrantConnection {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ConnectorReleaseRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::ConnectorReleaseRef,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
                                             >,
                                         >,
                                     >()?,
@@ -485,14 +493,14 @@ impl<'de> ::serde::Deserialize<'de> for NewGrantConnection {
                                 struct _S;
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::alloc::vec::Vec<
-                                        super::super::types::v1alpha1::ProviderScope,
+                                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
                                         self,
                                         d: D,
                                     ) -> ::core::result::Result<
                                         ::buffa::alloc::vec::Vec<
-                                            super::super::types::v1alpha1::ProviderScope,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                                         >,
                                         D::Error,
                                     > {
@@ -567,12 +575,12 @@ impl<'de> ::serde::Deserialize<'de> for NewGrantConnection {
                         }
                         "linkedUserExchange" | "linked_user_exchange" => {
                             let v: ::core::option::Option<
-                                super::super::types::v1alpha1::ConnectionRef,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::types::v1alpha1::ConnectionRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -655,8 +663,10 @@ pub struct RequalifyGrantConnection {
     /// Field 1: `connection`
     #[serde(rename = "connection")]
     pub connection: ::buffa::MessageField<
-        super::super::resources::v1alpha1::ConnectionResourceName,
-        ::buffa::Inline<super::super::resources::v1alpha1::ConnectionResourceName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        >,
     >,
     /// Field 2: `expected_authorization_generation`
     #[serde(

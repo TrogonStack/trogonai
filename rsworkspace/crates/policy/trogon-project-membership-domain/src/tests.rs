@@ -1,5 +1,5 @@
 use trogon_decider::{Evolve, TestCase};
-use trogonai_proto::project_memberships::v1alpha1;
+use trogonai_project_memberships_proto::v1alpha1;
 
 use crate::*;
 
@@ -12,7 +12,7 @@ fn who(name: &str) -> PrincipalId {
 }
 
 fn wrap(
-    payload: impl Into<trogonai_proto::project_memberships::ProjectMembershipEventCase>,
+    payload: impl Into<trogonai_project_memberships_proto::ProjectMembershipEventCase>,
 ) -> v1alpha1::ProjectMembershipEvent {
     v1alpha1::ProjectMembershipEvent {
         event: Some(payload.into()),

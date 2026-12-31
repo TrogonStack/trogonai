@@ -2,7 +2,7 @@ use buffa::Message;
 use std::convert::Infallible;
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
 use trogon_decider_runtime::EventIdentity;
-use trogonai_proto::issues::v1::{TransferContentCancelled, TransferContentState};
+use trogonai_board_issues_proto::v1::{TransferContentCancelled, TransferContentState};
 
 use super::constants::{CONTENT_CANCELLED, CONTENT_EVENT};
 

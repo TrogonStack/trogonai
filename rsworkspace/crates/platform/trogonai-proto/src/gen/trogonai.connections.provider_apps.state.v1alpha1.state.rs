@@ -282,8 +282,10 @@ pub struct ProviderApp {
     /// Field 1: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
     /// Field 3: `origin`
     #[serde(rename = "origin", with = "::buffa::json_helpers::proto_enum")]
@@ -291,14 +293,18 @@ pub struct ProviderApp {
     /// Field 4: `connector_id`
     #[serde(rename = "connectorId", alias = "connector_id")]
     pub connector_id: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ConnectorId,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ConnectorId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        >,
     >,
     /// Field 5: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
     /// Field 6: `lifecycle`
     #[serde(rename = "lifecycle", with = "::buffa::json_helpers::proto_enum")]
@@ -361,8 +367,10 @@ pub struct ProviderApp {
     /// Field 13: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProviderApp {
@@ -785,7 +793,9 @@ pub struct CleanupRecord {
     pub step: ::buffa::EnumValue<super::super::v1alpha1::ProviderAppCleanupStep>,
     /// Field 2: `outcome`
     #[serde(rename = "outcome", with = "::buffa::json_helpers::proto_enum")]
-    pub outcome: ::buffa::EnumValue<super::super::super::types::v1alpha1::EffectOutcome>,
+    pub outcome: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::EffectOutcome,
+    >,
     /// Field 3: `obligation`
     #[serde(
         rename = "obligation",
@@ -793,7 +803,9 @@ pub struct CleanupRecord {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub obligation: ::core::option::Option<
-        ::buffa::EnumValue<super::super::super::types::v1alpha1::CleanupObligationKind>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
+        >,
     >,
 }
 impl ::core::fmt::Debug for CleanupRecord {
@@ -820,7 +832,7 @@ impl CleanupRecord {
         mut self,
         value: impl Into<
             ::buffa::EnumValue<
-                super::super::super::types::v1alpha1::CleanupObligationKind,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
             >,
         >,
     ) -> Self {

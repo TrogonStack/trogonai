@@ -411,20 +411,26 @@ pub struct ProvisionedAccountHeld {
     /// Field 1: `claim_id`
     #[serde(rename = "claimId", alias = "claim_id")]
     pub claim_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountClaimId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountClaimId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        >,
     >,
     /// Field 2: `fingerprint`
     #[serde(rename = "fingerprint")]
     pub fingerprint: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountFingerprint,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountFingerprint>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountFingerprint,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountFingerprint,
+        >,
     >,
     /// Field 3: `provisioning`
     #[serde(rename = "provisioning")]
     pub provisioning: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProvisioningRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProvisioningRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProvisionedAccountHeld {
@@ -606,32 +612,42 @@ pub struct ProviderAccountHeld {
     /// Field 1: `claim_id`
     #[serde(rename = "claimId", alias = "claim_id")]
     pub claim_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountClaimId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountClaimId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        >,
     >,
     /// Field 2: `fingerprint`
     #[serde(rename = "fingerprint")]
     pub fingerprint: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountFingerprint,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountFingerprint>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountFingerprint,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountFingerprint,
+        >,
     >,
     /// Field 3: `connection_id`
     #[serde(rename = "connectionId", alias = "connection_id")]
     pub connection_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        >,
     >,
     /// Field 4: `attempt_id`
     #[serde(rename = "attemptId", alias = "attempt_id")]
     pub attempt_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::AuthorizationAttemptId,
-        ::buffa::Inline<super::super::types::v1alpha1::AuthorizationAttemptId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
+        >,
     >,
     /// Field 5: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProviderAccountHeld {
@@ -870,20 +886,26 @@ pub struct ProviderAccountBound {
     /// Field 1: `claim_id`
     #[serde(rename = "claimId", alias = "claim_id")]
     pub claim_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountClaimId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountClaimId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        >,
     >,
     /// Field 2: `connection_id`
     #[serde(rename = "connectionId", alias = "connection_id")]
     pub connection_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        >,
     >,
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProviderAccountBound {
@@ -1065,14 +1087,18 @@ pub struct ProviderAccountReleased {
     /// Field 1: `claim_id`
     #[serde(rename = "claimId", alias = "claim_id")]
     pub claim_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountClaimId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountClaimId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        >,
     >,
     /// Field 2: `connection_id`
     #[serde(rename = "connectionId", alias = "connection_id")]
     pub connection_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        >,
     >,
     /// Field 3: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
@@ -1080,8 +1106,10 @@ pub struct ProviderAccountReleased {
     /// Field 4: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProviderAccountReleased {

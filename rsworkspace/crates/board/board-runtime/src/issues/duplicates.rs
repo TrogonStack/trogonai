@@ -2,7 +2,7 @@ use super::projection::IssueProjection;
 use super::*;
 use crate::issue_relationships::IssueRef;
 use trogon_decider::EventData;
-use trogonai_proto::issues::{IssueBookEventCase, state_v1};
+use trogonai_board_issues_proto::{IssueBookEventCase, state_v1};
 
 #[derive(Default, Deserialize)]
 struct DuplicateProjection {

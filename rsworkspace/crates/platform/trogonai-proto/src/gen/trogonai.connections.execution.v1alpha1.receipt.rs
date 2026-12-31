@@ -588,12 +588,12 @@ impl<'de> ::serde::Deserialize<'de> for ExecutionAuthorityRef {
                     match key.as_str() {
                         "proxy" => {
                             let v: ::core::option::Option<
-                                super::super::types::v1alpha1::ProxyBindingRef,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::types::v1alpha1::ProxyBindingRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -614,12 +614,12 @@ impl<'de> ::serde::Deserialize<'de> for ExecutionAuthorityRef {
                         }
                         "mcp" => {
                             let v: ::core::option::Option<
-                                super::super::types::v1alpha1::McpBindingRef,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::types::v1alpha1::McpBindingRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -820,7 +820,9 @@ pub struct ExecutionCompletion {
     pub event_id: ::buffa::alloc::string::String,
     /// Field 2: `result`
     #[serde(rename = "result", with = "::buffa::json_helpers::proto_enum")]
-    pub result: ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseResult>,
+    pub result: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
+    >,
     /// Field 3: `dispatch_evidence`
     #[serde(
         rename = "dispatchEvidence",
@@ -828,7 +830,7 @@ pub struct ExecutionCompletion {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub dispatch_evidence: ::buffa::EnumValue<
-        super::super::types::v1alpha1::ProviderDispatchEvidence,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderDispatchEvidence,
     >,
     /// Field 4: `completed_at`
     #[serde(rename = "completedAt", alias = "completed_at")]
@@ -1089,12 +1091,12 @@ impl<'de> ::serde::Deserialize<'de> for ExecutionCompletion {
                 > = None;
                 let mut __f_result: ::core::option::Option<
                     ::buffa::EnumValue<
-                        super::super::types::v1alpha1::ConnectionUseResult,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
                     >,
                 > = None;
                 let mut __f_dispatch_evidence: ::core::option::Option<
                     ::buffa::EnumValue<
-                        super::super::types::v1alpha1::ProviderDispatchEvidence,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderDispatchEvidence,
                     >,
                 > = None;
                 let mut __f_completed_at: ::core::option::Option<
@@ -1131,14 +1133,14 @@ impl<'de> ::serde::Deserialize<'de> for ExecutionCompletion {
                                 struct _S;
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::EnumValue<
-                                        super::super::types::v1alpha1::ConnectionUseResult,
+                                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
                                         self,
                                         d: D,
                                     ) -> ::core::result::Result<
                                         ::buffa::EnumValue<
-                                            super::super::types::v1alpha1::ConnectionUseResult,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
                                         >,
                                         D::Error,
                                     > {
@@ -1153,14 +1155,14 @@ impl<'de> ::serde::Deserialize<'de> for ExecutionCompletion {
                                 struct _S;
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::EnumValue<
-                                        super::super::types::v1alpha1::ProviderDispatchEvidence,
+                                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderDispatchEvidence,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
                                         self,
                                         d: D,
                                     ) -> ::core::result::Result<
                                         ::buffa::EnumValue<
-                                            super::super::types::v1alpha1::ProviderDispatchEvidence,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderDispatchEvidence,
                                         >,
                                         D::Error,
                                     > {
@@ -1297,8 +1299,10 @@ pub struct ExecutionReceipt {
     /// Field 2: `invocation_id`
     #[serde(rename = "invocationId", alias = "invocation_id")]
     pub invocation_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::InvocationId,
-        ::buffa::Inline<super::super::types::v1alpha1::InvocationId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        >,
     >,
     /// Field 3: `owner_fence`
     #[serde(

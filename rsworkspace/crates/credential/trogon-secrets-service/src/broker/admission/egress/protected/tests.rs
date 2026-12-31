@@ -80,7 +80,9 @@ fn session_holder_mut(terms: &mut ConnectionGrantTerms) -> &mut SessionAttemptHo
 }
 
 fn policy_subject(node: NodeId) -> PolicySubject {
-    PolicySubject { subject: node.into() }
+    PolicySubject {
+        subject: Some(node.into()),
+    }
 }
 
 fn command_id(value: &str) -> CommandId {

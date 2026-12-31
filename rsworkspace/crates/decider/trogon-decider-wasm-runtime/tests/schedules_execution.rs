@@ -23,10 +23,8 @@ use trogon_decider_wasm_runtime::{
     WasmEngineConfig, WasmSnapshotId,
 };
 use trogon_decider_wit::host::CommandEnvelope;
-use trogonai_proto::content::v1alpha1 as content_v1alpha1;
-use trogonai_proto::scheduler::schedules::{
-    CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL, v1,
-};
+use trogonai_base_proto::trogon::content::v1alpha1 as content_v1alpha1;
+use trogonai_scheduler_proto::{CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL, v1};
 
 const SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181be9";
 const MISSING_SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181bea";

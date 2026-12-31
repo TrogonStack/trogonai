@@ -329,9 +329,9 @@ pub struct FingerprintAccountIdentityRequest {
     /// Field 3: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
 }
@@ -502,8 +502,10 @@ pub struct AccountIdentityProbe {
     /// Field 2: `connector_definition_digest`
     #[serde(rename = "connectorDefinitionDigest", alias = "connector_definition_digest")]
     pub connector_definition_digest: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 3: `subject_kind`
     #[serde(
@@ -512,14 +514,14 @@ pub struct AccountIdentityProbe {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub subject_kind: ::buffa::EnumValue<
-        super::super::super::connections::types::v1alpha1::ProviderSubjectKind,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderSubjectKind,
     >,
     /// Field 4: `identity`
     #[serde(rename = "identity")]
     pub identity: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAccountIdentityInput,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountIdentityInput,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAccountIdentityInput,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountIdentityInput,
         >,
     >,
     /// Field 5: `observed_at`
@@ -531,9 +533,9 @@ pub struct AccountIdentityProbe {
     /// Field 6: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
 }
@@ -1074,17 +1076,17 @@ pub struct AccountIdentityReceipt {
     /// Field 2: `provider_account`
     #[serde(rename = "providerAccount", alias = "provider_account")]
     pub provider_account: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAccount,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccount,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAccount,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccount,
         >,
     >,
     /// Field 3: `claim_id`
     #[serde(rename = "claimId", alias = "claim_id")]
     pub claim_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAccountClaimId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAccountClaimId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
         >,
     >,
     /// Field 4: `registry_epoch`
@@ -1341,9 +1343,9 @@ pub struct GetAccountIdentityReceiptRequest {
     /// Field 2: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
 }
@@ -1845,23 +1847,25 @@ pub struct ReindexAccountIdentityRequest {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         >,
     >,
     /// Field 2: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
     pub connection_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// Field 3: `claim_id`
     #[serde(rename = "claimId", alias = "claim_id")]
     pub claim_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAccountClaimId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAccountClaimId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
         >,
     >,
     /// Field 4: `expected_registry_epoch`
@@ -1881,9 +1885,9 @@ pub struct ReindexAccountIdentityRequest {
     /// Field 6: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
 }
@@ -2131,31 +2135,33 @@ pub struct AccountIdentityReindexInput {
     /// Field 1: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
     pub connection_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// Field 2: `claim_id`
     #[serde(rename = "claimId", alias = "claim_id")]
     pub claim_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAccountClaimId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAccountClaimId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
         >,
     >,
     /// Field 3: `canonical_fingerprint`
     #[serde(rename = "canonicalFingerprint", alias = "canonical_fingerprint")]
     pub canonical_fingerprint: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAccountFingerprint,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountFingerprint,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAccountFingerprint,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountFingerprint,
         >,
     >,
     /// Field 4: `identity`
     #[serde(rename = "identity")]
     pub identity: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAccountIdentityInput,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountIdentityInput,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAccountIdentityInput,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountIdentityInput,
         >,
     >,
     /// Field 5: `profile_revision`
@@ -2175,9 +2181,9 @@ pub struct AccountIdentityReindexInput {
     /// Field 7: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
 }
@@ -2714,17 +2720,17 @@ pub struct AccountIdentityReindexed {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         >,
     >,
     /// Field 2: `claim_id`
     #[serde(rename = "claimId", alias = "claim_id")]
     pub claim_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAccountClaimId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAccountClaimId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
         >,
     >,
     /// Field 3: `lookup_generation`

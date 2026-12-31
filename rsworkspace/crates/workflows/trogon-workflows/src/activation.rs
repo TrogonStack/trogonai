@@ -38,6 +38,10 @@ impl Event {
 pub trait Connector {
     /// Stable, non-secret configuration included in the run fingerprint.
     fn identity(&self) -> Value;
+    /// Only protocols that support offloaded payloads may request object reads.
+    fn supports_claim_checks(&self) -> bool {
+        true
+    }
     /// Validate the supplied bytes locally. Errors are permanent delivery rejections.
     /// Defer external lookups to `resolve`.
     fn decode(&self, id: &str, headers: &HeaderMap, body: &[u8]) -> Result<Option<Event>>;

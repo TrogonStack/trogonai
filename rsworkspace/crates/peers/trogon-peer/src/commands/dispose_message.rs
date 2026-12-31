@@ -4,7 +4,7 @@ use super::state::PeerState;
 use super::{MessageError, state};
 use chrono::{DateTime, Utc};
 use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_proto::peers::v1alpha1::PeerEvent;
+use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct DisposeMessage {
     pub(crate) evidence: AcceptedMessage,
@@ -58,16 +58,16 @@ impl Decider for DisposeMessage {
         }
         let outcome = match command.disposition {
             TerminalDisposition::Expired => {
-                trogonai_proto::peers::v1alpha1::PreparationOutcome::PREPARATION_OUTCOME_EXPIRED
+                trogonai_peers_proto::v1alpha1::PreparationOutcome::PREPARATION_OUTCOME_EXPIRED
             }
             TerminalDisposition::Unavailable => {
-                trogonai_proto::peers::v1alpha1::PreparationOutcome::PREPARATION_OUTCOME_UNAVAILABLE
+                trogonai_peers_proto::v1alpha1::PreparationOutcome::PREPARATION_OUTCOME_UNAVAILABLE
             }
         };
         let receipt = super::message_rules::make_receipt(state, &command.evidence.message, outcome, None, command.now)?;
         Ok(Decision::event(PeerEvent {
             event: Some(
-                trogonai_proto::peers::v1alpha1::PeerMessageDisposed {
+                trogonai_peers_proto::v1alpha1::PeerMessageDisposed {
                     receipt: buffa::MessageField::some(receipt),
                 }
                 .into(),

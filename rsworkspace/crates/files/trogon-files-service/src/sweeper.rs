@@ -31,8 +31,8 @@ use futures::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use trogon_files_domain::domain::{AbandonmentCause, AttemptNumber, FileImportId};
 use trogon_std::time::EpochClock;
-use trogonai_proto::convert::datetime_from_timestamp;
-use trogonai_proto::files::imports::{AttemptOutcomeKind, state_v1alpha1 as state};
+use trogonai_base_proto::convert::datetime_from_timestamp;
+use trogonai_files_proto::imports::{AttemptOutcomeKind, state_v1alpha1 as state};
 
 use crate::client::{CommandOutcome, FilesClient};
 use crate::constants::{

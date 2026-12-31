@@ -169,20 +169,26 @@ pub struct VerifiedConfigurationDifference {
     /// Field 1: `base_configuration`
     #[serde(rename = "baseConfiguration", alias = "base_configuration")]
     pub base_configuration: ::buffa::MessageField<
-        super::super::agents::v1alpha1::AgentConfigurationRef,
-        ::buffa::Inline<super::super::agents::v1alpha1::AgentConfigurationRef>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentConfigurationRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentConfigurationRef,
+        >,
     >,
     /// Field 2: `candidate_configuration`
     #[serde(rename = "candidateConfiguration", alias = "candidate_configuration")]
     pub candidate_configuration: ::buffa::MessageField<
-        super::super::agents::v1alpha1::AgentConfigurationRef,
-        ::buffa::Inline<super::super::agents::v1alpha1::AgentConfigurationRef>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentConfigurationRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentConfigurationRef,
+        >,
     >,
     /// Field 3: `differencer_contract`
     #[serde(rename = "differencerContract", alias = "differencer_contract")]
     pub differencer_contract: ::buffa::MessageField<
-        super::super::agents::v1alpha1::ConfigurationContractRef,
-        ::buffa::Inline<super::super::agents::v1alpha1::ConfigurationContractRef>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ConfigurationContractRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ConfigurationContractRef,
+        >,
     >,
     /// Nonempty, complete, and one entry per changed category; duplicates reject.
     ///
@@ -941,14 +947,18 @@ pub struct RuntimeDifference {
     /// Field 1: `before`
     #[serde(rename = "before")]
     pub before: ::buffa::MessageField<
-        super::super::agents::v1alpha1::AgentImplementation,
-        ::buffa::Inline<super::super::agents::v1alpha1::AgentImplementation>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentImplementation,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentImplementation,
+        >,
     >,
     /// Field 2: `after`
     #[serde(rename = "after")]
     pub after: ::buffa::MessageField<
-        super::super::agents::v1alpha1::AgentImplementation,
-        ::buffa::Inline<super::super::agents::v1alpha1::AgentImplementation>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentImplementation,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentImplementation,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RuntimeDifference {
@@ -1506,38 +1516,50 @@ pub struct RuntimeSettingsGovernanceResponse {
     /// Field 1: `base_settings_contract`
     #[serde(rename = "baseSettingsContract", alias = "base_settings_contract")]
     pub base_settings_contract: ::buffa::MessageField<
-        super::super::agents::v1alpha1::ConfigurationContractRef,
-        ::buffa::Inline<super::super::agents::v1alpha1::ConfigurationContractRef>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ConfigurationContractRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ConfigurationContractRef,
+        >,
     >,
     /// Field 2: `base_settings_digest`
     #[serde(rename = "baseSettingsDigest", alias = "base_settings_digest")]
     pub base_settings_digest: ::buffa::MessageField<
-        super::super::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
     /// Field 3: `candidate_settings_contract`
     #[serde(rename = "candidateSettingsContract", alias = "candidate_settings_contract")]
     pub candidate_settings_contract: ::buffa::MessageField<
-        super::super::agents::v1alpha1::ConfigurationContractRef,
-        ::buffa::Inline<super::super::agents::v1alpha1::ConfigurationContractRef>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ConfigurationContractRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ConfigurationContractRef,
+        >,
     >,
     /// Field 4: `candidate_settings_digest`
     #[serde(rename = "candidateSettingsDigest", alias = "candidate_settings_digest")]
     pub candidate_settings_digest: ::buffa::MessageField<
-        super::super::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
     /// Field 5: `governance_contract`
     #[serde(rename = "governanceContract", alias = "governance_contract")]
     pub governance_contract: ::buffa::MessageField<
-        super::super::agents::v1alpha1::ConfigurationContractRef,
-        ::buffa::Inline<super::super::agents::v1alpha1::ConfigurationContractRef>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ConfigurationContractRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::ConfigurationContractRef,
+        >,
     >,
     /// Field 6: `difference`
     #[serde(rename = "difference")]
     pub difference: ::buffa::MessageField<
-        super::super::agents::v1alpha1::NativeConfiguration,
-        ::buffa::Inline<super::super::agents::v1alpha1::NativeConfiguration>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::NativeConfiguration,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::NativeConfiguration,
+        >,
     >,
     /// Field 7: `derived_change_class`
     #[serde(
@@ -1834,8 +1856,10 @@ pub struct VariableSchemaDifference {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub before: ::buffa::MessageField<
-        super::super::agents::v1alpha1::VariableSchema,
-        ::buffa::Inline<super::super::agents::v1alpha1::VariableSchema>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::VariableSchema,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::VariableSchema,
+        >,
     >,
     /// Field 2: `after`
     #[serde(
@@ -1843,8 +1867,10 @@ pub struct VariableSchemaDifference {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub after: ::buffa::MessageField<
-        super::super::agents::v1alpha1::VariableSchema,
-        ::buffa::Inline<super::super::agents::v1alpha1::VariableSchema>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::VariableSchema,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::VariableSchema,
+        >,
     >,
 }
 impl ::core::fmt::Debug for VariableSchemaDifference {
@@ -2001,8 +2027,10 @@ pub struct DependenciesDifference {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub before: ::buffa::MessageField<
-        super::super::agents::v1alpha1::AgentDependencies,
-        ::buffa::Inline<super::super::agents::v1alpha1::AgentDependencies>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentDependencies,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentDependencies,
+        >,
     >,
     /// Field 2: `after`
     #[serde(
@@ -2010,8 +2038,10 @@ pub struct DependenciesDifference {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub after: ::buffa::MessageField<
-        super::super::agents::v1alpha1::AgentDependencies,
-        ::buffa::Inline<super::super::agents::v1alpha1::AgentDependencies>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentDependencies,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentDependencies,
+        >,
     >,
 }
 impl ::core::fmt::Debug for DependenciesDifference {

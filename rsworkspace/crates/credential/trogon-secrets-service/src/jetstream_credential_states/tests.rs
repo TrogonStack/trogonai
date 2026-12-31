@@ -5,7 +5,7 @@ use async_nats::jetstream::stream::{LastRawMessageError, LastRawMessageErrorKind
 use trogon_credential_domain::{CredentialIdentity, CredentialKind, CredentialOwnerId, CredentialScope, SourceKind};
 use trogon_decider_runtime::{EventEncode, EventType};
 use trogon_nats::jetstream::{JetStreamPublishMessage, MockJetStreamPublishMessage};
-use trogonai_proto::gateway::credentials::CredentialStateSnapshotCase;
+use trogonai_gateway_proto::credentials::CredentialStateSnapshotCase;
 
 use super::*;
 use crate::fixtures::credential_events::{

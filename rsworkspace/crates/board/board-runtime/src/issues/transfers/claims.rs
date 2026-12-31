@@ -6,7 +6,9 @@ use board_domain::{
 };
 use trogon_decider::Evolve;
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
-use trogonai_proto::issues::v1::{TransferProcessEvent, TransferReservationManifest, TransferReservationsCancelled};
+use trogonai_board_issues_proto::v1::{
+    TransferProcessEvent, TransferReservationManifest, TransferReservationsCancelled,
+};
 
 use super::errors::Rejection;
 use crate::{

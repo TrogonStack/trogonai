@@ -1,8 +1,8 @@
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::convert::{TimestampConversionError, timestamp_from_datetime};
-use trogonai_proto::scheduler::schedules::{state_v1, v1};
+use trogonai_base_proto::convert::{TimestampConversionError, timestamp_from_datetime};
+use trogonai_scheduler_proto::{state_v1, v1};
 
 use super::domain::{
     Recurrence, RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence,
@@ -38,17 +38,17 @@ pub enum ScheduleNextOccurrenceError {
     MissingSchedule { id: ScheduleId },
     #[error("last recorded occurrence timestamp is invalid: {source}")]
     LastRecordedAt {
-        #[source]
+        #[from]
         source: TimestampConversionError,
     },
     #[error("next recurrence occurrence could not be calculated: {source}")]
     NextOccurrence {
-        #[source]
+        #[from]
         source: RecurrenceError,
     },
     #[error("schedule occurrence sequence could not advance: {source}")]
     OccurrenceSequence {
-        #[source]
+        #[from]
         source: ScheduleOccurrenceSequenceError,
     },
     #[error("state value is missing")]
@@ -115,23 +115,17 @@ impl Decider for ScheduleNextOccurrence {
 
                 let last_sequence = state.last_occurrence_sequence.unwrap_or(0);
                 let last_occurrence_at = match state.last_occurrence_at.as_option() {
-                    Some(last) => Some(
-                        trogonai_proto::convert::datetime_from_timestamp(last)
-                            .map_err(|source| ScheduleNextOccurrenceError::LastRecordedAt { source })?,
-                    ),
+                    Some(last) => Some(trogonai_base_proto::convert::datetime_from_timestamp(last)?),
                     None => None,
                 };
 
-                let recurrence = Recurrence::try_from(schedule)
-                    .map_err(|source| ScheduleNextOccurrenceError::NextOccurrence { source })?;
-                let step = recurrence
-                    .plan_activation(
-                        last_occurrence_at,
-                        command.activated_at,
-                        command.now,
-                        schedule.catchup_window.is_set(),
-                    )
-                    .map_err(|source| ScheduleNextOccurrenceError::NextOccurrence { source })?;
+                let recurrence = Recurrence::try_from(schedule)?;
+                let step = recurrence.plan_activation(
+                    last_occurrence_at,
+                    command.activated_at,
+                    command.now,
+                    schedule.catchup_window.is_set(),
+                )?;
 
                 let event = recurrence_event(&command.id.to_string(), step, last_sequence, command.now)?;
 
@@ -154,8 +148,7 @@ fn recurrence_event(
 ) -> Result<v1::ScheduleEvent, ScheduleNextOccurrenceError> {
     let event = match step {
         RecurrenceStep::Occurrence { at } => {
-            let sequence = ScheduleOccurrenceSequence::next_after(last_sequence)
-                .map_err(|source| ScheduleNextOccurrenceError::OccurrenceSequence { source })?;
+            let sequence = ScheduleOccurrenceSequence::next_after(last_sequence)?;
             v1::ScheduleOccurrenceScheduled {
                 schedule_id: schedule_id.to_string(),
                 occurrence_sequence: Some(sequence.as_u64()),

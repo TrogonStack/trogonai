@@ -418,9 +418,9 @@ crate.annotation(
 http_archive(
     name = "trogon_dylint_lints",
     build_file = "//rsworkspace/dylints/driver:trogon_dylint_lints.BUILD.bazel",
-    sha256 = "b62fd5323b99804889d0e7c868c8ba50cca9acb40146f70d13b54673e73d08a4",
-    strip_prefix = "rusty-monorepo-trogon_dylint_lints-v0.5.0",
-    urls = ["https://github.com/TrogonStack/rusty-monorepo/archive/refs/tags/trogon_dylint_lints%40v0.5.0.tar.gz"],
+    sha256 = "ba45143b7adf8e9b7c914a825a80a8446400a74c542c680acb608fa1f599bff9",
+    strip_prefix = "rusty-monorepo-trogon_dylint_lints-v0.5.1",
+    urls = ["https://github.com/TrogonStack/rusty-monorepo/archive/refs/tags/trogon_dylint_lints%40v0.5.1.tar.gz"],
 )
 
 # The decider components under rsworkspace/wasm-components build for wasm32,

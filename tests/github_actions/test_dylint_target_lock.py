@@ -348,7 +348,7 @@ class DylintTargetLockTest(unittest.TestCase):
         self.write_rules(workspace, "rule-b\n")
         self.assertNotEqual(module.dylints_digest(workspace), first)
 
-    def test_dylint_uses_mise_binaries_and_preserves_caller_flags(self):
+    def test_dylint_uses_mise_binaries_under_a_memory_reservation_and_preserves_caller_flags(self):
         workspace = self.workspace("checkout", "rule")
         driver = workspace / "dylints/driver"
         driver.mkdir()
@@ -359,8 +359,17 @@ class DylintTargetLockTest(unittest.TestCase):
         mise.write_text(f'#!/bin/sh\ntest "$1" = which || exit 1\necho "{tools}/$2"\n')
         mise.chmod(0o755)
         cli = tools / "cargo-dylint"
-        cli.write_text('#!/bin/sh\necho "$@"\ncommand -v dylint-link\necho "$DYLINT_RUSTFLAGS"\n')
+        cli.write_text(
+            '#!/bin/sh\necho "$@"\ncommand -v dylint-link\necho "$DYLINT_RUSTFLAGS"\n'
+            f'cat "{self.temp}/reservation"\necho "jobs $CARGO_BUILD_JOBS"\n'
+        )
         cli.chmod(0o755)
+        mbx = self.temp / "bin/mbx"
+        mbx.write_text(
+            f'#!/bin/sh\nrecord="{self.temp}/reservation"\necho "held $1 $3 $5" > "$record"\n'
+            'while [ "$1" != -- ]; do shift; done\nshift\n"$@"\necho released > "$record"\n'
+        )
+        mbx.chmod(0o755)
         for directory in [tools, self.temp / "bin"]:
             linker = directory / "dylint-link"
             linker.touch(mode=0o755)
@@ -372,12 +381,15 @@ class DylintTargetLockTest(unittest.TestCase):
                 "CARGO_TARGET_DIR": str(self.temp / "out"),
                 "WORKSPACE_ROOT": str(workspace),
                 "DYLINT_RUSTFLAGS": "-Dthird",
+                "CARGO_BUILD_JOBS": "3",
             },
             text=True, capture_output=True, check=True,
         )
         self.assertEqual(result.stdout.splitlines(), [
             "dylint --all", str(tools / "dylint-link"), "--force-warn=first -Asecond -Dthird",
+            "held reserve 5GiB 2", "jobs 3",
         ])
+        self.assertEqual((self.temp / "reservation").read_text(), "released\n")
 
     def test_every_task_runs_cargo_dylint_under_the_lock(self):
         runs = []

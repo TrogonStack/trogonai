@@ -3,7 +3,7 @@ use buffa_types::google::protobuf::Struct;
 use grpc_nats_micro::ServiceFault;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use trogonai_proto::rex::v1::{
+use trogonai_rex_proto::v1::{
     __buffa::oneof::layout_node::Node, BlockPlacement, BlockSummary, InitialWindow, LayoutNode, ListBlocksRequest,
     ProgramStatusRecord, SessionSnapshot, WindowSummary, WindowView,
 };
@@ -116,11 +116,11 @@ fn struct_json(value: &Struct) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
-pub(super) fn split_direction_name(value: trogonai_proto::rex::v1::SplitDirection) -> &'static str {
+pub(super) fn split_direction_name(value: trogonai_rex_proto::v1::SplitDirection) -> &'static str {
     match value {
-        trogonai_proto::rex::v1::SplitDirection::HORIZONTAL => "horizontal",
-        trogonai_proto::rex::v1::SplitDirection::VERTICAL => "vertical",
-        trogonai_proto::rex::v1::SplitDirection::SPLIT_DIRECTION_UNSPECIFIED => "",
+        trogonai_rex_proto::v1::SplitDirection::HORIZONTAL => "horizontal",
+        trogonai_rex_proto::v1::SplitDirection::VERTICAL => "vertical",
+        trogonai_rex_proto::v1::SplitDirection::SPLIT_DIRECTION_UNSPECIFIED => "",
     }
 }
 

@@ -9,6 +9,7 @@ import "trogonai/connections/connections/v1alpha1/lifecycle.proto";
 import "trogonai/connections/control/v1alpha1/types.proto";
 import "trogonai/connections/resources/v1alpha1/names.proto";
 import "trogonai/connections/types/v1alpha1/cleanup.proto";
+import "trogonai/connections/types/v1alpha1/connection_resource_name.proto";
 import "trogonai/connections/types/v1alpha1/health.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
 import "trogonai/connections/types/v1alpha1/resource_parent.proto";
@@ -26,7 +27,7 @@ message AuthorizationStatus {
   };
 
   trogonai.connections.resources.v1alpha1.AuthorizationAttemptResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
-  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionResourceName connection = 2 [features.field_presence = LEGACY_REQUIRED];
   trogonai.connections.authorization_attempts.v1alpha1.AuthorizationAttemptPhase phase = 3 [
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).enum = {
@@ -69,7 +70,7 @@ message ConnectionStatus {
     expression: "has(this.authorization_generation) == (this.lifecycle in [2, 3, 4, 5, 6])"
   };
 
-  trogonai.connections.resources.v1alpha1.ConnectionResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
   trogonai.connections.connections.v1alpha1.ConnectionLifecycle lifecycle = 2 [
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).enum = {
@@ -132,7 +133,7 @@ message ControlRequestRecord {
       not_in: [0]
     }
   ];
-  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 4 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionResourceName connection = 4 [features.field_presence = LEGACY_REQUIRED];
   trogonai.connections.resources.v1alpha1.AuthorizationAttemptResourceName authorization_attempt = 5;
   google.protobuf.Timestamp accepted_at = 6 [
     features.field_presence = LEGACY_REQUIRED,

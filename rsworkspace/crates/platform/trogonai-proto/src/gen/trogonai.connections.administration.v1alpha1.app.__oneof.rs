@@ -8,48 +8,30 @@ pub mod rotate_app_registration_credential {
     pub enum Replacement {
         Written(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::secrets::v1alpha1::SecretVersionRef,
+                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
             >,
         ),
         ExternalReference(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::secrets::v1alpha1::SecretRef,
+                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
             >,
         ),
     }
     impl ::buffa::Oneof for Replacement {}
-    impl From<
-        super::super::super::super::super::super::secrets::v1alpha1::SecretVersionRef,
-    > for Replacement {
+    impl From<::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef>
+    for Replacement {
         fn from(
-            v: super::super::super::super::super::super::secrets::v1alpha1::SecretVersionRef,
+            v: ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
         ) -> Self {
             Self::Written(::buffa::alloc::boxed::Box::new(v))
         }
     }
-    impl From<
-        super::super::super::super::super::super::secrets::v1alpha1::SecretVersionRef,
-    > for ::core::option::Option<Replacement> {
-        fn from(
-            v: super::super::super::super::super::super::secrets::v1alpha1::SecretVersionRef,
-        ) -> Self {
-            Self::Some(Replacement::from(v))
-        }
-    }
-    impl From<super::super::super::super::super::super::secrets::v1alpha1::SecretRef>
+    impl From<::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef>
     for Replacement {
         fn from(
-            v: super::super::super::super::super::super::secrets::v1alpha1::SecretRef,
+            v: ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
         ) -> Self {
             Self::ExternalReference(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::super::secrets::v1alpha1::SecretRef>
-    for ::core::option::Option<Replacement> {
-        fn from(
-            v: super::super::super::super::super::super::secrets::v1alpha1::SecretRef,
-        ) -> Self {
-            Self::Some(Replacement::from(v))
         }
     }
     impl ::serde::Serialize for Replacement {

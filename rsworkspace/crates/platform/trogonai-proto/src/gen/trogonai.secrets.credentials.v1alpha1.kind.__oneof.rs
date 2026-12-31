@@ -11,12 +11,12 @@ pub mod credential_subject {
         ),
         ProviderApp(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
             >,
         ),
         AuthorizationAttempt(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
             >,
         ),
     }
@@ -33,39 +33,21 @@ pub mod credential_subject {
         }
     }
     impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::ProviderAppRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
     > for Subject {
         fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::ProviderAppRef,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         ) -> Self {
             Self::ProviderApp(::buffa::alloc::boxed::Box::new(v))
         }
     }
     impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::ProviderAppRef,
-    > for ::core::option::Option<Subject> {
-        fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::ProviderAppRef,
-        ) -> Self {
-            Self::Some(Subject::from(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
     > for Subject {
         fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         ) -> Self {
             Self::AuthorizationAttempt(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
-    > for ::core::option::Option<Subject> {
-        fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
-        ) -> Self {
-            Self::Some(Subject::from(v))
         }
     }
     impl ::serde::Serialize for Subject {

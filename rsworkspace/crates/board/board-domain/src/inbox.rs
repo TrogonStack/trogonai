@@ -6,7 +6,7 @@
 use crate::board::Principal;
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
-use trogonai_proto::board::inbox::{InboxEventCase, v1};
+use trogonai_board_coordination_proto::inbox::{InboxEventCase, v1};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum InboxReasonKind {

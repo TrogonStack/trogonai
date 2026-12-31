@@ -15,26 +15,34 @@ pub struct AuthorizationTarget {
     /// Field 1: `connection_id`
     #[serde(rename = "connectionId", alias = "connection_id")]
     pub connection_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        >,
     >,
     /// Field 2: `owner`
     #[serde(rename = "owner")]
     pub owner: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionOwner,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionOwner>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+        >,
     >,
     /// Field 3: `connector_release`
     #[serde(rename = "connectorRelease", alias = "connector_release")]
     pub connector_release: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        >,
     >,
     /// Field 4: `provider_app`
     #[serde(rename = "providerApp", alias = "provider_app")]
     pub provider_app: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        >,
     >,
     /// Present only for a reconnect, step-up included. Absent means the target is
     /// a fresh Pending connection.
@@ -48,8 +56,10 @@ pub struct AuthorizationTarget {
     /// Field 6: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Fixed at BeginAuthorization so callback, promotion and reconnect can
     /// distinguish an exchange's source from ordinary stored OAuth on the same
@@ -359,8 +369,10 @@ pub struct OwnGrantAuthorization {
     /// Field 1: `source_role`
     #[serde(rename = "sourceRole", alias = "source_role")]
     pub source_role: ::buffa::MessageField<
-        super::super::types::v1alpha1::CredentialRoleName,
-        ::buffa::Inline<super::super::types::v1alpha1::CredentialRoleName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
+        >,
     >,
     /// Field 2: `actor_app_ref`
     #[serde(
@@ -369,8 +381,10 @@ pub struct OwnGrantAuthorization {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub actor_app_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for OwnGrantAuthorization {
@@ -540,8 +554,10 @@ pub struct Reconnect {
     /// Field 2: `expected_fingerprint`
     #[serde(rename = "expectedFingerprint", alias = "expected_fingerprint")]
     pub expected_fingerprint: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountFingerprint,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountFingerprint>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountFingerprint,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountFingerprint,
+        >,
     >,
 }
 impl ::core::fmt::Debug for Reconnect {

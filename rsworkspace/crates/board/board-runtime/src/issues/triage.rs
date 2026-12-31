@@ -3,7 +3,7 @@ use crate::access::{AccessError, Caller};
 use crate::issue_relationships::OneBoard;
 use board_domain::triage::{TriageDecision, TriageEntry, TriageError, TriageState};
 use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_proto::issues::{IssueBookEventCase, v1};
+use trogonai_board_issues_proto::{IssueBookEventCase, v1};
 
 use super::proto::triage::entry_to_proto;
 

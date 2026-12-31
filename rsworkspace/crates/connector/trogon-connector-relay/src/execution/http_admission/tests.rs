@@ -21,6 +21,7 @@ use nkeys::XKey;
 use serde_json::Value;
 use trogon_aauth_verify::TimeSource;
 use trogon_decider_runtime::InMemoryStore;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
 use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
 use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence as AccessExpiryEvidence;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -28,7 +29,6 @@ use trogonai_proto::connections::types::v1alpha1::{
     Digest, HttpTransportProfile, InvocationId, ProjectResourceParent, ProviderAccountRef, ProxyBinding,
     ProxyBindingId, ProxyBindingRef, provider_account_ref,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;

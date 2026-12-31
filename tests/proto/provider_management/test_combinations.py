@@ -70,10 +70,17 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
                     for dependency in file.get("dependency", []):
                         self.assertFalse(dependency.startswith(forbidden), file["name"])
 
-        # Events carry only reference identity and the confirmed custody version.
+        # Events carry only reference identity, what derived it, and the
+        # confirmed custody version.
         fields = [("owner_id", "TYPE_STRING"), ("credential_id", "TYPE_STRING"), ("tenant", "TYPE_STRING")]
+        origin = [
+            ("identity_version", "TYPE_ENUM"),
+            ("provider_id", "TYPE_STRING"),
+            ("base_url", "TYPE_STRING"),
+            ("secret_ref", "TYPE_STRING"),
+        ]
         for event, expected in (
-            ("ProviderCredentialWriteRequested", fields),
+            ("ProviderCredentialWriteRequested", fields + origin),
             ("ProviderCredentialActivated", fields + [("version", "TYPE_UINT64")]),
         ):
             message = self.codec.messages["trogonai.model_access.provider_credentials.v1alpha1." + event]

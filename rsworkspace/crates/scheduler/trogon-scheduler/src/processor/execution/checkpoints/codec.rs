@@ -7,7 +7,7 @@
 
 use buffa::Message as _;
 use trogon_decider_runtime::StreamPosition;
-use trogonai_proto::scheduler::schedules::{checkpoints_v1, v1};
+use trogonai_scheduler_proto::{checkpoints_v1, v1};
 
 use crate::commands::domain::{MessageEnvelope, ScheduleEventDelivery, ScheduleEventSchedule};
 use crate::processor::execution::reconciliation::{
@@ -28,13 +28,13 @@ pub enum CheckpointCodecError {
     /// The stored protobuf snapshot could not be decoded.
     #[error("checkpoint record wire format is invalid: {source}")]
     Wire {
-        #[source]
+        #[from]
         source: buffa::DecodeError,
     },
     /// The decoded snapshot could not be rebuilt into domain value objects.
     #[error("checkpoint record snapshot could not be rebuilt: {source}")]
     Domain {
-        #[source]
+        #[from]
         source: ScheduleEventDecodeError,
     },
     /// The stored stream position was zero, which is never valid.
@@ -113,32 +113,27 @@ pub fn encode_checkpoint_record(record: &ScheduleCheckpointRecord) -> Result<Vec
 
 /// Decodes the bytes stored under a KV key back into a [`ScheduleCheckpointRecord`].
 pub fn decode_checkpoint_record(bytes: &[u8]) -> Result<ScheduleCheckpointRecord, CheckpointCodecError> {
-    let stored = checkpoints_v1::ScheduleCheckpoint::decode_from_slice(bytes)
-        .map_err(|source| CheckpointCodecError::Wire { source })?;
+    let stored = checkpoints_v1::ScheduleCheckpoint::decode_from_slice(bytes)?;
 
     let schedule_id = schedule_id_from(stored.schedule_id.as_deref().ok_or(CheckpointCodecError::Domain {
         source: ScheduleEventDecodeError::MissingField { field: "schedule_id" },
-    })?)
-    .map_err(|source| CheckpointCodecError::Domain { source })?;
+    })?)?;
 
     let schedule = schedule_from_proto(&twin::schedule_from_checkpoint(stored.schedule.into_option().ok_or(
         CheckpointCodecError::Domain {
             source: ScheduleEventDecodeError::MissingField { field: "schedule" },
         },
-    )?))
-    .map_err(|source| CheckpointCodecError::Domain { source })?;
+    )?))?;
     let delivery = delivery_from_proto(&twin::delivery_from_checkpoint(stored.delivery.into_option().ok_or(
         CheckpointCodecError::Domain {
             source: ScheduleEventDecodeError::MissingField { field: "delivery" },
         },
-    )?))
-    .map_err(|source| CheckpointCodecError::Domain { source })?;
+    )?))?;
     let message = message_from_proto(&twin::message_from_checkpoint(stored.message.into_option().ok_or(
         CheckpointCodecError::Domain {
             source: ScheduleEventDecodeError::MissingField { field: "message" },
         },
-    )?))
-    .map_err(|source| CheckpointCodecError::Domain { source })?;
+    )?))?;
 
     let last_applied_stream_position = StreamPosition::try_new(stored.last_applied_stream_position.ok_or(
         CheckpointCodecError::Domain {

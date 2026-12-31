@@ -16,7 +16,7 @@ use trogonai_proto::connections::connections::v1alpha1::AuthorizationRecord;
 use trogonai_proto::connections::control::v1alpha1::{
     ControlAction, ControlMutation, ControlRequestId, ControlRequestPhase, ControlRequestRecord,
 };
-use trogonai_proto::connections::resources::v1alpha1::ConnectionResourceName;
+use trogonai_proto::connections::types::v1alpha1::ConnectionResourceName;
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionId, ConnectionOwner, ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef,
     CredentialBinding, CredentialRoleName, Digest, PrincipalId, ProjectOwner, ProjectResourceParent, ProviderAccount,

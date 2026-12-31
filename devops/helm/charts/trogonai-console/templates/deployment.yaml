@@ -35,11 +35,18 @@ spec:
         runAsUser: 65532
         runAsGroup: 65532
         fsGroup: 65532
+        {{- if .Values.workflows.enabled }}
+        fsGroupChangePolicy: OnRootMismatch
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.workflows.enabled }}
+      initContainers:
+        {{- include "trogonai-console.workflowInit" . | nindent 8 }}
       {{- end }}
       containers:
         - name: console
@@ -246,7 +253,13 @@ spec:
           resources:
             {{- toYaml .Values.natsAdministration.resources | nindent 12 }}
         {{- end }}
+        {{- if .Values.workflows.enabled }}
+        {{- include "trogonai-console.workflowServer" . | nindent 8 }}
+        {{- end }}
       volumes:
+        {{- if .Values.workflows.enabled }}
+        {{- include "trogonai-console.workflowVolumes" . | nindent 8 }}
+        {{- end }}
         - name: dashboard
           configMap:
             name: {{ include "trogonai-console.fullname" . }}

@@ -275,8 +275,10 @@ pub struct InitializedDelegationPermission {
     /// Field 1: `subject`
     #[serde(rename = "subject")]
     pub subject: ::buffa::MessageField<
-        super::super::super::subjects::v1alpha1::PolicySubject,
-        ::buffa::Inline<super::super::super::subjects::v1alpha1::PolicySubject>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject,
+        >,
     >,
     /// Absence means cleared, which is deny rather than a permit of nothing in
     /// particular. Restoring targets consults the same history.

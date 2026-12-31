@@ -9,7 +9,8 @@ use trogon_decider_runtime::{
     StreamRead,
 };
 use trogon_peer::{Detach, DetachError, Heartbeat, HeartbeatError, PeerId, PeerObservation, TrustedPeerOwner};
-use trogonai_proto::{convert::datetime_from_timestamp, peers::v1alpha1 as proto};
+use trogonai_base_proto::convert::datetime_from_timestamp;
+use trogonai_peers_proto::v1alpha1 as proto;
 impl<S, P, C> PeerService<S, P, C>
 where
     S: StreamRead<PeerId> + StreamAppend<PeerId> + ScopedPeerStore,

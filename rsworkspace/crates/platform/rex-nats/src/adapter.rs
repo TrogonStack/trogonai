@@ -9,7 +9,7 @@ use tokio::time::{sleep, timeout};
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_nats::{ConnectError, NatsAuth, NatsTls};
 use trogon_std::time::SystemClock;
-use trogonai_proto::rex::v1::Principal;
+use trogonai_rex_proto::v1::Principal;
 
 use crate::authorizer::{Authorizer, DefaultAuthorizer};
 use crate::config::Settings;

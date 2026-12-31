@@ -14,7 +14,9 @@
 pub struct ProviderRevokeOutcome {
     /// Field 1: `outcome`
     #[serde(rename = "outcome", with = "::buffa::json_helpers::proto_enum")]
-    pub outcome: ::buffa::EnumValue<super::super::types::v1alpha1::EffectOutcome>,
+    pub outcome: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::EffectOutcome,
+    >,
     /// When the revoke request was sent, or found unsendable. A domain fact that
     /// the window is measured from.
     ///
@@ -162,7 +164,9 @@ pub const __PROVIDER_REVOKE_OUTCOME_JSON_ANY: ::buffa::type_registry::JsonAnyEnt
 pub struct CleanupObligation {
     /// Field 1: `kind`
     #[serde(rename = "kind", with = "::buffa::json_helpers::proto_enum")]
-    pub kind: ::buffa::EnumValue<super::super::types::v1alpha1::CleanupObligationKind>,
+    pub kind: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
+    >,
     /// When the step gave up, which ages the debt. ADR-silent shape: the fold
     /// never sees the envelope, so the age needs a time in the payload.
     ///
@@ -310,8 +314,10 @@ pub struct ProviderAccountProfileErasure {
     /// Field 1: `profile_digest`
     #[serde(rename = "profileDigest", alias = "profile_digest")]
     pub profile_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 2: `erased_at`
     #[serde(rename = "erasedAt", alias = "erased_at")]

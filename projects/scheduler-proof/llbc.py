@@ -126,16 +126,21 @@ class Crate:
                 return some(self.evaluate(mapper, v))
             case "core::option::eq", [x, y] if all(v in (NONE, some(False), some(True)) for v in args):
                 return x == y
-            case "trogonai_proto::gen::trogonai::scheduler::schedules::state::v1::eq", [Value(x, ()), Value(y, ())]:
+            case "trogon_scheduler_domain::commands::domain::generated::eq", [Value(x, ()), Value(y, ())]:
                 return x == y
-            case "trogon_scheduler_domain::commands::state::deref", [state]:
-                return self.evaluate(f, state)
+            case ("trogon_scheduler_domain::commands::state::lifecycle" |
+                  "trogon_scheduler_domain::commands::state::is_completed" |
+                  "trogon_scheduler_domain::commands::proto_wire::generated::from_wire" |
+                  "trogon_scheduler_domain::commands::proto_wire::generated::from"), [v]:
+                return self.evaluate(f, v)
             case "alloc::string::to_string", [v] if v is IDENTIFIER:
                 return Value("RenderedId")
             case "alloc::boxed::new", [v]:
                 return v
             case "core::convert::into", [v]:
                 source, dest = map(self.type_name, target["generics"]["types"])
+                if (source, dest) == (PROTO.replace("::v1", "::state::v1::StateValue"), "buffa::enumeration::EnumValue"):
+                    return v
                 conversion = self.proto.method(PROTO + "::__buffa::oneof::schedule_event::from", dest, source)
                 return self.proto.evaluate(conversion, v)
             case "trogon_decider::decision::event", [event]:
@@ -148,7 +153,7 @@ class Crate:
             case "buffa::types::put_string_field", [field, text, sink]:
                 sink.append((field, text))
                 return Value("Unit")
-            case "trogonai_proto::codec::event_type", []:
+            case "trogon_decider_codec::protobuf::event_type", []:
                 ty = self.type_name(target["generics"]["types"][0])
                 return self.evaluate(f, payload=ty)
             case other:
@@ -193,14 +198,30 @@ class Crate:
                 case other:
                     raise ValueError(f"Unsupported assignment {other}")
 
+        def assign(dest, v):
+            match dest["kind"]:
+                case {"Local": i}:
+                    slots[i] = v
+                case {"Projection": [{"kind": {"Local": i}}, {"Field": [_, field]}]}:
+                    # evolve owns the state. Rebuild its value so earlier copies
+                    # and the caller's input stay unchanged.
+                    state = slots[i]
+                    if state.tag != "State":
+                        raise ValueError(f"Unexpected field write to {state.tag}")
+                    fields = list(state.fields)
+                    fields[field] = v
+                    slots[i] = Value(state.tag, tuple(fields))
+                case other:
+                    raise ValueError(f"Unsupported assignment target {other}")
+
         def execute(block):
             for stmt in block["statements"]:
                 match stmt["kind"]:
                     case {"Assign": [dest, expr]}:
-                        slots[dest["kind"]["Local"]] = value(expr)
+                        assign(dest, value(expr))
                     case {"Call": {"call": call}}:
-                        slots[call["dest"]["kind"]["Local"]] = self.call(
-                            call["func"]["Regular"], list(map(operand, call["args"])))
+                        assign(call["dest"], self.call(
+                            call["func"]["Regular"], list(map(operand, call["args"]))))
                     case {"Switch": {"data": data, "branches": branches}}:
                         match data["scrutinee"]:
                             case {"Discriminant": p}:
@@ -227,4 +248,4 @@ class Crate:
         return slots[0]
 
 
-PROTO = "trogonai_proto::gen::trogonai::scheduler::schedules::v1"
+PROTO = "trogonai_scheduler_proto::gen::trogonai::scheduler::schedules::v1"

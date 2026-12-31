@@ -23,7 +23,7 @@ use trogon_decider_runtime::{
     SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, StreamAppend, StreamEvent, StreamPosition,
     StreamRead, StreamWritePrecondition,
 };
-use trogonai_proto::gateway::credentials::{CredentialEventCase, CredentialStateSnapshotCase, state_v1, v1 as proto};
+use trogonai_gateway_proto::credentials::{CredentialEventCase, CredentialStateSnapshotCase, state_v1, v1 as proto};
 
 use super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 use super::state::CredentialDecideError;

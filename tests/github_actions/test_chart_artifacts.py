@@ -30,6 +30,7 @@ with open(os.environ["TASK_TEST_LOG"], "a") as log:
         "VERSION": os.environ.get("VERSION"),
         "CHART_IMAGE_TAG": os.environ.get("CHART_IMAGE_TAG"),
         "COMMIT": os.environ.get("COMMIT"),
+        "DIGEST": os.environ.get("DIGEST"),
     }) + "\n")
 
 if not args:
@@ -275,6 +276,30 @@ class ChartArtifactTaskTests(unittest.TestCase):
                 for call in self.calls("yq")
             )
         )
+
+    def test_console_pins_the_workflow_sidecar_separately(self):
+        console = self.chart.parent / "trogonai-console"
+        console.mkdir()
+        (console / "Chart.yaml").write_text("name: trogonai-console\n")
+        (console / "values.yaml").write_text("serviceImage: {}\nworkflows: {image: {}}\n")
+        (self.digests / "trogonai-console").write_text(DIGEST)
+        sidecar = self.digests / "trogon-workflow-server"
+        sidecar.write_text("invalid")
+        for task in (PUBLISH_CHARTS, CHART_IMAGE_PINS):
+            self.assertNotEqual(self.run_task(task).returncode, 0)
+        self.assertFalse(self.calls("helm"))
+
+        digest = "sha256:" + "f" * 64
+        sidecar.write_text(digest)
+        result = self.run_task(CHART_IMAGE_PINS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"  workflows:\n    image:\n      tag: {COMMIT}\n      digest: {digest}\n", result.stdout)
+        result = self.run_task(PUBLISH_CHARTS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stamp, = [call for call in self.calls("yq") if ".workflows.image.digest" in call["args"][1]]
+        self.assertIn(".workflows.image.tag = strenv(CHART_IMAGE_TAG)", stamp["args"][1])
+        self.assertEqual(stamp["DIGEST"], digest)
+        self.assertTrue(stamp["args"][-1].endswith("/trogonai-console/values.yaml"))
 
     def test_chart_image_pins_defaults_to_the_commit_tag(self):
         result = self.run_task(CHART_IMAGE_PINS, DIGEST_DIR="")

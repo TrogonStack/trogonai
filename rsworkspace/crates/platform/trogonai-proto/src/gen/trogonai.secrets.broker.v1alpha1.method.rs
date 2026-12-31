@@ -786,9 +786,9 @@ pub struct StoredOAuthGrant {
     /// Field 1: `provider_app_ref`
     #[serde(rename = "providerAppRef", alias = "provider_app_ref")]
     pub provider_app_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAppRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         >,
     >,
 }
@@ -911,9 +911,9 @@ pub struct ClientCredentialsAcquisition {
     /// Field 1: `provider_app_ref`
     #[serde(rename = "providerAppRef", alias = "provider_app_ref")]
     pub provider_app_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAppRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         >,
     >,
 }
@@ -1036,9 +1036,9 @@ pub struct AppInstallationAcquisition {
     /// Field 1: `provider_app_ref`
     #[serde(rename = "providerAppRef", alias = "provider_app_ref")]
     pub provider_app_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAppRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         >,
     >,
 }
@@ -1290,8 +1290,10 @@ pub struct LinkedSubjectGrant {
     /// Field 1: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
     pub connection_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// Field 2: `authorization_generation`
     #[serde(
@@ -1443,9 +1445,9 @@ pub struct UserTokenExchange {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub requester_app_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAppRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         >,
     >,
     /// Optional RFC 8693 actor supplied by the approved broker-side provider
@@ -1458,9 +1460,9 @@ pub struct UserTokenExchange {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub actor_app_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAppRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         >,
     >,
     #[serde(flatten)]
@@ -1752,17 +1754,17 @@ impl<'de> ::serde::Deserialize<'de> for UserTokenExchange {
                 > = None;
                 let mut __f_requester_app_ref: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                         ::buffa::Inline<
-                            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                         >,
                     >,
                 > = None;
                 let mut __f_actor_app_ref: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                         ::buffa::Inline<
-                            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                         >,
                     >,
                 > = None;
@@ -1794,9 +1796,9 @@ impl<'de> ::serde::Deserialize<'de> for UserTokenExchange {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                                             ::buffa::Inline<
-                                                super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                                             >,
                                         >,
                                     >()?,
@@ -1807,9 +1809,9 @@ impl<'de> ::serde::Deserialize<'de> for UserTokenExchange {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                                             ::buffa::Inline<
-                                                super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                                             >,
                                         >,
                                     >()?,

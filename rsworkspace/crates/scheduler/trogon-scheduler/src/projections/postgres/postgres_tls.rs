@@ -18,7 +18,7 @@ pub enum PostgresTlsError {
     )]
     Unverified(UnverifiedSslMode),
     #[error("sslmode is not a known mode; use sslmode=verify-full, or disable TLS explicitly with sslmode=disable")]
-    Unknown(#[source] sqlx::Error),
+    Unknown(#[from] sqlx::Error),
 }
 
 impl TryFrom<PgSslMode> for PostgresTls {
@@ -40,7 +40,7 @@ impl FromStr for PostgresTls {
     type Err = PostgresTlsError;
 
     fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        raw.parse::<PgSslMode>().map_err(PostgresTlsError::Unknown)?.try_into()
+        raw.parse::<PgSslMode>()?.try_into()
     }
 }
 

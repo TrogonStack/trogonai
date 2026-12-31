@@ -382,3 +382,28 @@ fn attempts_run_contiguously_from_one() {
         })
     );
 }
+
+#[test]
+fn a_request_without_an_identity_version_is_v1_and_unknown_versions_are_refused() {
+    let requested_under = |identity_version| {
+        let mut event = requested("board:thread-1", "connection-a");
+        let Some(FileImportEventCase::FileImportRequested(requested)) = event.event.as_mut() else {
+            panic!("expected FileImportRequested");
+        };
+        requested.identity_version = identity_version;
+        replay(&[event])
+    };
+    assert_eq!(
+        requested_under(None).unwrap(),
+        replay(&[requested("board:thread-1", "connection-a")]).unwrap()
+    );
+    for unknown in [
+        types::FileImportIdentityVersion::FILE_IMPORT_IDENTITY_VERSION_UNSPECIFIED.into(),
+        EnumValue::from(99),
+    ] {
+        assert_eq!(
+            requested_under(Some(unknown)).err(),
+            Some(EvolveError::UnknownIdentityVersion)
+        );
+    }
+}

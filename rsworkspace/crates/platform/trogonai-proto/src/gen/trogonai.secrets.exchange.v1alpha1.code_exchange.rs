@@ -350,31 +350,33 @@ pub struct ExchangeAuthorizationCodeRequest {
     /// Field 1: `attempt_ref`
     #[serde(rename = "attemptRef", alias = "attempt_ref")]
     pub attempt_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         >,
     >,
     /// Field 2: `capsule_ref`
     #[serde(rename = "capsuleRef", alias = "capsule_ref")]
     pub capsule_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 3: `provider_app`
     #[serde(rename = "providerApp", alias = "provider_app")]
     pub provider_app: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAppRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         >,
     >,
     /// Field 4: `connector_release`
     #[serde(rename = "connectorRelease", alias = "connector_release")]
     pub connector_release: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectorReleaseRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ConnectorReleaseRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
         >,
     >,
     /// The authorization server metadata snapshot the attempt pinned. Absent for
@@ -387,8 +389,10 @@ pub struct ExchangeAuthorizationCodeRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub authorization_server_metadata_digest: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// The exact redirect URI the authorize request used, repeated in the token
     /// request as RFC 6749 requires.
@@ -408,9 +412,9 @@ pub struct ExchangeAuthorizationCodeRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub resource: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CanonicalResourceUri,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CanonicalResourceUri,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
         >,
     >,
     /// The authorization code, sealed by the connections service to the secrets
@@ -1020,8 +1024,10 @@ pub struct ExchangeStaged {
     /// Field 1: `staged_secret_ref`
     #[serde(rename = "stagedSecretRef", alias = "staged_secret_ref")]
     pub staged_secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// The facts of version 1 at the staging path. Its secret_version_ref is the
     /// attempt's staged_bundle_ref.

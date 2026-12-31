@@ -37,9 +37,9 @@ use futures_util::StreamExt as _;
 use tokio::task::JoinHandle;
 use trogon_sandbox_contract::LeaseId;
 use trogon_sandbox_protocol::RealValue;
-use trogonai_proto::agent_vault::SandboxBindReplyCase;
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
-use trogonai_proto::agent_vault::types_v1alpha1::VaultUseFailureReason;
+use trogonai_agent_vault_proto::SandboxBindReplyCase;
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::types_v1alpha1::VaultUseFailureReason;
 
 use crate::runtime_binding::{RuntimeBindError, RuntimeBindings};
 

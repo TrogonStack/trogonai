@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use trogonai_proto::scheduler::schedules::v1::delivery::nats_message::{LatestFromSubject, Source};
+use trogonai_scheduler_proto::v1::delivery::nats_message::{LatestFromSubject, Source};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]

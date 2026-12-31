@@ -456,23 +456,23 @@ pub struct KeyWrappingReplyEvidence {
     /// Field 1: `tenant_id`
     #[serde(rename = "tenantId", alias = "tenant_id")]
     pub tenant_id: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 2: `operation_id`
     #[serde(rename = "operationId", alias = "operation_id")]
     pub operation_id: ::buffa::MessageField<
-        super::super::super::platform::key_custody::v1alpha1::OperationId,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationId,
         ::buffa::Inline<
-            super::super::super::platform::key_custody::v1alpha1::OperationId,
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationId,
         >,
     >,
     /// Field 3: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::platform::key_custody::audit::v1alpha1::CorrelationId,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::audit::v1alpha1::CorrelationId,
         ::buffa::Inline<
-            super::super::super::platform::key_custody::audit::v1alpha1::CorrelationId,
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::audit::v1alpha1::CorrelationId,
         >,
     >,
     /// Field 4: `outcome`
@@ -502,9 +502,9 @@ pub struct KeyWrappingReplyEvidence {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub operation_failure: ::buffa::MessageField<
-        super::super::super::platform::key_custody::v1alpha1::OperationFailure,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationFailure,
         ::buffa::Inline<
-            super::super::super::platform::key_custody::v1alpha1::OperationFailure,
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::OperationFailure,
         >,
     >,
     /// Field 8: `observed_at`

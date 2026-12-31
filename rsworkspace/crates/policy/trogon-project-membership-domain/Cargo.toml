@@ -14,7 +14,7 @@ serde = { workspace = true }
 thiserror = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-runtime = { workspace = true }
-trogonai-proto = { workspace = true, features = ["project-memberships"] }
+trogonai-project-memberships-proto = { workspace = true }
 
 [dev-dependencies]
 trogon-decider = { workspace = true, features = ["test-support"] }

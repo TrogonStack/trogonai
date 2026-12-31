@@ -3,7 +3,7 @@ use super::state::PeerState;
 use super::{EvolveError, MessageError, state};
 use chrono::{DateTime, Utc};
 use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_proto::peers::v1alpha1::PeerEvent;
+use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct SendMessage {
     pub(crate) owner: TrustedPeerOwner,
@@ -69,7 +69,7 @@ impl Decider for SendMessage {
     fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, MessageError> {
         super::heartbeat::guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
         let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-        let mut message = trogonai_proto::peers::v1alpha1::MessageMetadata {
+        let mut message = trogonai_peers_proto::v1alpha1::MessageMetadata {
             message_id: Some(command.message_id.as_str().to_owned()),
             sender_peer_id: Some(command.attachment.peer_id().to_string()),
             recipient_peer_id: Some(command.recipient.to_string()),
@@ -101,8 +101,9 @@ impl Decider for SendMessage {
         if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
             return Err(EvolveError::TimestampRange { field: "accepted_at" }.into());
         }
-        message.accepted_at = buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&command.now));
-        message.expires_at = buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&expires));
+        message.accepted_at =
+            buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&command.now));
+        message.expires_at = buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&expires));
         super::message_rules::metadata(&message)?;
         if state
             .outbox
@@ -134,8 +135,8 @@ impl Decider for SendMessage {
         }
         Ok(Decision::event(PeerEvent {
             event: Some(
-                trogonai_proto::peers::v1alpha1::PeerMessageAccepted {
-                    entry: buffa::MessageField::some(trogonai_proto::peers::v1alpha1::OutboxEntry {
+                trogonai_peers_proto::v1alpha1::PeerMessageAccepted {
+                    entry: buffa::MessageField::some(trogonai_peers_proto::v1alpha1::OutboxEntry {
                         idempotency_key: Some(command.key.as_str().to_owned()),
                         semantic_digest: Some(digest),
                         message: buffa::MessageField::some(message),

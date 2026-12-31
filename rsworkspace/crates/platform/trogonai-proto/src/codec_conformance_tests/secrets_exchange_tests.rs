@@ -1,12 +1,12 @@
 use buffa::Message;
 use serde_json::json;
 
-use super::assert_json_codec;
 use crate::secrets::exchange::v1alpha1::release_location::Value as LocationValue;
 use crate::secrets::exchange::v1alpha1::resolve_for_release_response::Result as ReleaseResult;
 use crate::secrets::exchange::v1alpha1::{
     ResolveFailure, ResolveFailureCategory, ResolveForReleaseRequest, ResolveForReleaseResponse, SealedAccess,
 };
+use trogonai_base_proto::test_support::assert_json_codec;
 
 const CREDENTIAL_ID: &str = "3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b";
 const REQUESTER_XKEY: &str = "XAABBCCDDEEFFGGHHIIJJKKLLMMNNOOPPQQRRSSTTUUVVWWXXYYZZ234";

@@ -35,6 +35,7 @@ use crate::loaded_writable::{LoadedWritableError, LoadedWritableSession, Session
 use crate::log::Options;
 use crate::log_markers::OpenMode;
 use crate::migration::MigrationSettings;
+use crate::native_embed::{NativeEmbedSessionStore, NativeEmbedSessionStoreError};
 use crate::replay::CommitPosition;
 use crate::root::SessionsRoot;
 use crate::start::attach_loaded_writable_child_capability;
@@ -1739,7 +1740,6 @@ fn history_window_snapshot_and_rewrite_keep_the_post_checkpoint_adoption() {
 
 #[test]
 fn history_window_raw_replacement_needs_a_new_checkpoint_and_unchanged_archive() {
-    use crate::native_embed::{NativeEmbedSessionStore, NativeEmbedSessionStoreError};
     fn encoded(state: &DurableSessionState) -> Vec<u8> {
         let mut bytes = String::new();
         crate::durable_state_codec::encode_state(&mut bytes, state).expect("encode");

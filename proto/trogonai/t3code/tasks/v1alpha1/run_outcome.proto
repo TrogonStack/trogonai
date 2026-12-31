@@ -1,0 +1,9 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+enum RunOutcome {
+  RUN_OUTCOME_UNSPECIFIED = 0;
+  RUN_OUTCOME_SUCCEEDED = 1;
+  RUN_OUTCOME_FAILED = 2;
+}

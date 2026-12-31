@@ -172,7 +172,7 @@ async fn non_utf8_message_body_round_trips() {
     let bytes = vec![0xff, 0xfe, 0x00, 0x01, 0x80];
     let mut projection = schedule_projection("binary");
     projection.message = MessageField::some(projections_v1::Message {
-        content: MessageField::some(trogonai_proto::content::v1alpha1::Content {
+        content: MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
             content_type: "application/octet-stream".to_string(),
             data: bytes.clone(),
         }),
@@ -269,7 +269,7 @@ fn timestamp(seconds: i64) -> Timestamp {
 #[tokio::test]
 async fn replacing_schedule_variants_preserves_the_complete_projection() {
     let (_container, store) = start().await;
-    let timezone = MessageField::some(trogonai_proto::google::r#type::TimeZone {
+    let timezone = MessageField::some(trogonai_base_proto::google::r#type::TimeZone {
         id: "America/New_York".to_string(),
         version: "2025b".to_string(),
     });
@@ -342,7 +342,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
         ),
     });
     projection.message = MessageField::some(projections_v1::Message {
-        content: MessageField::some(trogonai_proto::content::v1alpha1::Content {
+        content: MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
             content_type: "application/json".to_string(),
             data: br#"{"kind":"heartbeat"}"#.to_vec(),
         }),
@@ -452,7 +452,7 @@ async fn query_listing_skips_a_binary_payload_the_storage_layer_can_read() {
     store.upsert_projection(&schedule_projection("ok")).await.unwrap();
     let mut binary = schedule_projection("binary");
     binary.message = MessageField::some(projections_v1::Message {
-        content: MessageField::some(trogonai_proto::content::v1alpha1::Content {
+        content: MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
             content_type: "application/octet-stream".to_string(),
             data: vec![0xff],
         }),

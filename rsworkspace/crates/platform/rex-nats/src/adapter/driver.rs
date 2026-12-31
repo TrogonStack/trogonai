@@ -12,7 +12,7 @@ use buffa::MessageField;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use tokio::sync::mpsc;
 use trogon_std::time::{EpochClock, SystemClock};
-use trogonai_proto::rex::v1::{Heartbeat, ScreenInvalidated};
+use trogonai_rex_proto::v1::{Heartbeat, ScreenInvalidated};
 
 use super::AdapterError;
 use crate::constants::{MAX_PENDING_SIGNALS, MAX_REBUILD_EVENTS, REBUILD_RETRY_INITIAL, REBUILD_RETRY_MAX};

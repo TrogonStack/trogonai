@@ -9,7 +9,7 @@ pub mod finding_target {
         SettingsPath(::buffa::alloc::string::String),
         PlatformComponent(
             ::buffa::EnumValue<
-                super::super::super::super::super::super::agents::agents::v1alpha1::PlatformComponent,
+                ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::PlatformComponent,
             >,
         ),
     }

@@ -31,14 +31,18 @@ pub struct McpRequestContext {
     /// Field 1: `binding_ref`
     #[serde(rename = "bindingRef", alias = "binding_ref")]
     pub binding_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::McpBindingRef,
-        ::buffa::Inline<super::super::types::v1alpha1::McpBindingRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingRef,
+        >,
     >,
     /// Field 2: `invocation_id`
     #[serde(rename = "invocationId", alias = "invocation_id")]
     pub invocation_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::InvocationId,
-        ::buffa::Inline<super::super::types::v1alpha1::InvocationId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for McpRequestContext {
