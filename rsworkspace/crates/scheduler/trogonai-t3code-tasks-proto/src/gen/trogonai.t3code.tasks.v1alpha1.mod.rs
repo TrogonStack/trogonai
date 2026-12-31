@@ -3,6 +3,7 @@
 include!("trogonai.t3code.tasks.v1alpha1.trigger.rs");
 include!("trogonai.t3code.tasks.v1alpha1.task_definition.rs");
 include!("trogonai.t3code.tasks.v1alpha1.task_identity_version.rs");
+include!("trogonai.t3code.tasks.v1alpha1.task_identity.rs");
 include!("trogonai.t3code.tasks.v1alpha1.occurrence.rs");
 include!("trogonai.t3code.tasks.v1alpha1.run_outcome.rs");
 include!("trogonai.t3code.tasks.v1alpha1.task_run.rs");
@@ -58,6 +59,7 @@ pub mod __buffa {
         reg.register_json_any(super::trigger::__FIXED_TIME_JSON_ANY);
         reg.register_json_any(super::trigger::__ONCE_JSON_ANY);
         reg.register_json_any(super::__TASK_DEFINITION_JSON_ANY);
+        reg.register_json_any(super::__TASK_IDENTITY_JSON_ANY);
         reg.register_json_any(super::__OCCURRENCE_JSON_ANY);
         reg.register_json_any(super::__TASK_RUN_JSON_ANY);
         reg.register_json_any(super::__TIMER_STATUS_JSON_ANY);

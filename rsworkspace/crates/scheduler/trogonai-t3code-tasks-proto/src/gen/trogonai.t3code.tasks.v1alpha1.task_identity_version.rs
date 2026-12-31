@@ -2,14 +2,13 @@
 // source: trogonai/t3code/tasks/v1alpha1/task_identity_version.proto
 
 /// The rule a task id was derived by (ADR#0529748013). A new rule is a new value, and
-/// ids already recorded keep the rule they were derived under. Records written
-/// before this field existed were derived under V1.
+/// ids already recorded keep the rule they were derived under.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(i32)]
 pub enum TaskIdentityVersion {
     TASK_IDENTITY_VERSION_UNSPECIFIED = 0i32,
-    /// UUIDv5 of the UTF-8 bytes of source_task_id under the namespace
+    /// UUIDv5 of the UTF-8 bytes of the key under the namespace
     /// a4e8d9f2-6c1b-4f0e-9b57-3d2a81c6e5f4.
     TASK_IDENTITY_VERSION_V1 = 1i32,
 }

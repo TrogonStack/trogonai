@@ -2,7 +2,7 @@
 
 use std::ops::Deref;
 
-use buffa::{EnumValue, MessageField};
+use buffa::MessageField;
 use trogon_decider::{Evolve, StateSnapshot};
 use trogonai_t3code_tasks_proto::{
     TaskEventCase, TaskRunStartedSource, TimerStatusKind, state_v1alpha1 as state, v1alpha1,
@@ -11,7 +11,7 @@ use trogonai_t3code_tasks_proto::{
 pub use state::task_state::Lifecycle;
 
 use super::TaskRefusalError;
-use super::domain::{Occurrence, TaskKey};
+use super::domain::{Occurrence, TaskStreamId};
 
 /// The task as its recorded events describe it.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -125,18 +125,16 @@ fn pending() -> MessageField<v1alpha1::TimerStatus, buffa::Inline<v1alpha1::Time
     })
 }
 
-/// The rule a task id was derived by. Records written before the field existed
-/// were derived under V1.
-fn recorded_identity_version(
-    recorded: Option<&EnumValue<v1alpha1::TaskIdentityVersion>>,
-) -> Result<v1alpha1::TaskIdentityVersion, EvolveError> {
-    let Some(recorded) = recorded else {
-        return Ok(v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_V1);
-    };
-    recorded
-        .as_known()
-        .filter(|version| *version != v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_UNSPECIFIED)
-        .ok_or(EvolveError::UnknownIdentityVersion)
+/// The identity recorded at creation. Replay reads it and never derives it again.
+fn recorded_identity(created: &v1alpha1::TaskCreated) -> Result<v1alpha1::TaskIdentity, EvolveError> {
+    let identity = created
+        .identity
+        .as_option()
+        .ok_or(EvolveError::MissingField("identity"))?;
+    match identity.version.as_known() {
+        Some(v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_V1) => Ok(identity.clone()),
+        _ => Err(EvolveError::UnknownIdentityVersion),
+    }
 }
 
 fn evolve(mut state: state::TaskState, event: &v1alpha1::TaskEvent) -> Result<state::TaskState, EvolveError> {
@@ -148,13 +146,11 @@ fn evolve(mut state: state::TaskState, event: &v1alpha1::TaskEvent) -> Result<st
         }
         return Ok(state::TaskState {
             lifecycle: Some(Lifecycle::LIFECYCLE_PRESENT.into()),
-            task_id: Some(created.task_id.clone()),
+            identity: MessageField::some(recorded_identity(created)?),
             definition: created.definition.clone(),
             enabled: Some(created.enabled),
             timer_revision: Some(created.timer_revision),
             timer_status: pending(),
-            source_task_id: Some(created.source_task_id.clone()),
-            identity_version: Some(recorded_identity_version(created.identity_version.as_ref())?.into()),
             ..Default::default()
         });
     }
@@ -249,7 +245,11 @@ impl TaskStateView {
     }
 
     /// Whether `occurrence` is one the current timer can still claim.
-    pub(super) fn require_unconsumed(&self, key: &TaskKey, occurrence: &Occurrence) -> Result<(), TaskRefusalError> {
+    pub(super) fn require_unconsumed(
+        &self,
+        key: &TaskStreamId,
+        occurrence: &Occurrence,
+    ) -> Result<(), TaskRefusalError> {
         if occurrence.schedule_id != key.schedule_id(self.timer_revision()) {
             return Err(TaskRefusalError::StaleSchedule);
         }

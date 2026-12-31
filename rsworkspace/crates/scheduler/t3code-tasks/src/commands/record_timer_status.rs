@@ -3,7 +3,7 @@ use trogonai_t3code_tasks_proto::TimerStatusKind;
 use trogonai_t3code_tasks_proto::v1alpha1;
 
 use super::TaskRefusalError;
-use super::domain::TaskKey;
+use super::domain::TaskStreamId;
 use super::state::{TaskStateView, event};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,20 +17,20 @@ pub enum TimerOutcome {
 /// cannot be asked to run it.
 #[derive(Debug, Clone)]
 pub struct RecordTimerStatus {
-    pub key: TaskKey,
+    pub stream: TaskStreamId,
     pub timer_revision: u64,
     pub outcome: TimerOutcome,
 }
 
 impl Decider for RecordTimerStatus {
-    type StreamId = TaskKey;
+    type StreamId = TaskStreamId;
     type State = TaskStateView;
     type Event = v1alpha1::TaskEvent;
     type DecideError = TaskRefusalError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        &self.key
+        &self.stream
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -47,7 +47,7 @@ impl Decider for RecordTimerStatus {
             return Err(TaskRefusalError::Unchanged);
         }
         Ok(Decision::event(event(v1alpha1::TaskTimerStatusRecorded {
-            task_id: command.key.task_id().to_string(),
+            task_id: command.stream.task_id().to_string(),
             timer_revision: command.timer_revision,
             status: buffa::MessageField::some(status),
         })))
