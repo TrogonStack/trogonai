@@ -20,6 +20,11 @@ include!("trogonai.t3code.tasks.queries.v1alpha1.list_tasks_response.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
+    pub mod oneof {
+        #[allow(unused_imports)]
+        use super::*;
+        include!("trogonai.t3code.tasks.queries.v1alpha1.get_task_request.__oneof.rs");
+    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__GET_TASK_REQUEST_JSON_ANY);

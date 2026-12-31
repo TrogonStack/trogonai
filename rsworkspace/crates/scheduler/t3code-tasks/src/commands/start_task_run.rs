@@ -3,7 +3,7 @@ use trogonai_t3code_tasks_proto::TaskRunStartedSource;
 use trogonai_t3code_tasks_proto::v1alpha1;
 
 use super::TaskRefusalError;
-use super::domain::{Instant, Occurrence, RunId, TaskKey};
+use super::domain::{Instant, Occurrence, RunId, TaskStreamId};
 use super::state::{TaskStateView, event};
 
 /// What asked for the run.
@@ -17,21 +17,21 @@ pub enum RunSource {
 /// which is what makes a redelivered timer message safe to act on.
 #[derive(Debug, Clone)]
 pub struct StartTaskRun {
-    pub key: TaskKey,
+    pub stream: TaskStreamId,
     pub run_id: RunId,
     pub source: RunSource,
     pub started_at: Instant,
 }
 
 impl Decider for StartTaskRun {
-    type StreamId = TaskKey;
+    type StreamId = TaskStreamId;
     type State = TaskStateView;
     type Event = v1alpha1::TaskEvent;
     type DecideError = TaskRefusalError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        &self.key
+        &self.stream
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -39,7 +39,7 @@ impl Decider for StartTaskRun {
         let source = match &command.source {
             RunSource::Manual => TaskRunStartedSource::from(v1alpha1::ManualRun {}),
             RunSource::Occurrence(occurrence) => {
-                state.require_unconsumed(&command.key, occurrence)?;
+                state.require_unconsumed(&command.stream, occurrence)?;
                 if !state.enabled() {
                     return Err(TaskRefusalError::Disabled);
                 }
@@ -54,7 +54,7 @@ impl Decider for StartTaskRun {
             return Err(TaskRefusalError::RunIdAlreadyUsed);
         }
         Ok(Decision::event(event(v1alpha1::TaskRunStarted {
-            task_id: command.key.task_id().to_string(),
+            task_id: command.stream.task_id().to_string(),
             run_id: command.run_id.to_string(),
             started_at: buffa::MessageField::some(command.started_at.to_proto()),
             source: Some(source),
