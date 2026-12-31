@@ -33,7 +33,7 @@ use trogonai_t3code_tasks_proto::TaskEventCase;
 use uuid::Uuid;
 
 use crate::command_host::{OwnerOnly, conflict_retries};
-use crate::commands::domain::{TaskKey, Trigger};
+use crate::commands::domain::{TaskStreamId, Trigger};
 use crate::commands::state::TaskStateView;
 use crate::commands::{RecordTimerStatus, TaskRefusalError, TimerOutcome};
 use crate::constants::{
@@ -171,7 +171,7 @@ impl Processor {
         }
     }
 
-    async fn react(&self, key: &TaskKey, event: Option<&TaskEventCase>) -> Result<(), ConvergenceError> {
+    async fn react(&self, key: &TaskStreamId, event: Option<&TaskEventCase>) -> Result<(), ConvergenceError> {
         let touches_timer = match event {
             Some(
                 TaskEventCase::TaskCreated(_)
@@ -196,12 +196,12 @@ impl Processor {
         result
     }
 
-    fn lock(&self, key: &TaskKey) -> Arc<tokio::sync::Mutex<()>> {
+    fn lock(&self, key: &TaskStreamId) -> Arc<tokio::sync::Mutex<()>> {
         let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(locks.entry(key.to_string()).or_default())
     }
 
-    fn unlock(&self, key: &TaskKey, lock: Arc<tokio::sync::Mutex<()>>) {
+    fn unlock(&self, key: &TaskStreamId, lock: Arc<tokio::sync::Mutex<()>>) {
         let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
         drop(lock);
         if locks.get(key.as_ref()).is_some_and(|lock| Arc::strong_count(lock) == 1) {
@@ -209,7 +209,7 @@ impl Processor {
         }
     }
 
-    async fn converge(&self, key: &TaskKey, state: &TaskStateView) -> Result<(), ConvergenceError> {
+    async fn converge(&self, key: &TaskStreamId, state: &TaskStateView) -> Result<(), ConvergenceError> {
         let revision = state.timer_revision();
         if state.is_removed() {
             return match self
@@ -238,7 +238,7 @@ impl Processor {
         self.record(key, revision, outcome).await
     }
 
-    async fn remove_timers(&self, key: &TaskKey, from: u64, until: u64) -> Result<(), ConvergenceError> {
+    async fn remove_timers(&self, key: &TaskStreamId, from: u64, until: u64) -> Result<(), ConvergenceError> {
         for revision in from.max(1)..until {
             let schedule_id = key.schedule_id(revision);
             let remove = schedules::RemoveSchedule {
@@ -258,7 +258,7 @@ impl Processor {
 
     /// Replaces earlier timers, then brings the current one to the task's
     /// enabled state.
-    async fn arm(&self, key: &TaskKey, state: &TaskStateView) -> Result<(), ConvergenceError> {
+    async fn arm(&self, key: &TaskStreamId, state: &TaskStateView) -> Result<(), ConvergenceError> {
         let revision = state.timer_revision();
         let schedule_id = key.schedule_id(revision);
         if !state.timer_is_armed() {
@@ -304,7 +304,7 @@ impl Processor {
     /// mean the scheduler already holds what was asked for.
     async fn command<M: buffa::Message + MessageName>(
         &self,
-        key: &TaskKey,
+        key: &TaskStreamId,
         schedule_id: &ScheduleId,
         action: &str,
         command: &M,
@@ -365,9 +365,14 @@ impl Processor {
 
     /// Records the timer status on the task. The resulting event does not touch
     /// the timer, so this cannot feed back.
-    async fn record(&self, key: &TaskKey, timer_revision: u64, outcome: TimerOutcome) -> Result<(), ConvergenceError> {
+    async fn record(
+        &self,
+        key: &TaskStreamId,
+        timer_revision: u64,
+        outcome: TimerOutcome,
+    ) -> Result<(), ConvergenceError> {
         let command = RecordTimerStatus {
-            key: key.clone(),
+            stream: key.clone(),
             timer_revision,
             outcome,
         };
@@ -404,7 +409,7 @@ fn backoff(delivered: i64) -> Duration {
 }
 
 fn create_schedule(
-    key: &TaskKey,
+    key: &TaskStreamId,
     schedule_id: &ScheduleId,
     state: &TaskStateView,
 ) -> Result<schedules::CreateSchedule, ConvergenceError> {

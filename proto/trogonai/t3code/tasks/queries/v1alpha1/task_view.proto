@@ -4,15 +4,13 @@ package trogonai.t3code.tasks.queries.v1alpha1;
 
 import "buf/validate/validate.proto";
 import "trogonai/t3code/tasks/v1alpha1/task_definition.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_identity.proto";
 import "trogonai/t3code/tasks/v1alpha1/task_run.proto";
 import "trogonai/t3code/tasks/v1alpha1/timer_status.proto";
 
 // A task as seen by its owner.
 message TaskView {
-  string task_id = 1 [
-    features.field_presence = LEGACY_REQUIRED,
-    (buf.validate.field).string.prefix = "tsk_"
-  ];
+  trogonai.t3code.tasks.v1alpha1.TaskIdentity identity = 1 [features.field_presence = LEGACY_REQUIRED];
   trogonai.t3code.tasks.v1alpha1.TaskDefinition definition = 2 [features.field_presence = LEGACY_REQUIRED];
   bool enabled = 3 [features.field_presence = LEGACY_REQUIRED];
   // The timer whose occurrences the task accepts, `sch_<uuid>`.
@@ -26,6 +24,4 @@ message TaskView {
   uint64 run_count = 8 [features.field_presence = LEGACY_REQUIRED];
   // Usable as a command's expected_revision.
   uint64 revision = 9 [features.field_presence = LEGACY_REQUIRED];
-  // What task_id was derived from.
-  string source_task_id = 10 [features.field_presence = LEGACY_REQUIRED];
 }

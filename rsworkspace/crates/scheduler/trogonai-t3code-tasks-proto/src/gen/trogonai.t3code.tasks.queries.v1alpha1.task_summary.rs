@@ -6,13 +6,12 @@
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct TaskSummary {
-    /// Field 1: `task_id`
-    #[serde(
-        rename = "taskId",
-        alias = "task_id",
-        with = "::buffa::json_helpers::proto_string"
-    )]
-    pub task_id: ::buffa::alloc::string::String,
+    /// Field 1: `identity`
+    #[serde(rename = "identity")]
+    pub identity: ::buffa::MessageField<
+        super::super::v1alpha1::TaskIdentity,
+        ::buffa::Inline<super::super::v1alpha1::TaskIdentity>,
+    >,
     /// Field 2: `title`
     #[serde(rename = "title", with = "::buffa::json_helpers::proto_string")]
     pub title: ::buffa::alloc::string::String,
@@ -82,20 +81,11 @@ pub struct TaskSummary {
     /// Field 12: `revision`
     #[serde(rename = "revision", with = "::buffa::json_helpers::uint64")]
     pub revision: u64,
-    /// What task_id was derived from.
-    ///
-    /// Field 13: `source_task_id`
-    #[serde(
-        rename = "sourceTaskId",
-        alias = "source_task_id",
-        with = "::buffa::json_helpers::proto_string"
-    )]
-    pub source_task_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for TaskSummary {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("TaskSummary")
-            .field("task_id", &self.task_id)
+            .field("identity", &self.identity)
             .field("title", &self.title)
             .field("project_id", &self.project_id)
             .field("thread_id", &self.thread_id)
@@ -107,7 +97,6 @@ impl ::core::fmt::Debug for TaskSummary {
             .field("last_run", &self.last_run)
             .field("run_count", &self.run_count)
             .field("revision", &self.revision)
-            .field("source_task_id", &self.source_task_id)
             .finish()
     }
 }
@@ -150,7 +139,14 @@ impl ::buffa::Message for TaskSummary {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.task_id) as u64;
+        if self.identity.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.identity.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += 1u64 + ::buffa::types::string_encoded_len(&self.title) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.project_id) as u64;
         if let Some(ref v) = self.thread_id {
@@ -192,7 +188,6 @@ impl ::buffa::Message for TaskSummary {
         }
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.run_count) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.revision) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.source_task_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -202,7 +197,14 @@ impl ::buffa::Message for TaskSummary {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.task_id, buf);
+        if self.identity.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.identity.write_to(__cache, buf);
+        }
         ::buffa::types::put_string_field(2u32, &self.title, buf);
         ::buffa::types::put_string_field(3u32, &self.project_id, buf);
         if let Some(ref v) = self.thread_id {
@@ -244,7 +246,6 @@ impl ::buffa::Message for TaskSummary {
         }
         ::buffa::types::put_uint64_field(11u32, self.run_count, buf);
         ::buffa::types::put_uint64_field(12u32, self.revision, buf);
-        ::buffa::types::put_string_field(13u32, &self.source_task_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -262,7 +263,11 @@ impl ::buffa::Message for TaskSummary {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.task_id, buf)?;
+                ::buffa::Message::merge_length_delimited(
+                    self.identity.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -362,13 +367,6 @@ impl ::buffa::Message for TaskSummary {
                 )?;
                 self.revision = ::buffa::types::decode_uint64(buf)?;
             }
-            13u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.source_task_id, buf)?;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -376,7 +374,7 @@ impl ::buffa::Message for TaskSummary {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.task_id.clear();
+        self.identity = ::buffa::MessageField::none();
         self.title.clear();
         self.project_id.clear();
         self.thread_id = ::core::option::Option::None;
@@ -388,7 +386,6 @@ impl ::buffa::Message for TaskSummary {
         self.last_run = ::buffa::MessageField::none();
         self.run_count = 0u64;
         self.revision = 0u64;
-        self.source_task_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskSummary {

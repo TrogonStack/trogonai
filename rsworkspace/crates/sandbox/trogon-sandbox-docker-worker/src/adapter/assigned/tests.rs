@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 use super::*;
 use std::time::Duration;
 use tokio::time::Instant;
