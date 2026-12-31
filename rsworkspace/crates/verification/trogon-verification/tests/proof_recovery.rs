@@ -1,3 +1,5 @@
+#[path = "proof_recovery/gap_tests.rs"]
+mod gap_tests;
 #[path = "proof_recovery/submissions_tests.rs"]
 mod submissions_tests;
 #[path = "proof_recovery/support.rs"]
