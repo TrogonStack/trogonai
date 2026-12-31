@@ -28,4 +28,4 @@ package = "trogon:decider"
 exempt = "the workflow decision layer is not a proto-backed decider: its commands and events are JSON payloads of the recipe control tree, so decider-test has no type registry to encode a YAML suite against. Covered by trogon-workflow-domain unit tests and the native/WASM parity test in crates/workflows/trogon-workflow-domain."
 
 [package.metadata.decider-parity]
-exempt = "there is no separate native bundle to compare against: the component and the native path call the same trogon-workflow-domain Decider, so a parity test in trogon-decider-sim would only prove the copy matches its original. Covered by trogon-workflow-domain unit tests and the host-side wiring test in this crate."
+exempt = "there is no separate native bundle in trogon-decider-sim to compare against: the component and the native path call the same trogon-workflow-domain Decider. Native/WASM parity for identical state/command inputs is covered by crates/workflows/trogon-workflows/tests/decider_parity.rs."
