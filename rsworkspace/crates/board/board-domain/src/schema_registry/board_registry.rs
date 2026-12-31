@@ -1,5 +1,5 @@
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
-use trogonai_proto::board::schemas::{BoardSchemaEventCase, v1};
+use trogonai_board_threads_proto::schemas::{BoardSchemaEventCase, v1};
 
 use super::{
     BoardSchemaDecideError, SchemaEvolveError,

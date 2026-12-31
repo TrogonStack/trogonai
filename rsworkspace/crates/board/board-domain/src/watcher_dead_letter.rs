@@ -14,7 +14,7 @@ mod values;
 
 pub use command::DeadLetterDelivery;
 pub use state::DeadLetters;
-pub use trogonai_proto::board::watchers::{DeadLetterEventCase, v1};
+pub use trogonai_board_coordination_proto::watchers::{DeadLetterEventCase, v1};
 pub use values::DeadLetter;
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]

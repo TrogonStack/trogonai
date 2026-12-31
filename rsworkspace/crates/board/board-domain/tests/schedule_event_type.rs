@@ -4,7 +4,7 @@ use std::cell::Cell;
 use board_domain::schedule::ScheduleEvent;
 use buffa::MessageName;
 use trogon_decider::EventType;
-use trogonai_proto::board::schedules::v1;
+use trogonai_board_coordination_proto::schedules::v1;
 
 struct CountingAllocator;
 

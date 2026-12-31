@@ -15,7 +15,7 @@ use trogon_agent_vault_domain::read_models::{
 };
 use trogon_decider_runtime::CommandPrincipal;
 use trogon_identity_types::PrincipalKind;
-use trogonai_proto::agent_vault::service_v1alpha1 as wire;
+use trogonai_agent_vault_proto::service_v1alpha1 as wire;
 
 use crate::error::ServiceError;
 use crate::ports::Profile;

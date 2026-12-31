@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use serde::{Deserialize, Serialize, Serializer};
-use trogonai_proto::board::threads::{ThreadChangeCase, v1::ThreadEvent};
+use trogonai_board_threads_proto::threads::{ThreadChangeCase, v1::ThreadEvent};
 
 /// A thread event without the fields its readers must not see.
 ///

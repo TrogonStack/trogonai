@@ -5,8 +5,8 @@ use async_nats::{HeaderMap, Subject};
 use buffa::Enumeration as _;
 
 use trogon_nats::AdvancedMockNatsClient;
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
 
 use super::{EndpointHandler, ReplyKind, answer, reply_error, resolve, warn_if_undelivered, warn_unencodable};
 use crate::constants::{HEADER_CONTENT_TYPE, HEADER_ERROR_CODE};

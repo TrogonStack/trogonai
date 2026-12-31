@@ -283,14 +283,18 @@ pub struct Connection {
     /// Field 1: `id`
     #[serde(rename = "id")]
     pub id: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ConnectionId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        >,
     >,
     /// Field 3: `owner`
     #[serde(rename = "owner")]
     pub owner: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ConnectionOwner,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ConnectionOwner>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+        >,
     >,
     /// Field 4: `lifecycle`
     #[serde(rename = "lifecycle", with = "::buffa::json_helpers::proto_enum")]
@@ -301,8 +305,10 @@ pub struct Connection {
     /// Field 5: `connector_release_ref`
     #[serde(rename = "connectorReleaseRef", alias = "connector_release_ref")]
     pub connector_release_ref: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ConnectorReleaseRef,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ConnectorReleaseRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        >,
     >,
     /// Field 6: `provider_app_ref`
     #[serde(
@@ -311,8 +317,10 @@ pub struct Connection {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub provider_app_ref: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProviderAppRef,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProviderAppRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        >,
     >,
     /// Field 7: `configuration`
     #[serde(
@@ -434,8 +442,10 @@ pub struct Connection {
     /// Field 18: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for Connection {

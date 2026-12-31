@@ -14,7 +14,7 @@ use trogon_key_management::{
     UnwrapDek, WrapDek, WrappedDek,
 };
 use trogon_key_management_openbao::{AdapterError, ExecuteHttp, OpenBaoTransit};
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use crate::default_key::{DefaultKeyLoadError, DefaultKeyRepository};
 use crate::openbao_binding_validation::{

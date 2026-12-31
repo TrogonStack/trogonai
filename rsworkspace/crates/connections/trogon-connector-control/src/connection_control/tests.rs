@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as attempt_state_v1;
 use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
 use trogonai_proto::connections::connections::state::v1alpha1 as state_v1;
+use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
 const NOW: i64 = 1_000_000;
@@ -374,8 +375,8 @@ fn connection(lifecycle: connections_v1::ConnectionLifecycle) -> Connection {
     }
 }
 
-fn resource(project: &str, connection_id: &str) -> resources_v1::ConnectionResourceName {
-    resources_v1::ConnectionResourceName {
+fn resource(project: &str, connection_id: &str) -> types::ConnectionResourceName {
+    types::ConnectionResourceName {
         resource_parent: project_parent(project).into(),
         connection_id: types::ConnectionId {
             value: connection_id.to_owned(),

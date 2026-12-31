@@ -1,5 +1,5 @@
 use super::{evolve_error::EvolveError, heartbeat_error::HeartbeatError};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum MessageError {
     #[error("assigned batch does not exist")]

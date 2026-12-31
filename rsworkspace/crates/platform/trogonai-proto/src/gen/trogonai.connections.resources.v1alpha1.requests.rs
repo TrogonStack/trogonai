@@ -187,8 +187,10 @@ pub struct CreateConnectorReleaseRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        >,
     >,
     /// Field 2: `command`
     #[serde(rename = "command")]
@@ -486,8 +488,10 @@ pub struct ListConnectorReleasesRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        >,
     >,
     /// Field 2: `page`
     #[serde(
@@ -647,8 +651,10 @@ pub struct ListConnectorReleasesResponse {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        >,
     >,
     /// Field 2: `resources`
     #[serde(
@@ -1093,8 +1099,10 @@ pub struct CreateProviderAppRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
     /// Field 2: `command`
     #[serde(rename = "command")]
@@ -1392,8 +1400,10 @@ pub struct ListProviderAppsRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
     /// Field 2: `page`
     #[serde(
@@ -1553,8 +1563,10 @@ pub struct ListProviderAppsResponse {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
     /// Field 2: `resources`
     #[serde(
@@ -1999,8 +2011,10 @@ pub struct CreateConnectionRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `command`
     #[serde(rename = "command")]
@@ -2157,8 +2171,10 @@ pub struct CreateConnectionResponse {
     /// Field 1: `resource`
     #[serde(rename = "resource")]
     pub resource: ::buffa::MessageField<
-        ConnectionResourceName,
-        ::buffa::Inline<ConnectionResourceName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        >,
     >,
     /// Field 2: `stream_revision`
     #[serde(
@@ -2298,8 +2314,10 @@ pub struct ListConnectionsRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `page`
     #[serde(
@@ -2459,8 +2477,10 @@ pub struct ListConnectionsResponse {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `resources`
     #[serde(
@@ -2658,8 +2678,10 @@ pub struct GetConnectionRequest {
     /// Field 1: `resource`
     #[serde(rename = "resource")]
     pub resource: ::buffa::MessageField<
-        ConnectionResourceName,
-        ::buffa::Inline<ConnectionResourceName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        >,
     >,
 }
 impl ::core::fmt::Debug for GetConnectionRequest {
@@ -2903,8 +2925,10 @@ pub struct CreateAuthorizationAttemptRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `command`
     #[serde(rename = "command")]
@@ -3208,8 +3232,10 @@ pub struct ListAuthorizationAttemptsRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `page`
     #[serde(
@@ -3369,8 +3395,10 @@ pub struct ListAuthorizationAttemptsResponse {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `resources`
     #[serde(
@@ -3817,8 +3845,10 @@ pub struct CreateProviderAccountClaimRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `command`
     #[serde(rename = "command")]
@@ -4120,8 +4150,10 @@ pub struct ListProviderAccountClaimsRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `page`
     #[serde(
@@ -4281,8 +4313,10 @@ pub struct ListProviderAccountClaimsResponse {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `resources`
     #[serde(
@@ -4729,8 +4763,10 @@ pub struct CreateConnectionGrantRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `command`
     #[serde(rename = "command")]
@@ -5028,8 +5064,10 @@ pub struct ListConnectionGrantsRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `page`
     #[serde(
@@ -5189,8 +5227,10 @@ pub struct ListConnectionGrantsResponse {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `resources`
     #[serde(
@@ -5635,8 +5675,10 @@ pub struct CreateCredentialRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::CredentialResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::CredentialResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
+        >,
     >,
     /// Field 2: `command`
     #[serde(rename = "command")]
@@ -5936,8 +5978,10 @@ pub struct ListCredentialsRequest {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::CredentialResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::CredentialResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
+        >,
     >,
     /// Field 2: `page`
     #[serde(
@@ -6097,8 +6141,10 @@ pub struct ListCredentialsResponse {
     /// Field 1: `parent`
     #[serde(rename = "parent")]
     pub parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::CredentialResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::CredentialResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
+        >,
     >,
     /// Field 2: `resources`
     #[serde(

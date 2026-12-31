@@ -240,7 +240,7 @@ async fn project(
                 })
             } else if let Some(linked) = imported.as_ref() {
                 origin.as_ref().and_then(|_| {
-                    let owner = trogonai_proto::board::v1::PrincipalId {
+                    let owner = trogonai_board_proto::v1::PrincipalId {
                         value: linked.owner.as_str().to_owned(),
                     };
                     let copies = state.connector_delivery().copies(&owner, &message.id);

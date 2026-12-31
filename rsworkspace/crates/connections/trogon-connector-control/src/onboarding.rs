@@ -514,7 +514,7 @@ fn qualification_outcome(
 fn receipt(
     request_id: &str,
     phase: control_v1::ControlRequestPhase,
-    connection: resources_v1::ConnectionResourceName,
+    connection: types::ConnectionResourceName,
     parent: &types::ProjectResourceParent,
     accepted_at_seconds: i64,
 ) -> control_v1::ControlRequestRecord {
@@ -898,7 +898,7 @@ where
             &owner,
         )?;
         self.authorize_issuance(mutation, &provisioning).await?;
-        let connection_name = resources_v1::ConnectionResourceName {
+        let connection_name = types::ConnectionResourceName {
             resource_parent: parent.clone().into(),
             connection_id: connection_id.clone().into(),
         };
@@ -1024,7 +1024,7 @@ where
         request: &control_v1::ProvisionGrantConnectionRequest,
         request_id: &str,
         parent: &types::ProjectResourceParent,
-        connection: resources_v1::ConnectionResourceName,
+        connection: types::ConnectionResourceName,
         configuration: connections_v1::CommittedConfiguration,
         revision: u64,
         (phase, authorization): (

@@ -20,7 +20,8 @@ use trogon_peer_service::{
     },
 };
 use trogon_std::log_capture::{CapturedLogs, LogLevel};
-use trogonai_proto::{google::rpc::Code, peers::v1alpha1 as proto};
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 const PRIVATE_MARKER: &str = "rpc-sensitive-marker";
 const FAULT_TARGET: &str = "trogon_peer_nats::telemetry";

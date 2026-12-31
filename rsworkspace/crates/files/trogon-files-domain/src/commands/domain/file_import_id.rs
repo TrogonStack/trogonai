@@ -1,6 +1,6 @@
 use std::fmt;
 
-use trogonai_proto::files::types_v1alpha1 as types;
+use trogonai_files_proto::types_v1alpha1 as types;
 use uuid::Uuid;
 
 use super::provider_file_ref::write_field;

@@ -19,7 +19,7 @@ use trogon_secrets_service::static_credential_control::{
 use trogonai_proto::connections::control::v1alpha1::{
     ControlAction, ControlMutation, ControlRequestId, ControlRequestPhase, ControlRequestRecord,
 };
-use trogonai_proto::connections::resources::v1alpha1::ConnectionResourceName;
+use trogonai_proto::connections::types::v1alpha1::ConnectionResourceName;
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionId, ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef, Digest, PrincipalId,
     ProjectResourceParent,

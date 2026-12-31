@@ -12,7 +12,7 @@ use buffa::Message;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use trogonai_proto::board::threads::v1::{
+use trogonai_board_threads_proto::threads::v1::{
     BatchItemPlan, TaskBatchItem, TaskBatchManifest, TaskBatchReservationAttempt,
 };
 use ulid::Ulid;
@@ -221,7 +221,7 @@ impl Store {
                     .iter()
                     .flat_map(|item| item.completed.iter().cloned())
                     .collect();
-                attempt.plan_inputs = trogonai_proto::board::threads::v1::TaskBatchPlanInputs {
+                attempt.plan_inputs = trogonai_board_threads_proto::threads::v1::TaskBatchPlanInputs {
                     request_digest: request_digest.clone(),
                     completed: completed.into_iter().collect(),
                     actor_profile: caller.actor_profile().into(),

@@ -10,7 +10,7 @@ use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
 };
-use trogonai_proto::board::uploads::{UploadEventCase, UploadStateSnapshotPayloadError, state_v1, v1};
+use trogonai_board_threads_proto::uploads::{UploadEventCase, UploadStateSnapshotPayloadError, state_v1, v1};
 
 use crate::{
     board::Principal,

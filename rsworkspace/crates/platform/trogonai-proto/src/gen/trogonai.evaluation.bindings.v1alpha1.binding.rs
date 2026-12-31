@@ -28,14 +28,18 @@ pub struct EvaluationBinding {
     /// Field 3: `subject`
     #[serde(rename = "subject")]
     pub subject: ::buffa::MessageField<
-        super::super::super::policy::subjects::v1alpha1::PolicySubject,
-        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicySubject>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject,
+        >,
     >,
     /// Field 4: `judge`
     #[serde(rename = "judge")]
     pub judge: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::AgentId,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::AgentId>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for EvaluationBinding {

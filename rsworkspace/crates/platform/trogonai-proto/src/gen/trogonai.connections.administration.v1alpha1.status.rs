@@ -224,7 +224,7 @@ pub struct OAuthRegistrationStatus {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub client_authentication_method: ::buffa::EnumValue<
-        super::super::types::v1alpha1::ClientAuthenticationMethod,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ClientAuthenticationMethod,
     >,
     /// Field 3: `redirect_uris`
     #[serde(
@@ -242,7 +242,7 @@ pub struct OAuthRegistrationStatus {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub scope_ceiling: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// Field 5: `kind`
     #[serde(rename = "kind", with = "::buffa::json_helpers::proto_enum")]
@@ -438,14 +438,18 @@ pub struct ProviderAppStatus {
     /// Field 2: `connector_id`
     #[serde(rename = "connectorId", alias = "connector_id")]
     pub connector_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        >,
     >,
     /// Field 3: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
     /// Field 4: `origin`
     #[serde(rename = "origin", with = "::buffa::json_helpers::proto_enum")]
@@ -798,14 +802,18 @@ impl<'de> ::serde::Deserialize<'de> for ProviderAppStatus {
                 > = None;
                 let mut __f_connector_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ConnectorId,
-                        ::buffa::Inline<super::super::types::v1alpha1::ConnectorId>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+                        >,
                     >,
                 > = None;
                 let mut __f_issuer: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::Issuer,
-                        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+                        >,
                     >,
                 > = None;
                 let mut __f_origin: ::core::option::Option<
@@ -847,8 +855,10 @@ impl<'de> ::serde::Deserialize<'de> for ProviderAppStatus {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ConnectorId,
-                                            ::buffa::Inline<super::super::types::v1alpha1::ConnectorId>,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+                                            ::buffa::Inline<
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+                                            >,
                                         >,
                                     >()?,
                             );
@@ -858,8 +868,10 @@ impl<'de> ::serde::Deserialize<'de> for ProviderAppStatus {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::Issuer,
-                                            ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+                                            ::buffa::Inline<
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+                                            >,
                                         >,
                                     >()?,
                             );

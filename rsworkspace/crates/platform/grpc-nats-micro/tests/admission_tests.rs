@@ -1,6 +1,6 @@
 use grpc_nats_micro::{EndpointAdmission, EndpointHandler, RequestMetadata, ServerSubjectPattern};
 use trogon_nats::AdvancedMockNatsClient;
-use trogonai_proto::nats::micro::v1alpha1::ServiceOptions;
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::ServiceOptions;
 
 struct Deny;
 impl EndpointAdmission for Deny {

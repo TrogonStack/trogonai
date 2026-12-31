@@ -33,8 +33,7 @@ use trogonai_proto::connections::{
     connections::{state::v1alpha1::Connection, v1alpha1::ConnectionLifecycle},
     control::v1alpha1 as rpc,
     grants::v1alpha1 as grants,
-    resources::v1alpha1::ConnectionResourceName,
-    types::v1alpha1::{ProjectResourceParent, connection_owner::Owner},
+    types::v1alpha1::{ConnectionResourceName, ProjectResourceParent, connection_owner::Owner},
 };
 use trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess;
 use uuid::Uuid;

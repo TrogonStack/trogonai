@@ -30,7 +30,7 @@ use trogon_nats::jetstream::{JetStreamGetRawMessage, JetStreamGetStreamInfo};
 use trogon_secret_store::{SecretMaterial, SecretStoreError, SecretStoreGet};
 use trogon_semconv::{attribute, metric};
 use trogon_std::SecretString;
-use trogonai_proto::gateway::credentials::{
+use trogonai_gateway_proto::credentials::{
     CredentialEventCase, CredentialEventPayloadError, CredentialStateSnapshotCase, state_v1, v1,
 };
 

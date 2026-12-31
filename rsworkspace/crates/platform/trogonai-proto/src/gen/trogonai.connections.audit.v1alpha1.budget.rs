@@ -223,7 +223,7 @@ pub struct ConnectionBudgetDecision {
     /// Field 1: `budget`
     #[serde(rename = "budget", with = "::buffa::json_helpers::proto_enum")]
     pub budget: ::buffa::EnumValue<
-        super::super::types::v1alpha1::ConnectionRateLimitSource,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRateLimitSource,
     >,
     /// Field 2: `outcome`
     #[serde(rename = "outcome", with = "::buffa::json_helpers::proto_enum")]

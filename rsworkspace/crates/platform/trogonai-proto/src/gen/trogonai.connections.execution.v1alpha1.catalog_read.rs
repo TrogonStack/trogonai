@@ -17,8 +17,10 @@ pub struct CatalogReadClaim {
     /// Field 2: `invocation_id`
     #[serde(rename = "invocationId", alias = "invocation_id")]
     pub invocation_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::InvocationId,
-        ::buffa::Inline<super::super::types::v1alpha1::InvocationId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        >,
     >,
     /// Field 3: `owner_fence`
     #[serde(

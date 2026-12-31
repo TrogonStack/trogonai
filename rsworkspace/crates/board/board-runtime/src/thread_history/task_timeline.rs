@@ -3,7 +3,7 @@ use board_domain::{
     thread::{ActorProfile, ThreadEvent},
 };
 use chrono::{DateTime, Utc};
-use trogonai_proto::board::threads::{TaskStatusCase, v1::Task};
+use trogonai_board_threads_proto::threads::{TaskStatusCase, v1::Task};
 
 /// Who last claimed a task, with the profile it last wrote with on this thread.
 #[derive(Clone, Debug, PartialEq)]

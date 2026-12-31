@@ -3,7 +3,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::sync::Mutex;
 use trogon_peer::{AttachmentRef, BatchId, IdempotencyKey, MessageId, PeerId, PeerValueError};
-use trogonai_proto::peers::v1alpha1 as v1;
+use trogonai_peers_proto::v1alpha1 as v1;
 
 use crate::argument_issue::ArgumentIssue;
 use crate::connector_config::ConnectorConfig;

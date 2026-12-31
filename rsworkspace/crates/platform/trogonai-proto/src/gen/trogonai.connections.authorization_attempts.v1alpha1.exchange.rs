@@ -135,8 +135,10 @@ pub struct CapturedAuthority {
     /// Field 1: `staged_bundle_ref`
     #[serde(rename = "stagedBundleRef", alias = "staged_bundle_ref")]
     pub staged_bundle_ref: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretVersionRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretVersionRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        >,
     >,
     /// Custody's canonical account identity receipt for this exact attempt/stage
     /// must match before dispatch. A rotated lookup alias is resolved before this
@@ -145,8 +147,10 @@ pub struct CapturedAuthority {
     /// Field 2: `provider_account`
     #[serde(rename = "providerAccount", alias = "provider_account")]
     pub provider_account: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccount,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccount>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccount,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccount,
+        >,
     >,
     /// The granted scope, normalized like the requested scope. An absent response
     /// scope means the grant equals the request (ADR#0094 Decision 12).
@@ -154,8 +158,10 @@ pub struct CapturedAuthority {
     /// Field 3: `granted_authority`
     #[serde(rename = "grantedAuthority", alias = "granted_authority")]
     pub granted_authority: ::buffa::MessageField<
-        super::super::types::v1alpha1::GrantedAuthority,
-        ::buffa::Inline<super::super::types::v1alpha1::GrantedAuthority>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
+        >,
     >,
     /// Custody of the staged receipt and observed account. Dispatch verifies
     /// the opaque staged ref against this parent and the open attempt.
@@ -163,8 +169,10 @@ pub struct CapturedAuthority {
     /// Field 4: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for CapturedAuthority {

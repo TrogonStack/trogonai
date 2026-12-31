@@ -13,8 +13,10 @@ pub struct McpProtectedResource {
     /// Field 1: `snapshot`
     #[serde(rename = "snapshot")]
     pub snapshot: ::buffa::MessageField<
-        super::super::types::v1alpha1::DiscoverySnapshot,
-        ::buffa::Inline<super::super::types::v1alpha1::DiscoverySnapshot>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::DiscoverySnapshot,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::DiscoverySnapshot,
+        >,
     >,
     /// The exact origins of every endpoint the snapshot names, derived by the
     /// connections service from the metadata bytes. A change in this set needs a
@@ -31,7 +33,7 @@ pub struct McpProtectedResource {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub endpoint_origins: ::buffa::alloc::vec::Vec<
-        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
     >,
 }
 impl ::core::fmt::Debug for McpProtectedResource {
@@ -192,7 +194,7 @@ pub struct EgressHostAcknowledgement {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub hosts: ::buffa::alloc::vec::Vec<
-        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
     >,
 }
 impl ::core::fmt::Debug for EgressHostAcknowledgement {

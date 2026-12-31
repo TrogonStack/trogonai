@@ -82,13 +82,9 @@ impl<S: SessionEgressContextSource> EgressPolicyRecordSource for ProtectedSessio
                     .into(),
                 };
                 let subjects = std::iter::once(agent)
-                    .chain(
-                        context
-                            .ancestors
-                            .iter()
-                            .cloned()
-                            .map(|node| PolicySubject { subject: node.into() }),
-                    )
+                    .chain(context.ancestors.iter().cloned().map(|node| PolicySubject {
+                        subject: Some(node.into()),
+                    }))
                     .collect();
                 (subjects, Some(context))
             }

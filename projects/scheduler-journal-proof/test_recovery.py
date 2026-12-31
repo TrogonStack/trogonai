@@ -104,7 +104,7 @@ class RecoveryHarnessTests(unittest.TestCase):
         model = self.model()
         mapper = model.select("::{closure#0}::{closure#0}")
         mapper.blocks[0] = "_3 = Vec::<event::Event>::new() -> [return: bb1, unwind continue];"
-        mapper.blocks[1] = "_0 = copy ((*_2).0: event::event_id::EventId); return;"
+        mapper.blocks[1] = "_0 = copy ((*_2).0: trogon_decider_codec::EventId); return;"
         with self.assertRaisesRegex(UnsupportedRecovery, "unsupported recovery closure call"):
             model.project()
 
@@ -129,7 +129,7 @@ class RecoveryHarnessTests(unittest.TestCase):
             model.project()
 
     def test_id_mapper_cannot_select_envelope_type(self):
-        model = self.replace("_0 = copy ((*_2).0: event::event_id::EventId);", "_0 = copy ((*_2).1: event::event_id::EventId);")
+        model = self.replace("_0 = copy ((*_2).0: trogon_decider_codec::EventId);", "_0 = copy ((*_2).1: trogon_decider_codec::EventId);")
         with self.assertRaisesRegex(UnsupportedRecovery, "mapper does not select original event IDs"):
             model.project()
 

@@ -1,7 +1,7 @@
 //! Item kinds and use kinds, and the binding between them (ADR#0119, section 7).
 
 use buffa::EnumValue;
-use trogonai_proto::agent_vault::types_v1alpha1 as types;
+use trogonai_agent_vault_proto::types_v1alpha1 as types;
 
 /// The kind of a vault item. Never changes after the item is reserved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

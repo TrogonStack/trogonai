@@ -1,5 +1,5 @@
 use trogon_decider::{Decider, Decision, Events, SnapshotCadence, WritePrecondition};
-use trogonai_proto::files::imports::v1alpha1;
+use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{
     ConnectionResourceName, DeclaredFile, FileImportId, ProviderFileRef, ProviderLocation, RequesterRef, TenantAccount,

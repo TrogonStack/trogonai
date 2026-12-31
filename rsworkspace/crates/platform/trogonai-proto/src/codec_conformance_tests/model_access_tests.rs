@@ -1,8 +1,8 @@
 use buffa::Message;
 use serde_json::json;
 
-use super::assert_json_codec;
 use crate::model_access::provider_connections::v1alpha1::{ProviderEndpoint, ProviderModelOffering};
+use trogonai_base_proto::test_support::assert_json_codec;
 
 #[test]
 fn provider_endpoint_round_trips_through_json_and_wire() {

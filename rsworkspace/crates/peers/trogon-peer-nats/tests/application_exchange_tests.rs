@@ -17,7 +17,7 @@ use trogon_peer_nats::{
     serve_peer_rpc,
 };
 use trogon_peer_service::{WorkLimit, test_support::Fixture};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 fn account() -> Result<PeerAccount, trogon_peer_nats::RoutingTokenError> {
     Ok(PeerAccount::SharedFixture {

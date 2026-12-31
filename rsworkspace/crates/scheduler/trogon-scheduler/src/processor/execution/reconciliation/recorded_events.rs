@@ -9,9 +9,7 @@ use std::time::Duration;
 use buffa_types::google::protobuf::{Duration as ProtoDuration, Timestamp};
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
-use trogonai_proto::scheduler::schedules::{
-    DeliveryKind, ScheduleEventCase, ScheduleKind, ScheduleStatusKind, SourceKind, v1,
-};
+use trogonai_scheduler_proto::{DeliveryKind, ScheduleEventCase, ScheduleKind, ScheduleStatusKind, SourceKind, v1};
 
 use crate::commands::domain::{
     CronExpression, CronExpressionError, Delivery, DeliveryRoute, DeliveryRouteError, EveryDuration,
@@ -24,7 +22,7 @@ use crate::commands::domain::{
 
 use super::reconcile::{ScheduleChange, ScheduleDefinition};
 
-pub use trogonai_proto::scheduler::schedules::ScheduleEventPayloadError;
+pub use trogonai_scheduler_proto::ScheduleEventPayloadError;
 
 /// Error raised while decoding a persisted schedule event into a domain
 /// schedule change.
@@ -437,7 +435,7 @@ pub(crate) fn message_from_proto(message: &v1::Message) -> Result<ScheduleMessag
 }
 
 fn timezone_from_proto(
-    timezone: Option<&trogonai_proto::google::r#type::TimeZone>,
+    timezone: Option<&trogonai_base_proto::google::r#type::TimeZone>,
 ) -> Result<Option<ScheduleTimezone>, ScheduleEventDecodeError> {
     let Some(timezone) = timezone.filter(|timezone| !timezone.id.is_empty()) else {
         return Ok(None);
@@ -462,12 +460,12 @@ fn timestamp_to_datetime(
     timestamp: &Timestamp,
     field: &'static str,
 ) -> Result<DateTime<Utc>, ScheduleEventDecodeError> {
-    trogonai_proto::convert::datetime_from_timestamp(timestamp)
+    trogonai_base_proto::convert::datetime_from_timestamp(timestamp)
         .map_err(|_| ScheduleEventDecodeError::Timestamp { field })
 }
 
 fn proto_duration_to_std(duration: &ProtoDuration, field: &'static str) -> Result<Duration, ScheduleEventDecodeError> {
-    trogonai_proto::convert::std_from_duration(duration).map_err(|_| ScheduleEventDecodeError::Duration { field })
+    trogonai_base_proto::convert::std_from_duration(duration).map_err(|_| ScheduleEventDecodeError::Duration { field })
 }
 
 #[cfg(test)]

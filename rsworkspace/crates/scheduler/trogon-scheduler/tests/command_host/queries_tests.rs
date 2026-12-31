@@ -5,8 +5,8 @@ use trogon_scheduler::query_host::{ScheduleQueryHost, ScheduleReadModel};
 use trogon_scheduler::{PauseSchedule, RecordScheduleOccurrence, ScheduleNextOccurrence, Store};
 #[cfg(feature = "postgres")]
 use trogon_scheduler::{PostgresSchedulesProjection, PostgresUrl, SchedulesProjector};
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::scheduler::schedules::queries_v1::{
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_scheduler_proto::queries_v1::{
     GetScheduleRequest, GetScheduleResponse, ListSchedulesRequest, ListSchedulesResponse,
 };
 
@@ -236,7 +236,7 @@ fn definitions() -> Vec<v1::Schedule> {
     let instant = |minutes| timestamp_from_datetime(&(now + TimeDelta::minutes(minutes)));
     let at = |minutes| MessageField::some(instant(minutes));
     let timezone = || {
-        MessageField::some(trogonai_proto::google::r#type::TimeZone {
+        MessageField::some(trogonai_base_proto::google::r#type::TimeZone {
             id: "America/New_York".to_owned(),
             version: chrono_tz::IANA_TZDB_VERSION.to_owned(),
         })

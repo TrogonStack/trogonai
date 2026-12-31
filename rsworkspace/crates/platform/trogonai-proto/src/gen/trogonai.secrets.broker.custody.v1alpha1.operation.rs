@@ -182,9 +182,9 @@ pub struct CustodyOperationRef {
     /// Field 2: `credential_operation_id`
     #[serde(rename = "credentialOperationId", alias = "credential_operation_id")]
     pub credential_operation_id: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
 }

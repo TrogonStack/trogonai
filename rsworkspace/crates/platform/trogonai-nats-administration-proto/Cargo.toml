@@ -1,0 +1,14 @@
+[package]
+name = "trogonai-nats-administration-proto"
+version = "0.1.0"
+edition = "2024"
+description = "Generated NATS administration inventory protobuf types"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+serde = { workspace = true }

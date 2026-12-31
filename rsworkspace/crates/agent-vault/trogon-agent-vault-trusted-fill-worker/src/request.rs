@@ -3,7 +3,7 @@
 use trogon_agent_vault_domain::domain::{
     CountryCode, PostalAddress, PostalAddressParts, SecretRef, SecretVersion, Website,
 };
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
 
 use crate::failure::FillFailure;
 use crate::origin::Origin;
@@ -279,8 +279,8 @@ mod tests {
         assert!(parsed.allowed_origin.matches_page("https://shop.example.com/checkout"));
     }
 
-    fn address() -> trogonai_proto::agent_vault::types_v1alpha1::ContactAddress {
-        trogonai_proto::agent_vault::types_v1alpha1::ContactAddress {
+    fn address() -> trogonai_agent_vault_proto::types_v1alpha1::ContactAddress {
+        trogonai_agent_vault_proto::types_v1alpha1::ContactAddress {
             address_lines: vec!["1 Main St".into(), "Apt 4".into()],
             locality: Some("Springfield".into()),
             region: Some("IL".into()),
@@ -317,8 +317,8 @@ mod tests {
     #[test]
     fn an_address_with_an_unknown_country_or_too_many_lines_is_refused() {
         for change in [
-            (|a: &mut trogonai_proto::agent_vault::types_v1alpha1::ContactAddress| a.country_code = Some("ZZ".into()))
-                as fn(&mut trogonai_proto::agent_vault::types_v1alpha1::ContactAddress),
+            (|a: &mut trogonai_agent_vault_proto::types_v1alpha1::ContactAddress| a.country_code = Some("ZZ".into()))
+                as fn(&mut trogonai_agent_vault_proto::types_v1alpha1::ContactAddress),
             |a| a.address_lines = vec!["a".into(), "b".into(), "c".into(), "d".into()],
             |a| a.address_lines = vec!["x".repeat(CONTACT_VALUE_MAX_LEN + 1)],
         ] {

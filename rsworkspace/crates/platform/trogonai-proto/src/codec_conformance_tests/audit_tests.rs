@@ -1,11 +1,11 @@
 use buffa::Message;
 use serde_json::json;
 
-use super::{assert_json_codec, assert_wire_codec};
 use crate::platform::audit::v1::{
     AuditCheckpoint, AuditClass, AuditRecord, ChainResetReason, Change, ChangeKind, CheckpointStatement, CredentialUse,
     CredentialUseKind, Integrity, WriterLifecycle, WriterLifecycleKind,
 };
+use trogonai_base_proto::test_support::{assert_json_codec, assert_wire_codec};
 
 #[test]
 fn gateway_decision_record_round_trips_through_json_and_wire() {

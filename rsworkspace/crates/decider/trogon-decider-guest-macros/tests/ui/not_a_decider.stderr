@@ -219,7 +219,7 @@ error[E0277]: the trait bound `Ref<'_, _>: StateSnapshot` is not satisfied
    | |__^ the trait `StateSnapshot` is not implemented for `Ref<'_, _>`
    |
 help: the trait `StateSnapshot` is implemented for `State`
-  --> $WORKSPACE/crates/platform/trogonai-proto/src/scheduler/schedules/codec.rs
+  --> $WORKSPACE/crates/scheduler/trogonai-scheduler-proto/src/codec.rs
    |
    | impl StateSnapshot for state_v1::State {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

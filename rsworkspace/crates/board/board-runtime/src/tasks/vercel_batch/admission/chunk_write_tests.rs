@@ -1,6 +1,6 @@
 use super::*;
 use crate::{state_cache::StateCache, tasks::vercel_batch::test_hook::CHUNK_EVOLUTIONS, test_support::Server};
-use trogonai_proto::board::threads::v1::TaskBatchItem;
+use trogonai_board_threads_proto::threads::v1::TaskBatchItem;
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
 

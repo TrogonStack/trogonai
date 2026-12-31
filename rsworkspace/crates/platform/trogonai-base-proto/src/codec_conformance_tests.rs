@@ -1,0 +1,10 @@
+mod datetime_tests;
+mod diagnostic_tests;
+mod error_options_tests;
+mod fault_codec_tests;
+mod google_rpc_tests;
+mod json_write_tests;
+mod map_boundary_tests;
+mod protocol_tests;
+mod registry_codec_tests;
+mod wire_boundary_tests;

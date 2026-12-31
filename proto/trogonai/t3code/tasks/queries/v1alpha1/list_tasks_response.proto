@@ -1,0 +1,9 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.queries.v1alpha1;
+
+import "trogonai/t3code/tasks/queries/v1alpha1/task_summary.proto";
+
+message ListTasksResponse {
+  repeated TaskSummary tasks = 1;
+}

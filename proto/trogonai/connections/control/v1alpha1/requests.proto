@@ -7,6 +7,7 @@ import "trogonai/connections/control/v1alpha1/status.proto";
 import "trogonai/connections/control/v1alpha1/types.proto";
 import "trogonai/connections/resources/v1alpha1/names.proto";
 import "trogonai/connections/resources/v1alpha1/requests.proto";
+import "trogonai/connections/types/v1alpha1/connection_resource_name.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
 import "trogonai/connections/types/v1alpha1/owner.proto";
 import "trogonai/connections/types/v1alpha1/resource_parent.proto";
@@ -58,7 +59,7 @@ message ReconnectRequest {
     message: "additional scopes must be unique"
     expression: "this.additional_scopes.map(s, s.value).unique()"
   };
-  trogonai.connections.resources.v1alpha1.ConnectionResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
   ControlMutation mutation = 2 [features.field_presence = LEGACY_REQUIRED];
   uint64 expected_authorization_generation = 3 [
     features.field_presence = LEGACY_REQUIRED,
@@ -82,7 +83,7 @@ message DisconnectRequest {
     message: "disconnect requires the observed Connection stream revision"
     expression: "has(this.mutation.expected_revision)"
   };
-  trogonai.connections.resources.v1alpha1.ConnectionResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
   ControlMutation mutation = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
@@ -125,7 +126,7 @@ message GetAuthorizationStatusResponse {
 }
 
 message GetConnectionStatusRequest {
-  trogonai.connections.resources.v1alpha1.ConnectionResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message GetConnectionStatusResponse {

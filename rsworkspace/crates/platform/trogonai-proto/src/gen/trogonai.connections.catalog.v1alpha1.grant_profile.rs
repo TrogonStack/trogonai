@@ -195,7 +195,7 @@ pub struct GrantAccessTarget {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub resources: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::CanonicalResourceUri,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
     >,
     /// Field 3: `audiences`
     #[serde(
@@ -395,8 +395,10 @@ pub struct ExchangeAssertionProfile {
     /// Field 1: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
     /// Field 2: `audience`
     #[serde(rename = "audience", with = "::buffa::json_helpers::proto_string")]
@@ -552,14 +554,18 @@ pub struct ExchangeSourceRole {
     /// Field 1: `release`
     #[serde(rename = "release")]
     pub release: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        >,
     >,
     /// Field 2: `role`
     #[serde(rename = "role")]
     pub role: ::buffa::MessageField<
-        super::super::types::v1alpha1::CredentialRoleName,
-        ::buffa::Inline<super::super::types::v1alpha1::CredentialRoleName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ExchangeSourceRole {
@@ -1562,12 +1568,12 @@ impl<'de> ::serde::Deserialize<'de> for UserExchangeProfile {
                         }
                         "ownGrantRole" | "own_grant_role" => {
                             let v: ::core::option::Option<
-                                super::super::types::v1alpha1::CredentialRoleName,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::types::v1alpha1::CredentialRoleName,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
                                         >::new(),
                                     ),
                                 )?;

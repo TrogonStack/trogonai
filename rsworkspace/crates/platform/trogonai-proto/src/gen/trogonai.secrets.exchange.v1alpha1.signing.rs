@@ -679,16 +679,18 @@ pub struct SignJwtRequest {
     /// Field 1: `provider_app`
     #[serde(rename = "providerApp", alias = "provider_app")]
     pub provider_app: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProviderAppRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
         >,
     >,
     /// Field 2: `private_key_ref`
     #[serde(rename = "privateKeyRef", alias = "private_key_ref")]
     pub private_key_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 3: `claims`
     #[serde(rename = "claims")]
@@ -1342,8 +1344,10 @@ pub struct ComputeMacRequest {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `algorithm`
     #[serde(rename = "algorithm", with = "::buffa::json_helpers::proto_enum")]
@@ -1871,8 +1875,10 @@ pub struct VerifyProviderRequestRequest {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `algorithm`
     #[serde(rename = "algorithm", with = "::buffa::json_helpers::proto_enum")]

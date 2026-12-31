@@ -12,7 +12,7 @@ use board_domain::thread::{Content, ThreadAction};
 use board_runtime::{Store, access::Caller};
 use trogon_decider_runtime::Snapshot;
 use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot, encode_snapshot};
-use trogonai_proto::board::{state_v1::BoardStateSnapshot, v1::ChannelPath};
+use trogonai_board_proto::{state_v1::BoardStateSnapshot, v1::ChannelPath};
 
 async fn snapshot_bytes(bucket: &async_nats::jetstream::kv::Store, key: &str) -> Vec<u8> {
     tokio::time::timeout(Duration::from_secs(3), async {
@@ -280,7 +280,7 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
     }
     let bucket = js.get_key_value("board-snapshots").await.unwrap();
     let key = format!("read.v1.{board}.{board}");
-    let snapshot = decode_snapshot::<trogonai_proto::board::state_v1::BoardStateSnapshot>(
+    let snapshot = decode_snapshot::<trogonai_board_proto::state_v1::BoardStateSnapshot>(
         EncodedSnapshot::from_bytes(&snapshot_bytes(&bucket, &key).await).unwrap(),
     )
     .unwrap();
@@ -290,7 +290,7 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
     assert!(position >= 64);
     bucket.delete(&key).await.unwrap();
     assert_eq!(store.board_state(board).await.unwrap().channels().len(), 64);
-    let snapshot = decode_snapshot::<trogonai_proto::board::state_v1::BoardStateSnapshot>(
+    let snapshot = decode_snapshot::<trogonai_board_proto::state_v1::BoardStateSnapshot>(
         EncodedSnapshot::from_bytes(&snapshot_bytes(&bucket, &key).await).unwrap(),
     )
     .unwrap();

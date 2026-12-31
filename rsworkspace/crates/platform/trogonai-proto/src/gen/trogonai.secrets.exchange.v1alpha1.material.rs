@@ -22,8 +22,10 @@ pub struct SubmitMaterialRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `kind`
     #[serde(rename = "kind", with = "::buffa::json_helpers::proto_enum")]
@@ -50,9 +52,9 @@ pub struct SubmitMaterialRequest {
     /// Field 5: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -432,12 +434,12 @@ impl<'de> ::serde::Deserialize<'de> for SubmitMaterialResponse {
                     match key.as_str() {
                         "written" => {
                             let v: ::core::option::Option<
-                                super::super::v1alpha1::SecretVersionRef,
+                                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::v1alpha1::SecretVersionRef,
+                                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -534,8 +536,10 @@ pub struct DestroyRequest {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `scope`
     #[serde(rename = "scope", with = "::buffa::json_helpers::proto_enum")]
@@ -548,9 +552,9 @@ pub struct DestroyRequest {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }

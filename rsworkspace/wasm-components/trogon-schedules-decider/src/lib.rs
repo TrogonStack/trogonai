@@ -3,7 +3,7 @@
 use trogon_decider_guest_sdk::export_decider;
 use trogon_scheduler_domain::domain::ScheduleId;
 use trogon_scheduler_domain::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule};
-use trogonai_proto::scheduler::schedules::{
+use trogonai_scheduler_proto::{
     CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, REMOVE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL,
     SCHEDULES_STATE_SCHEMA_VERSION, v1,
 };

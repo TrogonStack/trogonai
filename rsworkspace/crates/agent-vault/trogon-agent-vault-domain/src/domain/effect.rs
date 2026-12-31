@@ -8,7 +8,7 @@
 use std::fmt;
 
 use buffa::EnumValue;
-use trogonai_proto::agent_vault::types_v1alpha1 as types;
+use trogonai_agent_vault_proto::types_v1alpha1 as types;
 
 use super::ids::{AttemptId, ItemId};
 use super::kinds::KindError;

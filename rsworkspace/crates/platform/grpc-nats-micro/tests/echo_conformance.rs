@@ -20,11 +20,11 @@ use grpc_nats_micro::{
 };
 use trogon_nats::test_support::CoreTestServer;
 use trogon_nats::{NatsConfig, NatsTls, RequestClient};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
-use trogonai_proto::grpc_nats_micro::v1::{FailRequest, FailResponse, SayRequest, SayResponse};
-use trogonai_proto::nats::micro::v1alpha1::{
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{
     ContentType as ProtoContentType, MethodOptions, ServiceOptions, SubjectLayout,
 };
+use trogonai_base_proto::trogonai::grpc_nats_micro::v1::{FailRequest, FailResponse, SayRequest, SayResponse};
 
 const SUBJECT_PREFIX: &str = "echo.v1";
 const SERVICE_NAME: &str = "EchoService";

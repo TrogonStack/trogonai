@@ -11,7 +11,7 @@ use trogon_decider::{
     Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
-use trogonai_proto::issues::v1;
+use trogonai_board_issues_proto::v1;
 
 use super::constants::{ARTIFACTS_FENCED_TYPE, COMPLETED_TYPE, STARTED_TYPE, THREAD_FENCED_TYPE};
 

@@ -948,7 +948,7 @@ impl ConnectorRuntime {
             .map(|id| id.value.as_str())
             .unwrap_or_default();
         let resource = resources_v1::ConnectionResource {
-            resource: resources_v1::ConnectionResourceName {
+            resource: types::ConnectionResourceName {
                 resource_parent: parent.clone().into(),
                 connection_id: connection.id.clone(),
             }

@@ -23,7 +23,7 @@ use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
-use trogonai_proto::board::threads::TaskStatusCase;
+use trogonai_board_threads_proto::threads::TaskStatusCase;
 
 use super::{
     ReadError, Reads, authenticate_scoped, author_parts,

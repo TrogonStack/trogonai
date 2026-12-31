@@ -27,8 +27,10 @@ pub struct AuthorizationRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub resource: ::buffa::MessageField<
-        super::super::types::v1alpha1::CanonicalResourceUri,
-        ::buffa::Inline<super::super::types::v1alpha1::CanonicalResourceUri>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
+        >,
     >,
     /// The exact redirect URI sent; the exchange sends the same string (ADR#0094
     /// Decision 7).
@@ -42,8 +44,10 @@ pub struct AuthorizationRequest {
     /// Field 4: `expected_issuer`
     #[serde(rename = "expectedIssuer", alias = "expected_issuer")]
     pub expected_issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
     /// True when the issuer's metadata advertises
     /// authorization_response_iss_parameter_supported, so a callback without iss
@@ -328,7 +332,7 @@ pub struct RequestedAuthority {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub required_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// A grant lacking only these activates with SCOPES_REDUCED.
     ///
@@ -340,7 +344,7 @@ pub struct RequestedAuthority {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub optional_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
 }
 impl ::core::fmt::Debug for RequestedAuthority {
@@ -607,8 +611,10 @@ pub struct DiscoveryPin {
         alias = "authorization_server_metadata_digest"
     )]
     pub authorization_server_metadata_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// The validated MCP protected resource metadata snapshot recorded on the
     /// Connection. Every MCP authorization request pins it, including requests
@@ -622,8 +628,10 @@ pub struct DiscoveryPin {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub protected_resource_metadata_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
 }
 impl ::core::fmt::Debug for DiscoveryPin {

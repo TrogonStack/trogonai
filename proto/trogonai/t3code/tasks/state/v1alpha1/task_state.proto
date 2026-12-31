@@ -1,0 +1,34 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.state.v1alpha1;
+
+import "trogonai/t3code/tasks/v1alpha1/task_definition.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_run.proto";
+import "trogonai/t3code/tasks/v1alpha1/timer_status.proto";
+
+message TaskState {
+  Lifecycle lifecycle = 1;
+  string task_id = 2;
+  trogonai.t3code.tasks.v1alpha1.TaskDefinition definition = 3;
+  bool enabled = 4;
+  // Increments when the timing changes. Names the current timer.
+  uint64 timer_revision = 5;
+  // Increments on every enable and disable.
+  uint64 enablement_revision = 6;
+  trogonai.t3code.tasks.v1alpha1.TimerStatus timer_status = 7;
+  // Timers of earlier revisions than this one are known to be gone.
+  uint64 settled_timer_revision = 8;
+  // Highest occurrence sequence of the current timer that was started or skipped.
+  uint64 consumed_sequence = 9;
+  trogonai.t3code.tasks.v1alpha1.TaskRun active_run = 10;
+  trogonai.t3code.tasks.v1alpha1.TaskRun last_run = 11;
+  uint64 run_count = 12;
+  // What task_id was derived from.
+  string source_task_id = 13;
+
+  enum Lifecycle {
+    LIFECYCLE_UNSPECIFIED = 0;
+    LIFECYCLE_PRESENT = 1;
+    LIFECYCLE_REMOVED = 2;
+  }
+}

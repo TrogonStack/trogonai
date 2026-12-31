@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_scheduler_proto::v1;
 
 use super::*;
 
@@ -93,10 +93,10 @@ fn timestamp(seconds: i64) -> buffa_types::google::protobuf::Timestamp {
     }
 }
 
-fn timezone(id: &str) -> trogonai_proto::google::r#type::TimeZone {
-    trogonai_proto::google::r#type::TimeZone {
+fn timezone(id: &str) -> trogonai_base_proto::google::r#type::TimeZone {
+    trogonai_base_proto::google::r#type::TimeZone {
         id: id.to_string(),
-        ..trogonai_proto::google::r#type::TimeZone::default()
+        ..trogonai_base_proto::google::r#type::TimeZone::default()
     }
 }
 
@@ -409,7 +409,7 @@ fn catchup_window_survives_wire_decode_and_rejects_invalid_durations() {
     for (seconds, nanos) in [(0, 0), (600, 42)] {
         let duration = std::time::Duration::new(seconds, nanos);
         proto.schedule.get_or_insert_default().catchup_window =
-            MessageField::some(trogonai_proto::convert::duration_from_std(duration).unwrap());
+            MessageField::some(trogonai_base_proto::convert::duration_from_std(duration).unwrap());
         assert_eq!(
             CreateSchedule::try_from(proto.clone())
                 .unwrap()
@@ -419,7 +419,10 @@ fn catchup_window_survives_wire_decode_and_rejects_invalid_durations() {
             duration
         );
     }
-    for seconds in [-1, trogonai_proto::convert::PROTOBUF_DURATION_MAX_SECONDS as i64 + 1] {
+    for seconds in [
+        -1,
+        trogonai_base_proto::convert::PROTOBUF_DURATION_MAX_SECONDS as i64 + 1,
+    ] {
         proto.schedule.get_or_insert_default().catchup_window =
             MessageField::some(buffa_types::google::protobuf::Duration::from_secs_nanos(seconds, 0));
         assert!(CreateSchedule::try_from(proto.clone()).is_err());

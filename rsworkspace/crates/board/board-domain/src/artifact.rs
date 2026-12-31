@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 
-pub use trogonai_proto::board::artifacts::state_v1;
-pub use trogonai_proto::board::artifacts::v1;
+pub use trogonai_board_proto::artifacts::state_v1;
+pub use trogonai_board_proto::artifacts::v1;
 pub use v1::__buffa::oneof::artifact_outcome::Outcome as ArtifactOutcomeCase;
 pub use v1::{
     Artifact, ArtifactEvent, ArtifactKind, ArtifactMedia, ArtifactOutcome, DeletedArtifact, MovedArtifact, NewArtifact,

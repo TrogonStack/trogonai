@@ -14,25 +14,18 @@ pub mod new_grant_connection {
         ),
         LinkedUserExchange(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::types::v1alpha1::ConnectionRef,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
             >,
         ),
     }
     impl ::buffa::Oneof for Method {}
-    impl From<super::super::super::super::super::types::v1alpha1::ConnectionRef>
-    for Method {
+    impl From<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+    > for Method {
         fn from(
-            v: super::super::super::super::super::types::v1alpha1::ConnectionRef,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
         ) -> Self {
             Self::LinkedUserExchange(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::types::v1alpha1::ConnectionRef>
-    for ::core::option::Option<Method> {
-        fn from(
-            v: super::super::super::super::super::types::v1alpha1::ConnectionRef,
-        ) -> Self {
-            Self::Some(Method::from(v))
         }
     }
     impl ::serde::Serialize for Method {

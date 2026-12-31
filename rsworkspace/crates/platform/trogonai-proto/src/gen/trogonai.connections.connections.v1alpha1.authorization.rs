@@ -26,8 +26,10 @@ pub struct AuthorizationRecord {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub provider_account: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccount,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccount>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccount,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccount,
+        >,
     >,
     /// The ProviderAccountClaim the connection holds Bound (ADR#0094
     /// Decision 5). Present exactly when the account is.
@@ -39,8 +41,10 @@ pub struct AuthorizationRecord {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub account_claim_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountClaimId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountClaimId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        >,
     >,
     /// What the provider granted, never what was requested. For a method without
     /// scopes it carries DOCUMENTED_OMISSION evidence and no scopes.
@@ -48,8 +52,10 @@ pub struct AuthorizationRecord {
     /// Field 3: `granted_authority`
     #[serde(rename = "grantedAuthority", alias = "granted_authority")]
     pub granted_authority: ::buffa::MessageField<
-        super::super::types::v1alpha1::GrantedAuthority,
-        ::buffa::Inline<super::super::types::v1alpha1::GrantedAuthority>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
+        >,
     >,
     /// One binding per credential role the pinned release declares. Empty for the
     /// none method.
@@ -61,7 +67,7 @@ pub struct AuthorizationRecord {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub bindings: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::CredentialBinding,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialBinding,
     >,
     /// 1 at activation; a reconnect records the previous value plus one
     /// (ADR#0094 Decision 6, R25). Every grant pins it, so a reconnect fails open
@@ -86,8 +92,10 @@ pub struct AuthorizationRecord {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub attempt_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::AuthorizationAttemptId,
-        ::buffa::Inline<super::super::types::v1alpha1::AuthorizationAttemptId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
+        >,
     >,
     /// The requested optional scopes the grant lacks. Non-empty records the
     /// SCOPES_REDUCED health reason with the record (ADR#0094 Decision 12, R7).
@@ -100,7 +108,7 @@ pub struct AuthorizationRecord {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub missing_optional_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// Dispatch verifies the immutable protection append in custody. A payload
     /// receipt alone grants nothing. Required exactly for attempt-based consent.
@@ -112,8 +120,10 @@ pub struct AuthorizationRecord {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub stage_promotion_protection: ::buffa::MessageField<
-        super::super::types::v1alpha1::StagePromotionProtection,
-        ::buffa::Inline<super::super::types::v1alpha1::StagePromotionProtection>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
+        >,
     >,
     /// Dispatch independently verifies custody's authoritative qualification,
     /// matching account, claim, roles and actual authority for this operation.
@@ -124,8 +134,10 @@ pub struct AuthorizationRecord {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub provisioning: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProvisioningRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProvisioningRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for AuthorizationRecord {

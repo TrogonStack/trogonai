@@ -1,5 +1,5 @@
 use trogon_peer::EvolveError;
-use trogonai_proto::peers::PeerEventPayloadError;
+use trogonai_peers_proto::PeerEventPayloadError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HistoryError<ReadError> {

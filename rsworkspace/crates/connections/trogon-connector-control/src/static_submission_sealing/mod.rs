@@ -36,7 +36,6 @@ pub use crate::authorization_attempts::callback_gateway::{StaticXkeyRegistration
 
 use buffa::Message as _;
 use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
 use trogonai_proto::connections::types::v1alpha1 as types;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::secrets::broker::material::v1alpha1 as material_v1;
@@ -333,7 +332,7 @@ fn validate_intent_size<T: buffa::Message>(intent: &T) -> Result<(), StaticSubmi
 }
 
 fn validate_connection_resource(
-    resource: &resources_v1::ConnectionResourceName,
+    resource: &types::ConnectionResourceName,
 ) -> Result<(), StaticSubmissionValidationError> {
     let parent = resource
         .resource_parent

@@ -4,7 +4,7 @@ use board_domain::{
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use trogonai_proto::board::threads::v1;
+use trogonai_board_threads_proto::threads::v1;
 
 use super::{INVALID, ReadError, writes};
 

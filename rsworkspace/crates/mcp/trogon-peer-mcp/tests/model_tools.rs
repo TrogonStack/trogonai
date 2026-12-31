@@ -11,7 +11,7 @@ use trogon_peer_mcp::{
     AcknowledgePeerBatch, ConnectorConfigInput, EnrollPeer, PeerMcp, PeerMcpError, PreparePeerBatch,
     ReadPeerMessageStatus, ReadPeerRoster, SendPeerMessage,
 };
-use trogonai_proto::peers::v1alpha1 as v1;
+use trogonai_peers_proto::v1alpha1 as v1;
 
 #[derive(Clone, Debug, PartialEq)]
 enum ObservedCall {

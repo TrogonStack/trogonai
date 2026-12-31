@@ -4,9 +4,9 @@ package trogonai.board.threads.v1;
 
 import "trogonai/board/board/v1/values.proto";
 import "trogonai/connections/types/v1alpha1/reference.proto";
-import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
 import "trogonai/files/types/v1alpha1/claim_check.proto";
 import "trogonai/files/types/v1alpha1/declared_file.proto";
+import "trogonai/files/types/v1alpha1/fetch_failure_reason.proto";
 import "trogonai/files/types/v1alpha1/file_import_id.proto";
 import "trogonai/files/types/v1alpha1/provider_file_ref.proto";
 import "trogonai/files/types/v1alpha1/provider_location.proto";
@@ -63,7 +63,7 @@ message Attachment {
   trogonai.board.board.v1.Principal uploader = 10;
   // Why a provider attachment is unavailable. Set with availability
   // UNAVAILABLE and cleared when a retry returns it to pending.
-  trogonai.files.imports.v1alpha1.FetchFailureReason unavailable_reason = 11 [features.field_presence = IMPLICIT];
+  trogonai.files.types.v1alpha1.FetchFailureReason unavailable_reason = 11 [features.field_presence = IMPLICIT];
   // Whether a user retry can plausibly succeed. Meaningful with
   // unavailable_reason.
   bool unavailable_retryable = 12 [features.field_presence = IMPLICIT];

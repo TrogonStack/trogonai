@@ -142,20 +142,24 @@ wrapper does not change the snapshot type name or persisted bytes. Manual
 proto-to-domain schema conversion remains prohibited.
 
 The event and snapshot codecs, the `EventEncode`, `EventDecode`, `EventType`,
-`SnapshotType`, and `SnapshotPayload*` implementations, live in `trogonai-proto`
-on the generated types. This is forced by the orphan rule: both the trait
-(`trogon-decider` or `trogon-decider-runtime`) and the type (generated proto)
-are foreign to the consuming crate, so the impl must live in the crate that
-owns the proto type.
+`SnapshotType`, and `SnapshotPayload*` implementations, live on the generated
+types, in the crate that owns them. This is forced by the orphan rule: both the
+trait (`trogon-decider-codec`) and the type (generated proto) are foreign to the
+consuming crate, so the impl must live in the crate that owns the proto type.
+`.config/buf/proto-crates.toml` records which crate owns each proto package.
 
-Register a per-domain cargo feature in `trogonai-proto` for each event-sourced
-domain (`schedules`, `gateway`), pulling in `trogon-decider-runtime` and any codec
-dependencies, and gating that domain's hand-written support module (codec, payload
-error types, oneof re-exports). The consuming crate enables that feature and uses
-the generated event and state payload, with any state wrapper limited to the
-behavior described above. `trogon-scheduler` with the `schedules` feature is the
-reference; its `commands/snapshot.rs` is only the policy const
-because the codec lives in `trogonai-proto`.
+`trogon-decider-codec` holds only those traits and the types in their
+signatures. Generated crates depend on it instead of `trogon-decider` or
+`trogon-decider-runtime`, so a change to either does not recompile generated
+code. Both re-export the traits for their callers.
+
+A domain with its own generated crate keeps its hand-written support module
+(codec, payload error types, oneof re-exports) there. No domain that still lives in
+`trogonai-proto` has a codec; one that needs a codec moves to its own generated
+crate first. The consuming crate uses the generated event and state payload, with any
+state wrapper limited to the behavior described above. `trogon-scheduler` with `trogonai-scheduler-proto` is
+the reference; its `commands/snapshot.rs` is only the policy const because the codec
+lives in the generated crate.
 
 ### Domain stays free of infrastructure
 
@@ -179,9 +183,8 @@ under that processor.
   `State` may use the transparent wrapper described above to own `Default` and
   `Evolve<Event>`. Do not add parallel domain enums or hand-written schema
   conversion ([ADR#0009](./0009-protocol-buffers-wire-contracts.md)).
-- The event and snapshot codec implementations live in `trogonai-proto` on the
-  proto types, behind a registered per-domain feature that pulls in
-  `trogon-decider-runtime`. The consuming crate's
+- The event and snapshot codec implementations live on the proto types, in the
+  crate that owns them, and depend on `trogon-decider-codec`. The consuming crate's
   `commands/snapshot` module holds only the snapshot policy.
 - Keep the fold (`evolve`) separate from the snapshot policy.
 - Name a stream for the workflow it represents, expressed as a noun (a workflow
@@ -209,17 +212,16 @@ under that processor.
   `trogon-scheduler` as the reference.
 - `trogon-gateway` migrates: the credential aggregate consolidates under
   `credential/` with `lifecycle` dropped, and its event and snapshot codec moves
-  out of `credential/commands/` into `trogonai-proto` behind the `gateway`
-  feature (which gains `trogon-decider-runtime`), so the deciders use the proto
-  `CredentialEvent` and `CredentialStateSnapshot` payloads and the hand-written
-  domain-enum conversion is removed. Domain-owned state initialization and
-  replay can use the transparent wrapper defined above. Done before the
-  contract ships.
+  out of `credential/commands/` into `trogonai-gateway-proto`, so the deciders
+  use the proto `CredentialEvent` and `CredentialStateSnapshot` payloads and the
+  hand-written domain-enum conversion is removed. Domain-owned state
+  initialization and replay can use the transparent wrapper defined above. Done
+  before the contract ships.
 
 ## References
 
 - [ADR#0002: Rust Crate Boundaries](./0002-rust-crate-boundaries.md)
 - [ADR#0009: Protocol Buffers Wire Contracts](./0009-protocol-buffers-wire-contracts.md)
 - [Rust crate conventions](../architecture/rust-crate-conventions.md)
-- `rsworkspace/crates/trogonai-proto` (per-domain feature + codec convention)
+- `rsworkspace/crates/scheduler/trogonai-scheduler-proto` (generated crate + codec convention)
 - `rsworkspace/crates/trogon-scheduler` (reference implementation)

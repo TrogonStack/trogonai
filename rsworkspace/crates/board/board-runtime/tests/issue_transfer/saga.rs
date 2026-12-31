@@ -7,7 +7,7 @@ use board_domain::issue_book::{TransferId, TransferIdentity};
 use board_runtime::issues::transfers::IssueLocation;
 use buffa::Message;
 use futures_util::StreamExt;
-use trogonai_proto::issues::v1::IssueTransferRejected;
+use trogonai_board_issues_proto::v1::IssueTransferRejected;
 
 const C: &str = "brd_01jd0000000000000000000062";
 

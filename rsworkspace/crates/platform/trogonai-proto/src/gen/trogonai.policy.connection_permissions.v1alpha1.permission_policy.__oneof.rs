@@ -8,28 +8,19 @@ pub mod connection_target {
     pub enum Target {
         ConnectionId(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::connections::types::v1alpha1::ConnectionId,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
             >,
         ),
         Under(::buffa::alloc::boxed::Box<super::super::super::ConnectionsUnder>),
     }
     impl ::buffa::Oneof for Target {}
     impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::ConnectionId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
     > for Target {
         fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::ConnectionId,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
         ) -> Self {
             Self::ConnectionId(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::ConnectionId,
-    > for ::core::option::Option<Target> {
-        fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::ConnectionId,
-        ) -> Self {
-            Self::Some(Target::from(v))
         }
     }
     impl From<super::super::super::ConnectionsUnder> for Target {

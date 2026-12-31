@@ -1986,8 +1986,10 @@ pub struct ProviderPublicJwksReference {
     /// Field 2: `artifact_digest`
     #[serde(rename = "artifactDigest", alias = "artifact_digest")]
     pub artifact_digest: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProviderPublicJwksReference {
@@ -3102,8 +3104,10 @@ pub struct ProviderFederationSetup {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub configuration_digest: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
     /// Field 2: `configuration`
     #[serde(

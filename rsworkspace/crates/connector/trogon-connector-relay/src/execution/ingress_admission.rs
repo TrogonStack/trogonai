@@ -23,6 +23,7 @@ use trogon_connector_control::connection_permissions::{
     ConnectionPermissionRead, ConnectionPermissionReadError, ConnectionPermissionReader,
 };
 use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
 use trogonai_proto::connections::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, DelegatedUse, GrantedUse, connection_audit_fact,
 };
@@ -42,7 +43,6 @@ use trogonai_proto::connections::types::v1alpha1::{
     ConnectorReleaseRef, CredentialRoleName, Digest, HttpTransportProfile, PrincipalId, ProviderAccountRef,
     ProviderScope, ProxyBinding, ProxyBindingRef,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
 use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionPermit, WorkloadPurpose, connection_target};

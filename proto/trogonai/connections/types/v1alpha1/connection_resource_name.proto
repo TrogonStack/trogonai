@@ -1,0 +1,15 @@
+edition = "2024";
+
+package trogonai.connections.types.v1alpha1;
+
+import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/resource_parent.proto";
+
+// An identity-only resource name, rendered by the rules in
+// trogonai/connections/resources/v1alpha1/names.proto.
+//
+// projects/{project}/connections/{connection}
+message ConnectionResourceName {
+  ProjectResourceParent resource_parent = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectionId connection_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}

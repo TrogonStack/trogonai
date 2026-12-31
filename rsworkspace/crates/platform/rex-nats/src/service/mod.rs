@@ -12,7 +12,7 @@ use grpc_nats_micro::{
     DiscoveryMetadata, DiscoveryMetadataInput, MethodName, MethodNameInput, NamedAdmittedEndpoint, ServeError,
     ServerSubjectPattern, ServiceDescriptor, ServiceName, ServiceNameInput, ServiceVersion, ServiceVersionInput,
 };
-use trogonai_proto::nats::micro::v1alpha1::{ContentType, ServiceOptions};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType, ServiceOptions};
 
 use crate::authorizer::Authorizer;
 use crate::constants::MICRO_SERVICE_NAME;
