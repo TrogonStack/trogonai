@@ -5,19 +5,19 @@ use trogon_credential_domain::{CredentialOwnerId, CredentialVersion};
 use trogon_decider_runtime::CommandExecution;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::{TokenSetId, TokenSetLocator, TokenSetRef};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, CredentialResourceParent,
     GrantedAuthority, ProjectResourceParent, ScopeEvidence, StagePromotionBinding, StagePromotionProtection,
     access_expiry, credential_resource_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialConnectionSubject, CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialSubject,
     PromoteTokenBundle, TokenBundle, credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use crate::broker_credential_history::{
     CredentialHistoryStore, CredentialHistoryStoreConfig, PromoteTokenSet, credential_history_stream_id,

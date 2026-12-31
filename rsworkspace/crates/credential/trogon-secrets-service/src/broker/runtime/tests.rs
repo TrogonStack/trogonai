@@ -8,21 +8,21 @@ use tokio::sync::oneshot;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, CredentialOperationId, InvocationId, PrincipalId,
     ProjectResourceParent, ProxyBindingId, ProxyBindingRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CustodyOperationReceipt, CustodyOperationRef, CustodyRequestFailure, LiveCustodyResult, custody_operation_receipt,
 };
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionEvidence, AcquisitionFailureReason,
     AcquisitionPurpose, AcquisitionRecipient, AcquisitionStatus, ConnectorCredentialUse,
     GetCredentialAcquisitionRequest, ReplyWithholdingReason, SealedCredentialReply, acquisition_purpose,
     acquisition_reply_status, acquisition_status, connector_credential_use,
 };
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 use crate::broker::ports::{
@@ -76,7 +76,7 @@ fn request() -> AcquireCredentialRequest {
 fn acceptance(request: &AcquireCredentialRequest) -> AcquisitionEvidence {
     AcquisitionEvidence {
         r#use: request.r#use.clone(),
-        granted_use: MessageField::some(trogonai_proto::connections::audit::v1alpha1::GrantedUse {
+        granted_use: MessageField::some(trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse {
             grant_ref: MessageField::some(grant_ref()),
             ..Default::default()
         }),
@@ -528,7 +528,7 @@ async fn another_operations_receipt_cannot_settle_dispatch_or_recovery() {
         recovered.custody,
         Some(acquisition_status::Custody::Pending(stage))
             if stage.as_known() == Some(
-                trogonai_proto::secrets::broker::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_CUSTODY_OUTCOME_UNKNOWN
+                trogonai_credential_broker_proto::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_CUSTODY_OUTCOME_UNKNOWN
             )
     ));
     assert!(publisher.published.is_empty());
@@ -547,7 +547,7 @@ async fn recovery_settles_an_uncertain_dispatch_from_the_custody_receipt() {
         Some(acquisition_status::Custody::Pending(stage)) => assert_eq!(
             stage.as_known(),
             Some(
-                trogonai_proto::secrets::broker::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_CUSTODY_OUTCOME_UNKNOWN
+                trogonai_credential_broker_proto::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_CUSTODY_OUTCOME_UNKNOWN
             )
         ),
         _ => panic!("expected pending custody"),

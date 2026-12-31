@@ -2,7 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
-use trogonai_proto::secrets::exchange::v1alpha1::ResolveForReleaseRequest;
+use trogonai_secrets_exchange_proto::v1alpha1::ResolveForReleaseRequest;
 
 use super::constants::RELEASE_DEADLINE;
 use super::release_reply::ReleaseReply;

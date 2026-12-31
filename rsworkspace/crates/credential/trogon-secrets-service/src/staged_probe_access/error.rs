@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogonai_proto::secrets::exchange::v1alpha1::{ResolveFailure, ResolveFailureCategory};
+use trogonai_secrets_exchange_proto::v1alpha1::{ResolveFailure, ResolveFailureCategory};
 
 /// Why the attempt-scoped identity-probe resolve failed.
 ///

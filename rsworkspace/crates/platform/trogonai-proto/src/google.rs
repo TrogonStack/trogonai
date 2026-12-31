@@ -1,5 +1,5 @@
-#[cfg(any(feature = "decider", feature = "grpc-nats-micro"))]
+#[cfg(feature = "decider")]
 pub use trogonai_base_proto::google::rpc;
 
-#[cfg(any(feature = "schedules", feature = "secrets-exchange"))]
+#[cfg(feature = "schedules")]
 pub use trogonai_base_proto::google::r#type;

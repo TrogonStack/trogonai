@@ -179,7 +179,7 @@ fn parse_installation_token(body: &[u8]) -> Result<AppInstallationToken, oauth_w
 ///
 /// Always [`ProviderGrantError::UnsupportedMethod`].
 pub fn installation_mint_profile_from_release(
-    _release: &trogonai_proto::connections::catalog::v1alpha1::ConnectorDefinition,
+    _release: &trogonai_connections_proto::catalog::v1alpha1::ConnectorDefinition,
 ) -> Result<InstallationMintProfile, ProviderGrantError> {
     Err(ProviderGrantError::UnsupportedMethod(
         "app installation mint profile is not in the reviewed release",

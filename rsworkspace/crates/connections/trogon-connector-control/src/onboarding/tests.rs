@@ -8,7 +8,7 @@ use crate::connections::{
 use std::collections::HashMap;
 use std::sync::Mutex;
 use trogon_decider::{Decider as _, Evolve as _};
-use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
+use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
 
 struct FixedClock;
 
@@ -146,7 +146,7 @@ fn app(project: &str, app_id: &str) -> ProviderApp {
                     }
                     .into(),
                     client_authentication: Some(apps_v1::grant_client_app::ClientAuthentication::ClientSecretBasic(
-                        Box::new(trogonai_proto::secrets::v1alpha1::SecretRef {
+                        Box::new(trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef {
                             id: "secret".to_owned(),
                         }),
                     )),
@@ -258,9 +258,9 @@ impl OnboardingStore for FakeStore {
         let key = (format!("{parent:?}"), id);
         let mut connections = self.connections.lock().expect("lock");
         let (connection, revision) = connections.get_mut(&key).expect("connection");
-        let state = ConnectionState(trogonai_proto::connections::connections::state::v1alpha1::State {
+        let state = ConnectionState(trogonai_connections_proto::connections::state::v1alpha1::State {
             state: Some(
-                trogonai_proto::connections::connections::state::v1alpha1::state::State::Present(Box::new(
+                trogonai_connections_proto::connections::state::v1alpha1::state::State::Present(Box::new(
                     connection.clone(),
                 )),
             ),
@@ -392,7 +392,7 @@ impl QualificationClient for FakeQualification {
                     value: "access".to_owned(),
                 }
                 .into(),
-                secret_ref: trogonai_proto::secrets::v1alpha1::SecretRef {
+                secret_ref: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef {
                     id: "credential".to_owned(),
                 }
                 .into(),

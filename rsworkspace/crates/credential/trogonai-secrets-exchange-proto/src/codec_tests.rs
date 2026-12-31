@@ -1,9 +1,9 @@
 use buffa::Message;
 use serde_json::json;
 
-use crate::secrets::exchange::v1alpha1::release_location::Value as LocationValue;
-use crate::secrets::exchange::v1alpha1::resolve_for_release_response::Result as ReleaseResult;
-use crate::secrets::exchange::v1alpha1::{
+use crate::v1alpha1::release_location::Value as LocationValue;
+use crate::v1alpha1::resolve_for_release_response::Result as ReleaseResult;
+use crate::v1alpha1::{
     ResolveFailure, ResolveFailureCategory, ResolveForReleaseRequest, ResolveForReleaseResponse, SealedAccess,
 };
 use trogonai_base_proto::test_support::assert_json_codec;

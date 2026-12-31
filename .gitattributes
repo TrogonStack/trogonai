@@ -4,7 +4,12 @@ rsworkspace/crates/board/trogonai-board-coordination-proto/src/gen/** linguist-g
 rsworkspace/crates/board/trogonai-board-issues-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/board/trogonai-board-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/board/trogonai-board-threads-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/connections/trogonai-connection-audit-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/connections/trogonai-connection-types-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/connections/trogonai-connections-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/credential/trogonai-credential-broker-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/credential/trogonai-secrets-credentials-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/credential/trogonai-secrets-exchange-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/files/trogonai-files-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/peers/trogonai-peers-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/platform/trogonai-base-proto/src/gen/** linguist-generated=true

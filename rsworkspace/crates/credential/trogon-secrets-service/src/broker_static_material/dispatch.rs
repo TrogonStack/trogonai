@@ -6,7 +6,7 @@
 //! has no direct-release path: a static credential can only leave through the
 //! broker's custody dispatch and the recipient-sealed reply.
 
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionFailureReason, acquisition_method};
+use trogonai_credential_broker_proto::v1alpha1::{AcquisitionFailureReason, acquisition_method};
 
 use crate::broker::ports::{CustodyMaterial, CustodyMaterialOutcome, CustodyMaterialRequest};
 

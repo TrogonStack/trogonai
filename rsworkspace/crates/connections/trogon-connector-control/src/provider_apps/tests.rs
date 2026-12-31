@@ -1,5 +1,5 @@
 use super::*;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 fn parent() -> types::ProviderAppParent {
     types::ProviderAppParent {
@@ -38,8 +38,8 @@ fn oauth_kind() -> v1::ProviderAppKind {
         kind: Some(v1::provider_app_kind::Kind::OauthClient(Box::new(v1::OAuthClientApp {
             client_id: "client".to_owned(),
             client_authentication_method:
-                trogonai_proto::connections::types::v1alpha1::ClientAuthenticationMethod::ClientSecretBasic.into(),
-            client_secret: trogonai_proto::secrets::v1alpha1::SecretRef {
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ClientAuthenticationMethod::ClientSecretBasic.into(),
+            client_secret: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef {
                 id: "secret".to_owned(),
             }
             .into(),
@@ -117,7 +117,7 @@ fn disable_enable_and_rotate_keep_identity() {
         }
         .into(),
         role: v1::ProviderAppCredentialRole::ClientSecret.into(),
-        credential: trogonai_proto::secrets::v1alpha1::SecretRef {
+        credential: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef {
             id: "rotated".to_owned(),
         }
         .into(),
@@ -152,7 +152,8 @@ fn revokes_and_records_cleanup_once() {
         }
         .into(),
         step: v1::ProviderAppCleanupStep::CredentialsDestroyed.into(),
-        outcome: trogonai_proto::connections::types::v1alpha1::EffectOutcome::Confirmed.into(),
+        outcome: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::EffectOutcome::Confirmed
+            .into(),
         obligation: Default::default(),
         resource_parent: parent().into(),
     });

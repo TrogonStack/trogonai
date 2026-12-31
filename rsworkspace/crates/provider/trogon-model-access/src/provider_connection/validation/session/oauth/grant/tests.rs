@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use trogonai_proto::agents::agents::v1alpha1::AgentId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::subjects::v1alpha1::PolicySubject;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject;
 
 use super::*;
 

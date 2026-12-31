@@ -19,13 +19,13 @@ use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
 use trogon_connector_control::{connection_grants::ConnectionGrantReader, runtime::ConnectorRuntime};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
-use trogonai_proto::connections::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::{
     connections::{
         state::v1alpha1::Connection,
         v1alpha1::{ConnectionConfiguration, ConnectionLifecycle, authentication},
     },
     grants::state::v1alpha1::ConnectionGrant,
-    types::v1alpha1 as types,
 };
 
 /// Supplied by the trusted model deployment, never selected by the turn RPC.

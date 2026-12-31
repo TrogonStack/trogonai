@@ -3,10 +3,8 @@ use std::time::SystemTime;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_std::time::EpochClock;
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, AuthorizationAttemptRef};
-use trogonai_proto::secrets::exchange::v1alpha1::{
-    ResolveForTrustedUseRequest, SealedAccess, resolve_for_trusted_use_request,
-};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, AuthorizationAttemptRef};
+use trogonai_secrets_exchange_proto::v1alpha1::{ResolveForTrustedUseRequest, SealedAccess, resolve_for_trusted_use_request};
 
 use super::{
     AdmittedStagedProbe, OpenedStagedProbe, StagedProbeAccessError, StagedProbeAuthority, StagedProbeCaller,
@@ -168,7 +166,7 @@ where
         &self,
         caller: &StagedProbeCaller,
         attempt_ref: &AuthorizationAttemptRef,
-        staged_bundle_ref: &trogonai_proto::secrets::v1alpha1::SecretVersionRef,
+        staged_bundle_ref: &trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
         correlation_id: &AuditCorrelationId,
         requester_xkey: &RequesterXkey,
         admitted: &AdmittedStagedProbe,
@@ -216,7 +214,7 @@ where
 
 fn validate_attempt_shape(
     attempt_ref: &AuthorizationAttemptRef,
-    staged_bundle_ref: &trogonai_proto::secrets::v1alpha1::SecretVersionRef,
+    staged_bundle_ref: &trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
 ) -> Result<(), StagedProbeAccessError> {
     let attempt_id = attempt_ref
         .attempt_id

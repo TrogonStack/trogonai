@@ -1,15 +1,15 @@
 use buffa::MessageName as _;
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, evaluate_decision};
-use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
-use trogonai_proto::connections::audit::v1alpha1::DelegatedUse;
-use trogonai_proto::connections::catalog::v1alpha1::{CredentialInjection, credential_injection};
-use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_audit_proto::audit::v1alpha1::DelegatedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     HttpMethod, HttpRequestRestrictions, HttpRequestRule, PersonOwner, PrincipalId, ProviderSubjectKind,
     provider_app_parent,
 };
-use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionAccepted, ModelAcquisitionAccepted, acquisition_event};
+use trogonai_connections_proto::catalog::v1alpha1::{CredentialInjection, credential_injection};
+use trogonai_connections_proto::grants::v1alpha1::WorkloadHolder;
+use trogonai_credential_broker_proto::v1alpha1::{AcquisitionAccepted, ModelAcquisitionAccepted, acquisition_event};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 
 use super::*;
 use crate::broker::{AcquisitionState, acquisition::AcceptAcquisition, codec::AcquisitionEvent};

@@ -6,29 +6,29 @@ use trogon_connector_control::authorization_attempts::{
     AttemptStore, AttemptTransition, AuthorizationAttemptState, BeginAuthorization,
 };
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::{AuthorizationAttempt, State, state};
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{
-    AuthorizationAttemptPhase, AuthorizationRequest, DiscoveryPin, ExchangeOrigin, RedirectUri, RequestedAuthority,
-};
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, OAuthEndpoints, OAuthProfile, PkceRequirement,
-    RefreshBehaviour, ScopeNormalization, ScopeOmission, ScopeSeparator, o_auth_profile,
-};
-use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
-use trogonai_proto::connections::provider_apps::v1alpha1::{
-    AuthorizationServerDiscovery, OAuthClientApp, ProviderAppKind, ProviderAppLifecycle, ProviderAppOrigin,
-    provider_app_kind,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, ClientAuthenticationMethod, ConnectorId, ConnectorReleaseId,
     ConnectorReleaseParent, CredentialOperationId, Digest, DiscoverySnapshot, Issuer, McpSpecificationRevision,
     ProjectResourceParent, ProviderAppId, ProviderAppParent, ProviderScope, provider_app_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::{AuthorizationAttempt, State, state};
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{
+    AuthorizationAttemptPhase, AuthorizationRequest, DiscoveryPin, ExchangeOrigin, RedirectUri, RequestedAuthority,
+};
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_connections_proto::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, OAuthEndpoints, OAuthProfile, PkceRequirement,
+    RefreshBehaviour, ScopeNormalization, ScopeOmission, ScopeSeparator, o_auth_profile,
+};
+use trogonai_connections_proto::provider_apps::state::v1alpha1::ProviderApp;
+use trogonai_connections_proto::provider_apps::v1alpha1::{
+    AuthorizationServerDiscovery, OAuthClientApp, ProviderAppKind, ProviderAppLifecycle, ProviderAppOrigin,
+    provider_app_kind,
+};
+use trogonai_credential_broker_proto::v1alpha1::AcquisitionRef;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
 
 use crate::broker::ports::KeyPolicyRequest;
 
@@ -49,9 +49,11 @@ fn tenant() -> TenantAccount {
 
 fn parent() -> ProjectResourceParent {
     ProjectResourceParent {
-        project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
-            value: PROJECT.to_owned(),
-        }),
+        project_id: MessageField::some(
+            trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId {
+                value: PROJECT.to_owned(),
+            },
+        ),
     }
 }
 
@@ -546,9 +548,11 @@ async fn the_attempt_source_is_scoped_and_can_require_the_exchange_stage() {
 
     let mut wrong_parent = attempt_ref();
     wrong_parent.resource_parent = MessageField::some(ProjectResourceParent {
-        project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
-            value: "other-project".to_owned(),
-        }),
+        project_id: MessageField::some(
+            trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId {
+                value: "other-project".to_owned(),
+            },
+        ),
     });
     assert!(source.load(&tenant(), &wrong_parent).await.expect("load").is_none());
 

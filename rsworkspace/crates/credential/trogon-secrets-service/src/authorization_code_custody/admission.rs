@@ -3,14 +3,14 @@ use std::time::SystemTime;
 
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_std::EpochClock;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{AuthorizationAttemptPhase, AuthorizationRequest};
-use trogonai_proto::connections::catalog::v1alpha1::{PkceRequirement, ScopeOmission};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CanonicalResourceUri, ConnectorReleaseRef, ProviderAppRef,
 };
-use trogonai_proto::secrets::exchange::v1alpha1::ExchangeAuthorizationCodeRequest;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{AuthorizationAttemptPhase, AuthorizationRequest};
+use trogonai_connections_proto::catalog::v1alpha1::{PkceRequirement, ScopeOmission};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_exchange_proto::v1alpha1::ExchangeAuthorizationCodeRequest;
 
 use crate::broker::admission::UnavailableFacts;
 use crate::capsule::{CapsuleRegistryError, CapsuleServiceRegistry};

@@ -2,9 +2,11 @@ use async_nats::header::NATS_MESSAGE_ID;
 use async_nats::jetstream;
 use async_nats::jetstream::stream::{RawMessageErrorKind, Stream};
 use buffa::Message;
-use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, connection_audit_fact};
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, ConnectionRef, InvocationId};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::{ConnectionAuditFact, connection_audit_fact};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, ConnectionRef, InvocationId,
+};
 
 use crate::key::{AuditAuthorization, AuditFactKey, AuditFactKeyError, key_from_fact};
 use crate::receipt::AuditAck;

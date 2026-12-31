@@ -1,15 +1,15 @@
 use buffa::MessageField;
 use trogon_decider_runtime::{StreamAppend, StreamRead};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptId, AuthorizationAttemptRef, CleanupObligationKind, ConnectionId, ProjectResourceParent,
     StageDiscardEvidence, StageDiscardTerminalOutcome, StagePromotionBinding, StagePromotionProtection,
     credential_resource_parent,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialKind, CredentialLifecycle, CredentialPurpose, PromoteTokenBundle, ProtectStagePromotion,
     StageDiscardReason, StageTokenBundle, TokenBundle,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use super::commands::{
     CloseStageCommand, CloseStageOutcome, DestroyStageMaterialCommand, RecordStageCleanupDebtCommand,

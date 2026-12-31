@@ -5,7 +5,7 @@ use trogon_connector_control::provider_account_claims::{
     claim_id_for_fingerprint,
 };
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::{account_claims::v1alpha1 as rpc, connections::state::v1alpha1::Connection};
+use trogonai_connections_proto::{account_claims::v1alpha1 as rpc, connections::state::v1alpha1::Connection};
 use uuid::Uuid;
 
 #[derive(Clone)]

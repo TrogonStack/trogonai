@@ -17,14 +17,7 @@ session-contracts = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "de
 # selected enum rules at build time without a validation runtime.
 chrono = ["trogonai-base-proto/chrono"]
 schedules = ["dep:trogonai-scheduler-proto", "chrono"]
-# Re-exports the binding types trogonai-base-proto owns (ADR 0016).
-grpc-nats-micro = []
 decider = ["chrono"]
-# Generated types for the secrets exchange contract (trogonai.secrets.exchange.v1alpha1)
-# that the release path serves. Types only: no decider runtime.
-secrets-exchange = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"]
-# Native Connector control, broker acquisition, and protected custody contracts.
-credential-broker = ["secrets-exchange"]
 
 [dependencies]
 buffa = { workspace = true, optional = true }
@@ -32,13 +25,4 @@ buffa-types = { workspace = true, optional = true }
 buffa-descriptor = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 trogonai-base-proto = { workspace = true }
-trogonai-connection-types-proto = { workspace = true }
-trogonai-identity-proto = { workspace = true }
-trogonai-key-custody-proto = { workspace = true }
-trogonai-policy-proto = { workspace = true }
 trogonai-scheduler-proto = { workspace = true, optional = true }
-trogonai-session-references-proto = { workspace = true }
-
-[dev-dependencies]
-serde_json = { workspace = true }
-trogonai-base-proto = { workspace = true, features = ["test-support"] }

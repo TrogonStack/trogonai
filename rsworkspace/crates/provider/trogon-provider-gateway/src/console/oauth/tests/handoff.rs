@@ -17,9 +17,8 @@ use trogon_connector_control::authorization_attempts::{
 use trogon_connector_control::consent_control::browser::BROWSER_PROOFS_BUCKET;
 use trogon_nats::{NatsConfig, NatsTls, test_support::JetStreamTestServer};
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::connections::{
-    control::v1alpha1 as rpc, types::v1alpha1 as types, types::v1alpha1::ConnectionResourceName,
-};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{self as types, ConnectionResourceName};
+use trogonai_connections_proto::control::v1alpha1 as rpc;
 
 struct Receiver(
     mpsc::Sender<GatewayCallbackRequest>,

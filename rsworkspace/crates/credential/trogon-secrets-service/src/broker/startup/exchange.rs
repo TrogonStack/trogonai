@@ -2,7 +2,9 @@ use trogon_connector_control::consent_redirect::{AuthorizationMetadataSource, Pi
 use trogon_service_config::SecretReference;
 use trogon_std::env::ReadEnv;
 use trogon_std::{ReadFile, SystemClock};
-use trogonai_proto::connections::types::v1alpha1::{ProjectResourceParent, ProviderAppRef, provider_app_parent};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ProjectResourceParent, ProviderAppRef, provider_app_parent,
+};
 
 use crate::authorization_code_custody::{
     AuthorizationCodeAdmission, AuthorizationCodeEffect, AuthorizationCodeStage, ConnectorCodeExchangeProfileSource,

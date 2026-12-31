@@ -4,11 +4,11 @@ use std::future::Future;
 use trogon_credential_domain::AuditCorrelationId;
 use trogon_secret_store::{SecretMaterial as StoredSecretMaterial, SecretStoreCorrelatedGet, SecretStoreError};
 use trogon_std::SecretString;
-use trogonai_proto::secrets::broker::material::v1alpha1::StaticCandidateReservation;
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_credential_broker_proto::material::v1alpha1::StaticCandidateReservation;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
 use zeroize::Zeroizing;
 
-use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
+use trogonai_credential_broker_proto::v1alpha1::StaticCredentialKind;
 
 use super::{AdmittedStaticCredential, StaticCandidateMaterialError, UnavailableStaticAuthority};
 use crate::broker_static_material::StaticStoreRefSource;

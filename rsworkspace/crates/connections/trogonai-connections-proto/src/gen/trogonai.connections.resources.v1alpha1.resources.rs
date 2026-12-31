@@ -1081,9 +1081,9 @@ pub struct CredentialResource {
     /// Field 2: `state`
     #[serde(rename = "state")]
     pub state: ::buffa::MessageField<
-        super::super::super::secrets::credentials::state::v1alpha1::Credential,
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::state::v1alpha1::Credential,
         ::buffa::Inline<
-            super::super::super::secrets::credentials::state::v1alpha1::Credential,
+            ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::state::v1alpha1::Credential,
         >,
     >,
     /// Field 3: `stream_revision`

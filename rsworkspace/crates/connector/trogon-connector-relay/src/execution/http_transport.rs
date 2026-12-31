@@ -19,14 +19,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use sha2::{Digest as _, Sha256};
-use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
-use trogonai_proto::connections::catalog::v1alpha1::{
-    ApiDestination, ProxyLimits, ProxyProfile, api_destination::Authentication as ApiDestinationAuthentication,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     HttpMethod, HttpRequestRestrictions, HttpTransportProfile, ProxyBinding,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::catalog::v1alpha1::{
+    ApiDestination, ProxyLimits, ProxyProfile, api_destination::Authentication as ApiDestinationAuthentication,
+};
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 
 use super::http_admission::{HttpAdmissionRequest, ResponseMode, StreamSender};
 use super::journaled_http::{AdmittedHttpBinding, ProviderResponseObservation};
@@ -1048,7 +1048,7 @@ impl HttpTransport {
         &self,
         raw: &[(String, String)],
         profile: &ProxyProfile,
-        role: Option<&trogonai_proto::connections::types::v1alpha1::CredentialRoleName>,
+        role: Option<&trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName>,
         body: &[u8],
     ) -> Result<Vec<(String, String)>, TransportError> {
         if raw.len() > self.limits.max_header_fields
@@ -1201,14 +1201,14 @@ fn is_supported_method(method: &str) -> bool {
 
 fn injection_header_names<'a>(
     profile: &'a ProxyProfile,
-    role: Option<&trogonai_proto::connections::types::v1alpha1::CredentialRoleName>,
+    role: Option<&trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName>,
 ) -> Result<Vec<&'a str>, TransportError> {
     let mut names = Vec::new();
     for injection in &profile.credential_injections {
         if role.is_some() && injection.role.as_option() != role {
             continue;
         }
-        if let Some(trogonai_proto::connections::catalog::v1alpha1::credential_injection::Placement::Header(header)) =
+        if let Some(trogonai_connections_proto::catalog::v1alpha1::credential_injection::Placement::Header(header)) =
             injection.placement.as_ref()
         {
             let name = header.name.to_ascii_lowercase();
@@ -1355,7 +1355,9 @@ pub(crate) fn validate_restrictions(restrictions: &[HttpRequestRestrictions]) ->
     Ok(())
 }
 
-fn validate_rule(rule: &trogonai_proto::connections::types::v1alpha1::HttpRequestRule) -> Result<(), TransportError> {
+fn validate_rule(
+    rule: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRule,
+) -> Result<(), TransportError> {
     let host = rule.host.as_option().ok_or(TransportError::InvalidRestrictions)?;
     if host.port == 0 || host.port > u32::from(u16::MAX) || host.host.is_empty() {
         return Err(TransportError::InvalidRestrictions);
@@ -1385,7 +1387,7 @@ fn validate_path_prefix(prefix: &str) -> Result<(), TransportError> {
 }
 
 fn rule_matches(
-    rule: &trogonai_proto::connections::types::v1alpha1::HttpRequestRule,
+    rule: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRule,
     method: &str,
     upstream: &EgressHost,
     path: &str,

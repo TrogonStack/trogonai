@@ -16,8 +16,8 @@ deployment evidence. [Follow a Linear request](../product/credential-broker.md) 
 The protobuf service is
 `trogonai.secrets.broker.v1alpha1.CredentialBrokerService` in
 `proto/trogonai/secrets/broker/v1alpha1/service.proto`. Acquisition events and
-folded state share that package family. The Rust bindings are available
-through the `trogonai-proto` `credential-broker` feature.
+folded state share that package family. The Rust bindings are in
+the `trogonai-credential-broker-proto` crate.
 [AWS research](../research/credential-platform/aws-iam-credential-broker.md) ·
 [Adoption proposal](../research/credential-platform/aws-iam-credential-broker-gaps.md)
 

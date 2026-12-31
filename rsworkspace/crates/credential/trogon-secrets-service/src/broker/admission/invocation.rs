@@ -4,9 +4,9 @@
 //! supplies the correlation id and stream position the fact does not carry.
 //! A completed or denied fact is a withdrawal of admission, never evidence.
 
-use trogonai_proto::connections::audit::v1alpha1::connection_audit_fact;
-use trogonai_proto::connections::types::v1alpha1::ConnectionUseMode;
-use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
+use trogonai_connection_audit_proto::audit::v1alpha1::connection_audit_fact;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleKind;
 
 use super::facts::{
     AdmissionError, AuditedInvocation, InvocationAcknowledgement, InvocationEvidence, InvocationFactKind, InvocationUse,

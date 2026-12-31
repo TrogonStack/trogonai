@@ -14,7 +14,7 @@ use trogon_connector_control::connection_control::{ConnectionConsentApi, Connect
 use trogon_connector_control::consent_control::ConsentControl;
 use trogon_connector_control::consent_redirect::PinnedConsentRedirect;
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
 
 type TestConsentControl = ConsentControl<
     common::MemoryStore,
@@ -317,8 +317,8 @@ async fn pinned_metadata_rejects_unknown_apps_and_duplicate_callback_pins() {
     let metadata = metadata();
     let unknown = trogon_connector_control::consent_redirect::AuthorizationMetadataSource::authorization_metadata(
         &metadata,
-        &trogonai_proto::connections::types::v1alpha1::ProviderAppRef {
-            provider_app_id: trogonai_proto::connections::types::v1alpha1::ProviderAppId {
+        &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef {
+            provider_app_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId {
                 value: "unknown".to_owned(),
             }
             .into(),

@@ -5683,9 +5683,9 @@ pub struct CreateCredentialRequest {
     /// Field 2: `command`
     #[serde(rename = "command")]
     pub command: ::buffa::MessageField<
-        super::super::super::secrets::credentials::v1alpha1::EstablishCredential,
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::EstablishCredential,
         ::buffa::Inline<
-            super::super::super::secrets::credentials::v1alpha1::EstablishCredential,
+            ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::EstablishCredential,
         >,
     >,
 }

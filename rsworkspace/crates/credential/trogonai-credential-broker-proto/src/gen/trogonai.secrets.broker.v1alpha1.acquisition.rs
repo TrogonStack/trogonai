@@ -507,12 +507,12 @@ impl<'de> ::serde::Deserialize<'de> for ConnectorCredentialUse {
                         }
                         "mcpSession" | "mcp_session" => {
                             let v: ::core::option::Option<
-                                super::super::exchange::v1alpha1::McpGrantRef,
+                                ::trogonai_secrets_exchange_proto::trogonai::secrets::exchange::v1alpha1::McpGrantRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::exchange::v1alpha1::McpGrantRef,
+                                            ::trogonai_secrets_exchange_proto::trogonai::secrets::exchange::v1alpha1::McpGrantRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -1186,8 +1186,10 @@ pub struct AcquisitionAcceptance {
     /// Field 2: `granted_use`
     #[serde(rename = "grantedUse", alias = "granted_use")]
     pub granted_use: ::buffa::MessageField<
-        super::super::super::connections::audit::v1alpha1::GrantedUse,
-        ::buffa::Inline<super::super::super::connections::audit::v1alpha1::GrantedUse>,
+        ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::GrantedUse,
+        ::buffa::Inline<
+            ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::GrantedUse,
+        >,
     >,
     /// Field 3: `delegated_use`
     #[serde(
@@ -1196,8 +1198,10 @@ pub struct AcquisitionAcceptance {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub delegated_use: ::buffa::MessageField<
-        super::super::super::connections::audit::v1alpha1::DelegatedUse,
-        ::buffa::Inline<super::super::super::connections::audit::v1alpha1::DelegatedUse>,
+        ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::DelegatedUse,
+        ::buffa::Inline<
+            ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::DelegatedUse,
+        >,
     >,
     /// Field 4: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
@@ -1850,8 +1854,10 @@ pub struct AcquisitionEvidence {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub granted_use: ::buffa::MessageField<
-        super::super::super::connections::audit::v1alpha1::GrantedUse,
-        ::buffa::Inline<super::super::super::connections::audit::v1alpha1::GrantedUse>,
+        ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::GrantedUse,
+        ::buffa::Inline<
+            ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::GrantedUse,
+        >,
     >,
     /// Field 3: `delegated_use`
     #[serde(
@@ -1860,8 +1866,10 @@ pub struct AcquisitionEvidence {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub delegated_use: ::buffa::MessageField<
-        super::super::super::connections::audit::v1alpha1::DelegatedUse,
-        ::buffa::Inline<super::super::super::connections::audit::v1alpha1::DelegatedUse>,
+        ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::DelegatedUse,
+        ::buffa::Inline<
+            ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::DelegatedUse,
+        >,
     >,
     /// Field 4: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
@@ -1969,9 +1977,9 @@ pub struct AcquisitionEvidence {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub workload_use: ::buffa::MessageField<
-        super::super::super::connections::audit::v1alpha1::ModelInferenceUse,
+        ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::ModelInferenceUse,
         ::buffa::Inline<
-            super::super::super::connections::audit::v1alpha1::ModelInferenceUse,
+            ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::ModelInferenceUse,
         >,
     >,
 }

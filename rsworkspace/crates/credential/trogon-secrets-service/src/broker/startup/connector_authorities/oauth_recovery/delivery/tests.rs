@@ -3,10 +3,12 @@ use std::time::Duration;
 
 use trogon_decider_runtime::CommandExecution;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, CredentialOperationId, ProjectResourceParent};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionId, AcquisitionRef};
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, CredentialOperationId, ProjectResourceParent,
+};
+use trogonai_credential_broker_proto::v1alpha1::{AcquisitionId, AcquisitionRef};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 use crate::broker::BrokerStores;

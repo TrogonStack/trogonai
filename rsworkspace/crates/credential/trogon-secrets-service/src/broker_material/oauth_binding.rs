@@ -9,22 +9,22 @@ use std::error::Error;
 use std::future::Future;
 
 use trogon_secret_store::TokenSetRef;
-use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorReleaseStanding, CredentialRoleKind,
-};
-use trogonai_proto::connections::connections::v1alpha1::{ConnectionLifecycle, authentication};
-use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionRef, CredentialBinding, CredentialResourceParent, CredentialRoleName, ProviderAppRef,
     credential_resource_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionPurpose, acquisition_method, acquisition_purpose};
-use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_connections_proto::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorReleaseStanding, CredentialRoleKind,
+};
+use trogonai_connections_proto::connections::v1alpha1::{ConnectionLifecycle, authentication};
+use trogonai_connections_proto::provider_apps::v1alpha1::ProviderAppLifecycle;
+use trogonai_credential_broker_proto::v1alpha1::{AcquisitionPurpose, acquisition_method, acquisition_purpose};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialSubject, credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use crate::broker::admission::{
     AdmissionError, AppObservation, ConnectionHistory, ConnectionObservation, ReleaseObservation, UnavailableFacts,
@@ -575,7 +575,7 @@ fn validate_credential(
     let parent = credential_parent(connection)?;
     let expected_subject = CredentialSubject {
         subject: Some(credential_subject::Subject::ConnectionRef(Box::new(
-            trogonai_proto::secrets::credentials::v1alpha1::CredentialConnectionSubject {
+            trogonai_secrets_credentials_proto::v1alpha1::CredentialConnectionSubject {
                 resource_parent: connection.connection_ref.resource_parent.clone(),
                 connection_id: connection.connection_ref.connection_id.clone(),
             },

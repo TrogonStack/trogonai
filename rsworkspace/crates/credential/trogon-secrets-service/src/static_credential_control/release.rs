@@ -1,10 +1,12 @@
 use std::future::Future;
 
-use trogonai_proto::connections::catalog::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ConnectorReleaseRef, CredentialRoleName, ProviderSubjectKind,
+};
+use trogonai_connections_proto::catalog::v1alpha1::{
     AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, CredentialRoleKind, credential_injection,
 };
-use trogonai_proto::connections::types::v1alpha1::{ConnectorReleaseRef, CredentialRoleName, ProviderSubjectKind};
-use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
+use trogonai_credential_broker_proto::v1alpha1::StaticCredentialKind;
 
 use super::{StaticReleasePortError, UnavailableStaticAuthority};
 

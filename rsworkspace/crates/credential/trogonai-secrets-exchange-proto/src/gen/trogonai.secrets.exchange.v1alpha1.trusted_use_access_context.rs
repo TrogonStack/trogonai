@@ -59,8 +59,10 @@ pub struct TrustedUseAccessContext {
     /// Field 7: `granted_use`
     #[serde(rename = "grantedUse", alias = "granted_use")]
     pub granted_use: ::buffa::MessageField<
-        super::super::super::connections::audit::v1alpha1::GrantedUse,
-        ::buffa::Inline<super::super::super::connections::audit::v1alpha1::GrantedUse>,
+        ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::GrantedUse,
+        ::buffa::Inline<
+            ::trogonai_connection_audit_proto::trogonai::connections::audit::v1alpha1::GrantedUse,
+        >,
     >,
     /// Field 8: `execution_ref`
     #[serde(rename = "executionRef", alias = "execution_ref")]
@@ -71,17 +73,17 @@ pub struct TrustedUseAccessContext {
     /// Field 9: `execution_root`
     #[serde(rename = "executionRoot", alias = "execution_root")]
     pub execution_root: ::buffa::MessageField<
-        super::super::super::connections::execution::v1alpha1::ExecutionAuthorityRoot,
+        ::trogonai_connection_audit_proto::trogonai::connections::execution::v1alpha1::ExecutionAuthorityRoot,
         ::buffa::Inline<
-            super::super::super::connections::execution::v1alpha1::ExecutionAuthorityRoot,
+            ::trogonai_connection_audit_proto::trogonai::connections::execution::v1alpha1::ExecutionAuthorityRoot,
         >,
     >,
     /// Field 10: `audit_acceptance`
     #[serde(rename = "auditAcceptance", alias = "audit_acceptance")]
     pub audit_acceptance: ::buffa::MessageField<
-        super::super::super::connections::execution::v1alpha1::ExecutionAuditReceipt,
+        ::trogonai_connection_audit_proto::trogonai::connections::execution::v1alpha1::ExecutionAuditReceipt,
         ::buffa::Inline<
-            super::super::super::connections::execution::v1alpha1::ExecutionAuditReceipt,
+            ::trogonai_connection_audit_proto::trogonai::connections::execution::v1alpha1::ExecutionAuditReceipt,
         >,
     >,
     /// Field 11: `audit_correlation_id`

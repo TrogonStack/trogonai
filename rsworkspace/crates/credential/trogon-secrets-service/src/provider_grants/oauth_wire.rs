@@ -13,13 +13,13 @@ use buffa_types::google::protobuf::Timestamp;
 use serde::Deserializer;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use trogon_std::SecretString;
-use trogonai_proto::connections::catalog::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AccessExpiry, access_expiry::Evidence};
+use trogonai_connections_proto::catalog::v1alpha1::{
     LifetimeEncoding as ProtoLifetimeEncoding, OAuthProfile, OAuthResponseMapping as ProtoOAuthResponseMapping,
     ScopeEncoding as ProtoScopeEncoding, ScopeNormalization as ProtoScopeNormalization,
     ScopeSeparator as ProtoScopeSeparator, o_auth_bearer_type_source, omitted_access_expiry,
 };
-use trogonai_proto::connections::types::v1alpha1::{AccessExpiry, access_expiry::Evidence};
-use trogonai_proto::secrets::credentials::v1alpha1::TokenEndpointError;
+use trogonai_secrets_credentials_proto::v1alpha1::TokenEndpointError;
 
 use super::{
     ProviderGrantError, ProviderRefusal, ProviderTokens, ProviderUncertainty, UncertaintyReason,
@@ -109,8 +109,8 @@ impl TryFrom<&ProtoOAuthResponseMapping> for OAuthResponseMapping {
             None => return Err(RequestBuildError::InvalidMapping),
         };
         let lifetime = |field: &buffa::MessageField<
-            trogonai_proto::connections::catalog::v1alpha1::OAuthLifetimeField,
-            buffa::Inline<trogonai_proto::connections::catalog::v1alpha1::OAuthLifetimeField>,
+            trogonai_connections_proto::catalog::v1alpha1::OAuthLifetimeField,
+            buffa::Inline<trogonai_connections_proto::catalog::v1alpha1::OAuthLifetimeField>,
         >| {
             field.as_option().map(|field| {
                 let encoding = match field.encoding.to_i32() {
@@ -199,7 +199,7 @@ impl AccessExpiryPolicy {
     ///
     /// [`RequestBuildError`] when the proto policy is unset or malformed.
     pub fn from_proto(
-        value: Option<&trogonai_proto::connections::catalog::v1alpha1::OmittedAccessExpiry>,
+        value: Option<&trogonai_connections_proto::catalog::v1alpha1::OmittedAccessExpiry>,
     ) -> Result<Self, RequestBuildError> {
         let Some(policy) = value.and_then(|value| value.policy.as_ref()) else {
             return Ok(Self::Unknown);
