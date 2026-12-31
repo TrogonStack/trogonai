@@ -1,4 +1,5 @@
 //! Integration tests for opt-in bounded host-supplied skills in SDK profiles.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::future::Future;
 use std::path::PathBuf;
