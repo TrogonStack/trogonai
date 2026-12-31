@@ -207,9 +207,12 @@ request for the same credential must carry the recorded identity exactly.
 
 The id is a UUIDv5, derived in one place: the management API, when it
 accepts a write. The identity version names both the template and the
-namespace, and the proto contract declares them on `CredentialIdentityVersion`
+namespace, and the proto contract documents them on `CredentialIdentityVersion`
 so the derivation is reproducible outside this codebase. Version 1 hashes
-`{owner_id}/{scope_key}/{kind}`. Secret store adapters, the runtime
+`{owner_id}/{scope_key}/{kind}` directly under that namespace. They are not
+`trogon.uuid.v1` options, because the generator behind those options mixes the
+enum value name into the namespace and would give every credential another id.
+Secret store adapters, the runtime
 projection, and the recovery worker read the recorded id and never derive
 one. Because the management API finds an existing credential by deriving its
 id again, a second identity version cannot ship until a registry, backfilled

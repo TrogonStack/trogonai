@@ -7,6 +7,7 @@ include!("trogonai.agent_vault.types.v1alpha1.vault_item_kind.rs");
 include!("trogonai.agent_vault.types.v1alpha1.principal_id.rs");
 include!("trogonai.agent_vault.types.v1alpha1.project_id.rs");
 include!("trogonai.agent_vault.types.v1alpha1.vault_id.rs");
+include!("trogonai.agent_vault.types.v1alpha1.vault_identity_version.rs");
 include!("trogonai.agent_vault.types.v1alpha1.card_expiry.rs");
 include!("trogonai.agent_vault.types.v1alpha1.payment_card_effect.rs");
 include!(
@@ -19,6 +20,7 @@ include!("trogonai.agent_vault.types.v1alpha1.grant_id.rs");
 include!("trogonai.agent_vault.types.v1alpha1.money.rs");
 include!("trogonai.agent_vault.types.v1alpha1.session_id.rs");
 include!("trogonai.agent_vault.types.v1alpha1.vault_use_kind.rs");
+include!("trogonai.agent_vault.types.v1alpha1.grant_identity_version.rs");
 include!("trogonai.agent_vault.types.v1alpha1.item_write_abort_reason.rs");
 include!("trogonai.agent_vault.types.v1alpha1.payment_card_rejection_reason.rs");
 #[allow(

@@ -9,6 +9,7 @@ import "trogonai/files/types/v1alpha1/claim_check.proto";
 import "trogonai/files/types/v1alpha1/declared_file.proto";
 import "trogonai/files/types/v1alpha1/fetch_failure_reason.proto";
 import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/files/types/v1alpha1/file_import_identity_version.proto";
 import "trogonai/files/types/v1alpha1/provider_file_ref.proto";
 import "trogonai/files/types/v1alpha1/provider_location.proto";
 import "trogonai/files/types/v1alpha1/requester_ref.proto";
@@ -27,6 +28,8 @@ message State {
   repeated trogonai.files.types.v1alpha1.RequesterRef requesters = 7;
   // Every attempt in order, numbered from 1. Only the last can be open.
   repeated Attempt attempts = 8;
+  // The rule file_import_id was derived by. Absent means V1.
+  trogonai.files.types.v1alpha1.FileImportIdentityVersion identity_version = 9;
 }
 
 message Attempt {

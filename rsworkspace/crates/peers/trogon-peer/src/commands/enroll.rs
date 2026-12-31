@@ -99,6 +99,7 @@ impl Decider for Enroll {
             collaboration_ref: Some(command.collaboration.as_str().to_owned()),
             display_name: Some(command.display_name.as_str().to_owned()),
             enrolled_at: MessageField::some(timestamp_from_datetime(&command.now)),
+            identity_version: Some(PeerId::IDENTITY_VERSION.into()),
         };
         let attachment = proto::PeerAttachment {
             attachment_ref: MessageField::some(proto::AttachmentRef {

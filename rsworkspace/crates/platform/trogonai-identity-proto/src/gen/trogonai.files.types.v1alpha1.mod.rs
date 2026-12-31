@@ -9,6 +9,7 @@ include!("trogonai.files.types.v1alpha1.provider_file_ref.rs");
 include!("trogonai.files.types.v1alpha1.provider_location.rs");
 include!("trogonai.files.types.v1alpha1.requester_ref.rs");
 include!("trogonai.files.types.v1alpha1.viewer_ref.rs");
+include!("trogonai.files.types.v1alpha1.file_import_identity_version.rs");
 #[allow(
     non_camel_case_types,
     dead_code,

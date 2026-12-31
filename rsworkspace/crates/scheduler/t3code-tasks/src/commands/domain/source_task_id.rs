@@ -1,3 +1,4 @@
+use trogonai_t3code_tasks_proto::v1alpha1;
 use uuid::Uuid;
 
 use super::TaskId;
@@ -22,6 +23,9 @@ pub enum SourceTaskIdError {
 pub struct SourceTaskId(String);
 
 impl SourceTaskId {
+    /// The rule `task_id` applies.
+    pub const IDENTITY_VERSION: v1alpha1::TaskIdentityVersion = v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_V1;
+
     pub fn parse(raw: &str) -> Result<Self, SourceTaskIdError> {
         if raw.is_empty() {
             return Err(SourceTaskIdError::Empty);

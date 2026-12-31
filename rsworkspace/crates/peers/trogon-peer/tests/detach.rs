@@ -49,6 +49,7 @@ fn state(now: DateTime<Utc>) -> PeerState {
             collaboration_ref: Some("collaboration".to_owned()),
             display_name: Some("Peer".to_owned()),
             enrolled_at: MessageField::some(timestamp_from_datetime(&now)),
+            identity_version: Some(proto::PeerIdentityVersion::PEER_IDENTITY_VERSION_V1.into()),
         }),
         attachment: MessageField::some(attachment(&identity, "old_connector", 1, now)),
         availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
