@@ -1,4 +1,4 @@
-use trogonai_proto::peers::v1alpha1::PeerAvailability;
+use trogonai_peers_proto::v1alpha1::PeerAvailability;
 
 #[derive(Clone, Copy, Debug)]
 pub enum AvailabilityObservation {
@@ -9,7 +9,7 @@ pub enum AvailabilityObservation {
 }
 
 impl AvailabilityObservation {
-    pub(crate) fn wire(self) -> trogonai_proto::peers::v1alpha1::PeerAvailability {
+    pub(crate) fn wire(self) -> trogonai_peers_proto::v1alpha1::PeerAvailability {
         match self {
             Self::Ready => PeerAvailability::PEER_AVAILABILITY_READY,
             Self::Busy => PeerAvailability::PEER_AVAILABILITY_BUSY,

@@ -10,7 +10,7 @@ use trogon_agent_vault_service::request::{AddContact, AddEnvironmentSecret, AddL
 use trogon_agent_vault_service::service::AgentVaultService;
 use trogon_decider_runtime::{CommandPrincipal, InMemoryStore};
 use trogon_identity_types::{PrincipalId, PrincipalKind};
-use trogonai_proto::agent_vault::service_v1alpha1 as proto;
+use trogonai_agent_vault_proto::service_v1alpha1 as proto;
 
 pub const PROJECT: &str = "project-1";
 

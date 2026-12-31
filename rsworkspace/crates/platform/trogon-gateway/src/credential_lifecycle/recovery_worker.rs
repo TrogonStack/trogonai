@@ -22,8 +22,8 @@ use trogon_nats::jetstream::{
 };
 use trogon_secret_store::{SecretStoreError, SecretStoreMetadata};
 use trogon_semconv::{attribute, metric};
-use trogonai_proto::gateway::credentials::checkpoints_v1 as proto;
-use trogonai_proto::gateway::credentials::{CredentialEventCase, CredentialEventPayloadError, state_v1, v1};
+use trogonai_gateway_proto::credentials::checkpoints_v1 as proto;
+use trogonai_gateway_proto::credentials::{CredentialEventCase, CredentialEventPayloadError, state_v1, v1};
 
 use super::constants::{
     CHECKPOINT_KEY, CREDENTIAL_WORKER_CHECKPOINT_BUCKET, DEFAULT_INITIAL_FAILURE_BACKOFF, DEFAULT_MAX_FAILURE_BACKOFF,

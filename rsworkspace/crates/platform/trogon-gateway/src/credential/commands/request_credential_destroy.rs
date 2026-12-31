@@ -3,7 +3,7 @@ use trogon_credential_aggregate::proto::{
 };
 use trogon_credential_domain::{CredentialDestroyReason, CredentialKey, CredentialRef};
 use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, v1};
+use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, v1};
 
 use super::state::{CredentialDecideError, ensure_recorded_ref};
 

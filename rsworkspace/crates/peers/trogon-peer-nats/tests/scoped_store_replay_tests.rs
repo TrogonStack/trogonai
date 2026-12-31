@@ -10,7 +10,7 @@ use trogon_peer_nats::{
     peer::{PeerJetStreamStore, PeerStorageBudget, PeerStoreConfig},
 };
 use trogon_peer_service::ScopedPeerStore;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;

@@ -4,7 +4,7 @@ use std::ops::Deref;
 
 use buffa::MessageField;
 use trogon_decider::{Evolve, StateSnapshot};
-use trogonai_proto::t3code_tasks::{
+use trogonai_t3code_tasks_proto::{
     TaskEventCase, TaskRunStartedSource, TimerStatusKind, state_v1alpha1 as state, v1alpha1,
 };
 

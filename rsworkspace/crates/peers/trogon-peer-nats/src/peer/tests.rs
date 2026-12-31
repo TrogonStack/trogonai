@@ -13,7 +13,7 @@ use trogon_decider_runtime::{
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_peer::{CallerId, EnrollmentIdentity, InstallationId, NativeSessionId, PeerId, TenantId, TrustedPeerOwner};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 use uuid::Uuid;
 
 use super::{

@@ -1,5 +1,5 @@
 use trogon_credential_domain::{CredentialIdentity, CredentialKey, CredentialRef, CredentialVersion};
-use trogonai_proto::gateway::credentials::{CredentialEventCase, CredentialStateSnapshotCase, state_v1, v1};
+use trogonai_gateway_proto::credentials::{CredentialEventCase, CredentialStateSnapshotCase, state_v1, v1};
 
 use crate::CredentialEvolveError;
 use crate::proto::{

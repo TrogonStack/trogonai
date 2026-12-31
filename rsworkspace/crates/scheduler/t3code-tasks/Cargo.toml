@@ -32,7 +32,9 @@ trogon-scheduler = { workspace = true }
 trogon-std = { workspace = true, features = ["signal"] }
 trogon-telemetry = { workspace = true }
 trogon_object_id = { workspace = true, features = ["alloc", "macros", "uuid"] }
-trogonai-proto = { workspace = true, features = ["decider", "schedules", "t3code-tasks"] }
+trogonai-base-proto = { workspace = true, features = ["chrono"] }
+trogonai-scheduler-proto = { workspace = true }
+trogonai-t3code-tasks-proto = { workspace = true }
 uuid = { workspace = true, features = ["v5"] }
 
 [dev-dependencies]

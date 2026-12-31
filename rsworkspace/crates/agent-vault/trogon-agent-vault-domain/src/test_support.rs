@@ -1,7 +1,7 @@
 //! Fixtures shared by the stream tests: stable ids and event builders.
 
 use trogon_decider::Evolve;
-use trogonai_proto::agent_vault::v1alpha1;
+use trogonai_agent_vault_proto::v1alpha1;
 
 use crate::domain::{
     AgentId, AttemptId, CardEffect, Currency, GrantId, ItemId, ItemKind, Money, PrincipalId, ProfileId, ProjectId,
@@ -60,28 +60,26 @@ pub fn usd(minor: u64) -> Money {
     Money::new(minor, Currency::parse("USD").unwrap()).unwrap()
 }
 
-fn vault_event(payload: impl Into<trogonai_proto::agent_vault::AgentVaultEventCase>) -> v1alpha1::AgentVaultEvent {
+fn vault_event(payload: impl Into<trogonai_agent_vault_proto::AgentVaultEventCase>) -> v1alpha1::AgentVaultEvent {
     v1alpha1::AgentVaultEvent {
         event: Some(payload.into()),
     }
 }
 
-fn item_event(payload: impl Into<trogonai_proto::agent_vault::VaultItemEventCase>) -> v1alpha1::VaultItemEvent {
+fn item_event(payload: impl Into<trogonai_agent_vault_proto::VaultItemEventCase>) -> v1alpha1::VaultItemEvent {
     v1alpha1::VaultItemEvent {
         event: Some(payload.into()),
     }
 }
 
-fn grant_event(
-    payload: impl Into<trogonai_proto::agent_vault::VaultUseGrantEventCase>,
-) -> v1alpha1::VaultUseGrantEvent {
+fn grant_event(payload: impl Into<trogonai_agent_vault_proto::VaultUseGrantEventCase>) -> v1alpha1::VaultUseGrantEvent {
     v1alpha1::VaultUseGrantEvent {
         event: Some(payload.into()),
     }
 }
 
 pub fn attempt_event(
-    payload: impl Into<trogonai_proto::agent_vault::VaultUseAttemptEventCase>,
+    payload: impl Into<trogonai_agent_vault_proto::VaultUseAttemptEventCase>,
 ) -> v1alpha1::VaultUseAttemptEvent {
     v1alpha1::VaultUseAttemptEvent {
         event: Some(payload.into()),
@@ -344,7 +342,7 @@ pub fn started(attempt_id: &AttemptId, item_id: &ItemId, kind: UseKind) -> v1alp
 /// A started contact attempt whose request named `origin` and asked to submit.
 pub fn started_submitting(attempt_id: &AttemptId, item_id: &ItemId, origin: &str) -> v1alpha1::VaultUseAttemptEvent {
     let mut event = started_on(attempt_id, item_id, UseKind::ContactFill, origin);
-    if let Some(trogonai_proto::agent_vault::VaultUseAttemptEventCase::VaultUseAttemptStarted(e)) = event.event.as_mut()
+    if let Some(trogonai_agent_vault_proto::VaultUseAttemptEventCase::VaultUseAttemptStarted(e)) = event.event.as_mut()
     {
         e.submit = Some(true);
     }
@@ -359,7 +357,7 @@ pub fn started_on(
     origin: &str,
 ) -> v1alpha1::VaultUseAttemptEvent {
     let mut event = started(attempt_id, item_id, kind);
-    if let Some(trogonai_proto::agent_vault::VaultUseAttemptEventCase::VaultUseAttemptStarted(e)) = event.event.as_mut()
+    if let Some(trogonai_agent_vault_proto::VaultUseAttemptEventCase::VaultUseAttemptStarted(e)) = event.event.as_mut()
     {
         e.origin = Some(origin.to_owned());
     }

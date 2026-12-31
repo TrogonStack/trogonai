@@ -10,7 +10,7 @@ use trogon_peer_nats::PeerTenant;
 use trogon_peer_nats::serve_peer_rpc;
 use trogon_peer_nats::{PeerRpcApplication, PeerRpcOperation};
 use trogon_peer_service::{PeerService, test_support::Fixture};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 

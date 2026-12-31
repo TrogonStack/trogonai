@@ -1,8 +1,8 @@
 use buffa::EnumValue;
 use serde::Serialize;
 use serde_json::Value;
-use trogonai_proto::rex::v1::key_stroke::Key;
-use trogonai_proto::rex::v1::{KeyAction, KeyStroke, Modifiers, NamedKey};
+use trogonai_rex_proto::v1::key_stroke::Key;
+use trogonai_rex_proto::v1::{KeyAction, KeyStroke, Modifiers, NamedKey};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyLoweringError {

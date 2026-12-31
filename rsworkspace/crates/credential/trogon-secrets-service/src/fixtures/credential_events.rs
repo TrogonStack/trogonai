@@ -12,7 +12,7 @@ use trogon_credential_domain::{
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{EventEncode, EventType};
 use trogon_nats::jetstream::JetStreamPublishMessage;
-use trogonai_proto::gateway::credentials::{CredentialEventCase, v1};
+use trogonai_gateway_proto::credentials::{CredentialEventCase, v1};
 use uuid::Uuid;
 
 pub(crate) fn reference(identity: &CredentialIdentity) -> CredentialRef {

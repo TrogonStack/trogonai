@@ -10,7 +10,7 @@ use crate::credential::{evolve_stream, initial_state};
 use crate::credential_runtime_projection::{RuntimeCredentialRegistry, RuntimeIntegrationProjection};
 use trogon_credential_domain::{CredentialIdentity, CredentialOwnerId, CredentialScope};
 use trogon_secret_store::{MockOpenBaoSecretStore, SecretStoreMetadata, SecretStorePut};
-use trogonai_proto::gateway::credentials::v1;
+use trogonai_gateway_proto::credentials::v1;
 
 fn owner_id() -> CredentialOwnerId {
     CredentialOwnerId::new("tenant-1").unwrap()

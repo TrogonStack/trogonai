@@ -4,7 +4,7 @@ mod support;
 use support::*;
 use trogon_decider::{Decider, WritePrecondition, evaluate_decision, testing::TestCase};
 use trogon_peer::*;
-use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
+use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 #[test]
 fn prepare_atomically_records_ordered_batch_and_monotonic_dispositions() {
@@ -296,7 +296,7 @@ fn preparation_replay_rejects_missing_selection_bad_batch_identity_and_expired_l
                 }
                 2 => {
                     batch.prepared_at =
-                        buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&time(10)));
+                        buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&time(10)));
                     prepared.receipts[0].decided_at = batch.prepared_at.clone();
                 }
                 _ => {
@@ -410,7 +410,7 @@ fn preparation_replay_cannot_create_receipts_for_messages_absent_from_intake() {
 #[test]
 fn preparation_cannot_reuse_a_retired_batch_id() {
     let mut before = run(inbox(&[0], 1), &prepare(&[0], 20, 3));
-    before.batches[0].acknowledged_at = trogonai_proto::convert::timestamp_from_datetime(&time(3)).into();
+    before.batches[0].acknowledged_at = trogonai_base_proto::convert::timestamp_from_datetime(&time(3)).into();
     assert_eq!(error(before, &prepare(&[0], 20, 3)), MessageError::Conflict);
 }
 

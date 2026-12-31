@@ -14,11 +14,11 @@ use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::env::{ReadEnv as _, SystemEnv};
-use trogonai_proto::decider::v1::{DecideRequest, DecideResponse};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
-use trogonai_proto::scheduler::schedules::queries_v1 as schedule_queries;
-use trogonai_proto::t3code_tasks::queries_v1alpha1 as queries;
-use trogonai_proto::t3code_tasks::{StartTaskRunSource, TimerStatusKind, TriggerKind, v1alpha1 as wire};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::trogonai::decider::v1::{DecideRequest, DecideResponse};
+use trogonai_scheduler_proto::queries_v1 as schedule_queries;
+use trogonai_t3code_tasks_proto::queries_v1alpha1 as queries;
+use trogonai_t3code_tasks_proto::{StartTaskRunSource, TimerStatusKind, TriggerKind, v1alpha1 as wire};
 
 const TASK: &str = "tsk_0b84cdde-fedb-579c-8851-72e59ce00dab";
 const SOURCE_TASK_ID: &str = "scheduled-task:one";
