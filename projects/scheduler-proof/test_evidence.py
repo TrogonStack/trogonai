@@ -133,7 +133,7 @@ class InputTests(unittest.TestCase):
         self.assertFalse(receipt.exists())
 
     def test_snapshot_drift_prevents_publication(self):
-        def changed_during_proof(tools, root):
+        def changed_during_proof(tools, root, durations):
             (root / PROPERTIES.name).write_text("")
             return {}, {}
 
