@@ -1,5 +1,5 @@
 use crate::constants::{DOWNLOAD_URL_MAX_LEN, HTTPS_SCHEME};
-use trogonai_proto::files::types_v1alpha1 as types;
+use trogonai_files_proto::types_v1alpha1 as types;
 
 /// Provider metadata the fetcher may use to reach a file, such as a Slack
 /// `url_private_download`. It is never authority: the grant's fixed ceiling

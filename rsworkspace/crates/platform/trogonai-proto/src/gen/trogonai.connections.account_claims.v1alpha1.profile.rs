@@ -19,8 +19,10 @@ pub struct ProviderAccountProfile {
     /// Field 1: `connection_id`
     #[serde(rename = "connectionId", alias = "connection_id")]
     pub connection_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        >,
     >,
     /// The keyed fingerprint the Connection stream and the claim carry for this
     /// account; the join from a stream to this record.
@@ -28,8 +30,10 @@ pub struct ProviderAccountProfile {
     /// Field 2: `fingerprint`
     #[serde(rename = "fingerprint")]
     pub fingerprint: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountFingerprint,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountFingerprint>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountFingerprint,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountFingerprint,
+        >,
     >,
     /// One bounded display name as the identity probe returned it, for any
     /// subject kind. Absent when the probe yields none. ADR#0092 Decision 9 bounds
@@ -66,8 +70,10 @@ pub struct ProviderAccountProfile {
     /// Field 6: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProviderAccountProfile {

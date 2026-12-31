@@ -6,7 +6,7 @@ from symbolic import Atom, Interpreter
 EVENT = "trogon_decider_runtime::event::Event"
 CLONE = "trogon_decider_runtime::event::clone"
 CONTRACTS = {
-    "trogon_decider_runtime::event::event_id::clone": "EventId Clone preserves identifier representation",
+    "trogon_decider_codec::event_id::clone": "EventId Clone preserves identifier representation",
     "trogon_decider_runtime::headers::header_map::clone": "Headers Clone preserves canonical header entries",
 }
 

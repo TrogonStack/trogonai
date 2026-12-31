@@ -13,7 +13,7 @@ mod values;
 
 pub use command::{PullWatcherAction, PullWatcherCommand, RegisterWatcher};
 pub use state::PullWatcherState;
-pub use trogonai_proto::board::pull_watchers::v1;
+pub use trogonai_board_coordination_proto::pull_watchers::v1;
 pub use values::{
     InboxChange, InboxEvent, Lease, MatchChange, MatchSource, Pending, PendingInbox, Registration, SyncRegistration,
     VercelWakeTarget, WatchDefinitions,

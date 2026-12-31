@@ -15,7 +15,7 @@ use bytes::Bytes;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use trogon_identity_types::SubjectPrincipal;
-use trogonai_proto::rex::v1::{
+use trogonai_rex_proto::v1::{
     BlockState, BlockSummary, ChildExit, HostSnapshot, ProcessIdentity, ProgramStatusKey, ProgramStatusRecord,
     SessionSnapshot, SessionView, event_envelope,
 };
@@ -485,10 +485,10 @@ impl InMemoryProjection {
                 {
                     window.display_name = created.display_name.clone();
                 } else {
-                    view.windows.push(trogonai_proto::rex::v1::WindowView {
+                    view.windows.push(trogonai_rex_proto::v1::WindowView {
                         window_id: Some(window_id),
                         display_name: created.display_name.clone(),
-                        ..trogonai_proto::rex::v1::WindowView::default()
+                        ..trogonai_rex_proto::v1::WindowView::default()
                     });
                 }
                 if let Some(revision) = created.session_revision {

@@ -1,5 +1,5 @@
 use trogon_peer::{CollaborationRef, PeerId};
-use trogonai_proto::peers::v1alpha1::PreparedMessage;
+use trogonai_peers_proto::v1alpha1::PreparedMessage;
 
 use crate::context_message_presentation::ContextMessagePresentation;
 use crate::context_timestamp::ContextTimestamp;

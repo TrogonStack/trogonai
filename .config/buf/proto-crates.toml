@@ -1,0 +1,98 @@
+# Which Rust crate holds the bindings of each protobuf package.
+#
+# A package belongs to the crate with the longest matching prefix, so a new
+# package under a listed prefix needs no change here. Paths between crates come
+# from the types the packages use; .config/mise/lib/proto-crates.py reads this
+# file and refuses crates that would depend on each other.
+
+[crates.trogonai-base-proto]
+path = "rsworkspace/crates/platform/trogonai-base-proto"
+packages = ["elixirpb", "google", "trogon", "trogonai.decider", "trogonai.grpc_nats_micro"]
+
+[crates.trogonai-scheduler-proto]
+path = "rsworkspace/crates/scheduler/trogonai-scheduler-proto"
+packages = ["trogonai.scheduler"]
+
+# Identifiers and references that name something another domain owns.
+[crates.trogonai-identity-proto]
+path = "rsworkspace/crates/platform/trogonai-identity-proto"
+packages = [
+  "trogonai.agents.agents",
+  "trogonai.files.types",
+  "trogonai.library.skills.ids",
+  "trogonai.platform.workload_identity",
+  "trogonai.policy.subjects",
+  "trogonai.projects.projects",
+  "trogonai.secrets.v1alpha1",
+  "trogonai.tools.types",
+]
+
+# Connection types name the egress hosts a proxy may reach, and the other
+# connection policies refer back to connection types, so only the egress
+# permissions can live below them.
+[crates.trogonai-connection-types-proto]
+path = "rsworkspace/crates/connections/trogonai-connection-types-proto"
+packages = ["trogonai.connections.types", "trogonai.policy.egress_permissions"]
+
+[crates.trogonai-board-proto]
+path = "rsworkspace/crates/board/trogonai-board-proto"
+packages = ["trogonai.board.artifacts", "trogonai.board.board", "trogonai.board.relationships"]
+
+[crates.trogonai-board-issues-proto]
+path = "rsworkspace/crates/board/trogonai-board-issues-proto"
+packages = ["trogonai.board.issues"]
+
+[crates.trogonai-board-threads-proto]
+path = "rsworkspace/crates/board/trogonai-board-threads-proto"
+packages = ["trogonai.board.schemas", "trogonai.board.threads", "trogonai.board.uploads"]
+
+# How board work is assigned, watched and scheduled.
+[crates.trogonai-board-coordination-proto]
+path = "rsworkspace/crates/board/trogonai-board-coordination-proto"
+packages = ["trogonai.board"]
+
+[crates.trogonai-gateway-proto]
+path = "rsworkspace/crates/platform/trogonai-gateway-proto"
+packages = ["trogonai.gateway"]
+
+[crates.trogonai-rex-proto]
+path = "rsworkspace/crates/platform/trogonai-rex-proto"
+packages = ["trogonai.rex"]
+
+[crates.trogonai-nats-administration-proto]
+path = "rsworkspace/crates/platform/trogonai-nats-administration-proto"
+packages = ["trogonai.nats.administration"]
+
+[crates.trogonai-peers-proto]
+path = "rsworkspace/crates/peers/trogonai-peers-proto"
+packages = ["trogonai.peers"]
+
+[crates.trogonai-teams-proto]
+path = "rsworkspace/crates/teams/trogonai-teams-proto"
+packages = ["trogonai.teams"]
+
+[crates.trogonai-agent-vault-proto]
+path = "rsworkspace/crates/agent-vault/trogonai-agent-vault-proto"
+packages = ["trogonai.agent_vault"]
+
+[crates.trogonai-t3code-tasks-proto]
+path = "rsworkspace/crates/scheduler/trogonai-t3code-tasks-proto"
+packages = ["trogonai.t3code.tasks"]
+
+[crates.trogonai-files-proto]
+path = "rsworkspace/crates/files/trogonai-files-proto"
+packages = ["trogonai.files"]
+
+[crates.trogonai-project-memberships-proto]
+path = "rsworkspace/crates/policy/trogonai-project-memberships-proto"
+packages = ["trogonai.policy.project_memberships"]
+
+[crates.trogonai-key-custody-proto]
+path = "rsworkspace/crates/platform/trogonai-key-custody-proto"
+packages = ["trogonai.platform.key_custody", "trogonai.platform.sealing"]
+
+# Also keeps the options only the domain generator reads at build time
+# (trogonai.domain and the buf.validate rules), which no wire type refers to.
+[crates.trogonai-proto]
+path = "rsworkspace/crates/platform/trogonai-proto"
+packages = ["buf", "trogonai"]

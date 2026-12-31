@@ -7,7 +7,7 @@ use trogonai_harness_types::HttpStatus;
 
 use crate::chat_completions_protocol::redact_error_detail;
 use crate::chat_stream_types::{ChatStreamError, ConfiguredStreamTiming};
-use crate::direct_responses_stream::read_error_body;
+use crate::provider::collect_whole_body;
 use crate::stream_decode::bounded;
 
 mod constants;
@@ -52,13 +52,17 @@ pub(crate) async fn read_refusal(
         });
     let bound = timing.clock.elapsed().saturating_add(ERROR_BODY_TIMEOUT);
     let deadline = Some(caller_deadline.map_or(bound, |deadline| deadline.min(bound)));
+    // A valid JSON prefix of an incomplete refusal must not determine the retry policy.
     let raw = bounded(
         timing,
         cancel,
         deadline,
-        read_error_body(response.body, MAX_ERROR_BODY_BYTES),
+        collect_whole_body(response.body, MAX_ERROR_BODY_BYTES),
     )
-    .await?;
+    .await?
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default();
     Ok(Refusal {
         status: HttpStatus::new(response.status),
         retry_after_seconds,

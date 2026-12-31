@@ -15,7 +15,7 @@ default = ["schedule-validation"]
 # this feature. The wasm-safe validators (timezone, RRULE structure/FREQ) always run. `chrono-tz`
 # is import-clean (depends on chrono with default-features = false) so it stays unconditional.
 schedule-validation = ["dep:rrule"]
-runtime-snapshot = ["dep:trogon-decider-runtime", "trogonai-proto/runtime-snapshot", "trogonai-proto/runtime-host"]
+runtime-snapshot = ["dep:trogon-decider-runtime", "trogonai-scheduler-proto/persistence"]
 
 [dependencies]
 buffa = { workspace = true }
@@ -30,7 +30,8 @@ thiserror = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-runtime = { workspace = true, optional = true }
 trogon_object_id = { workspace = true, features = ["alloc", "macros", "uuid"] }
-trogonai-proto = { path = "../../platform/trogonai-proto", default-features = false, features = ["schedules"] }
+trogonai-base-proto = { workspace = true, features = ["chrono"] }
+trogonai-scheduler-proto = { workspace = true }
 uuid = { version = "=1.29.3", default-features = false }
 
 [dev-dependencies]

@@ -2,7 +2,7 @@ use buffa_types::google::protobuf::Timestamp;
 use serde_json::Value;
 use trogon_peer::{AttachmentRef, BatchId, MessageId, PeerDisplayName, PeerId};
 use trogon_peer_context::{MAX_MESSAGE_BYTES, MAX_MESSAGES};
-use trogonai_proto::peers::v1alpha1 as v1;
+use trogonai_peers_proto::v1alpha1 as v1;
 
 use crate::PeerMcpError;
 use crate::acknowledgment_metadata_projection::AcknowledgmentMetadataProjection;

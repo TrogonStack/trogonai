@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 use buffa::MessageField;
 use trogon_decider_runtime::{CommandError, CommandExecution, InMemoryStore};
 use trogon_team::{AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamStreamId};
-use trogonai_proto::teams::{AgentId, ProjectId, TeamId, TeamScope, TeamStateSnapshot, TenantId};
+use trogonai_teams_proto::{AgentId, ProjectId, TeamId, TeamScope, TeamStateSnapshot, TenantId};
 
 fn team(tenant: &str, project: &str) -> TeamStreamId {
     TeamStreamId::try_from(TeamScope {

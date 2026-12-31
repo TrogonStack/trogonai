@@ -1,4 +1,4 @@
-use trogonai_proto::gateway::credentials::CredentialEventCase;
+use trogonai_gateway_proto::credentials::CredentialEventCase;
 
 /// Why a credential event stops a released value from being the one the
 /// credential releases.

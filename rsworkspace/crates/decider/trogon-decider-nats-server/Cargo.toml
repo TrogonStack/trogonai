@@ -38,7 +38,7 @@ trogon-nats = { workspace = true }
 trogon-semconv = { workspace = true }
 trogon-std = { workspace = true, features = ["clap", "signal"] }
 trogon-telemetry = { workspace = true }
-trogonai-proto = { workspace = true, features = ["decider"] }
+trogonai-base-proto = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
@@ -48,4 +48,4 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
-trogonai-proto = { workspace = true, features = ["decider", "schedules"] }
+trogonai-scheduler-proto = { workspace = true }

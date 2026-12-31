@@ -37,8 +37,10 @@ pub struct EstablishCredential {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `kind`
     #[serde(rename = "kind", with = "::buffa::json_helpers::proto_enum")]
@@ -54,15 +56,17 @@ pub struct EstablishCredential {
     /// Field 4: `secret_version_ref`
     #[serde(rename = "secretVersionRef", alias = "secret_version_ref")]
     pub secret_version_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretVersionRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretVersionRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        >,
     >,
     /// Field 5: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -291,23 +295,27 @@ pub struct RotateCredentialMaterial {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Strictly greater than the current version.
     ///
     /// Field 2: `secret_version_ref`
     #[serde(rename = "secretVersionRef", alias = "secret_version_ref")]
     pub secret_version_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretVersionRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretVersionRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        >,
     >,
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -497,15 +505,17 @@ pub struct StageTokenBundle {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `attempt_ref`
     #[serde(rename = "attemptRef", alias = "attempt_ref")]
     pub attempt_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         >,
     >,
     /// The connection the attempt targets, fresh or reconnecting (ADR#0094
@@ -514,8 +524,10 @@ pub struct StageTokenBundle {
     /// Field 3: `connection_id`
     #[serde(rename = "connectionId", alias = "connection_id")]
     pub connection_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        >,
     >,
     /// Version 1 at the staging path.
     ///
@@ -534,9 +546,9 @@ pub struct StageTokenBundle {
     /// Field 6: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -813,23 +825,25 @@ pub struct ProtectStagePromotion {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `binding`
     #[serde(rename = "binding")]
     pub binding: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::StagePromotionBinding,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionBinding,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::StagePromotionBinding,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionBinding,
         >,
     >,
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -1020,15 +1034,17 @@ pub struct CloseStage {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 4: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
     /// Field 5: `promotion_protection`
@@ -1038,9 +1054,9 @@ pub struct CloseStage {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub promotion_protection: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
         >,
     >,
     /// Field 6: `discard_evidence`
@@ -1050,9 +1066,9 @@ pub struct CloseStage {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub discard_evidence: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
         >,
     >,
     #[serde(flatten)]
@@ -1320,31 +1336,33 @@ impl<'de> ::serde::Deserialize<'de> for CloseStage {
             ) -> ::core::result::Result<CloseStage, A::Error> {
                 let mut __f_secret_ref: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::v1alpha1::SecretRef,
-                        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+                        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+                        ::buffa::Inline<
+                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+                        >,
                     >,
                 > = None;
                 let mut __f_resource_parent: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
                         ::buffa::Inline<
-                            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
                         >,
                     >,
                 > = None;
                 let mut __f_promotion_protection: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
                         ::buffa::Inline<
-                            super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
                         >,
                     >,
                 > = None;
                 let mut __f_discard_evidence: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
                         ::buffa::Inline<
-                            super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
                         >,
                     >,
                 > = None;
@@ -1358,8 +1376,10 @@ impl<'de> ::serde::Deserialize<'de> for CloseStage {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::v1alpha1::SecretRef,
-                                            ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+                                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+                                            ::buffa::Inline<
+                                                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+                                            >,
                                         >,
                                     >()?,
                             );
@@ -1369,9 +1389,9 @@ impl<'de> ::serde::Deserialize<'de> for CloseStage {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
                                             ::buffa::Inline<
-                                                super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
                                             >,
                                         >,
                                     >()?,
@@ -1382,9 +1402,9 @@ impl<'de> ::serde::Deserialize<'de> for CloseStage {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
                                             ::buffa::Inline<
-                                                super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
                                             >,
                                         >,
                                     >()?,
@@ -1395,9 +1415,9 @@ impl<'de> ::serde::Deserialize<'de> for CloseStage {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
                                             ::buffa::Inline<
-                                                super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
                                             >,
                                         >,
                                     >()?,
@@ -1405,12 +1425,12 @@ impl<'de> ::serde::Deserialize<'de> for CloseStage {
                         }
                         "promotedTo" | "promoted_to" => {
                             let v: ::core::option::Option<
-                                super::super::v1alpha1::SecretRef,
+                                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::v1alpha1::SecretRef,
+                                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -1524,21 +1544,25 @@ pub struct PromoteTokenBundle {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `connection_id`
     #[serde(rename = "connectionId", alias = "connection_id")]
     pub connection_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        >,
     >,
     /// Field 3: `attempt_ref`
     #[serde(rename = "attemptRef", alias = "attempt_ref")]
     pub attempt_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         >,
     >,
     /// The stage the bundle came from.
@@ -1546,8 +1570,10 @@ pub struct PromoteTokenBundle {
     /// Field 4: `staged_secret_ref`
     #[serde(rename = "stagedSecretRef", alias = "staged_secret_ref")]
     pub staged_secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 5: `bundle_generation`
     #[serde(
@@ -1564,17 +1590,17 @@ pub struct PromoteTokenBundle {
     /// Field 7: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
     /// Field 8: `promotion_protection`
     #[serde(rename = "promotionProtection", alias = "promotion_protection")]
     pub promotion_protection: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
         >,
     >,
 }
@@ -1890,15 +1916,17 @@ pub struct DispatchRefresh {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `operation_id`
     #[serde(rename = "operationId", alias = "operation_id")]
     pub operation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Must equal the current committed generation; the new bundle is written at
@@ -1934,9 +1962,9 @@ pub struct DispatchRefresh {
     /// Field 7: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
     /// The authoritative end of this sender's write authority. Recovery may
@@ -2235,15 +2263,17 @@ pub struct CommitRefresh {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `operation_id`
     #[serde(rename = "operationId", alias = "operation_id")]
     pub operation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Field 3: `bundle_generation`
@@ -2259,9 +2289,9 @@ pub struct CommitRefresh {
     /// Field 5: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
     /// True only for a custody recovery that attributed the exact durable
@@ -2510,15 +2540,17 @@ pub struct RejectRefresh {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `operation_id`
     #[serde(rename = "operationId", alias = "operation_id")]
     pub operation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Field 3: `reason`
@@ -2545,9 +2577,9 @@ pub struct RejectRefresh {
     /// Field 6: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -2809,15 +2841,17 @@ pub struct RecordRefreshOutcomeUnknown {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `operation_id`
     #[serde(rename = "operationId", alias = "operation_id")]
     pub operation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Field 4: `expected_bundle_generation`
@@ -2846,9 +2880,9 @@ pub struct RecordRefreshOutcomeUnknown {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -3097,20 +3131,22 @@ pub struct InvalidateCredential {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
     pub reason: ::buffa::EnumValue<
-        super::super::super::connections::types::v1alpha1::ConnectionHealthReason,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionHealthReason,
     >,
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -3282,8 +3318,10 @@ pub struct ResealTokenSet {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Must equal the current committed generation.
     ///
@@ -3297,15 +3335,17 @@ pub struct ResealTokenSet {
     /// Field 3: `secret_version_ref`
     #[serde(rename = "secretVersionRef", alias = "secret_version_ref")]
     pub secret_version_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretVersionRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretVersionRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        >,
     >,
     /// Field 4: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -3504,15 +3544,17 @@ pub struct RevokeCredential {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -3671,20 +3713,22 @@ pub struct SettleProviderRevoke {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `outcome`
     #[serde(rename = "outcome", with = "::buffa::json_helpers::proto_enum")]
     pub outcome: ::buffa::EnumValue<
-        super::super::super::connections::types::v1alpha1::EffectOutcome,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::EffectOutcome,
     >,
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -3858,8 +3902,10 @@ pub struct DestroyCredentialMaterial {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `scope`
     #[serde(rename = "scope", with = "::buffa::json_helpers::proto_enum")]
@@ -3867,9 +3913,9 @@ pub struct DestroyCredentialMaterial {
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }
@@ -4043,20 +4089,22 @@ pub struct RecordCredentialCleanupDebt {
     /// Field 1: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `kind`
     #[serde(rename = "kind", with = "::buffa::json_helpers::proto_enum")]
     pub kind: ::buffa::EnumValue<
-        super::super::super::connections::types::v1alpha1::CleanupObligationKind,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
     >,
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
 }

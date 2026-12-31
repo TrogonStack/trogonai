@@ -16,12 +16,12 @@ fn loads_a_zero_import_component_and_probes_its_descriptor() {
     assert_eq!(module.name().as_str(), "scheduler.schedules");
     assert_eq!(module.version().as_str(), "0.1.0");
     let command_types: Vec<&str> = module.command_types().map(CommandType::as_str).collect();
-    assert!(command_types.contains(&trogonai_proto::scheduler::schedules::CREATE_SCHEDULE_TYPE_URL));
-    assert!(command_types.contains(&trogonai_proto::scheduler::schedules::PAUSE_SCHEDULE_TYPE_URL));
+    assert!(command_types.contains(&trogonai_scheduler_proto::CREATE_SCHEDULE_TYPE_URL));
+    assert!(command_types.contains(&trogonai_scheduler_proto::PAUSE_SCHEDULE_TYPE_URL));
     let create_spec = module
         .commands()
         .iter()
-        .find(|spec| spec.command_type().as_str() == trogonai_proto::scheduler::schedules::CREATE_SCHEDULE_TYPE_URL)
+        .find(|spec| spec.command_type().as_str() == trogonai_scheduler_proto::CREATE_SCHEDULE_TYPE_URL)
         .expect("create command is declared");
     assert_eq!(create_spec.write_precondition(), WritePrecondition::NoStream);
 }

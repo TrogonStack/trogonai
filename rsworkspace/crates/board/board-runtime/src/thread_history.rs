@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 use trogon_decider::Evolve;
 use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
-use trogonai_proto::board::threads::{ConversationActionCase, TaskEventCase, ThreadChangeCase};
+use trogonai_board_threads_proto::threads::{ConversationActionCase, TaskEventCase, ThreadChangeCase};
 
 use crate::{
     Family, ResolveError, Store,

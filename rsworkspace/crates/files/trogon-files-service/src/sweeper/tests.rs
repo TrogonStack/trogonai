@@ -3,8 +3,8 @@ use chrono::TimeZone;
 use trogon_files_domain::domain::{
     ClaimCheck, DeliveryNonce, ProviderFileRef, Sha256Digest, SlackFileRef, StorageLocator, TenantAccount,
 };
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::files::imports::{AttemptOutcomeKind, state_v1alpha1 as state};
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_files_proto::imports::{AttemptOutcomeKind, state_v1alpha1 as state};
 
 use super::*;
 

@@ -11,26 +11,19 @@ pub mod user_exchange_grant {
         ),
         LinkedGrant(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::types::v1alpha1::ConnectionRef,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
             >,
         ),
         OwnGrant(::buffa::alloc::boxed::Box<::buffa_types::google::protobuf::Empty>),
     }
     impl ::buffa::Oneof for SubjectSource {}
-    impl From<super::super::super::super::super::types::v1alpha1::ConnectionRef>
-    for SubjectSource {
+    impl From<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+    > for SubjectSource {
         fn from(
-            v: super::super::super::super::super::types::v1alpha1::ConnectionRef,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
         ) -> Self {
             Self::LinkedGrant(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::types::v1alpha1::ConnectionRef>
-    for ::core::option::Option<SubjectSource> {
-        fn from(
-            v: super::super::super::super::super::types::v1alpha1::ConnectionRef,
-        ) -> Self {
-            Self::Some(SubjectSource::from(v))
         }
     }
     impl ::serde::Serialize for SubjectSource {

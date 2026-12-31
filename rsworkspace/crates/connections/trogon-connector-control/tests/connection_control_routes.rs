@@ -86,8 +86,8 @@ fn release() -> types::ConnectorReleaseRef {
     }
 }
 
-fn connection_name(id: &str) -> resources_v1::ConnectionResourceName {
-    resources_v1::ConnectionResourceName {
+fn connection_name(id: &str) -> types::ConnectionResourceName {
+    types::ConnectionResourceName {
         resource_parent: project().into(),
         connection_id: types::ConnectionId { value: id.to_owned() }.into(),
     }
@@ -317,7 +317,7 @@ impl ConnectionConsentApi for TestConsentApi {
             resource_parent: parent.clone().into(),
             attempt_id: attempt_id.clone().into(),
         };
-        let connection = resources_v1::ConnectionResourceName {
+        let connection = types::ConnectionResourceName {
             resource_parent: parent.clone().into(),
             connection_id: connection_id.into(),
         };

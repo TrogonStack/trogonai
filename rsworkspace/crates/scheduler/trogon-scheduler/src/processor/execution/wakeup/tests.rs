@@ -226,7 +226,7 @@ async fn wakeup_records_occurrence_into_the_schedule_stream() {
     let events = store.events(&id.to_string());
     assert_eq!(events.len(), 4);
     let decoded = v1_event(&events[2]);
-    let Some(trogonai_proto::scheduler::schedules::ScheduleEventCase::ScheduleOccurrenceRecorded(recorded)) =
+    let Some(trogonai_scheduler_proto::ScheduleEventCase::ScheduleOccurrenceRecorded(recorded)) =
         decoded.event.as_ref()
     else {
         panic!("expected ScheduleOccurrenceRecorded");
@@ -234,15 +234,15 @@ async fn wakeup_records_occurrence_into_the_schedule_stream() {
     assert_eq!(recorded.occurrence_sequence, Some(1));
     assert_eq!(
         recorded.occurrence_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(&occurrence_at()))
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at()))
     );
     assert_eq!(
         recorded.recorded_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(&recorded_at()))
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(&recorded_at()))
     );
 
     let decoded = v1_event(&events[3]);
-    let Some(trogonai_proto::scheduler::schedules::ScheduleEventCase::ScheduleOccurrenceScheduled(scheduled)) =
+    let Some(trogonai_scheduler_proto::ScheduleEventCase::ScheduleOccurrenceScheduled(scheduled)) =
         decoded.event.as_ref()
     else {
         panic!("expected ScheduleOccurrenceScheduled for the next occurrence");
@@ -250,7 +250,7 @@ async fn wakeup_records_occurrence_into_the_schedule_stream() {
     assert_eq!(scheduled.occurrence_sequence, Some(2));
     assert_eq!(
         scheduled.occurrence_at.as_option(),
-        Some(&trogonai_proto::convert::timestamp_from_datetime(
+        Some(&trogonai_base_proto::convert::timestamp_from_datetime(
             &Utc.with_ymd_and_hms(2026, 6, 16, 18, 0, 0).unwrap()
         ))
     );
@@ -436,8 +436,8 @@ async fn invalid_payload_is_rejected() {
     assert!(matches!(error, RRuleWakeupError::Payload { .. }));
 }
 
-fn v1_event(stream_event: &StreamEvent) -> trogonai_proto::scheduler::schedules::v1::ScheduleEvent {
-    match trogonai_proto::scheduler::schedules::v1::ScheduleEvent::decode(EventData::new(
+fn v1_event(stream_event: &StreamEvent) -> trogonai_scheduler_proto::v1::ScheduleEvent {
+    match trogonai_scheduler_proto::v1::ScheduleEvent::decode(EventData::new(
         &stream_event.event.r#type,
         &stream_event.event.content,
     ))

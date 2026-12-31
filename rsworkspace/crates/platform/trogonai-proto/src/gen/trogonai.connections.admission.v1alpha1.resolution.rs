@@ -317,8 +317,10 @@ pub struct ConnectionResolutionFailure {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub connection_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectionResolutionFailure {
@@ -469,8 +471,10 @@ pub struct ResolvedConnectionUse {
     /// Field 2: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
     pub connection_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// The connection's authorization_generation at admission. A later
     /// authorization on the same connection makes every grant prepared from this
@@ -489,15 +493,19 @@ pub struct ResolvedConnectionUse {
     /// Field 5: `authority_ceiling`
     #[serde(rename = "authorityCeiling", alias = "authority_ceiling")]
     pub authority_ceiling: ::buffa::MessageField<
-        super::super::types::v1alpha1::AuthorityCeiling,
-        ::buffa::Inline<super::super::types::v1alpha1::AuthorityCeiling>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorityCeiling,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorityCeiling,
+        >,
     >,
     /// HTTP_PROXY is the default. MCP_SESSION and optional TOKEN_ISSUANCE
     /// require explicit permits; none is inferred from an operation catalog.
     ///
     /// Field 6: `mode`
     #[serde(rename = "mode", with = "::buffa::json_helpers::proto_enum")]
-    pub mode: ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseMode>,
+    pub mode: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
+    >,
     /// The permit history that admitted the use, at the revision admission read.
     /// For a person-owned connection it is the owner's delegation (ADR#0093
     /// Decision 4). The permit's own ceiling is evaluated live on each call and
@@ -506,8 +514,10 @@ pub struct ResolvedConnectionUse {
     /// Field 7: `admitting_permit_ref`
     #[serde(rename = "admittingPermitRef", alias = "admitting_permit_ref")]
     pub admitting_permit_ref: ::buffa::MessageField<
-        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
-        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        >,
     >,
     /// Trusted resolution selects an explicit ApiDestinationId of the pinned
     /// release, or its unique default for the active authentication role. No
@@ -525,8 +535,10 @@ pub struct ResolvedConnectionUse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub proxy_binding: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProxyBinding,
-        ::buffa::Inline<super::super::types::v1alpha1::ProxyBinding>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBinding,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBinding,
+        >,
     >,
     /// Server-derived immutable execution contract. Historical mode-4 plans that
     /// lack it cannot execute or activate; admission must create a new plan.
@@ -538,8 +550,10 @@ pub struct ResolvedConnectionUse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub mcp_binding: ::buffa::MessageField<
-        super::super::types::v1alpha1::McpExecutionBinding,
-        ::buffa::Inline<super::super::types::v1alpha1::McpExecutionBinding>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutionBinding,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpExecutionBinding,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ResolvedConnectionUse {

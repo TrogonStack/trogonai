@@ -80,14 +80,16 @@ class Program:
 
 
 def hydro_inputs():
-    for name in ("scheduler/trogon-scheduler-domain", "decider/trogon-decider", "platform/trogonai-proto"):
+    for name in (
+        "scheduler/trogon-scheduler-domain",
+        "scheduler/trogonai-scheduler-proto",
+        "decider/trogon-decider",
+        "decider/trogon-decider-codec",
+        "platform/trogonai-base-proto",
+    ):
         crate = ROOT / "rsworkspace/crates" / name
         yield str((crate / "Cargo.toml").relative_to(ROOT))
-        if name == "platform/trogonai-proto":
-            sources = [crate / "src/lib.rs", *(crate / "src/gen").glob("trogonai.scheduler.schedules.*.rs")]
-        else:
-            sources = (crate / "src").rglob("*.rs")
-        for path in sorted(sources):
+        for path in sorted((crate / "src").rglob("*.rs")):
             yield str(path.relative_to(ROOT))
 
 

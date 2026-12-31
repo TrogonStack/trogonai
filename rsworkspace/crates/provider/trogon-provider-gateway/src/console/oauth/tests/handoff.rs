@@ -18,7 +18,7 @@ use trogon_connector_control::consent_control::browser::BROWSER_PROOFS_BUCKET;
 use trogon_nats::{NatsConfig, NatsTls, test_support::JetStreamTestServer};
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::connections::{
-    control::v1alpha1 as rpc, resources::v1alpha1::ConnectionResourceName, types::v1alpha1 as types,
+    control::v1alpha1 as rpc, types::v1alpha1 as types, types::v1alpha1::ConnectionResourceName,
 };
 
 struct Receiver(

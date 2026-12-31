@@ -81,7 +81,8 @@ pub async fn consume(
                         && headers
                             .get(HEADER_CLAIM_BUCKET)
                             .is_some_and(|name| ClaimBucketHeader::new(name.as_str()).parse().is_err());
-                    if !is_claim(headers)
+                    if !connector.supports_claim_checks()
+                        || !is_claim(headers)
                         || !body.is_empty()
                         || headers.get(HEADER_CLAIM_KEY).is_none()
                         || invalid_bucket

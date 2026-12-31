@@ -1,0 +1,22 @@
+[package]
+name = "trogonai-gateway-proto"
+version = "0.1.0"
+edition = "2024"
+description = "Generated gateway credential and webhook protobuf types and their event and snapshot codecs"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+trogon-decider-codec = { workspace = true, features = ["persistence", "protobuf"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+trogonai-base-proto = { workspace = true, features = ["test-support"] }

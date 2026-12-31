@@ -1,0 +1,10 @@
+mod constructor_tests;
+mod decider_tests;
+mod diagnostic_tests;
+mod enum_tests;
+mod json_tests;
+mod json_write_tests;
+mod merge_tests;
+mod registry_codec_tests;
+mod schema_tests;
+mod wire_boundary_tests;

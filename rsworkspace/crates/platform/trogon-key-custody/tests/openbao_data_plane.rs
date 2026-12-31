@@ -19,7 +19,7 @@ use trogon_key_management_openbao::{
     ClientIdentity, JwtAssertionSource, PublicEgress, StaticJwtAssertion, SystemDnsResolver, no_redirect_client,
 };
 use trogon_std::ReadFile;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

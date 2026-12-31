@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use reqwest::{StatusCode, Url, header};
 use trogon_key_management::{KeyAdmission, KeyBackendLifecycle, KeyOperationError, KeyRef, KeyUseDenialReason};
 use trogon_key_management_openbao::{ExecuteHttp, transit_api_url};
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use crate::openbao_binding_validation::{
     self, NamespacedHttp, OpenBaoAuthTransport, OpenBaoRegistrationFacts, OpenBaoRegistrationSource, OpenBaoTokenScope,

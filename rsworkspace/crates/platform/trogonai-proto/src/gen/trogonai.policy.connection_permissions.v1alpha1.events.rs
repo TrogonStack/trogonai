@@ -363,8 +363,10 @@ pub struct ConnectionPermissionInitialized {
     /// Field 1: `subject`
     #[serde(rename = "subject")]
     pub subject: ::buffa::MessageField<
-        super::super::subjects::v1alpha1::PolicySubject,
-        ::buffa::Inline<super::super::subjects::v1alpha1::PolicySubject>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject,
+        >,
     >,
     /// Field 2: `policy`
     #[serde(rename = "policy")]
@@ -596,8 +598,10 @@ pub struct ConnectionPermissionSet {
     /// Field 1: `subject`
     #[serde(rename = "subject")]
     pub subject: ::buffa::MessageField<
-        super::super::subjects::v1alpha1::PolicySubject,
-        ::buffa::Inline<super::super::subjects::v1alpha1::PolicySubject>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject,
+        >,
     >,
     /// Field 2: `policy`
     #[serde(rename = "policy")]
@@ -791,8 +795,10 @@ pub struct ConnectionPermissionCleared {
     /// Field 1: `subject`
     #[serde(rename = "subject")]
     pub subject: ::buffa::MessageField<
-        super::super::subjects::v1alpha1::PolicySubject,
-        ::buffa::Inline<super::super::subjects::v1alpha1::PolicySubject>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject,
+        >,
     >,
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]

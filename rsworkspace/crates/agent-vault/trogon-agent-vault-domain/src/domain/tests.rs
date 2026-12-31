@@ -42,6 +42,17 @@ fn the_vault_id_of_an_owner_is_pinned() {
     );
 }
 
+/// Changing the derivation would grant every live grant again on an empty stream.
+#[test]
+fn the_grant_id_of_a_use_is_pinned() {
+    let item = ItemId::parse("itm_018f0000-0000-7000-8000-000000000001").unwrap();
+    let agent = AgentId::parse("agent_9").unwrap();
+    assert_eq!(
+        GrantId::for_use(&item, &agent, UseKind::LoginSignIn).as_str(),
+        "grt_70c0acd6-8c74-52f7-865b-da0cb9a70027"
+    );
+}
+
 #[test]
 fn uuid_ids_check_their_version() {
     let project = ProjectId::parse("project_1").unwrap();

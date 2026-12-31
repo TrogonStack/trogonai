@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, num::NonZeroU64};
 
 use serde_json::Value;
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
-use trogonai_proto::board::schemas::{SchemaEventCase, v1};
+use trogonai_board_threads_proto::schemas::{SchemaEventCase, v1};
 
 use super::{
     SchemaDecideError, SchemaEvolveError,

@@ -1,12 +1,12 @@
-use trogonai_proto::board::threads::v1::{
+use trogonai_board_threads_proto::threads::v1::{
     __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
 };
-use trogonai_proto::files::types_v1alpha1::{
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::{
     __buffa::oneof::provider_file_ref::Kind, DeclaredFile, GitHubReleaseAssetRef, ProviderFileRef, ProviderLocation,
     SlackFileRef,
 };
 
-use trogonai_proto::connections::types::v1alpha1::ConnectionRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef;
 
 use super::valid_provider_attachment;
 

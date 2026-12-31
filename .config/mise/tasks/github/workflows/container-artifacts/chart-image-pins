@@ -23,17 +23,27 @@ fi
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 registry="${IMAGE_REGISTRY:-ghcr.io/trogonstack/images/trogonai}"
 
-for values in devops/helm/charts/*/values.yaml; do
-    [ "$(yq eval 'has("serviceImage")' "$values")" = "true" ] || continue
-    name="$(basename "$(dirname "$values")")"
+image_digest() {
+    local name="$1" digest
     if [ -n "${DIGEST_DIR:-}" ]; then
         digest="$(cat "${DIGEST_DIR}/${name}")"
     else
         digest="$(oras resolve "${registry}/${name}:${CHART_IMAGE_TAG}")"
     fi
     if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        echo "no digest for ${name} at ${CHART_IMAGE_TAG}: ${digest}" >&2
+        echo "no digest for ${name} at ${CHART_IMAGE_TAG}" >&2
         exit 1
     fi
+    printf '%s' "$digest"
+}
+
+for values in devops/helm/charts/*/values.yaml; do
+    [ "$(yq eval 'has("serviceImage")' "$values")" = "true" ] || continue
+    name="$(basename "$(dirname "$values")")"
+    digest="$(image_digest "$name")"
     printf '%s:\n  serviceImage:\n    tag: %s\n    digest: %s\n' "$name" "$CHART_IMAGE_TAG" "$digest"
+    if [[ "$name" == trogonai-console ]]; then
+        digest="$(image_digest trogon-workflow-server)"
+        printf '  workflows:\n    image:\n      tag: %s\n      digest: %s\n' "$CHART_IMAGE_TAG" "$digest"
+    fi
 done

@@ -293,8 +293,10 @@ pub struct ProviderConnection {
     /// Field 3: `configuration_digest`
     #[serde(rename = "configurationDigest", alias = "configuration_digest")]
     pub configuration_digest: ::buffa::MessageField<
-        super::super::super::super::agents::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::super::agents::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
     /// Field 4: `profile`
     #[serde(rename = "profile")]

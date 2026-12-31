@@ -22,7 +22,7 @@ pub use validate_key_backend::{ValidateKeyBackendCommand, command_from_proto as 
 mod tests;
 
 use buffa::MessageField;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum KeyCustodyDecideError {

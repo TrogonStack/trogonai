@@ -453,7 +453,7 @@ where
     async fn validate_static_connection(
         &self,
         parent: &types::ProjectResourceParent,
-        resource: &trogonai_proto::connections::resources::v1alpha1::ConnectionResourceName,
+        resource: &trogonai_proto::connections::types::v1alpha1::ConnectionResourceName,
     ) -> Result<(), AdminError> {
         let connection_id = resource
             .connection_id

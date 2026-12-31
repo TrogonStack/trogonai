@@ -36,7 +36,8 @@ trogon-decider-runtime = { workspace = true }
 trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-project-membership-domain = { workspace = true }
-trogonai-proto = { workspace = true, features = ["decider", "project-memberships"] }
+trogonai-base-proto = { workspace = true }
+trogonai-project-memberships-proto = { workspace = true }
 
 [dev-dependencies]
 tokio-util = { workspace = true }

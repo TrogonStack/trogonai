@@ -1,5 +1,5 @@
 use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
-use trogonai_proto::board::tasks::v1::{
+use trogonai_board_coordination_proto::tasks::v1::{
     __buffa::oneof::task_claim_event::Event, ClaimOpened, ClaimPinned, TaskClaimEvent,
 };
 

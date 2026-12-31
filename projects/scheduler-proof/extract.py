@@ -10,10 +10,13 @@ from setup import HERE, RUST
 REPO = HERE.parents[1]
 WORKSPACE = REPO / "rsworkspace"
 DOMAIN = Path("crates/scheduler/trogon-scheduler-domain")
-WIRE = Path("crates/platform/trogonai-proto")
+WIRE = Path("crates/scheduler/trogonai-scheduler-proto")
+CODEC_TRAITS = Path("crates/decider/trogon-decider-codec")
 DECIDE = DOMAIN / "src/commands/resume_schedule.rs"
 EVOLVE = DOMAIN / "src/commands/state.rs"
-CRATES = (DOMAIN, WIRE, Path("crates/decider/trogon-decider"))
+CRATES = (
+    DOMAIN, WIRE, CODEC_TRAITS, Path("crates/decider/trogon-decider"), Path("crates/platform/trogonai-base-proto"),
+)
 SNAPSHOT_TREES = (*CRATES, Path(".cargo"))
 EXCLUDED = {".git", "target"}
 ENCODER = WIRE / "src/gen/trogonai.scheduler.schedules.v1.schedule_resumed.rs"
@@ -47,8 +50,7 @@ def extract(tools, workspace, crate, output):
             "--error-on-warnings", "--dest-file", output]
     cargo = ["--locked", "--lib", "-p", crate.name]
     if crate == WIRE:
-        cargo += ["--no-default-features", "--features", "schedules"]
-        args += ["--opaque", "trogonai_proto::gen"]
+        args += ["--opaque", "trogonai_scheduler_proto::gen", "--include", "trogon_decider_codec::protobuf::event_type"]
         for item in ("ScheduleResumed", "_::write_to", "_::FULL_NAME",
                      "__buffa::oneof::schedule_event::Event", "__buffa::oneof::schedule_event::_::from",
                      "__buffa::oneof::schedule::Kind", "__buffa::oneof::schedule_status::Kind"):
@@ -61,15 +63,14 @@ def mutation(path, control):
     text = path.read_text()
     if control == "acceptDeleted":
         old = "Err(ResumeScheduleError::ScheduleDeleted { id: command.id.clone() })"
-        start = text.index("Ok(Decision::event(")
-        new = text[start:text.index("\n            }", start)]
+        new = "Ok(Decision::event(ScheduleEvent::from(ScheduleResumed { id: command.id.clone() })))"
     elif control == "reviveDeleted":
         old = """Some(ScheduleEventCase::ScheduleResumed(_)) => {
-            if current_state == state_v1::StateValue::STATE_VALUE_DELETED {
-                state_v1::StateValue::STATE_VALUE_DELETED"""
-        new = old.rsplit("::", 1)[0] + "::STATE_VALUE_PRESENT_ENABLED"
+            if current_state == Lifecycle::Deleted {
+                Lifecycle::Deleted"""
+        new = old.rsplit("::", 1)[0] + "::PresentEnabled"
     elif control == "rejectAll":
-        old, new = "if state.completed == Some(true)", "if true"
+        old, new = "self.0.completed == Some(true)", "true"
     elif control == "wrongField":
         old, new = "put_string_field(1u32,", "put_string_field(2u32,"
     else:

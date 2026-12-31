@@ -38,7 +38,7 @@ use trogon_secrets_service::{
 };
 use trogon_std::SecretString;
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::gateway::credentials::state_v1::CredentialStateSnapshot;
+use trogonai_gateway_proto::credentials::state_v1::CredentialStateSnapshot;
 use trogonai_proto::secrets::exchange::v1alpha1::ResolveForReleaseRequest;
 
 const OWNER: &str = "project-a";

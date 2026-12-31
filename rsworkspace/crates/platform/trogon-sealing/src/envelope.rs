@@ -1,5 +1,5 @@
 use buffa::Message as _;
-use trogonai_proto::sealing::v1::{AadDescriptor, DataKeyRef, DataKeySeriesId, SealedContent};
+use trogonai_key_custody_proto::sealing::v1::{AadDescriptor, DataKeyRef, DataKeySeriesId, SealedContent};
 
 use crate::value::{
     AadLayout, AadLayoutError, GcmNonce, GcmNonceError, Generation, GenerationError, SealedCiphertext,

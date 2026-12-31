@@ -12,10 +12,9 @@ workspace = true
 buffa = { workspace = true }
 thiserror = { workspace = true }
 trogon-decider = { workspace = true }
-trogonai-proto = { workspace = true, features = ["teams"] }
+trogonai-teams-proto = { workspace = true }
 
 [dev-dependencies]
 trogon-decider = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
-trogonai-proto = { workspace = true, features = ["teams-runtime"] }

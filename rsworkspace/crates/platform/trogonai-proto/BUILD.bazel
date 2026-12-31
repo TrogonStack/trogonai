@@ -1,4 +1,4 @@
-load("//.config/bazel:rust.bzl", "workspace_compile_fail_library", "workspace_crate")
+load("//.config/bazel:rust.bzl", "workspace_crate")
 
 # Compiling the 1.3M generated lines takes up to 6.7 GB of rustc memory for the
 # library and 2.5 to 3 GB for each test or fixture build. With a 11.2 GB Bazel
@@ -24,18 +24,6 @@ workspace_crate(
     library_tags = _LIBRARY_COMPILE,
     unit_test_tags = _VARIANT_COMPILE,
     compile_data = ["src/session_gen/*.json"],
-    integration_tests = {
-        "peer_semantic_fingerprint_contract": {},
-        "recipient_receipt_sender": {},
-    },
-)
-
-workspace_compile_fail_library(
-    tags = _VARIANT_COMPILE,
-    crate_features = [
-        "schedules",
-        "chrono",
-    ],
 )
 
 filegroup(

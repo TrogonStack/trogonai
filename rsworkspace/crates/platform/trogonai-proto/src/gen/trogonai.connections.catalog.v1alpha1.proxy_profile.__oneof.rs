@@ -8,26 +8,19 @@ pub mod api_destination {
     pub enum Authentication {
         CredentialRole(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::types::v1alpha1::CredentialRoleName,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
             >,
         ),
         Anonymous(::buffa::alloc::boxed::Box<::buffa_types::google::protobuf::Empty>),
     }
     impl ::buffa::Oneof for Authentication {}
-    impl From<super::super::super::super::super::types::v1alpha1::CredentialRoleName>
-    for Authentication {
+    impl From<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
+    > for Authentication {
         fn from(
-            v: super::super::super::super::super::types::v1alpha1::CredentialRoleName,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
         ) -> Self {
             Self::CredentialRole(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::types::v1alpha1::CredentialRoleName>
-    for ::core::option::Option<Authentication> {
-        fn from(
-            v: super::super::super::super::super::types::v1alpha1::CredentialRoleName,
-        ) -> Self {
-            Self::Some(Authentication::from(v))
         }
     }
     impl From<::buffa_types::google::protobuf::Empty> for Authentication {

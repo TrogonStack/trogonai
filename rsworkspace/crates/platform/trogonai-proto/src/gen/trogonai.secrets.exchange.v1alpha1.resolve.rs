@@ -55,9 +55,9 @@ pub struct ResolveForTrustedUseRequest {
     /// Field 6: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
     /// Field 7: `requester_xkey`
@@ -492,9 +492,9 @@ impl<'de> ::serde::Deserialize<'de> for ResolveForTrustedUseRequest {
                 let mut __f_force_refresh: ::core::option::Option<bool> = None;
                 let mut __f_correlation_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
                         ::buffa::Inline<
-                            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
                         >,
                     >,
                 > = None;
@@ -555,9 +555,9 @@ impl<'de> ::serde::Deserialize<'de> for ResolveForTrustedUseRequest {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
                                             ::buffa::Inline<
-                                                super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
                                             >,
                                         >,
                                     >()?,
@@ -617,12 +617,12 @@ impl<'de> ::serde::Deserialize<'de> for ResolveForTrustedUseRequest {
                         }
                         "bindingRef" | "binding_ref" => {
                             let v: ::core::option::Option<
-                                super::super::super::connections::types::v1alpha1::ProxyBindingRef,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::connections::types::v1alpha1::ProxyBindingRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -760,16 +760,18 @@ pub struct AttemptRef {
     /// Field 1: `attempt`
     #[serde(rename = "attempt")]
     pub attempt: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         >,
     >,
     /// Field 2: `staged_bundle_ref`
     #[serde(rename = "stagedBundleRef", alias = "staged_bundle_ref")]
     pub staged_bundle_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretVersionRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretVersionRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for AttemptRef {
@@ -926,17 +928,17 @@ pub struct McpGrantRef {
     /// Field 1: `grant_ref`
     #[serde(rename = "grantRef", alias = "grant_ref")]
     pub grant_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionGrantRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ConnectionGrantRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
         >,
     >,
     /// Field 2: `credential_role`
     #[serde(rename = "credentialRole", alias = "credential_role")]
     pub credential_role: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialRoleName,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialRoleName,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
         >,
     >,
     /// Field 3: `binding_id`
@@ -946,8 +948,10 @@ pub struct McpGrantRef {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub binding_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::McpBindingId,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::McpBindingId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for McpGrantRef {

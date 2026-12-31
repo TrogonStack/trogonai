@@ -1,9 +1,9 @@
 use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
-use trogonai_proto::convert::{StdDurationConversionError, TimestampConversionError, datetime_from_timestamp};
-use trogonai_proto::google::r#type::TimeZone;
-use trogonai_proto::scheduler::schedules::{ScheduleKind, v1};
+use trogonai_base_proto::convert::{StdDurationConversionError, TimestampConversionError, datetime_from_timestamp};
+use trogonai_base_proto::google::r#type::TimeZone;
+use trogonai_scheduler_proto::{ScheduleKind, v1};
 
 use crate::constants::{PAST_AT_GRACE, PAST_OCCURRENCE_GRACE};
 
@@ -42,7 +42,7 @@ pub enum RecurrenceError {
     },
     #[error("schedule every duration is invalid: {source}")]
     EveryDuration {
-        #[source]
+        #[from]
         source: StdDurationConversionError,
     },
     #[error("schedule every duration must be positive")]
@@ -55,7 +55,7 @@ pub enum RecurrenceError {
     CronExpression { expr: String, reason: String },
     #[error("RRULE set could not be expanded")]
     Expansion {
-        #[source]
+        #[from]
         source: rrule::RRuleError,
     },
 }
@@ -116,8 +116,7 @@ impl TryFrom<&v1::Schedule> for Recurrence {
                     .every
                     .as_option()
                     .ok_or(RecurrenceError::MissingField { field: "every" })?;
-                let every = trogonai_proto::convert::std_from_duration(every)
-                    .map_err(|source| RecurrenceError::EveryDuration { source })?;
+                let every = trogonai_base_proto::convert::std_from_duration(every)?;
                 let every = chrono::Duration::from_std(every).map_err(|_| RecurrenceError::EveryNotPositive)?;
                 if every <= chrono::Duration::zero() {
                     return Err(RecurrenceError::EveryNotPositive);
@@ -295,9 +294,8 @@ fn interval_on_or_after(last: DateTime<Utc>, every: chrono::Duration, floor: Dat
 impl RRuleRecurrence {
     fn next(&self, cursor: OccurrenceCursor) -> Result<Option<DateTime<Utc>>, RecurrenceError> {
         let tz = self.timezone;
-        let mut set = rrule::RRuleSet::new(self.dtstart.with_timezone(&tz))
-            .set_from_string(&format!("RRULE:{}", self.rule))
-            .map_err(|source| RecurrenceError::Expansion { source })?;
+        let mut set =
+            rrule::RRuleSet::new(self.dtstart.with_timezone(&tz)).set_from_string(&format!("RRULE:{}", self.rule))?;
 
         for date in &self.rdate {
             set = set.rdate(date.with_timezone(&tz));

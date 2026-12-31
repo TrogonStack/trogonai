@@ -215,9 +215,9 @@ pub struct RegistrationMaterialIntent {
     /// Field 5: `connector_release`
     #[serde(rename = "connectorRelease", alias = "connector_release")]
     pub connector_release: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::ConnectorReleaseRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::ConnectorReleaseRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
         >,
     >,
 }
@@ -437,9 +437,9 @@ pub struct RegistrationMaterialContext {
     /// Field 2: `operator_id`
     #[serde(rename = "operatorId", alias = "operator_id")]
     pub operator_id: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::PrincipalId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::PrincipalId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
         >,
     >,
     #[serde(flatten)]
@@ -688,9 +688,9 @@ impl<'de> ::serde::Deserialize<'de> for RegistrationMaterialContext {
                 > = None;
                 let mut __f_operator_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                         ::buffa::Inline<
-                            super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                         >,
                     >,
                 > = None;
@@ -715,9 +715,9 @@ impl<'de> ::serde::Deserialize<'de> for RegistrationMaterialContext {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                                             ::buffa::Inline<
-                                                super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                                             >,
                                         >,
                                     >()?,
@@ -725,12 +725,12 @@ impl<'de> ::serde::Deserialize<'de> for RegistrationMaterialContext {
                         }
                         "tenantId" | "tenant_id" => {
                             let v: ::core::option::Option<
-                                super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                         >::new(),
                                     ),
                                 )?;
@@ -751,12 +751,12 @@ impl<'de> ::serde::Deserialize<'de> for RegistrationMaterialContext {
                         }
                         "platform" => {
                             let v: ::core::option::Option<
-                                super::super::super::super::connections::types::v1alpha1::PlatformResourceParent,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PlatformResourceParent,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::super::connections::types::v1alpha1::PlatformResourceParent,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PlatformResourceParent,
                                         >::new(),
                                     ),
                                 )?;
@@ -1304,8 +1304,10 @@ pub struct RegistrationMaterialReservation {
     /// Field 2: `candidate`
     #[serde(rename = "candidate")]
     pub candidate: ::buffa::MessageField<
-        super::super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RegistrationMaterialReservation {
@@ -1824,12 +1826,12 @@ impl<'de> ::serde::Deserialize<'de> for RegistrationMaterialReceipt {
                         }
                         "prepared" => {
                             let v: ::core::option::Option<
-                                super::super::super::v1alpha1::SecretVersionRef,
+                                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::v1alpha1::SecretVersionRef,
+                                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
                                         >::new(),
                                     ),
                                 )?;

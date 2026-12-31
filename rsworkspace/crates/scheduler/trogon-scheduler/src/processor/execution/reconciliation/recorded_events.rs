@@ -1,33 +1,28 @@
 //! Decoding persisted `v1::ScheduleEvent` records into the input reconciled by
 //! this component.
 //!
-//! The command write-side only owns the domain -> proto direction. The
-//! processor needs the reverse: it consumes persisted proto payloads and must
-//! rebuild the validated domain value objects before reconciling. These
-//! conversions are the foundation reused by both the live event stream
-//! (slice 4) and the rebuildable KV checkpoint cache (slice 2).
+//! Recorded payloads retain the schedule ID formats supported by replay.
+//! New commands use the stricter admission parser.
 
 use std::time::Duration;
 
 use buffa_types::google::protobuf::{Duration as ProtoDuration, Timestamp};
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
-use trogonai_proto::scheduler::schedules::{
-    DeliveryKind, ScheduleEventCase, ScheduleKind, ScheduleStatusKind, SourceKind, v1,
-};
+use trogonai_scheduler_proto::{DeliveryKind, ScheduleEventCase, ScheduleKind, ScheduleStatusKind, SourceKind, v1};
 
 use crate::commands::domain::{
     CronExpression, CronExpressionError, Delivery, DeliveryRoute, DeliveryRouteError, EveryDuration,
     EveryDurationError, EveryStartsAt, EveryStartsAtError, MessageContent, RRuleDateTime, RRuleDateTimeError,
     RRuleExpression, RRuleExpressionError, SamplingSource, SamplingSubjectError, Schedule, ScheduleEventStatus,
     ScheduleHeaders, ScheduleHeadersError, ScheduleId, ScheduleIdError, ScheduleMessage, ScheduleOccurrenceSequence,
-    ScheduleOccurrenceSequenceError, ScheduleTimezone, TimeZoneError, TtlDuration, TtlDurationError, TzdbVersion,
-    TzdbVersionError,
+    ScheduleOccurrenceSequenceError, SchedulePaused, ScheduleRemoved, ScheduleResumed, ScheduleTimezone, TimeZoneError,
+    TtlDuration, TtlDurationError, TzdbVersion, TzdbVersionError,
 };
 
 use super::reconcile::{ScheduleChange, ScheduleDefinition};
 
-pub use trogonai_proto::scheduler::schedules::ScheduleEventPayloadError;
+pub use trogonai_scheduler_proto::ScheduleEventPayloadError;
 
 /// Error raised while decoding a persisted schedule event into a domain
 /// schedule change.
@@ -42,7 +37,7 @@ pub enum ScheduleEventDecodeError {
     /// The persisted schedule id is no longer a valid [`ScheduleId`].
     #[error("schedule id is invalid: {source}")]
     ScheduleId {
-        #[source]
+        #[from]
         source: ScheduleIdError,
     },
     /// The stream envelope id does not match the payload schedule id.
@@ -57,7 +52,7 @@ pub enum ScheduleEventDecodeError {
     /// The persisted `every` interval is no longer valid.
     #[error("every duration is invalid: {source}")]
     EveryDuration {
-        #[source]
+        #[from]
         source: EveryDurationError,
     },
     /// The persisted `every` start time is no longer valid.
@@ -69,13 +64,13 @@ pub enum ScheduleEventDecodeError {
     /// The persisted delivery TTL is no longer valid.
     #[error("ttl duration is invalid: {source}")]
     TtlDuration {
-        #[source]
+        #[from]
         source: TtlDurationError,
     },
     /// The persisted cron expression is no longer valid.
     #[error("cron expression is invalid: {source}")]
     CronExpression {
-        #[source]
+        #[from]
         source: CronExpressionError,
     },
     /// A persisted RRULE timestamp is no longer valid.
@@ -87,31 +82,31 @@ pub enum ScheduleEventDecodeError {
     /// The persisted RRULE expression is no longer valid.
     #[error("rrule expression is invalid: {source}")]
     RRuleExpression {
-        #[source]
+        #[from]
         source: RRuleExpressionError,
     },
     /// A persisted time zone is no longer valid.
     #[error("time zone is invalid: {source}")]
     TimeZone {
-        #[source]
+        #[from]
         source: TimeZoneError,
     },
     /// A persisted tzdb version is no longer valid.
     #[error("tzdb version is invalid: {source}")]
     TzdbVersion {
-        #[source]
+        #[from]
         source: TzdbVersionError,
     },
     /// The persisted delivery route is no longer a valid NATS subject token.
     #[error("delivery route is invalid: {source}")]
     DeliveryRoute {
-        #[source]
+        #[from]
         source: DeliveryRouteError,
     },
     /// The persisted sampling subject is no longer valid.
     #[error("sampling subject is invalid: {source}")]
     SamplingSubject {
-        #[source]
+        #[from]
         source: SamplingSubjectError,
     },
     /// The persisted message payload was not valid UTF-8.
@@ -120,19 +115,19 @@ pub enum ScheduleEventDecodeError {
     /// The persisted user headers are no longer valid.
     #[error("message headers are invalid: {source}")]
     Headers {
-        #[source]
+        #[from]
         source: ScheduleHeadersError,
     },
     /// The proto payload itself could not be decoded.
     #[error("schedule event payload could not be decoded: {source}")]
     Payload {
-        #[source]
+        #[from]
         source: ScheduleEventPayloadError,
     },
     /// The persisted occurrence sequence is no longer valid.
     #[error("schedule occurrence sequence is invalid: {source}")]
     OccurrenceSequence {
-        #[source]
+        #[from]
         source: ScheduleOccurrenceSequenceError,
     },
 }
@@ -147,9 +142,7 @@ pub enum ScheduleEventDecodeError {
 pub fn schedule_change_from_stream_event(
     stream_event: &StreamEvent,
 ) -> Result<Option<ScheduleChange>, ScheduleEventDecodeError> {
-    let outcome = stream_event
-        .decode::<v1::ScheduleEvent>()
-        .map_err(|source| ScheduleEventDecodeError::Payload { source })?;
+    let outcome = stream_event.decode::<v1::ScheduleEvent>()?;
 
     match outcome {
         EventDecodeOutcome::Decoded(event) => decode_schedule_change(&event).map(Some),
@@ -231,13 +224,13 @@ pub fn decode_schedule_change(event: &v1::ScheduleEvent) -> Result<ScheduleChang
             })
         }
         ScheduleEventCase::SchedulePaused(paused) => Ok(ScheduleChange::Paused {
-            schedule_id: schedule_id_from(&paused.schedule_id)?,
+            schedule_id: SchedulePaused::try_from(paused.as_ref())?.id,
         }),
         ScheduleEventCase::ScheduleResumed(resumed) => Ok(ScheduleChange::Resumed {
-            schedule_id: schedule_id_from(&resumed.schedule_id)?,
+            schedule_id: ScheduleResumed::try_from(resumed.as_ref())?.id,
         }),
         ScheduleEventCase::ScheduleRemoved(removed) => Ok(ScheduleChange::Removed {
-            schedule_id: schedule_id_from(&removed.schedule_id)?,
+            schedule_id: ScheduleRemoved::try_from(removed.as_ref())?.id,
         }),
         ScheduleEventCase::ScheduleOccurrenceRecorded(recorded) => {
             let schedule_id = schedule_id_from(&recorded.schedule_id)?;
@@ -245,8 +238,7 @@ pub fn decode_schedule_change(event: &v1::ScheduleEvent) -> Result<ScheduleChang
                 ScheduleEventDecodeError::MissingField {
                     field: "occurrence_sequence",
                 },
-            )?)
-            .map_err(|source| ScheduleEventDecodeError::OccurrenceSequence { source })?;
+            )?)?;
             let occurrence_at = timestamp_to_datetime(
                 recorded
                     .occurrence_at
@@ -267,8 +259,7 @@ pub fn decode_schedule_change(event: &v1::ScheduleEvent) -> Result<ScheduleChang
                 ScheduleEventDecodeError::MissingField {
                     field: "occurrence_sequence",
                 },
-            )?)
-            .map_err(|source| ScheduleEventDecodeError::OccurrenceSequence { source })?;
+            )?)?;
             let occurrence_at = timestamp_to_datetime(
                 scheduled
                     .occurrence_at
@@ -318,7 +309,7 @@ fn definition_from_created(created: &v1::ScheduleCreated) -> Result<ScheduleDefi
 }
 
 pub(crate) fn schedule_id_from(raw: &str) -> Result<ScheduleId, ScheduleEventDecodeError> {
-    ScheduleId::from_recorded(raw).map_err(|source| ScheduleEventDecodeError::ScheduleId { source })
+    ScheduleId::from_recorded(raw).map_err(Into::into)
 }
 
 pub(crate) fn status_from_proto(status: Option<&v1::ScheduleStatus>) -> ScheduleEventStatus {
@@ -351,8 +342,7 @@ pub(crate) fn schedule_from_proto(schedule: &v1::Schedule) -> Result<Schedule, S
                     .ok_or(ScheduleEventDecodeError::MissingField { field: "every" })?,
                 "every",
             )?;
-            let every =
-                EveryDuration::new(duration).map_err(|source| ScheduleEventDecodeError::EveryDuration { source })?;
+            let every = EveryDuration::new(duration)?;
             let starts_at = every_start
                 .starts_at
                 .as_option()
@@ -364,8 +354,7 @@ pub(crate) fn schedule_from_proto(schedule: &v1::Schedule) -> Result<Schedule, S
             Ok(Schedule::Every { every, starts_at })
         }
         ScheduleKind::Cron(cron) => {
-            let expr = CronExpression::new(cron.expr.clone())
-                .map_err(|source| ScheduleEventDecodeError::CronExpression { source })?;
+            let expr = CronExpression::new(cron.expr.clone())?;
             let timezone = timezone_from_proto(cron.timezone.as_option())?;
             Ok(Schedule::Cron { expr, timezone })
         }
@@ -377,8 +366,7 @@ pub(crate) fn schedule_from_proto(schedule: &v1::Schedule) -> Result<Schedule, S
                     .as_option()
                     .ok_or(ScheduleEventDecodeError::MissingField { field: "dtstart" })?,
             )?;
-            let expression = RRuleExpression::new(rrule.rrule.clone())
-                .map_err(|source| ScheduleEventDecodeError::RRuleExpression { source })?;
+            let expression = RRuleExpression::new(rrule.rrule.clone())?;
             let timezone = timezone_from_proto(rrule.timezone.as_option())?;
             let rdate = rrule
                 .rdate
@@ -408,23 +396,18 @@ pub(crate) fn delivery_from_proto(delivery: &v1::Delivery) -> Result<Delivery, S
         .ok_or(ScheduleEventDecodeError::MissingField { field: "delivery.kind" })?
     {
         DeliveryKind::NatsMessage(nats) => {
-            let route = DeliveryRoute::new(&nats.subject)
-                .map_err(|source| ScheduleEventDecodeError::DeliveryRoute { source })?;
+            let route = DeliveryRoute::new(&nats.subject)?;
             let ttl = match nats.ttl.as_option() {
                 Some(ttl) => {
                     let duration = proto_duration_to_std(ttl, "ttl")?;
-                    Some(
-                        TtlDuration::new(duration)
-                            .map_err(|source| ScheduleEventDecodeError::TtlDuration { source })?,
-                    )
+                    Some(TtlDuration::new(duration)?)
                 }
                 None => None,
             };
             let source = match nats.source.as_option().and_then(|source| source.kind.as_ref()) {
-                Some(SourceKind::LatestFromSubject(latest)) => Some(
-                    SamplingSource::latest_from_subject(&latest.subject)
-                        .map_err(|source| ScheduleEventDecodeError::SamplingSubject { source })?,
-                ),
+                Some(SourceKind::LatestFromSubject(latest)) => {
+                    Some(SamplingSource::latest_from_subject(&latest.subject)?)
+                }
                 None => None,
             };
             Ok(Delivery::NatsEvent { route, ttl, source })
@@ -446,26 +429,23 @@ pub(crate) fn message_from_proto(message: &v1::Message) -> Result<ScheduleMessag
             .headers
             .iter()
             .map(|header| (header.name.clone(), header.value.clone())),
-    )
-    .map_err(|source| ScheduleEventDecodeError::Headers { source })?;
+    )?;
 
     Ok(ScheduleMessage { content, headers })
 }
 
 fn timezone_from_proto(
-    timezone: Option<&trogonai_proto::google::r#type::TimeZone>,
+    timezone: Option<&trogonai_base_proto::google::r#type::TimeZone>,
 ) -> Result<Option<ScheduleTimezone>, ScheduleEventDecodeError> {
     let Some(timezone) = timezone.filter(|timezone| !timezone.id.is_empty()) else {
         return Ok(None);
     };
 
     let zone = if timezone.version.is_empty() {
-        ScheduleTimezone::new(&timezone.id).map_err(|source| ScheduleEventDecodeError::TimeZone { source })?
+        ScheduleTimezone::new(&timezone.id)?
     } else {
-        let version =
-            TzdbVersion::new(&timezone.version).map_err(|source| ScheduleEventDecodeError::TzdbVersion { source })?;
-        ScheduleTimezone::with_tzdb_version(&timezone.id, version)
-            .map_err(|source| ScheduleEventDecodeError::TimeZone { source })?
+        let version = TzdbVersion::new(&timezone.version)?;
+        ScheduleTimezone::with_tzdb_version(&timezone.id, version)?
     };
     Ok(Some(zone))
 }
@@ -480,12 +460,12 @@ fn timestamp_to_datetime(
     timestamp: &Timestamp,
     field: &'static str,
 ) -> Result<DateTime<Utc>, ScheduleEventDecodeError> {
-    trogonai_proto::convert::datetime_from_timestamp(timestamp)
+    trogonai_base_proto::convert::datetime_from_timestamp(timestamp)
         .map_err(|_| ScheduleEventDecodeError::Timestamp { field })
 }
 
 fn proto_duration_to_std(duration: &ProtoDuration, field: &'static str) -> Result<Duration, ScheduleEventDecodeError> {
-    trogonai_proto::convert::std_from_duration(duration).map_err(|_| ScheduleEventDecodeError::Duration { field })
+    trogonai_base_proto::convert::std_from_duration(duration).map_err(|_| ScheduleEventDecodeError::Duration { field })
 }
 
 #[cfg(test)]

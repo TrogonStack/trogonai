@@ -1,5 +1,5 @@
 #[cfg(any(feature = "decider", feature = "grpc-nats-micro"))]
-pub use crate::r#gen::google::rpc;
+pub use trogonai_base_proto::google::rpc;
 
 #[cfg(any(feature = "schedules", feature = "policy"))]
-pub use crate::r#gen::google::r#type;
+pub use trogonai_base_proto::google::r#type;

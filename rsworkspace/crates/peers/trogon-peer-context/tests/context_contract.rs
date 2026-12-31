@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use trogon_peer_context::{MAX_CONTEXT_BYTES, PeerContext, PeerContextError};
-use trogonai_proto::peers::v1alpha1::{PeerBatch, PreparedMessage};
+use trogonai_peers_proto::v1alpha1::{PeerBatch, PreparedMessage};
 
 fn sender_peer_id() -> String {
     "a".repeat(64)

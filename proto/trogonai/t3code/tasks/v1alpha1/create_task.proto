@@ -1,0 +1,19 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_definition.proto";
+
+// Create a task in the caller's namespace.
+message CreateTask {
+  string task_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.prefix = "tsk_"
+  ];
+  TaskDefinition definition = 2 [features.field_presence = LEGACY_REQUIRED];
+  bool enabled = 3 [features.field_presence = LEGACY_REQUIRED];
+  // T3 Code's own id for the task. task_id must be `tsk_` followed by the
+  // UUIDv5 of this value in the namespace a4e8d9f2-6c1b-4f0e-9b57-3d2a81c6e5f4.
+  string source_task_id = 4 [features.field_presence = LEGACY_REQUIRED];
+}

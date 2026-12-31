@@ -1344,9 +1344,9 @@ pub struct AcquisitionDispatched {
     /// Field 2: `credential_operation_id`
     #[serde(rename = "credentialOperationId", alias = "credential_operation_id")]
     pub credential_operation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
 }
@@ -1507,9 +1507,9 @@ pub struct AcquisitionOutcomeUnknown {
     /// Field 2: `credential_operation_id`
     #[serde(rename = "credentialOperationId", alias = "credential_operation_id")]
     pub credential_operation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
 }
@@ -1670,9 +1670,9 @@ pub struct AcquisitionSucceeded {
     /// Field 2: `credential_operation_id`
     #[serde(rename = "credentialOperationId", alias = "credential_operation_id")]
     pub credential_operation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Field 3: `access_metadata`
@@ -2354,9 +2354,9 @@ pub struct AbortedAcquisitionDispatch {
     /// Field 1: `credential_operation_id`
     #[serde(rename = "credentialOperationId", alias = "credential_operation_id")]
     pub credential_operation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Field 2: `failure`
@@ -2516,9 +2516,9 @@ pub struct CustodyAcquisitionFailure {
     /// Field 1: `credential_operation_id`
     #[serde(rename = "credentialOperationId", alias = "credential_operation_id")]
     pub credential_operation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Field 2: `failure`

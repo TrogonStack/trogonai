@@ -18,7 +18,7 @@ use crate::constants::{
 use buffa_types::google::protobuf::Any;
 use std::error::Error as StdError;
 use trogon_decider_runtime::{OverloadedError, UnauthorizedError};
-use trogonai_proto::google::rpc::{Code, DebugInfo, ErrorInfo, QuotaFailure, Status, quota_failure};
+use trogonai_base_proto::google::rpc::{Code, DebugInfo, ErrorInfo, QuotaFailure, Status, quota_failure};
 
 /// The class of failure the host assigns when it could not execute a command.
 ///

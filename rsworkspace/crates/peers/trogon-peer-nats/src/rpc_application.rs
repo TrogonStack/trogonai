@@ -7,7 +7,7 @@ use trogon_peer_service::{
     PresentationInsert, PresentationOrphan, PresentationRead, ScopedPeerStore,
 };
 use trogon_peer_service::{PeerApplication, PeerService};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 pub struct PeerRpcApplication<S, P, C, Content, Cache, Ids, Catalog> {
     service: PeerService<S, P, C>,

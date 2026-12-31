@@ -8,7 +8,7 @@ use grpc_nats_micro::{
     MethodName, MethodNameInput, ProtobufPackage, ServiceBinding, ServiceName, ServiceNameInput, ServiceVersion,
     ServiceVersionInput,
 };
-use trogonai_proto::nats::micro::v1alpha1::{METHOD, SERVICE};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{METHOD, SERVICE};
 
 pub(super) fn board_service() -> anyhow::Result<ServiceBinding> {
     bind(&FileDescriptorProto::decode_from_slice(DESCRIPTOR)?)

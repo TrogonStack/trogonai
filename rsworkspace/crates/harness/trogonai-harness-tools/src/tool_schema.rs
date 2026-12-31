@@ -129,6 +129,14 @@ impl ObjectSchema {
         }
     }
 
+    /// An object whose schema says that it accepts unlisted properties.
+    pub(crate) fn explicitly_open(properties: Vec<(&'static str, Property)>, required: Vec<&'static str>) -> Self {
+        Self {
+            additional_properties: Some(true),
+            ..Self::open(properties, required)
+        }
+    }
+
     /// An object that refuses unlisted properties.
     pub(crate) fn closed(properties: Vec<(&'static str, Property)>, required: Vec<&'static str>) -> Self {
         Self {

@@ -1,6 +1,6 @@
 use buffa::MessageField;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
 use trogonai_proto::connections::types::v1alpha1::{ProviderAccountRef, provider_account_ref};
-use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
 use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 

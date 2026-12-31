@@ -10,7 +10,7 @@ use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
 };
-use trogonai_proto::board::forms::{IssueFormEventCase, IssueFormStateSnapshotPayloadError, state_v1, v1};
+use trogonai_board_coordination_proto::forms::{IssueFormEventCase, IssueFormStateSnapshotPayloadError, state_v1, v1};
 
 /// Current form state rebuilt from one form's event stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

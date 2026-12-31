@@ -28,7 +28,7 @@ use trogon_nats::jetstream::{
     JetStreamSubjectPurger,
 };
 use trogon_std::{NowV7, UuidV7Generator};
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_scheduler_proto::v1;
 
 use crate::processor::execution::checkpoints::{corrupt_checkpoint_schedule, rewrite_checkpoint_watermark};
 

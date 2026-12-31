@@ -55,6 +55,17 @@ for dir in "$charts"/*/; do
             .serviceImage.tag = strenv(CHART_IMAGE_TAG) |
             .serviceImage.digest = strenv(DIGEST)
         ' "${dir}/values.yaml"
+        if [[ "$name" == trogonai-console ]]; then
+            digest="$(cat "${DIGEST_DIR}/trogon-workflow-server")"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                echo "no valid digest for trogon-workflow-server" >&2
+                exit 1
+            fi
+            DIGEST="$digest" yq -i '
+                .workflows.image.tag = strenv(CHART_IMAGE_TAG) |
+                .workflows.image.digest = strenv(DIGEST)
+            ' "${dir}/values.yaml"
+        fi
         yq -i '.appVersion = strenv(CHART_IMAGE_TAG)' "${dir}/Chart.yaml"
     fi
 done

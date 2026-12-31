@@ -14,7 +14,7 @@ use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{DomainPattern, InjectHosts, LeaseId};
 use trogon_sandbox_protocol::{SentinelRegistry, fetch_runtime_environment};
 use trogon_secret_store::InMemorySecretStore;
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
 
 use super::{BindTarget, CredentialStoreSource, VaultBindingResponder};
 use crate::runtime_binding::RuntimeBindings;
@@ -157,7 +157,7 @@ async fn a_bind_reads_the_exact_version_it_names_after_the_secret_was_rotated() 
         let reply = proto::SandboxBindReply::decode_from_slice(&reply)?;
         assert!(matches!(
             reply.outcome,
-            Some(trogonai_proto::agent_vault::SandboxBindReplyCase::Bound(_))
+            Some(trogonai_agent_vault_proto::SandboxBindReplyCase::Bound(_))
         ));
     }
     let environment = bindings.environment();
@@ -185,7 +185,7 @@ async fn a_bind_reads_the_exact_version_it_names_after_the_secret_was_rotated() 
     let reply = proto::SandboxBindReply::decode_from_slice(&reply)?;
     assert!(matches!(
         reply.outcome,
-        Some(trogonai_proto::agent_vault::SandboxBindReplyCase::Failed(_))
+        Some(trogonai_agent_vault_proto::SandboxBindReplyCase::Failed(_))
     ));
     assert!(sentinel("GONE_TOKEN").is_none());
     Ok(())

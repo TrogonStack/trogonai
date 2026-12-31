@@ -4,7 +4,7 @@ import json
 from llbc import Crate, IDENTIFIER, NONE, PROTO, Value, some
 
 COMMANDS = "trogon_scheduler_domain::commands"
-CODEC = "trogonai_proto::scheduler::schedules::codec"
+CODEC = "trogonai_scheduler_proto::codec"
 STATES = {
     "Missing": "STATE_VALUE_MISSING", "Enabled": "STATE_VALUE_PRESENT_ENABLED",
     "Disabled": "STATE_VALUE_PRESENT_DISABLED", "Deleted": "STATE_VALUE_DELETED",
@@ -59,10 +59,13 @@ def project(domain_path, proto_path):
                             {"ScheduleCreated", *("Schedule" + kind for kind in EVENTS)})
     fields = [f["name"] for f in domain.declaration(STATE + "::State")["Struct"]]
     decider = COMMANDS + "::resume_schedule"
-    decide = domain.method(decider + "::decide", decider + "::ResumeSchedule")
+    command_type = COMMANDS + "::domain::generated::ResumeSchedule"
+    domain.require_variants(COMMANDS + "::domain::generated::StateValue",
+                            {"Missing", "PresentEnabled", "PresentDisabled", "Deleted"})
+    decide = domain.method(decider + "::decide", command_type)
     evolve = domain.method(COMMANDS + "::state::evolve")
-    command = record(domain, decider + "::ResumeSchedule", id=IDENTIFIER)
-    if domain.evaluate(domain.method(decider + "::stream_id", decider + "::ResumeSchedule"), command) is not IDENTIFIER:
+    command = record(domain, command_type, id=IDENTIFIER)
+    if domain.evaluate(domain.method(decider + "::stream_id", command_type), command) is not IDENTIFIER:
         raise ValueError("Resume must target the command schedule")
     step = []
     resume = []

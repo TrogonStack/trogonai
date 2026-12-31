@@ -6,8 +6,8 @@
 
 use buffa::Message as _;
 use trogon_decider_runtime::CommandPrincipal;
-use trogonai_proto::agent_vault::service_v1alpha1 as proto;
-use trogonai_proto::agent_vault::{AgentVaultQueryCase, AgentVaultQueryReplyCase, AgentVaultRequestCase};
+use trogonai_agent_vault_proto::service_v1alpha1 as proto;
+use trogonai_agent_vault_proto::{AgentVaultQueryCase, AgentVaultQueryReplyCase, AgentVaultRequestCase};
 
 use crate::error::ServiceError;
 use crate::plaintext::{CaptureHandle, Plaintext};

@@ -17,7 +17,7 @@ use trogon_nats::jetstream::{
     JetStreamCreateKeyValue, JetStreamGetKeyValue, JetStreamKeyValueDeleteExpectRevision, JetStreamKeyValueStatus,
     JetStreamKeyValueUpdate, JetStreamKvCreate, JetStreamKvEntry, is_create_key_value_already_exists,
 };
-use trogonai_proto::gateway::credentials::idempotency_v1 as proto;
+use trogonai_gateway_proto::credentials::idempotency_v1 as proto;
 
 use super::constants::{
     CREDENTIAL_MANAGEMENT_IDEMPOTENCY_BUCKET, CREDENTIAL_MANAGEMENT_IDEMPOTENCY_IN_PROGRESS_LEASE,

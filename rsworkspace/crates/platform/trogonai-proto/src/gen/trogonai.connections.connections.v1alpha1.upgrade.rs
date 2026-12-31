@@ -37,7 +37,7 @@ pub struct ConnectorUpgradeAcknowledgement {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub added_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// Scopes the previous release requested that the successor does not. The
     /// grant keeps them until a reconnect; the executor's ceiling drops them
@@ -51,7 +51,7 @@ pub struct ConnectorUpgradeAcknowledgement {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub removed_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
 }
 impl ::core::fmt::Debug for ConnectorUpgradeAcknowledgement {

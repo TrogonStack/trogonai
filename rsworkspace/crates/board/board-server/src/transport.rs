@@ -258,7 +258,7 @@ mod micro_binding;
 
 use async_nats::service::Request as NatsRequest;
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
-use trogonai_proto::google::rpc::Status;
+use trogonai_base_proto::google::rpc::Status;
 
 struct MicroCall<'a> {
     gateway: &'a Gateway,

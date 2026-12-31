@@ -12,9 +12,9 @@ pub struct CustodyOperationClaimed {
     /// Field 1: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
 }
@@ -140,23 +140,25 @@ pub struct CredentialRefreshRef {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         >,
     >,
     /// Field 2: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 3: `refresh_operation_id`
     #[serde(rename = "refreshOperationId", alias = "refresh_operation_id")]
     pub refresh_operation_id: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Captured before dispatch. Settlement also requires the matching dispatch in
@@ -408,9 +410,9 @@ pub struct CredentialRefreshRecoveryInputs {
     /// Field 5: `granted_authority`
     #[serde(rename = "grantedAuthority", alias = "granted_authority")]
     pub granted_authority: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::GrantedAuthority,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::GrantedAuthority,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
         >,
     >,
 }
@@ -604,7 +606,7 @@ pub struct RefreshRequestedScope {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub scopes: ::buffa::alloc::vec::Vec<
-        super::super::super::super::connections::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
 }
 impl ::core::fmt::Debug for RefreshRequestedScope {

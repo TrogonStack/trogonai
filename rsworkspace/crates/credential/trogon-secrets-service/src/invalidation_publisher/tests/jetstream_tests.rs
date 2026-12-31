@@ -26,7 +26,7 @@ use trogon_nats::jetstream::{
     JetStreamConsumer, JetStreamCreateConsumer, JetStreamPublishMessage as _, JetStreamPublisher, JsAck, JsAckWith,
 };
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::gateway::credentials::v1;
+use trogonai_gateway_proto::credentials::v1;
 use trogonai_proto::secrets::exchange::v1alpha1::{CredentialAddress, ReleaseInvalidated, ReleaseInvalidationReason};
 
 use super::{HOLDER, holding_owner};

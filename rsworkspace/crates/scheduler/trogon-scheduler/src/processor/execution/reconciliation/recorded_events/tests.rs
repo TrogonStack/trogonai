@@ -1,6 +1,6 @@
 use buffa::{MessageField, MessageName};
 use trogon_decider_runtime::{Event, EventEncode, EventId, EventType, Headers, StreamEvent, StreamPosition};
-use trogonai_proto::scheduler::schedules::v1::schedule;
+use trogonai_scheduler_proto::v1::schedule;
 use uuid::Uuid;
 
 use super::*;
@@ -225,7 +225,7 @@ fn schedule_rrule_missing_dtstart_is_rejected() {
 
 #[test]
 fn timezone_with_version_round_trips() {
-    let timezone = trogonai_proto::google::r#type::TimeZone {
+    let timezone = trogonai_base_proto::google::r#type::TimeZone {
         id: "America/New_York".to_string(),
         version: "2025b".to_string(),
     };
@@ -365,58 +365,79 @@ fn created_event_decodes_into_a_schedule_change() {
     assert_eq!(definition.status, ScheduleEventStatus::Paused);
 }
 
+fn lifecycle_record(event: ScheduleEventCase) -> StreamEvent {
+    let recorded = v1::ScheduleEvent { event: Some(event) };
+    StreamEvent {
+        stream_id: "0198fa2f6d0a7b1a8cf9f762e73a1c02".to_string(),
+        event: Event {
+            id: EventId::new(Uuid::from_u128(4)),
+            r#type: recorded.event_type().unwrap().to_string(),
+            content: recorded.encode().unwrap(),
+            headers: Headers::empty(),
+        },
+        stream_position: StreamPosition::try_new(1).unwrap(),
+        recorded_at: at_instant(),
+    }
+}
+
 #[test]
 fn recorded_events_decode_for_pause_resume_remove() {
-    for (event, expect_id) in [
-        (
-            v1::ScheduleEvent {
-                event: Some(
-                    v1::SchedulePaused {
-                        schedule_id: crate::commands::domain::ScheduleId::parse(
-                            "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c08",
-                        )
-                        .unwrap()
-                        .to_string(),
-                    }
-                    .into(),
-                ),
-            },
-            "0198fa2f6d0a7b1a8cf9f762e73a1c08",
-        ),
-        (
-            v1::ScheduleEvent {
-                event: Some(
-                    v1::ScheduleResumed {
-                        schedule_id: crate::commands::domain::ScheduleId::parse(
-                            "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c09",
-                        )
-                        .unwrap()
-                        .to_string(),
-                    }
-                    .into(),
-                ),
-            },
-            "0198fa2f6d0a7b1a8cf9f762e73a1c09",
-        ),
-        (
-            v1::ScheduleEvent {
-                event: Some(
-                    v1::ScheduleRemoved {
-                        schedule_id: crate::commands::domain::ScheduleId::parse(
-                            "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c0a",
-                        )
-                        .unwrap()
-                        .to_string(),
-                    }
-                    .into(),
-                ),
-            },
-            "0198fa2f6d0a7b1a8cf9f762e73a1c0a",
-        ),
-    ] {
-        let change = decode_schedule_change(&event).unwrap();
-        assert_eq!(change.schedule_id(), &ScheduleId::from_recorded(expect_id).unwrap());
+    let id = ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c08").unwrap();
+    for raw in [id.to_string(), id.storage_key(), id.as_uuid().to_string()] {
+        for (event, expected) in [
+            (
+                v1::SchedulePaused {
+                    schedule_id: raw.clone(),
+                }
+                .into(),
+                ScheduleChange::Paused {
+                    schedule_id: id.clone(),
+                },
+            ),
+            (
+                v1::ScheduleResumed {
+                    schedule_id: raw.clone(),
+                }
+                .into(),
+                ScheduleChange::Resumed {
+                    schedule_id: id.clone(),
+                },
+            ),
+            (
+                v1::ScheduleRemoved {
+                    schedule_id: raw.clone(),
+                }
+                .into(),
+                ScheduleChange::Removed {
+                    schedule_id: id.clone(),
+                },
+            ),
+        ] {
+            let (lane, decoded) = lane_route_from_stream_event(&lifecycle_record(event));
+            assert_eq!(lane, id.storage_key());
+            let DecodedScheduleEvent::Change(change) = decoded else {
+                panic!("expected a lifecycle change for {raw}");
+            };
+            assert_eq!(change, expected);
+        }
     }
+}
+
+#[test]
+fn invalid_recorded_schedule_id_is_a_domain_decode_error() {
+    let record = lifecycle_record(
+        v1::SchedulePaused {
+            schedule_id: "sch_garbage".to_string(),
+        }
+        .into(),
+    );
+    assert!(matches!(
+        schedule_change_from_stream_event(&record),
+        Err(ScheduleEventDecodeError::ScheduleId { .. })
+    ));
+    let (lane, decoded) = lane_route_from_stream_event(&record);
+    assert_eq!(lane, record.stream_id);
+    assert!(matches!(decoded, DecodedScheduleEvent::Undecoded));
 }
 
 #[test]
@@ -439,8 +460,10 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: Some(2),
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at)),
-                recorded_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at)),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                    &occurrence_at,
+                )),
+                recorded_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at)),
             }
             .into(),
         ),
@@ -483,8 +506,10 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: Some(3),
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at)),
-                scheduled_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at)),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                    &occurrence_at,
+                )),
+                scheduled_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at)),
             }
             .into(),
         ),
@@ -511,8 +536,8 @@ fn scheduled_occurrence_requires_valid_sequence() {
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: None,
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&at_instant())),
-                scheduled_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&at_instant())),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&at_instant())),
+                scheduled_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&at_instant())),
             }
             .into(),
         ),
@@ -531,8 +556,8 @@ fn scheduled_occurrence_requires_valid_sequence() {
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: Some(0),
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&at_instant())),
-                scheduled_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&at_instant())),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&at_instant())),
+                scheduled_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&at_instant())),
             }
             .into(),
         ),
@@ -666,26 +691,13 @@ fn stream_routing_matches_either_form_of_the_payload_id() {
     let key = "0198fa2f6d0a7b1a8cf9f762e73a1c02";
     let object_id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c02";
     for payload_id in [key, object_id] {
-        let recorded = v1::ScheduleEvent {
-            event: Some(
-                v1::SchedulePaused {
-                    schedule_id: payload_id.to_string(),
-                }
-                .into(),
-            ),
-        };
-        let mut stream_event = StreamEvent {
-            stream_id: String::new(),
-            event: Event {
-                id: EventId::new(Uuid::from_u128(4)),
-                r#type: recorded.event_type().unwrap().to_string(),
-                content: recorded.encode().unwrap(),
-                headers: Headers::empty(),
-            },
-            stream_position: StreamPosition::try_new(1).expect("position is non-zero"),
-            recorded_at: at_instant(),
-        };
-        let change = decode_schedule_change(&recorded).unwrap();
+        let mut stream_event = lifecycle_record(
+            v1::SchedulePaused {
+                schedule_id: payload_id.to_string(),
+            }
+            .into(),
+        );
+        let change = schedule_change_from_stream_event(&stream_event).unwrap().unwrap();
         for (stream_id, matches) in [
             (key, true),
             (object_id, true),

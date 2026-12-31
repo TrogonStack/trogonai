@@ -906,9 +906,9 @@ pub struct RefreshRedispatch {
     /// Field 1: `superseded_operation_id`
     #[serde(rename = "supersededOperationId", alias = "superseded_operation_id")]
     pub superseded_operation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialOperationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialOperationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
     /// Field 2: `evidence`

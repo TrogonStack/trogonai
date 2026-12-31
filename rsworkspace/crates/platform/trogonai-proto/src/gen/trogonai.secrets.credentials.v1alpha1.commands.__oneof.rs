@@ -8,21 +8,18 @@ pub mod close_stage {
     pub enum Outcome {
         PromotedTo(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::v1alpha1::SecretRef,
+                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
             >,
         ),
         Discarded(::buffa::EnumValue<super::super::super::StageDiscardReason>),
     }
     impl ::buffa::Oneof for Outcome {}
-    impl From<super::super::super::super::super::v1alpha1::SecretRef> for Outcome {
-        fn from(v: super::super::super::super::super::v1alpha1::SecretRef) -> Self {
+    impl From<::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef>
+    for Outcome {
+        fn from(
+            v: ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ) -> Self {
             Self::PromotedTo(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::v1alpha1::SecretRef>
-    for ::core::option::Option<Outcome> {
-        fn from(v: super::super::super::super::super::v1alpha1::SecretRef) -> Self {
-            Self::Some(Outcome::from(v))
         }
     }
     impl ::serde::Serialize for Outcome {

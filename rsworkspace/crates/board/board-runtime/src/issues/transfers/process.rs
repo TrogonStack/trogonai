@@ -7,9 +7,9 @@ use board_domain::transfer_process::{ProcessError, RecordTransferProgress};
 use buffa::Message;
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
-use trogonai_proto::board::v1::SourceTransferAdmissionRecorded;
-use trogonai_proto::issues::v1::TransferProcessEvent;
-use trogonai_proto::issues::v1::{TransferEffectConfirmed, TransferSourceAdmission, TransferStep};
+use trogonai_board_issues_proto::v1::TransferProcessEvent;
+use trogonai_board_issues_proto::v1::{TransferEffectConfirmed, TransferSourceAdmission, TransferStep};
+use trogonai_board_proto::v1::SourceTransferAdmissionRecorded;
 
 use crate::{Family, Store};
 
@@ -102,7 +102,7 @@ impl Store {
                 id: lock.id.clone(),
                 event: TransferProcessEvent {
                     event: Some(
-                        trogonai_proto::issues::v1::__buffa::oneof::transfer_process_event::Event::ThreadFenced(
+                        trogonai_board_issues_proto::v1::__buffa::oneof::transfer_process_event::Event::ThreadFenced(
                             Box::new(effect),
                         ),
                     ),

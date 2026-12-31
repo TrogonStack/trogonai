@@ -1,4 +1,4 @@
-use trogonai_proto::teams::TeamScope;
+use trogonai_teams_proto::TeamScope;
 
 use super::super::TeamError;
 

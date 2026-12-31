@@ -11,6 +11,7 @@ mod engine;
 )]
 mod generated;
 mod rpc;
+mod schedule;
 
 use anyhow::{Result, ensure};
 use api::WorkflowManagementServiceExt;
@@ -42,6 +43,7 @@ struct Settings {
     origin: String,
     members: BTreeMap<String, rpc::Role>,
     subscription: Option<Subscription>,
+    schedule_subscription: Option<schedule::Subscription>,
     github: Option<engine::GitHubSettings>,
     #[serde(default)]
     watch_commands: engine::Commands,
@@ -56,16 +58,25 @@ struct Subscription {
     claim_bucket: Option<String>,
 }
 
-async fn ingress(engine: Arc<engine::Engine>, subscription: Option<Subscription>, env: &impl ReadEnv) -> Result<()> {
+enum Source<'a> {
+    Events(&'a Subscription),
+    Schedules(&'a schedule::Subscription),
+}
+
+async fn ingress(engine: Arc<engine::Engine>, subscription: Option<Source<'_>>, env: &impl ReadEnv) -> Result<()> {
     let Some(s) = subscription else {
         return std::future::pending().await;
+    };
+    let source = match s {
+        Source::Events(_) => "event",
+        Source::Schedules(_) => "schedule",
     };
     loop {
         let result = consume(&engine, &s, env).await;
         if result.is_err() {
             let _ = writeln!(
                 std::io::stderr(),
-                "Workflow subscription unavailable. Retrying in 5 seconds."
+                "Workflow {source} subscription unavailable. Retrying in 5 seconds."
             );
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
@@ -74,9 +85,13 @@ async fn ingress(engine: Arc<engine::Engine>, subscription: Option<Subscription>
     }
 }
 
-async fn consume(engine: &engine::Engine, s: &Subscription, env: &impl ReadEnv) -> Result<()> {
+async fn consume(engine: &engine::Engine, source: &Source<'_>, env: &impl ReadEnv) -> Result<()> {
     let client = connect_or_fail(&NatsConfig::from_env(env), Duration::from_secs(10)).await?;
     let js = async_nats::jetstream::new(client);
+    let s = match source {
+        Source::Events(s) => *s,
+        Source::Schedules(schedule) => return schedule.consume(&js, engine, false).await,
+    };
     let subscription = stream::Subscription {
         stream: &s.stream,
         consumer: &s.consumer,
@@ -114,6 +129,9 @@ async fn main() -> Result<()> {
         config.agent_binary.is_absolute() && config.agent_binary.is_file(),
         "provide an absolute agent binary path"
     );
+    if let Some(schedule) = &config.schedule_subscription {
+        schedule.validate(config.subscription.as_ref())?;
+    }
     let auth = DashboardAuthentication::trusted_proxy(
         "workflows",
         "trusted-proxy",
@@ -144,14 +162,17 @@ async fn main() -> Result<()> {
         result=axum::serve(listener,app)=>Ok(result?),
         result=worker(engine.clone())=>result,
         result=engine.poll_watches()=>result,
-        result=ingress(engine.clone(),config.subscription,&SystemEnv)=>result,
+        result=ingress(engine.clone(),config.subscription.as_ref().map(Source::Events),&SystemEnv)=>result,
+        result=ingress(engine.clone(),config.schedule_subscription.as_ref().map(Source::Schedules),&SystemEnv)=>result,
     }
 }
 
 fn router(gateway: Arc<rpc::Gateway>) -> axum::Router {
     let rpc = gateway.register(connectrpc::Router::new());
-    axum::Router::new().route_service(
-        &format!("/{}/{{method}}", api::WORKFLOW_MANAGEMENT_SERVICE_SERVICE_NAME),
-        rpc.into_axum_service(),
-    )
+    axum::Router::new()
+        .route("/healthz", axum::routing::get(|| async { http::StatusCode::OK }))
+        .route_service(
+            &format!("/{}/{{method}}", api::WORKFLOW_MANAGEMENT_SERVICE_SERVICE_NAME),
+            rpc.into_axum_service(),
+        )
 }

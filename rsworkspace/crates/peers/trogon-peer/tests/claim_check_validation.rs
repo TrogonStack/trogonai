@@ -4,7 +4,7 @@ mod support;
 
 use support::{enrolled, run, send};
 use trogon_peer::EvolveError;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 #[derive(Clone, Copy, Debug)]
 enum MalformedReference {

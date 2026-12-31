@@ -1,5 +1,5 @@
 use buffa::Message as _;
-use trogonai_proto::scheduler::schedules::v1::PauseSchedule;
+use trogonai_scheduler_proto::v1::PauseSchedule;
 
 use super::*;
 
