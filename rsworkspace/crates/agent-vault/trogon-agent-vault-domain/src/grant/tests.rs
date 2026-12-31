@@ -1,5 +1,6 @@
+use buffa::EnumValue;
 use trogon_decider::{Evolve, Terminal as _, TestCase};
-use trogonai_agent_vault_proto::v1alpha1;
+use trogonai_agent_vault_proto::{VaultUseGrantEventCase, types_v1alpha1, v1alpha1};
 
 use super::*;
 use crate::domain::{ItemId, ItemKind, UseKind};
@@ -247,4 +248,30 @@ fn grant_identity_cannot_change_in_a_snapshot_or_an_event() {
         GrantState::default().evolve(&event),
         Err(EvolveError::InvalidState(crate::StateInvariantError("grant_id")))
     );
+}
+
+#[test]
+fn a_grant_without_an_identity_version_is_v1_and_unknown_versions_are_refused() {
+    let id = item(1);
+    let granted_under = |identity_version| {
+        let mut event = granted(&id, UseKind::LoginSignIn);
+        let Some(VaultUseGrantEventCase::VaultUseGranted(granted)) = event.event.as_mut() else {
+            panic!("expected VaultUseGranted");
+        };
+        granted.identity_version = identity_version;
+        GrantState::default().evolve(&event)
+    };
+    assert_eq!(
+        granted_under(None).unwrap(),
+        grant_with([granted(&id, UseKind::LoginSignIn)])
+    );
+    for unknown in [
+        types_v1alpha1::GrantIdentityVersion::GRANT_IDENTITY_VERSION_UNSPECIFIED.into(),
+        EnumValue::from(99),
+    ] {
+        assert_eq!(
+            granted_under(Some(unknown)).unwrap_err(),
+            EvolveError::UnknownIdentityVersion
+        );
+    }
 }

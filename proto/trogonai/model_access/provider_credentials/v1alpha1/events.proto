@@ -2,12 +2,31 @@ edition = "2024";
 
 package trogonai.model_access.provider_credentials.v1alpha1;
 
+// The rule a provider credential id was derived by (ADR#0529748013). A new rule is
+// a new value, and ids already recorded keep the rule they were derived under.
+enum ProviderCredentialIdentityVersion {
+  PROVIDER_CREDENTIAL_IDENTITY_VERSION_UNSPECIFIED = 0;
+  // UUIDv5 under the RFC 9562 URL namespace. The name is
+  // "trogonai.model-access.provider-credential.v1", tenant, owner_id, provider_id
+  // and base_url, each followed by a NUL byte, then the 32 bytes that secret_ref
+  // encodes as unpadded base64url.
+  PROVIDER_CREDENTIAL_IDENTITY_VERSION_V1 = 1;
+}
+
 // Reserves a scoped credential before the create-only custody write.
 // Only opaque identifiers enter the stream. The key stays in custody.
 message ProviderCredentialWriteRequested {
   string owner_id = 1 [features.field_presence = LEGACY_REQUIRED];
   string credential_id = 2 [features.field_presence = LEGACY_REQUIRED];
   string tenant = 3 [features.field_presence = LEGACY_REQUIRED];
+  // What credential_id was derived from, with tenant and owner_id. The four fields
+  // below are all present, or all absent on a slot reserved before they existed.
+  // Such a slot was derived under V1.
+  ProviderCredentialIdentityVersion identity_version = 4;
+  string provider_id = 5;
+  string base_url = 6;
+  // The opaque reference of the approved plan. It locates the key and is not one.
+  string secret_ref = 7;
 }
 
 // Records the confirmed custody version eligible for authorized release.

@@ -589,6 +589,10 @@ impl ::buffa::Enumeration for CredentialKind {
 #[repr(i32)]
 pub enum CredentialIdentityVersion {
     CREDENTIAL_IDENTITY_VERSION_UNSPECIFIED = 0i32,
+    /// UUIDv5 of "{owner_id}/{scope_key}/{kind}" directly under the namespace
+    /// 0b0e6d1c-71a4-4c1e-9f0a-3c52e8d417aa. The trogon.uuid.v1 options are not used:
+    /// protoc-gen-trogon hashes the enum value name into the namespace first, which
+    /// gives different ids.
     CREDENTIAL_IDENTITY_VERSION_V1 = 1i32,
 }
 impl CredentialIdentityVersion {

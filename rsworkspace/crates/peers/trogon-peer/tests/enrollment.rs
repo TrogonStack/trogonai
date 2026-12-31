@@ -44,6 +44,7 @@ fn fresh_enrollment_records_trusted_owner_and_a_ten_second_attachment() {
         collaboration_ref: Some("collaboration_alpha".to_owned()),
         display_name: Some("Review".to_owned()),
         enrolled_at: MessageField::some(timestamp_from_datetime(&now)),
+        identity_version: Some(proto::PeerIdentityVersion::PEER_IDENTITY_VERSION_V1.into()),
     };
     let attachment = proto::PeerAttachment {
         attachment_ref: MessageField::some(proto::AttachmentRef {

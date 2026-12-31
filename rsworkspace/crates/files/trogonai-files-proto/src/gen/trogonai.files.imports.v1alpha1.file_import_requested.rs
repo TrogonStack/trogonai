@@ -74,6 +74,20 @@ pub struct FileImportRequested {
         with = "::buffa::json_helpers::uint64"
     )]
     pub max_bytes: u64,
+    /// The rule file_import_id was derived by. Absent means V1.
+    ///
+    /// Field 8: `identity_version`
+    #[serde(
+        rename = "identityVersion",
+        alias = "identity_version",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub identity_version: ::core::option::Option<
+        ::buffa::EnumValue<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportIdentityVersion,
+        >,
+    >,
 }
 impl ::core::fmt::Debug for FileImportRequested {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -85,6 +99,7 @@ impl ::core::fmt::Debug for FileImportRequested {
             .field("connection", &self.connection)
             .field("requester_ref", &self.requester_ref)
             .field("max_bytes", &self.max_bytes)
+            .field("identity_version", &self.identity_version)
             .finish()
     }
 }
@@ -94,6 +109,22 @@ impl FileImportRequested {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.files.imports.v1alpha1.FileImportRequested";
+}
+impl FileImportRequested {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::identity_version`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_identity_version(
+        mut self,
+        value: impl Into<
+            ::buffa::EnumValue<
+                ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportIdentityVersion,
+            >,
+        >,
+    ) -> Self {
+        self.identity_version = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(FileImportRequested);
 impl ::buffa::MessageName for FileImportRequested {
@@ -164,6 +195,9 @@ impl ::buffa::Message for FileImportRequested {
                     + inner_size as u64;
         }
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.max_bytes) as u64;
+        if let Some(ref v) = self.identity_version {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -222,6 +256,9 @@ impl ::buffa::Message for FileImportRequested {
             self.requester_ref.write_to(__cache, buf);
         }
         ::buffa::types::put_uint64_field(7u32, self.max_bytes, buf);
+        if let Some(ref v) = self.identity_version {
+            ::buffa::types::put_int32_field(8u32, v.to_i32(), buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -307,6 +344,15 @@ impl ::buffa::Message for FileImportRequested {
                 )?;
                 self.max_bytes = ::buffa::types::decode_uint64(buf)?;
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.identity_version = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -321,6 +367,7 @@ impl ::buffa::Message for FileImportRequested {
         self.connection = ::buffa::MessageField::none();
         self.requester_ref = ::buffa::MessageField::none();
         self.max_bytes = 0u64;
+        self.identity_version = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for FileImportRequested {

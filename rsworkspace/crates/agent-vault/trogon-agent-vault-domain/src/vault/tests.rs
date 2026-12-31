@@ -1,8 +1,9 @@
+use buffa::EnumValue;
 use trogon_decider::{Evolve, Terminal as _, TestCase};
-use trogonai_agent_vault_proto::v1alpha1;
+use trogonai_agent_vault_proto::{AgentVaultEventCase, types_v1alpha1, v1alpha1};
 
 use super::*;
-use crate::domain::{ItemKind, PrincipalId, ProjectId};
+use crate::domain::{ItemKind, PrincipalId, ProjectId, VaultId};
 use crate::test_support::*;
 
 fn open() -> OpenAgentVault {
@@ -367,6 +368,7 @@ fn evolve_rejects_events_of_another_vault_and_a_changed_identity() {
                 vault_id: vault().to_proto().into(),
                 project_id: project().to_proto().into(),
                 owner_principal_id: stranger().to_proto().into(),
+                identity_version: Some(VaultId::IDENTITY_VERSION.into()),
             }
             .into(),
         ),
@@ -412,4 +414,26 @@ fn replay_rejects_duplicate_live_variable_names() {
         ]),
         Err(EvolveError::InvalidState(crate::StateInvariantError("variable_name")))
     );
+}
+
+#[test]
+fn a_vault_opened_without_an_identity_version_is_v1_and_unknown_versions_are_refused() {
+    let opened_under = |identity_version| {
+        let mut event = opened();
+        let Some(AgentVaultEventCase::AgentVaultOpened(opened)) = event.event.as_mut() else {
+            panic!("expected AgentVaultOpened");
+        };
+        opened.identity_version = identity_version;
+        replay([event])
+    };
+    assert_eq!(opened_under(None).unwrap(), replay([opened()]).unwrap());
+    for unknown in [
+        types_v1alpha1::VaultIdentityVersion::VAULT_IDENTITY_VERSION_UNSPECIFIED.into(),
+        EnumValue::from(99),
+    ] {
+        assert_eq!(
+            opened_under(Some(unknown)).unwrap_err(),
+            EvolveError::UnknownIdentityVersion
+        );
+    }
 }

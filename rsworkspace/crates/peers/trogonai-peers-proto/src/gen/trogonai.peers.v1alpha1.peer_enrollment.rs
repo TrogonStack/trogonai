@@ -66,6 +66,18 @@ pub struct PeerEnrollment {
         ::buffa_types::google::protobuf::Timestamp,
         ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
     >,
+    /// The rule peer_id was derived by. Absent means V1.
+    ///
+    /// Field 9: `identity_version`
+    #[serde(
+        rename = "identityVersion",
+        alias = "identity_version",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub identity_version: ::core::option::Option<
+        ::buffa::EnumValue<PeerIdentityVersion>,
+    >,
 }
 impl ::core::fmt::Debug for PeerEnrollment {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -78,6 +90,7 @@ impl ::core::fmt::Debug for PeerEnrollment {
             .field("collaboration_ref", &self.collaboration_ref)
             .field("display_name", &self.display_name)
             .field("enrolled_at", &self.enrolled_at)
+            .field("identity_version", &self.identity_version)
             .finish()
     }
 }
@@ -159,6 +172,16 @@ impl PeerEnrollment {
         self.display_name = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::identity_version`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_identity_version(
+        mut self,
+        value: impl Into<::buffa::EnumValue<PeerIdentityVersion>>,
+    ) -> Self {
+        self.identity_version = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(PeerEnrollment);
 impl ::buffa::MessageName for PeerEnrollment {
@@ -209,6 +232,9 @@ impl ::buffa::Message for PeerEnrollment {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.identity_version {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -246,6 +272,9 @@ impl ::buffa::Message for PeerEnrollment {
                 buf,
             );
             self.enrolled_at.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.identity_version {
+            ::buffa::types::put_int32_field(9u32, v.to_i32(), buf);
         }
     }
     fn merge_field(
@@ -352,6 +381,15 @@ impl ::buffa::Message for PeerEnrollment {
                     ctx,
                 )?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.identity_version = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -367,6 +405,7 @@ impl ::buffa::Message for PeerEnrollment {
         self.collaboration_ref = ::core::option::Option::None;
         self.display_name = ::core::option::Option::None;
         self.enrolled_at = ::buffa::MessageField::none();
+        self.identity_version = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for PeerEnrollment {

@@ -4,6 +4,7 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId};
+use trogonai_proto::model_access::provider_credentials::v1alpha1::ProviderCredentialIdentityVersion;
 use uuid::Uuid;
 
 use super::{Error, ProviderEndpoint};
@@ -18,6 +19,46 @@ pub(super) struct Plan {
     secret_ref: String,
     #[serde(default)]
     endpoint: ProviderEndpoint,
+}
+
+/// What a slot's credential id is derived from, beside its tenant and owner.
+#[derive(Clone)]
+pub(super) struct SlotOrigin {
+    pub(super) provider_id: String,
+    pub(super) base_url: String,
+    pub(super) secret_ref: String,
+}
+
+impl SlotOrigin {
+    /// The rule `credential_id` applies.
+    pub(super) const IDENTITY_VERSION: ProviderCredentialIdentityVersion =
+        ProviderCredentialIdentityVersion::PROVIDER_CREDENTIAL_IDENTITY_VERSION_V1;
+
+    pub(super) fn credential_id(
+        &self,
+        tenant: &TenantAccount,
+        owner: &CredentialOwnerId,
+    ) -> Result<CredentialId, Error> {
+        // A NUL inside a field would move the boundary between two of them.
+        if self.provider_id.contains('\0') || self.base_url.contains('\0') {
+            return Err(Error::Plan);
+        }
+        let reference: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(&self.secret_ref)
+            .map_err(|_| Error::Plan)?
+            .try_into()
+            .map_err(|_| Error::Plan)?;
+        // Every field before the raw reference is validated and NUL-free.
+        // The domain also separates these slots from other uses of UUIDv5.
+        let mut name = format!(
+            "trogonai.model-access.provider-credential.v1\0{tenant}\0{owner}\0{}\0{}\0",
+            self.provider_id, self.base_url
+        )
+        .into_bytes();
+        name.extend_from_slice(&reference);
+        let slot = Uuid::new_v5(&Uuid::NAMESPACE_URL, &name);
+        CredentialId::new(slot.to_string()).map_err(|_| Error::Plan)
+    }
 }
 
 pub(super) struct Authorized {
@@ -49,25 +90,18 @@ impl Plan {
         serde_json::from_slice(&bytes).map_err(|_| Error::Plan)
     }
 
+    pub(super) fn origin(&self) -> SlotOrigin {
+        SlotOrigin {
+            provider_id: self.endpoint.provider_id().to_owned(),
+            base_url: self.endpoint.base_url(),
+            secret_ref: self.secret_ref.clone(),
+        }
+    }
+
     pub(super) fn identity(&self) -> Result<(TenantAccount, CredentialKey), Error> {
         let tenant = TenantAccount::parse(&self.tenant).map_err(|_| Error::Plan)?;
         let owner = CredentialOwnerId::new(&self.project).map_err(|_| Error::Plan)?;
-        let reference: [u8; 32] = URL_SAFE_NO_PAD
-            .decode(&self.secret_ref)
-            .map_err(|_| Error::Plan)?
-            .try_into()
-            .map_err(|_| Error::Plan)?;
-        // Every field before the raw reference is validated and NUL-free.
-        // The domain also separates these slots from other uses of UUIDv5.
-        let mut name = format!(
-            "trogonai.model-access.provider-credential.v1\0{tenant}\0{owner}\0{}\0{}\0",
-            self.endpoint.provider_id(),
-            self.endpoint.base_url()
-        )
-        .into_bytes();
-        name.extend_from_slice(&reference);
-        let slot = Uuid::new_v5(&Uuid::NAMESPACE_URL, &name);
-        let id = CredentialId::new(slot.to_string()).map_err(|_| Error::Plan)?;
+        let id = self.origin().credential_id(&tenant, &owner)?;
         Ok((tenant, CredentialKey::new(owner, id)))
     }
 
@@ -119,6 +153,10 @@ pub(super) struct Entry {
 }
 
 impl Authorized {
+    pub(super) fn origin(&self) -> SlotOrigin {
+        self.plan.origin()
+    }
+
     pub(super) fn entry(&self) -> Result<String, Error> {
         serde_json::to_string(&Entry {
             tenant: self.plan.tenant.clone(),

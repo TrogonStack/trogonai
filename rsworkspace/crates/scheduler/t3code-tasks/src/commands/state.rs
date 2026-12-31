@@ -2,7 +2,7 @@
 
 use std::ops::Deref;
 
-use buffa::MessageField;
+use buffa::{EnumValue, MessageField};
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_t3code_tasks_proto::{
     TaskEventCase, TaskRunStartedSource, TimerStatusKind, state_v1alpha1 as state, v1alpha1,
@@ -179,6 +179,8 @@ pub enum EvolveError {
     MissingField(&'static str),
     #[error("task was created twice")]
     AlreadyCreated,
+    #[error("task was derived by an unknown identity version")]
+    UnknownIdentityVersion,
     #[error("task event arrived while the task does not exist")]
     NotPresent,
 }
@@ -197,6 +199,20 @@ fn pending() -> MessageField<v1alpha1::TimerStatus, buffa::Inline<v1alpha1::Time
     })
 }
 
+/// The rule a task id was derived by. Records written before the field existed
+/// were derived under V1.
+fn recorded_identity_version(
+    recorded: Option<&EnumValue<v1alpha1::TaskIdentityVersion>>,
+) -> Result<v1alpha1::TaskIdentityVersion, EvolveError> {
+    let Some(recorded) = recorded else {
+        return Ok(v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_V1);
+    };
+    recorded
+        .as_known()
+        .filter(|version| *version != v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_UNSPECIFIED)
+        .ok_or(EvolveError::UnknownIdentityVersion)
+}
+
 fn evolve(current: TaskStateView, event: &v1alpha1::TaskEvent) -> Result<TaskStateView, EvolveError> {
     let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
     let lifecycle = current.lifecycle();
@@ -213,6 +229,7 @@ fn evolve(current: TaskStateView, event: &v1alpha1::TaskEvent) -> Result<TaskSta
             timer_revision: Some(created.timer_revision),
             timer_status: pending(),
             source_task_id: Some(created.source_task_id.clone()),
+            identity_version: Some(recorded_identity_version(created.identity_version.as_ref())?.into()),
             ..Default::default()
         });
     }

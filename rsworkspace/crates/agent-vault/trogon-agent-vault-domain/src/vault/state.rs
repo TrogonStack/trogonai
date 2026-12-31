@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::convert::Infallible;
 use std::ops::Deref;
 
-use buffa::MessageField;
+use buffa::{EnumValue, MessageField};
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
-use trogonai_agent_vault_proto::{AgentVaultEventCase, state_v1alpha1 as state, v1alpha1};
+use trogonai_agent_vault_proto::{AgentVaultEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
 
 use super::Admission;
 use crate::StateInvariantError;
@@ -192,6 +192,8 @@ pub enum EvolveError {
     Closed,
     #[error("agent vault event names another vault")]
     ForeignVault,
+    #[error("agent vault was derived by an unknown identity version")]
+    UnknownIdentityVersion,
     #[error("agent vault was reopened under another owner or project")]
     ReopenedUnderAnotherIdentity,
     #[error("agent vault closed with items still admitted")]
@@ -225,6 +227,20 @@ macro_rules! req {
     };
 }
 
+/// The rule a vault id was derived by. Records written before the field existed
+/// were derived under V1.
+fn recorded_identity_version(
+    recorded: Option<&EnumValue<types::VaultIdentityVersion>>,
+) -> Result<types::VaultIdentityVersion, EvolveError> {
+    let Some(recorded) = recorded else {
+        return Ok(types::VaultIdentityVersion::VAULT_IDENTITY_VERSION_V1);
+    };
+    recorded
+        .as_known()
+        .filter(|version| *version != types::VaultIdentityVersion::VAULT_IDENTITY_VERSION_UNSPECIFIED)
+        .ok_or(EvolveError::UnknownIdentityVersion)
+}
+
 pub fn evolve(
     state: state::AgentVaultState,
     event: &v1alpha1::AgentVaultEvent,
@@ -244,6 +260,7 @@ fn apply(
         let vault_id = req!(opened.vault_id, "vault_id");
         let project_id = req!(opened.project_id, "project_id");
         let owner = req!(opened.owner_principal_id, "owner_principal_id");
+        let identity_version = recorded_identity_version(opened.identity_version.as_ref())?;
         if state.vault_id.is_set()
             && (state.project_id.as_option() != Some(project_id)
                 || state.owner_principal_id.as_option() != Some(owner)
@@ -259,6 +276,7 @@ fn apply(
         state.vault_id = MessageField::some(vault_id.clone());
         state.project_id = MessageField::some(project_id.clone());
         state.owner_principal_id = MessageField::some(owner.clone());
+        state.identity_version = Some(identity_version.into());
         state.open = Some(true);
         return Ok(VaultState::try_from(state)?.into());
     }

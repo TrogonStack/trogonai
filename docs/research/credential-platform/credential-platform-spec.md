@@ -1258,7 +1258,7 @@ id, and from nothing else. The credential id is a UUIDv5 that the management
 API derives once, when it accepts a write, and the `CredentialWriteRequested`
 event records it with the rest of the identity. The adapter never derives it.
 Identity version 1 hashes `{owner_id}/{scope_key}/{kind}` under the namespace
-`CredentialIdentityVersion` declares, where scope_key is either the bare
+`CredentialIdentityVersion` documents, where scope_key is either the bare
 source name for a source-scoped credential (e.g. "discord"), or
 "{source}/{integration_id}" for an integration-scoped one (e.g.
 "github/primary").

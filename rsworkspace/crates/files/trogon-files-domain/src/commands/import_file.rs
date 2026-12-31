@@ -112,6 +112,7 @@ impl Decider for ImportFile {
                     connection: command.connection.to_proto().into(),
                     requester_ref: command.requester.to_proto().into(),
                     max_bytes: MAX_IMPORT_BYTES,
+                    identity_version: Some(FileImportId::IDENTITY_VERSION.into()),
                 }
                 .into(),
             }));

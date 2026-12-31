@@ -90,6 +90,7 @@ impl Decider for GrantVaultUse {
             item_id: command.evidence.item_id().to_proto().into(),
             agent_id: command.agent_id.to_proto().into(),
             use_kind: command.use_kind.to_proto(),
+            identity_version: Some(GrantId::IDENTITY_VERSION.into()),
         })))
     }
 }
