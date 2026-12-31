@@ -150,14 +150,6 @@ impl Terminal for FileImportState {
     }
 }
 
-impl Evolve<v1alpha1::FileImportEvent> for FileImportState {
-    type Error = EvolveError;
-
-    fn evolve(self, event: &v1alpha1::FileImportEvent) -> Result<Self, Self::Error> {
-        apply(self.0, event)
-    }
-}
-
 impl Deref for FileImportState {
     type Target = state::State;
 
@@ -243,133 +235,138 @@ pub fn evolve(state: state::State, event: &v1alpha1::FileImportEvent) -> Result<
     FileImportState::try_from(state)?.evolve(event).map(Into::into)
 }
 
-fn apply(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Result<FileImportState, EvolveError> {
-    let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
+impl Evolve<v1alpha1::FileImportEvent> for FileImportState {
+    type Error = EvolveError;
 
-    if let FileImportEventCase::FileImportRequested(requested) = case {
-        if state.file_import_id.is_set() {
-            return Err(EvolveError::AlreadyRequested);
-        }
-        state.file_import_id = MessageField::some(required(&requested.file_import_id, "file_import_id")?.clone());
-        state.provider_ref = MessageField::some(required(&requested.provider_ref, "provider_ref")?.clone());
-        state.location_hint = requested
-            .location_hint
-            .as_option()
-            .cloned()
-            .map_or_else(MessageField::none, MessageField::some);
-        state.declared = MessageField::some(required(&requested.declared, "declared")?.clone());
-        state.connection = MessageField::some(required(&requested.connection, "connection")?.clone());
-        state.max_bytes = Some(requested.max_bytes);
-        state.identity_version = Some(recorded_identity_version(requested.identity_version.as_ref())?.into());
-        state.requesters = vec![required(&requested.requester_ref, "requester_ref")?.clone()];
-        state.attempts = vec![state::Attempt {
-            number: AttemptNumber::FIRST.get(),
-            ..Default::default()
-        }];
-        return FileImportState::try_from(state).map_err(Into::into);
-    }
+    fn evolve(self, event: &v1alpha1::FileImportEvent) -> Result<Self, Self::Error> {
+        let Self(mut state) = self;
+        let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
 
-    let Some(current_id) = state.file_import_id.as_option() else {
-        return Err(EvolveError::NotRequested);
-    };
-    let event_id = match case {
-        FileImportEventCase::FileImportRequested(_) => return Err(EvolveError::AlreadyRequested),
-        FileImportEventCase::FileImportShared(inner) => &inner.file_import_id,
-        FileImportEventCase::FileImportConnectionChanged(inner) => &inner.file_import_id,
-        FileImportEventCase::FileImportAttemptStarted(inner) => &inner.file_import_id,
-        FileImportEventCase::FileStored(inner) => &inner.file_import_id,
-        FileImportEventCase::FileFetchFailed(inner) => &inner.file_import_id,
-        FileImportEventCase::FileImportRetried(inner) => &inner.file_import_id,
-    };
-    if required(event_id, "file_import_id")?.value != current_id.value {
-        return Err(EvolveError::ForeignImport);
-    }
-
-    match case {
-        FileImportEventCase::FileImportRequested(_) => return Err(EvolveError::AlreadyRequested),
-        FileImportEventCase::FileImportShared(shared) => {
-            let requester = required(&shared.requester_ref, "requester_ref")?;
-            if state.requesters.iter().any(|known| known.value == requester.value) {
-                return Err(EvolveError::DuplicateRequester);
+        if let FileImportEventCase::FileImportRequested(requested) = case {
+            if state.file_import_id.is_set() {
+                return Err(EvolveError::AlreadyRequested);
             }
-            validate::requester(requester)?;
-            state.requesters.push(requester.clone());
-        }
-        FileImportEventCase::FileImportConnectionChanged(changed) => {
-            require_known_requester(&state, required(&changed.requester_ref, "requester_ref")?)?;
-            let latest = state.attempts.last().ok_or(StateInvariantError::NoAttempts)?;
-            if !failed_for_connection(latest) {
-                return Err(EvolveError::ConnectionChangeWithoutConnectionFailure);
-            }
-            let connection = required(&changed.connection, "connection")?;
-            ConnectionResourceName::try_from(connection)
-                .map_err(|_| StateInvariantError::InvalidField("connection"))?;
-            state.connection = MessageField::some(connection.clone());
-        }
-        FileImportEventCase::FileImportAttemptStarted(started) => {
-            let attempt = open_attempt(&mut state, started.attempt)?;
-            if attempt.started_at.is_set() || attempt.attempt_deadline.is_set() {
-                return Err(EvolveError::AttemptAlreadyStarted {
-                    attempt: started.attempt,
-                });
-            }
-            attempt.started_at = MessageField::some(required(&started.started_at, "started_at")?.clone());
-            attempt.attempt_deadline =
-                MessageField::some(required(&started.attempt_deadline, "attempt_deadline")?.clone());
-            validate::timing(attempt)?;
-        }
-        FileImportEventCase::FileStored(stored) => {
-            let outcome = state::StoredOutcome {
-                claim_check: MessageField::some(required(&stored.claim_check, "claim_check")?.clone()),
-                size: stored.size,
-                media_type: stored.media_type.clone(),
-                stored_at: MessageField::some(required(&stored.stored_at, "stored_at")?.clone()),
-            };
-            validate::stored(stored.attempt, &outcome)?;
-            open_attempt(&mut state, stored.attempt)?.outcome = MessageField::some(state::AttemptOutcome {
-                kind: Some(AttemptOutcomeKind::Stored(Box::new(outcome))),
-            });
-        }
-        FileImportEventCase::FileFetchFailed(failed) => {
-            let outcome = state::FailedOutcome {
-                reason: failed.reason,
-                retryable: failed.retryable,
-                detail: failed.detail.clone(),
-                observed_at: failed
-                    .observed_at
-                    .as_option()
-                    .cloned()
-                    .map_or_else(MessageField::none, MessageField::some),
-                abandonment_cause: failed.abandonment_cause,
-            };
-            validate::failed(failed.attempt, &outcome)?;
-            open_attempt(&mut state, failed.attempt)?.outcome = MessageField::some(state::AttemptOutcome {
-                kind: Some(AttemptOutcomeKind::Failed(Box::new(outcome))),
-            });
-        }
-        FileImportEventCase::FileImportRetried(retried) => {
-            require_known_requester(&state, required(&retried.requester_ref, "requester_ref")?)?;
-            let latest = state.attempts.last().ok_or(EvolveError::RetryWithoutFailure)?;
-            if !matches!(attempt_status(latest), AttemptStatus::Failed(_)) {
-                return Err(EvolveError::RetryWithoutFailure);
-            }
-            let expected = latest.number.checked_add(1).ok_or(EvolveError::RetryOutOfOrder {
-                attempt: retried.attempt,
-                expected: latest.number,
-            })?;
-            if retried.attempt != expected {
-                return Err(EvolveError::RetryOutOfOrder {
-                    attempt: retried.attempt,
-                    expected,
-                });
-            }
-            state.attempts.push(state::Attempt {
-                number: expected,
+            state.file_import_id = MessageField::some(required(&requested.file_import_id, "file_import_id")?.clone());
+            state.provider_ref = MessageField::some(required(&requested.provider_ref, "provider_ref")?.clone());
+            state.location_hint = requested
+                .location_hint
+                .as_option()
+                .cloned()
+                .map_or_else(MessageField::none, MessageField::some);
+            state.declared = MessageField::some(required(&requested.declared, "declared")?.clone());
+            state.connection = MessageField::some(required(&requested.connection, "connection")?.clone());
+            state.max_bytes = Some(requested.max_bytes);
+            state.identity_version = Some(recorded_identity_version(requested.identity_version.as_ref())?.into());
+            state.requesters = vec![required(&requested.requester_ref, "requester_ref")?.clone()];
+            state.attempts = vec![state::Attempt {
+                number: AttemptNumber::FIRST.get(),
                 ..Default::default()
-            });
+            }];
+            return Self::try_from(state).map_err(Into::into);
         }
+
+        let Some(current_id) = state.file_import_id.as_option() else {
+            return Err(EvolveError::NotRequested);
+        };
+        let event_id = match case {
+            FileImportEventCase::FileImportRequested(_) => return Err(EvolveError::AlreadyRequested),
+            FileImportEventCase::FileImportShared(inner) => &inner.file_import_id,
+            FileImportEventCase::FileImportConnectionChanged(inner) => &inner.file_import_id,
+            FileImportEventCase::FileImportAttemptStarted(inner) => &inner.file_import_id,
+            FileImportEventCase::FileStored(inner) => &inner.file_import_id,
+            FileImportEventCase::FileFetchFailed(inner) => &inner.file_import_id,
+            FileImportEventCase::FileImportRetried(inner) => &inner.file_import_id,
+        };
+        if required(event_id, "file_import_id")?.value != current_id.value {
+            return Err(EvolveError::ForeignImport);
+        }
+
+        match case {
+            FileImportEventCase::FileImportRequested(_) => return Err(EvolveError::AlreadyRequested),
+            FileImportEventCase::FileImportShared(shared) => {
+                let requester = required(&shared.requester_ref, "requester_ref")?;
+                if state.requesters.iter().any(|known| known.value == requester.value) {
+                    return Err(EvolveError::DuplicateRequester);
+                }
+                validate::requester(requester)?;
+                state.requesters.push(requester.clone());
+            }
+            FileImportEventCase::FileImportConnectionChanged(changed) => {
+                require_known_requester(&state, required(&changed.requester_ref, "requester_ref")?)?;
+                let latest = state.attempts.last().ok_or(StateInvariantError::NoAttempts)?;
+                if !failed_for_connection(latest) {
+                    return Err(EvolveError::ConnectionChangeWithoutConnectionFailure);
+                }
+                let connection = required(&changed.connection, "connection")?;
+                ConnectionResourceName::try_from(connection)
+                    .map_err(|_| StateInvariantError::InvalidField("connection"))?;
+                state.connection = MessageField::some(connection.clone());
+            }
+            FileImportEventCase::FileImportAttemptStarted(started) => {
+                let attempt = open_attempt(&mut state, started.attempt)?;
+                if attempt.started_at.is_set() || attempt.attempt_deadline.is_set() {
+                    return Err(EvolveError::AttemptAlreadyStarted {
+                        attempt: started.attempt,
+                    });
+                }
+                attempt.started_at = MessageField::some(required(&started.started_at, "started_at")?.clone());
+                attempt.attempt_deadline =
+                    MessageField::some(required(&started.attempt_deadline, "attempt_deadline")?.clone());
+                validate::timing(attempt)?;
+            }
+            FileImportEventCase::FileStored(stored) => {
+                let outcome = state::StoredOutcome {
+                    claim_check: MessageField::some(required(&stored.claim_check, "claim_check")?.clone()),
+                    size: stored.size,
+                    media_type: stored.media_type.clone(),
+                    stored_at: MessageField::some(required(&stored.stored_at, "stored_at")?.clone()),
+                };
+                validate::stored(stored.attempt, &outcome)?;
+                open_attempt(&mut state, stored.attempt)?.outcome = MessageField::some(state::AttemptOutcome {
+                    kind: Some(AttemptOutcomeKind::Stored(Box::new(outcome))),
+                });
+            }
+            FileImportEventCase::FileFetchFailed(failed) => {
+                let outcome = state::FailedOutcome {
+                    reason: failed.reason,
+                    retryable: failed.retryable,
+                    detail: failed.detail.clone(),
+                    observed_at: failed
+                        .observed_at
+                        .as_option()
+                        .cloned()
+                        .map_or_else(MessageField::none, MessageField::some),
+                    abandonment_cause: failed.abandonment_cause,
+                };
+                validate::failed(failed.attempt, &outcome)?;
+                open_attempt(&mut state, failed.attempt)?.outcome = MessageField::some(state::AttemptOutcome {
+                    kind: Some(AttemptOutcomeKind::Failed(Box::new(outcome))),
+                });
+            }
+            FileImportEventCase::FileImportRetried(retried) => {
+                require_known_requester(&state, required(&retried.requester_ref, "requester_ref")?)?;
+                let latest = state.attempts.last().ok_or(EvolveError::RetryWithoutFailure)?;
+                if !matches!(attempt_status(latest), AttemptStatus::Failed(_)) {
+                    return Err(EvolveError::RetryWithoutFailure);
+                }
+                let expected = latest.number.checked_add(1).ok_or(EvolveError::RetryOutOfOrder {
+                    attempt: retried.attempt,
+                    expected: latest.number,
+                })?;
+                if retried.attempt != expected {
+                    return Err(EvolveError::RetryOutOfOrder {
+                        attempt: retried.attempt,
+                        expected,
+                    });
+                }
+                state.attempts.push(state::Attempt {
+                    number: expected,
+                    ..Default::default()
+                });
+            }
+        }
+        Ok(Self(state))
     }
-    Ok(FileImportState(state))
 }
 
 fn require_known_requester(state: &state::State, requester: &types::RequesterRef) -> Result<(), EvolveError> {

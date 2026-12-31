@@ -141,7 +141,8 @@
 
 use std::{fmt::Debug, marker::PhantomData};
 
-use crate::{Decider, DecisionError, DecisionResult, Events, Evolve, EvolveError, TerminalOutcome, evaluate_decision};
+use crate::{Decider, DecisionError, DecisionResult, Events, Evolve, EvolveError, TerminalOutcome};
+pub use trogon_decider_engine::evaluate_decision;
 
 /// Prior events used to rebuild decider state in tests.
 ///

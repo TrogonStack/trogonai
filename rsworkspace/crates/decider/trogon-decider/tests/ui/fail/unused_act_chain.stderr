@@ -1,4 +1,4 @@
-error: unused `trogon_decider::ActChain` that must be used
+error: unused `trogon_decider_engine::act::ActChain` that must be used
   --> tests/ui/fail/unused_act_chain.rs:10:5
    |
 10 |     Decision::<TestCommand>::act().execute(|_, _| Decision::event(TestEvent::Registered));

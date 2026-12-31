@@ -12,7 +12,7 @@ from extract import (
     check_admission, mutation, prepare,
 )
 from llbc import Crate, IDENTIFIER, NONE, Value, some
-from project import STATE, STATES, admit_and_decide
+from project import COMMANDS, STATE, STATES, admit_and_decide
 from verify import OUTPUT, PROPERTIES, REPO, check, inputs, validate
 
 
@@ -57,11 +57,12 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(verify.CONTROLS["admitDeleted"][0], (EVOLVE,))
         self.assertEqual(verify.CONTROLS["acceptDeleted"][0], (EVOLVE, DECIDE))
         bypass = mutation(WORKSPACE / EVOLVE, "admitDeleted")
-        self.assertNotIn(".then_some(&ScheduleOutcome::Removed)", bypass)
+        self.assertIn("Lifecycle::Deleted => None", bypass)
         self.assertEqual(bypass, mutation(WORKSPACE / EVOLVE, "acceptDeleted"))
         decision = mutation(WORKSPACE / DECIDE, "acceptDeleted")
-        self.assertIn("Lifecycle::Deleted => Ok(Decision::event(", decision)
-        self.assertNotIn("Lifecycle::Missing | Lifecycle::Deleted", decision)
+        self.assertIn("state.is_completed() && state.lifecycle() == Lifecycle::PresentDisabled", decision)
+        self.assertIn(".Deleted (some true) = .reject .AlreadyCompleted", verify.CONTROLS["admitDeleted"][2])
+        self.assertIn(".Deleted (some true) = .append", verify.CONTROLS["acceptDeleted"][2])
 
 
 class InputTests(unittest.TestCase):
@@ -164,7 +165,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_unsupported_statement(self):
         domain = Crate(OUTPUT / "domain.llbc")
-        function = domain.method("trogon_scheduler_domain::commands::state::evolve")
+        function = domain.method(COMMANDS + "::state::evolve", COMMANDS + "::state::ScheduleState")
         function["body"]["Structured"]["body"]["statements"][0]["kind"] = "Unknown"
         with self.assertRaisesRegex(ValueError, "Unsupported statement"):
             domain.evaluate(function, object(), object())

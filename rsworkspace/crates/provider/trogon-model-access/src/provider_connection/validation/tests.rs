@@ -1,6 +1,7 @@
 use buffa::{EnumValue, Message, MessageField};
 use nkeys::KeyPair;
 use trogon_decider::Evolve;
+use trogon_decider::testing::evaluate_decision;
 use trogon_nats::test_support::JetStreamTestServer;
 
 use super::ProviderValidationReceiptError as Error;

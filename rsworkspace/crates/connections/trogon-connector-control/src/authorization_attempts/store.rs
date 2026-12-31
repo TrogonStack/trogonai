@@ -1,12 +1,12 @@
 use async_nats::jetstream::{self, kv};
-use trogon_decider::{Decider, Evolve as _, evaluate_decision};
+use trogon_decider::{Decider, Evolve as _};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError,
     SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, DecisionError, EventEncode as _, EventType as _, ReadFrom,
-    ReadStreamRequest, ReadStreamResponse, StreamEvent, StreamRead,
+    CommandError, CommandExecution, CommandId, DecisionError, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    StreamEvent, StreamRead, VerificationError, verify_recorded_event,
 };
 use trogonai_proto::connections::types::v1alpha1 as types;
 
@@ -276,19 +276,12 @@ impl AuthorizationAttemptStore {
             return Err(AuthorizationAttemptStoreError::Conflict);
         }
         let before = replay(preceding)?;
-        let (_, events) = evaluate_decision(before, command).map_err(|_| AuthorizationAttemptStoreError::Conflict)?;
-        let [expected] = events.as_slice() else {
-            return Err(AuthorizationAttemptStoreError::Conflict);
-        };
-        let event_type = expected
-            .event_type()
-            .map_err(|error| AuthorizationAttemptStoreError::Decode(error.to_string()))?;
-        let content = expected
-            .encode()
-            .map_err(|error| AuthorizationAttemptStoreError::Decode(error.to_string()))?;
-        if event.event.r#type != event_type || event.event.content != content {
-            return Err(AuthorizationAttemptStoreError::Conflict);
-        }
+        verify_recorded_event(before, command, &event.event).map_err(|error| match error {
+            VerificationError::Decision(_) | VerificationError::Mismatch => AuthorizationAttemptStoreError::Conflict,
+            VerificationError::EventType(error) | VerificationError::Payload(error) => {
+                AuthorizationAttemptStoreError::Decode(error.to_string())
+            }
+        })?;
         Ok(Some(event.stream_position.as_u64()))
     }
 

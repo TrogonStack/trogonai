@@ -13,9 +13,8 @@ use async_nats::jetstream::{
 };
 use serde::{Deserialize, Serialize};
 use trogon_credential_domain::CredentialVersion;
-use trogon_decider::evaluate_decision;
 use trogon_decider_nats::{ProtectedHistoryError, require_protected_history};
-use trogon_decider_runtime::{CommandId, StreamPosition};
+use trogon_decider_runtime::{CommandId, StreamPosition, validate_command};
 use trogon_secrets_client::TenantAccount;
 use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 use trogonai_proto::agents::agents::v1alpha1::Digest;
@@ -421,7 +420,7 @@ fn verify_record(
     .map_err(|_| Error::Malformed)?;
 
     let command = ActivateProviderConnection::from_trusted_validation(connection_id, verified.clone());
-    evaluate_decision(state.clone(), &command).map_err(|_| Error::Mismatch)?;
+    validate_command(state.clone(), &command).map_err(|_| Error::Mismatch)?;
     Ok(VerifiedValidationReceipt {
         validation: verified,
         command_id: record.command_id,

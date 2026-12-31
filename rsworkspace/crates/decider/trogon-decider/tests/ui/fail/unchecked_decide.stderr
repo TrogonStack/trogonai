@@ -9,7 +9,7 @@ error[E0308]: mismatched types
   = note: expected struct `Active<'_, TestState>`
           found reference `&TestState`
 note: associated function defined here
- --> src/lib.rs
+ --> $WORKSPACE/crates/decider/trogon-decider-engine/src/lib.rs
   |
   |     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
   |        ^^^^^^

@@ -600,6 +600,20 @@ fn attempt_state_tracks_status() {
 }
 
 #[test]
+fn an_attempt_keeps_the_grant_id_recorded_at_start() {
+    let recorded = crate::domain::GrantId::parse("grt_70c0acd6-8c74-52f7-865b-da0cb9a70027").unwrap();
+    let mut event = started(&attempt(1), &item(1), UseKind::LoginSignIn);
+    let Some(trogonai_agent_vault_proto::VaultUseAttemptEventCase::VaultUseAttemptStarted(started)) = &mut event.event
+    else {
+        panic!("expected VaultUseAttemptStarted");
+    };
+    started.grant_id = recorded.to_proto().into();
+    let state = AttemptState::default().evolve(&event).unwrap();
+    assert_eq!(state.grant_id(), Some(recorded));
+    assert_eq!(AttemptState::try_from(state.as_ref().clone()), Ok(state));
+}
+
+#[test]
 fn evolve_rejects_impossible_attempt_histories() {
     let a = attempt(1);
     let b = attempt(2);

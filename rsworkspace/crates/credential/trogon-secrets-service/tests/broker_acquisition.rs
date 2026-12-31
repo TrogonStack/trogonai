@@ -2,7 +2,8 @@
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Empty;
-use trogon_decider::{DecisionError, Evolve, Terminal, evaluate_decision};
+use trogon_decider::testing::evaluate_decision;
+use trogon_decider::{DecisionError, Evolve, Terminal};
 use trogon_secrets_service::broker::acquisition::{
     AcquisitionCommandError, AcquisitionEvolveError, AcquisitionState, BrokerAcquisitionOutcome,
     RecordReplyOutcomeUnknown, RecordReplyWithheld, ReserveReply, WithholdAwaitingReply,

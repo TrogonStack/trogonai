@@ -116,7 +116,7 @@ fn decide(
         DecideError = ProviderAccountClaimCommandError,
     >,
 ) -> Result<ProviderAccountClaimState, ProviderAccountClaimCommandError> {
-    trogon_decider::evaluate_decision(state, command)
+    trogon_decider::testing::evaluate_decision(state, command)
         .map(|result| result.0)
         .map_err(|error| match error {
             trogon_decider::DecisionError::Rejected(error) => error,

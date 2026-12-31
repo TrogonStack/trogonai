@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, HeaderValue, Request, Uri};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use trogon_credential_domain::{AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, RuntimeServiceId};
-use trogon_decider::{Decider, evaluate_decision};
+use trogon_decider::Decider;
 use trogon_model_access::provider_connection::commands::domain::{
     CredentialBindingId, ProviderConnectionId, Sha256Digest,
 };
@@ -85,7 +85,7 @@ impl Route {
         if command.stream_id() != &self.connection_id {
             return Err(PendingRouteError::ConnectionMismatch);
         }
-        let (pending, _) = evaluate_decision(ProviderConnectionState::default(), command)
+        let pending = ProviderConnectionState::try_from(command.registration())
             .map_err(|_| PendingRouteError::InvalidRegistration)?;
         // Refused here so no custody record is read for a binding that cannot be served.
         check_pending_authentication(&pending)?;

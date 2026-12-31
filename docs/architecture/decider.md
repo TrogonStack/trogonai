@@ -10,7 +10,7 @@ summarizes.
 ## State replay and command decisions
 
 Every decider is a plain Rust type implementing `trogon_decider::Decider`
-(`crates/decider/trogon-decider/src/lib.rs`):
+(`crates/decider/trogon-decider-engine/src/lib.rs`):
 
 ```rust
 pub trait Decider: Sized {
@@ -97,11 +97,22 @@ schedule. Only a removed schedule yields `Some(&ScheduleOutcome::Removed)`.
 Board schedules have a different lifecycle. Finishing, cancellation and
 revoked access each end a Board schedule.
 
-Call `evaluate_decision(state, &command)` to run a decision in memory.
-It checks `terminal_outcome()` once at the start of each attempt. Only
-`trogon-decider` can construct the `Active<State>` borrow that
-`Decider::decide` requires. This keeps tests and command recovery on the
-same admission path as normal execution.
+Run a native command through the runtime, even with an in-memory store.
+
+```rust
+let success = CommandExecution::new(&store, &command).execute().await?;
+let outcome = success.state.terminal_outcome();
+```
+
+The runtime loads the state and checks `terminal_outcome()` once per attempt.
+Only the internal engine can create the `Active<State>` borrow required by
+`Decider::decide`. The runtime returns the resulting state and events after
+the store acknowledges the append.
+
+Domain tests can enable `test-support` in dev-dependencies and use
+`testing::TestCase` or `testing::evaluate_decision` without a store.
+To exercise replay, write preconditions and the append together, use
+`CommandExecution` with `InMemoryStore`.
 
 In `decide`, check only the rules that can reject an admitted command.
 For example, `RemoveSchedule` rejects `Lifecycle::Missing` because there is
@@ -110,9 +121,8 @@ Replay still needs to handle deletion because it rebuilds state without
 running command admission.
 
 - When removal succeeds, the caller receives the events and resulting state.
-  Read `success.state().terminal_outcome()` on the native `CommandSuccess`.
+  Read `success.state.terminal_outcome()` on the native `CommandSuccess`.
 - When a later command encounters that state, domain logic never runs.
-  The pure API returns `DecisionError::Terminal(ScheduleOutcome::Removed)`.
   Native execution returns `CommandError::Decision(DecisionError::Terminal(ScheduleOutcome::Removed))`
   without appending events or writing a snapshot.
 - When an active stream rejects a particular command, the error is
@@ -141,7 +151,7 @@ rejections use `rejected`. Event retention is a separate decision under
 
 ### Write preconditions
 
-`WRITE_PRECONDITION` (`crates/decider/trogon-decider/src/write_precondition.rs`) is the
+`WRITE_PRECONDITION` (`crates/decider/trogon-decider-engine/src/write_precondition.rs`) is the
 concurrency guard applied when the decided events are appended. It is a total enum with no
 `Option` wrapper and no "unspecified" variant, so every decider states its intent:
 
@@ -188,7 +198,7 @@ or a command requiring `StreamExists` fails before reading the stream.
 
 ### `Decision::Events` vs `Decision::Act`
 
-`decide` returns a `Decision<C>` (`crates/decider/trogon-decider/src/decision.rs`):
+`decide` returns a `Decision<C>` (`crates/decider/trogon-decider-engine/src/decision.rs`):
 
 ```rust
 #[non_exhaustive]
@@ -213,12 +223,12 @@ Each `.execute` call returns a new typestate `ActChain<C, S>` (`S: Steps<C>`, bu
 `First`/`Then` link types); these link types and `ActChain`/`ActRun`/`Steps` are
 `#[doc(hidden)]` implementation detail. Converting the finished chain into a
 `Result<Decision<C>, C::DecideError>` boxes the whole plan exactly once into an `Act<C>`, so
-`Decision` can hold either form as one uniform type. `evaluate_decision`
-(`crates/decider/trogon-decider/src/decision.rs`) is the shared entry point for the
-native runtime and the WASM guest bridge. It checks admission, calls `C::decide`
-and runs any `Act` steps in order. Each step's events are folded via
-`Evolve::evolve` before the next step runs. This is why `Decision::Act` behaves identically on both paths: neither path
-reimplements the stepping logic.
+`Decision` can hold either form. The native runtime and the WASM guest use
+the same internal engine. It checks admission once, calls `C::decide` and
+runs any `Act` steps in order. Each step applies its events with
+`Evolve::evolve` before the next step runs. All steps belong to the same
+command, so reaching a terminal state during a step does not start a new
+admission check.
 
 ## Why each append targets one stream
 
@@ -273,14 +283,20 @@ events and stream position from the same append.
 
 ```rust
 let success = execution.execute().await?;
-let state = success.state();
-let events = success.events();
-let position = success.stream_position();
+let position = success.stream_position;
+let events = success.events;
+let state = success.state;
 ```
 
-Use `into_state()` to keep just the state or `into_parts()` to take
-`(position, events, state)` without copying. A background snapshot write owns
-a separate payload only when the runtime schedules a write.
+Borrow a field with `&` or move it out directly. Neither operation clones the
+value. A background snapshot write owns a separate payload only when the
+runtime schedules a write.
+
+Before a dependent operation such as an OAuth exchange, `validate_command`
+can check a command against supplied state. To confirm a redelivery after
+checking its identity and preceding revision, `verify_recorded_event` compares
+the recorded type and bytes with the entire single-event decision. Both
+return `()` on success. Neither exposes a proposed batch or authorizes an append.
 
 When a host recovers a previously acknowledged write, it can use
 `CommandSuccess::recover(prior_state, events, position)`. The host identifies
@@ -689,7 +705,7 @@ sequence plus one).
 
 The same `Decider` logic can be compiled to a WASM component and executed by
 `trogon-decider-wasm-runtime` instead of running natively. Both paths share the same
-`decide`/`evolve` semantics (via `evaluate_decision`) and the same event codec, so a decider
+`decide`/`evolve` semantics and the same event codec, so a decider
 behaves identically whether it runs natively or as a guest.
 
 ### `export_decider!` and the WIT contract
@@ -839,8 +855,8 @@ serialize that state directly. The host persists the bytes at the acknowledged
 position only after a successful append. A conflict discards the attempt,
 including any snapshot bytes.
 
-On the host, `execute().await?` yields a `WasmCommandSuccess` with the appended
-events and stream position. The domain state stays in the guest.
+On the host, `execute().await?` yields a `WasmCommandSuccess` with public
+`events` and `stream_position` fields. The domain state stays in the guest.
 
 Build the guests with `mise run artifacts:wasm-components` and upgrade
 the host and guests together to `trogon:decider@0.8.0`. The descriptor no

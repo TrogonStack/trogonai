@@ -26,9 +26,9 @@ THEOREMS = {
     "pausedIsReachable", "resumedIsEnabled", "pausedReplayWireBytes", "completionMarksDisabledSchedule",
 }
 CONTROLS = {
-    "admitDeleted": ((EVOLVE,), "deletedRejectsResume", "resume id .Deleted none = .reject .ScheduleNotFound id"),
+    "admitDeleted": ((EVOLVE,), "deletedRejectsResume", "resume id .Deleted (some true) = .reject .AlreadyCompleted id"),
     "acceptDeleted": ((EVOLVE, DECIDE), "deletedRejectsResume",
-                      'resume id .Deleted none = .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (stringField 1 id)'),
+                      'resume id .Deleted (some true) = .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (stringField 1 id)'),
     "reviveDeleted": ((EVOLVE,), "deletedStaysDeleted",
                       "(evolve .Deleted none .Resumed).1 = .Enabled"),
     "rejectAll": ((EVOLVE,), "incompleteCanResume",

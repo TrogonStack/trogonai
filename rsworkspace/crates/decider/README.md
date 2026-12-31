@@ -12,18 +12,20 @@ component and driven by a sandboxed host. Both persist through the same storage-
 decider never learns whether it is backed by an in-memory test double or NATS JetStream, nor which
 path is executing it.
 
-Eight crates keep three dependency sets apart. The domain crate compiles for `wasm32` and pulls
+The crates separate domain logic, storage and guest execution. The domain crate compiles for `wasm32` and pulls
 nothing but `thiserror`, the JetStream adapter pulls `async-nats`, and the WASM host pulls
 `wasmtime`. Merged into one crate, all three would reach everyone at once: a NATS client for tests
 that never touch JetStream, a wasm engine for services that never load a component, a broken
 `wasm32` build for anything importing storage. Dependencies run one way, adapters onto the runtime,
-runtime onto domain, domain onto nothing.
+runtime onto domain, domain onto the shared engine and codecs.
 
 ## The crates
 
 - **[trogon-decider](./trogon-decider/README.md)** is the domain: the `Decider` trait,
   `Decision`/`Act`, `Events`, `WritePrecondition`, and the `EventEncode`/`EventDecode`/`EventType`
   codec traits. No I/O, which is what lets everything else sit on top of it.
+- **[trogon-decider-engine](./trogon-decider-engine/README.md)** owns admission and
+  evaluates decisions for the native runtime, the WASM guest and domain tests.
 - **[trogon-decider-runtime](./trogon-decider-runtime/README.md)** is the native execution boundary:
   `CommandExecution` over the storage-neutral `StreamRead`, `StreamAppend`, `SnapshotRead`, and
   `SnapshotWrite` ports. It picks no backend, so an adapter stays a thin translation to its own SDK.

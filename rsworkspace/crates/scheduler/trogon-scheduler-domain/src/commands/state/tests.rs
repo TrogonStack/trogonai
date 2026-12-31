@@ -3,6 +3,10 @@ use trogonai_scheduler_proto::v1;
 
 use super::*;
 
+fn evolve(state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state_v1::State, EvolveError> {
+    ScheduleState::try_from(state)?.evolve(event).map(Into::into)
+}
+
 fn state(value: state_v1::StateValue) -> state_v1::State {
     state_v1::State {
         completed: None,

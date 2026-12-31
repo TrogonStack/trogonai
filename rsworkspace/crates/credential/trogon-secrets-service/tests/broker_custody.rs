@@ -1,7 +1,8 @@
 #![allow(clippy::expect_used)]
 
 use buffa::MessageField;
-use trogon_decider::{DecisionError, Evolve, Terminal, evaluate_decision};
+use trogon_decider::testing::evaluate_decision;
+use trogon_decider::{DecisionError, Evolve, Terminal};
 use trogon_secrets_service::broker::codec::CustodyOperationEventEnvelope as CustodyOperationEvent;
 use trogon_secrets_service::broker::custody::{
     CustodyOperationCommandError, CustodyOperationEvolveError, CustodyOperationOutcome, CustodyOperationState,

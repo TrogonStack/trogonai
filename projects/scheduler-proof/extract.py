@@ -17,9 +17,10 @@ CODEC_TRAITS = Path("crates/decider/trogon-decider-codec")
 DECIDE = DOMAIN / "src/commands/resume_schedule.rs"
 EVOLVE = DOMAIN / "src/commands/state.rs"
 DECIDER = Path("crates/decider/trogon-decider")
-ADMISSION = DECIDER / "src/decider_state.rs"
-EVALUATE = DECIDER / "src/decision.rs"
-CRATES = (DOMAIN, WIRE, CODEC_TRAITS, DECIDER, Path("crates/platform/trogonai-base-proto"))
+ENGINE = Path("crates/decider/trogon-decider-engine")
+ADMISSION = ENGINE / "src/decider_state.rs"
+EVALUATE = ENGINE / "src/decision.rs"
+CRATES = (DOMAIN, WIRE, CODEC_TRAITS, DECIDER, ENGINE, Path("crates/platform/trogonai-base-proto"))
 SNAPSHOT_TREES = (*CRATES, Path(".cargo"))
 EXCLUDED = {".git", "target"}
 ENCODER = WIRE / "src/gen/trogonai.scheduler.schedules.v1.schedule_resumed.rs"
@@ -89,18 +90,15 @@ def extract(tools, workspace, crate, output):
 def mutation(path, control):
     text = path.read_text()
     if control in ("admitDeleted", "acceptDeleted") and path.name == EVOLVE.name:
-        old = "matches!(self.lifecycle(), Lifecycle::Deleted).then_some(&ScheduleOutcome::Removed)"
-        new = "None"
+        old = "Lifecycle::Deleted => Some(&ScheduleOutcome::Removed)"
+        new = "Lifecycle::Deleted => None"
     elif control == "acceptDeleted":
-        old = "Lifecycle::Missing | Lifecycle::Deleted =>"
-        new = """Lifecycle::Deleted => Ok(Decision::event(ScheduleEvent::from(ScheduleResumed {
-                id: command.id.clone(),
-            }))),
-            Lifecycle::Missing =>"""
+        old = "if state.is_completed() {"
+        new = "if state.is_completed() && state.lifecycle() == Lifecycle::PresentDisabled {"
     elif control == "reviveDeleted":
         old = """Some(ScheduleEventCase::ScheduleResumed(_)) => {
-            if current_state == Lifecycle::Deleted {
-                Lifecycle::Deleted"""
+                if current_state == Lifecycle::Deleted {
+                    Lifecycle::Deleted"""
         new = old.rsplit("::", 1)[0] + "::PresentEnabled"
     elif control == "rejectAll":
         old, new = "self.0.completed == Some(true)", "true"

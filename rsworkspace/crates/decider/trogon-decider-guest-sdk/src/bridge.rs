@@ -1,7 +1,7 @@
 use trogon_decider::{
     Decider, DecisionError, EventData, EventDecode, EventEncode, EventType, Evolve, EvolveError, TerminalOutcome,
-    evaluate_decision,
 };
+use trogon_decider_engine::evaluate_decision;
 
 use crate::{ErrorDetails, ReplayError};
 
@@ -199,7 +199,7 @@ where
     }
 }
 
-/// Decides and evolves a command through the same [`evaluate_decision`] path the native
+/// Decides and evolves a command through the same `evaluate_decision` path the native
 /// runtime uses, so a [`Decision::Act`](trogon_decider::Decision::Act) plan's steps observe
 /// exactly the state they would observe natively. Returns the resulting state only after
 /// the entire event batch encodes successfully.

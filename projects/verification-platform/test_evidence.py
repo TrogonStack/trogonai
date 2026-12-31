@@ -72,6 +72,8 @@ class EvidenceTest(unittest.TestCase):
         tracked = ev.programs()["hydro"].inputs
         for path in ("build.rs", "src/lib.rs", ".config/mise/config.toml", "tests/decisions.rs"):
             self.assertIn(f"projects/hydro-verification/{path}", tracked)
+        self.assertIn("rsworkspace/crates/decider/trogon-decider/src/lib.rs", tracked)
+        self.assertIn("rsworkspace/crates/decider/trogon-decider-engine/src/decision.rs", tracked)
         self.assertIn("rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs", tracked)
 
     def test_hydro_cannot_swap_the_exploration_counts_or_test_names(self):
@@ -283,8 +285,11 @@ class OwnerEvidenceTest(unittest.TestCase):
         name = "scheduler-proof"
         self.assertEqual(ev.programs()[name].argv[-1], "--check")
         self.assertIn("admitDeleted", ev.owner.SCHEDULER_CONTROLS)
-        for source in ("decider/trogon-decider/src/decider_state.rs", "decider/trogon-decider/src/decision.rs",
-                       "scheduler/trogon-scheduler-domain/src/commands/state.rs"):
+        for source in (
+            "decider/trogon-decider-engine/src/decider_state.rs",
+            "decider/trogon-decider-engine/src/decision.rs",
+            "scheduler/trogon-scheduler-domain/src/commands/state.rs",
+        ):
             self.assertIn(f"rsworkspace/crates/{source}", ev.programs()[name].inputs)
         path = ev.owner.SOURCES[name] + "/Properties.lean"
         content = (ev.ROOT / path).read_bytes()

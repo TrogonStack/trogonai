@@ -1,6 +1,8 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Model access protobuf types: provider connections, credentials and management.
 
+mod codec;
+
 #[allow(clippy::all)]
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",

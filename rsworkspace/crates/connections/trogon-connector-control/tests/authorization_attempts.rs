@@ -172,7 +172,7 @@ fn begin() -> (
     AuthorizationAttemptState,
     Vec<authorization_attempts::AuthorizationAttemptEvent>,
 ) {
-    let result = trogon_decider::evaluate_decision(
+    let result = trogon_decider::testing::evaluate_decision(
         AuthorizationAttemptState::default(),
         &BeginAuthorization(begin_command()),
     )
@@ -276,13 +276,13 @@ fn decider_walks_the_consent_lifecycle() {
         Some(attempts_v1::AuthorizationAttemptPhase::AwaitingConsent)
     );
 
-    let (state, _) = trogon_decider::evaluate_decision(state, &claim()).expect("claim");
+    let (state, _) = trogon_decider::testing::evaluate_decision(state, &claim()).expect("claim");
     assert_eq!(
         state.phase(),
         Some(attempts_v1::AuthorizationAttemptPhase::CallbackClaimed)
     );
 
-    let (state, events) = trogon_decider::evaluate_decision(state, &start_exchange()).expect("exchange");
+    let (state, events) = trogon_decider::testing::evaluate_decision(state, &start_exchange()).expect("exchange");
     assert_eq!(state.phase(), Some(attempts_v1::AuthorizationAttemptPhase::Exchanging));
     let encoded = events.first().encode().expect("encode");
     let text = String::from_utf8_lossy(&encoded);
@@ -290,10 +290,10 @@ fn decider_walks_the_consent_lifecycle() {
     assert!(!text.contains("verifier-sentinel"));
     assert!(!text.contains("authorization_url"));
 
-    let (state, _) = trogon_decider::evaluate_decision(state, &capture(&["read", "write"])).expect("capture");
+    let (state, _) = trogon_decider::testing::evaluate_decision(state, &capture(&["read", "write"])).expect("capture");
     assert!(state.present().expect("present").captured.is_set());
     assert!(state.terminal_outcome().is_none());
-    let (state, _) = trogon_decider::evaluate_decision(state, &complete(1)).expect("complete");
+    let (state, _) = trogon_decider::testing::evaluate_decision(state, &complete(1)).expect("complete");
     assert_eq!(state.phase(), Some(attempts_v1::AuthorizationAttemptPhase::Completed));
     assert_eq!(
         state.terminal_outcome(),
@@ -305,14 +305,15 @@ fn decider_walks_the_consent_lifecycle() {
 #[test]
 fn persisted_events_carry_no_oauth_material() {
     let (state, mut events) = begin();
-    let (state, claim_events) = trogon_decider::evaluate_decision(state, &claim()).expect("claim");
+    let (state, claim_events) = trogon_decider::testing::evaluate_decision(state, &claim()).expect("claim");
     events.extend(claim_events.into_vec());
-    let (state, exchange_events) = trogon_decider::evaluate_decision(state, &start_exchange()).expect("exchange");
+    let (state, exchange_events) =
+        trogon_decider::testing::evaluate_decision(state, &start_exchange()).expect("exchange");
     events.extend(exchange_events.into_vec());
     let (state, capture_events) =
-        trogon_decider::evaluate_decision(state, &capture(&["read", "write"])).expect("capture");
+        trogon_decider::testing::evaluate_decision(state, &capture(&["read", "write"])).expect("capture");
     events.extend(capture_events.into_vec());
-    let (_, complete_events) = trogon_decider::evaluate_decision(state, &complete(1)).expect("complete");
+    let (_, complete_events) = trogon_decider::testing::evaluate_decision(state, &complete(1)).expect("complete");
     events.extend(complete_events.into_vec());
 
     fn assert_no_material(value: &serde_json::Value) {
@@ -354,14 +355,14 @@ fn callback_binding_and_exchange_fence_are_enforced() {
         claim.browser_binding_digest = attempts_v1::BrowserBindingDigest { value: vec![1; 32] }.into();
     }
     assert_eq!(
-        trogon_decider::evaluate_decision(state.clone(), &wrong).unwrap_err(),
+        trogon_decider::testing::evaluate_decision(state.clone(), &wrong).unwrap_err(),
         trogon_decider::DecisionError::Rejected(
             authorization_attempts::AuthorizationAttemptCommandError::CallbackRejected
         )
     );
 
-    let (state, _) = trogon_decider::evaluate_decision(state, &claim()).expect("claim");
-    let (state, _) = trogon_decider::evaluate_decision(state, &start_exchange()).expect("exchange");
+    let (state, _) = trogon_decider::testing::evaluate_decision(state, &claim()).expect("claim");
+    let (state, _) = trogon_decider::testing::evaluate_decision(state, &start_exchange()).expect("exchange");
     let cancel = AttemptTransition::Cancel(attempts_v1::CancelAuthorization {
         attempt_id: types::AuthorizationAttemptId {
             value: "attempt".to_owned(),
@@ -370,7 +371,7 @@ fn callback_binding_and_exchange_fence_are_enforced() {
         resource_parent: parent().into(),
     });
     assert_eq!(
-        trogon_decider::evaluate_decision(state, &cancel).unwrap_err(),
+        trogon_decider::testing::evaluate_decision(state, &cancel).unwrap_err(),
         trogon_decider::DecisionError::Rejected(authorization_attempts::AuthorizationAttemptCommandError::ExchangeSent)
     );
 }
@@ -383,21 +384,23 @@ fn expiry_distinguishes_an_ended_attempt_from_an_exchange_in_flight() {
         attempt_id: attempt_id.clone(),
         resource_parent: parent().into(),
     });
-    let (expired, _) = trogon_decider::evaluate_decision(state.clone(), &expire).expect("expire before exchange");
+    let (expired, _) =
+        trogon_decider::testing::evaluate_decision(state.clone(), &expire).expect("expire before exchange");
     assert_eq!(
-        trogon_decider::evaluate_decision(expired, &expire).unwrap_err(),
+        trogon_decider::testing::evaluate_decision(expired, &expire).unwrap_err(),
         trogon_decider::DecisionError::Terminal(authorization_attempts::AuthorizationAttemptOutcome::Expired)
     );
 
-    let (claimed, _) = trogon_decider::evaluate_decision(state, &claim()).expect("claim");
-    let (sent, _) = trogon_decider::evaluate_decision(claimed, &start_exchange()).expect("exchange");
+    let (claimed, _) = trogon_decider::testing::evaluate_decision(state, &claim()).expect("claim");
+    let (sent, _) = trogon_decider::testing::evaluate_decision(claimed, &start_exchange()).expect("exchange");
     let unknown = AttemptTransition::RecordExchangeUnknown(attempts_v1::RecordExchangeUnknown {
         attempt_id,
         resource_parent: parent().into(),
     });
-    let (pending, _) = trogon_decider::evaluate_decision(sent, &unknown).expect("record unknown exchange result");
+    let (pending, _) =
+        trogon_decider::testing::evaluate_decision(sent, &unknown).expect("record unknown exchange result");
     assert_eq!(
-        trogon_decider::evaluate_decision(pending, &expire).unwrap_err(),
+        trogon_decider::testing::evaluate_decision(pending, &expire).unwrap_err(),
         trogon_decider::DecisionError::Rejected(authorization_attempts::AuthorizationAttemptCommandError::ExchangeSent)
     );
 }
@@ -405,10 +408,10 @@ fn expiry_distinguishes_an_ended_attempt_from_an_exchange_in_flight() {
 #[test]
 fn capture_decides_scope_and_account_failures() {
     let (state, _) = begin();
-    let (state, _) = trogon_decider::evaluate_decision(state, &claim()).expect("claim");
-    let (state, _) = trogon_decider::evaluate_decision(state, &start_exchange()).expect("exchange");
+    let (state, _) = trogon_decider::testing::evaluate_decision(state, &claim()).expect("claim");
+    let (state, _) = trogon_decider::testing::evaluate_decision(state, &start_exchange()).expect("exchange");
     let (failed, events) =
-        trogon_decider::evaluate_decision(state, &capture(&["write"])).expect("capture decides failure");
+        trogon_decider::testing::evaluate_decision(state, &capture(&["write"])).expect("capture decides failure");
     assert_eq!(failed.phase(), Some(attempts_v1::AuthorizationAttemptPhase::Failed));
     assert_eq!(
         failed.terminal_outcome(),
@@ -438,15 +441,15 @@ fn capture_decides_scope_and_account_failures() {
     .into();
     let mut begin_reconnect = begin_command();
     begin_reconnect.target = reconnect_target.into();
-    let (state, _) = trogon_decider::evaluate_decision(
+    let (state, _) = trogon_decider::testing::evaluate_decision(
         AuthorizationAttemptState::default(),
         &BeginAuthorization(begin_reconnect),
     )
     .expect("begin reconnect");
-    let (state, _) = trogon_decider::evaluate_decision(state, &claim()).expect("claim");
-    let (state, _) = trogon_decider::evaluate_decision(state, &start_exchange()).expect("exchange");
-    let (failed, _) =
-        trogon_decider::evaluate_decision(state, &capture(&["read", "write"])).expect("capture decides mismatch");
+    let (state, _) = trogon_decider::testing::evaluate_decision(state, &claim()).expect("claim");
+    let (state, _) = trogon_decider::testing::evaluate_decision(state, &start_exchange()).expect("exchange");
+    let (failed, _) = trogon_decider::testing::evaluate_decision(state, &capture(&["read", "write"]))
+        .expect("capture decides mismatch");
     let failure = failed.present().expect("present").failure.as_option().expect("failure");
     assert_eq!(
         failure.reason.as_known(),
@@ -514,7 +517,7 @@ async fn jetstream_store_uses_protected_history_and_recovers_commands() {
         ))),
     }
     .into();
-    trogon_decider::evaluate_decision(AuthorizationAttemptState::default(), &foreign_begin)
+    trogon_decider::testing::evaluate_decision(AuthorizationAttemptState::default(), &foreign_begin)
         .expect("foreign command is valid in its own project");
     assert!(matches!(
         store.begin(command_id, &foreign_begin).await,

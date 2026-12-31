@@ -5,13 +5,16 @@ use async_nats::jetstream::Context;
 use async_nats::jetstream::context::{GetStreamError, PublishAckFuture, PublishError};
 use async_nats::jetstream::message::OutboundMessage;
 use buffa::{Message, MessageName};
-use trogon_decider::{Decider, DecisionError, WritePrecondition, evaluate_decision};
+use trogon_decider::{Decider, DecisionError, EventPayloadError, WritePrecondition};
 use trogon_decider_nats::{StreamStoreError, StreamSubject, append_stream};
-use trogon_decider_runtime::{CommandId, Event, EventId, StreamEvent, StreamPosition};
+use trogon_decider_runtime::{
+    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, CommandId, EventId, ReadFrom,
+    ReadStreamRequest, ReadStreamResponse, ReplayError, StoreError, StreamAppend, StreamEvent, StreamPosition,
+    StreamRead, StreamWritePrecondition, verify_recorded_event,
+};
 use trogon_nats::jetstream::JetStreamPublishMessage;
 use trogon_secrets_client::TenantAccount;
 use trogonai_model_access_proto::provider_connections::v1alpha1;
-use trogonai_model_access_proto::provider_connections::v1alpha1::provider_connection_event::Event as Transition;
 
 use super::commands::domain::{ProviderConnectionId, ProviderValidationId};
 use super::commands::{
@@ -43,6 +46,8 @@ pub enum ProviderConnectionManagementError {
     Open(#[source] GetStreamError),
     #[error("could not read protected provider connection history")]
     History(#[from] ProviderConnectionHistoryError),
+    #[error("could not replay authorized provider connection history")]
+    Replay(#[source] ReplayError<EvolveError, EventPayloadError<buffa::DecodeError>>),
     #[error("provider connection operation is no longer authorized")]
     Denied,
     #[error("provider connection is already registered")]
@@ -184,7 +189,7 @@ impl ProviderConnectionManagement {
     ) -> Result<Option<StreamPosition>, ProviderConnectionManagementError> {
         let subject = self.history.subject(tenant, connection_id)?;
         let history = self.read_history(&subject, connection_id).await?;
-        let id = scoped_event_id(command_id, &subject);
+        let id = scoped_command_id(command_id, &subject).event_id(0);
         let Some((_, stored)) = find_delivery(&history, id, Some(expected_revision))? else {
             return Ok(None);
         };
@@ -241,7 +246,7 @@ impl ProviderConnectionManagement {
                 StreamId = ProviderConnectionId,
                 State = ProviderConnectionState,
                 Event = v1alpha1::ProviderConnectionEvent,
-            >,
+            > + Sync,
         ProviderConnectionManagementError: From<C::DecideError>,
     {
         match (C::WRITE_PRECONDITION, expected) {
@@ -250,7 +255,8 @@ impl ProviderConnectionManagement {
         }
         let connection_id = command.stream_id();
         let subject = self.history.subject(tenant, connection_id)?;
-        let event_id = scoped_event_id(command_id, &subject);
+        let scoped = scoped_command_id(command_id, &subject);
+        let event_id = scoped.event_id(0);
         let history = self.read_history(&subject, connection_id).await?;
         if !authorize(&history.state).await {
             return Err(ProviderConnectionManagementError::Denied);
@@ -261,20 +267,32 @@ impl ProviderConnectionManagement {
         if history.position() != expected {
             return Err(revision_conflict(expected, history.position()));
         }
-        let event = decide_event(history.state, command, event_id)?;
-        if not_after.is_some_and(|deadline| SystemTime::now() >= deadline) {
-            return Err(ProviderConnectionManagementError::ReceiptExpired);
-        }
-        let append = append_stream(
-            &self.publisher,
-            subject.clone(),
-            Some(expected.map_or(0, StreamPosition::as_u64)),
-            &[event],
-        )
-        .await;
-        match append {
-            Ok(position) => Ok(position),
-            Err(error) => {
+        let store = AuthorizedStream {
+            connection_id,
+            subject: &subject,
+            history: &history,
+            publisher: &self.publisher,
+            not_after,
+        };
+        match CommandExecution::new(&store, command)
+            .with_command_id(scoped)
+            .with_expected_revision(expected)
+            .execute()
+            .await
+        {
+            Ok(success) => Ok(success.stream_position),
+            Err(CommandError::Decision(DecisionError::Terminal(ProviderConnectionOutcome::Revoked))) => {
+                Err(ProviderConnectionManagementError::Revoked)
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(source))) => Err(source.into()),
+            Err(CommandError::Decision(DecisionError::Evolve(source))) => {
+                Err(ProviderConnectionManagementError::Evolve(source))
+            }
+            Err(CommandError::Replay(error)) => Err(ProviderConnectionManagementError::Replay(error)),
+            Err(CommandError::Encode(_)) => Err(ProviderConnectionManagementError::UnsupportedDecision),
+            Err(CommandError::Admission(_)) => Err(ProviderConnectionManagementError::UnsupportedPrecondition),
+            Err(CommandError::Store(StoreError::ReadSnapshot(never))) => match never {},
+            Err(CommandError::Store(StoreError::Append(ProviderConnectionManagementError::Append(error)))) => {
                 let Ok(history) = self.read_history(&subject, connection_id).await else {
                     return Err(ProviderConnectionManagementError::Append(error));
                 };
@@ -286,6 +304,7 @@ impl ProviderConnectionManagement {
                 }
                 Err(ProviderConnectionManagementError::Append(error))
             }
+            Err(CommandError::Store(StoreError::ReadStream(error) | StoreError::Append(error))) => Err(error),
         }
     }
 
@@ -301,10 +320,10 @@ impl ProviderConnectionManagement {
     }
 }
 
-fn scoped_event_id(command_id: CommandId, subject: &StreamSubject) -> EventId {
+fn scoped_command_id(command_id: CommandId, subject: &StreamSubject) -> CommandId {
     // JetStream deduplicates event identities across the entire physical stream.
     let key = format!("provider-connection-transition:{}", subject.as_str());
-    CommandId::derive(&command_id.as_uuid(), key.as_bytes()).event_id(0)
+    CommandId::derive(&command_id.as_uuid(), key.as_bytes())
 }
 
 fn revision_conflict(
@@ -348,49 +367,75 @@ where
             State = ProviderConnectionState,
             Event = v1alpha1::ProviderConnectionEvent,
         >,
-    ProviderConnectionManagementError: From<C::DecideError>,
 {
     let before = fold_events(command.stream_id(), preceding)?;
-    let expected = decide_event(before, command, stored.event.id)
+    verify_recorded_event(before, command, &stored.event)
         .map_err(|_| ProviderConnectionManagementError::CommandConflict)?;
-    if stored.event.r#type != expected.r#type || stored.event.content != expected.content {
-        return Err(ProviderConnectionManagementError::CommandConflict);
-    }
     Ok(stored.stream_position)
 }
 
-fn decide_event<C>(
-    state: ProviderConnectionState,
-    command: &C,
-    event_id: EventId,
-) -> Result<Event, ProviderConnectionManagementError>
-where
-    C: Decider<State = ProviderConnectionState, Event = v1alpha1::ProviderConnectionEvent>,
-    ProviderConnectionManagementError: From<C::DecideError>,
-{
-    let (_, events) = evaluate_decision(state, command).map_err(|error| match error {
-        DecisionError::Terminal(ProviderConnectionOutcome::Revoked) => ProviderConnectionManagementError::Revoked,
-        DecisionError::Rejected(source) => source.into(),
-        DecisionError::Evolve(source) => ProviderConnectionManagementError::Evolve(source),
-    })?;
-    let mut events = events.into_vec();
-    if events.len() != 1 {
-        return Err(ProviderConnectionManagementError::UnsupportedDecision);
-    }
-    match events.pop().and_then(|event| event.event) {
-        Some(Transition::Registered(registered)) => Ok(encoded(event_id, registered.as_ref())),
-        Some(Transition::Activated(activated)) => Ok(encoded(event_id, activated.as_ref())),
-        Some(Transition::Revoked(revoked)) => Ok(encoded(event_id, revoked.as_ref())),
-        _ => Err(ProviderConnectionManagementError::UnsupportedDecision),
+// Reuse the exact protected prefix that passed authorization. A concurrent
+// change must conflict at append rather than authorize a different history.
+struct AuthorizedStream<'a> {
+    connection_id: &'a ProviderConnectionId,
+    subject: &'a StreamSubject,
+    history: &'a LoadedHistory,
+    publisher: &'a ProtectedStreamPublisher,
+    not_after: Option<SystemTime>,
+}
+
+impl StreamRead<ProviderConnectionId> for AuthorizedStream<'_> {
+    type Error = ProviderConnectionManagementError;
+
+    async fn read_stream(
+        &self,
+        request: ReadStreamRequest<'_, ProviderConnectionId>,
+    ) -> Result<ReadStreamResponse, Self::Error> {
+        if request.stream_id != self.connection_id {
+            return Err(ProviderConnectionHistoryError::ConnectionMismatch.into());
+        }
+        let events = &self.history.events;
+        let start = match request.from {
+            ReadFrom::Beginning => 0,
+            ReadFrom::Position(position) => events.partition_point(|event| event.stream_position < position),
+        };
+        Ok(ReadStreamResponse {
+            current_position: self.history.position(),
+            events: events[start..].to_vec(),
+        })
     }
 }
 
-fn encoded<T: Message + MessageName>(id: EventId, body: &T) -> Event {
-    Event {
-        id,
-        r#type: T::FULL_NAME.to_owned(),
-        content: body.encode_to_vec(),
-        headers: Default::default(),
+impl StreamAppend<ProviderConnectionId> for AuthorizedStream<'_> {
+    type Error = ProviderConnectionManagementError;
+
+    async fn append_stream(
+        &self,
+        request: AppendStreamRequest<'_, ProviderConnectionId>,
+    ) -> Result<AppendStreamResponse, Self::Error> {
+        if request.stream_id != self.connection_id {
+            return Err(ProviderConnectionHistoryError::ConnectionMismatch.into());
+        }
+        let position = self.history.position();
+        if request.stream_write_precondition != StreamWritePrecondition::from(position) {
+            return Err(ProviderConnectionManagementError::UnsupportedPrecondition);
+        }
+        if request.events.len() != 1 {
+            return Err(ProviderConnectionManagementError::UnsupportedDecision);
+        }
+        if self.not_after.is_some_and(|deadline| SystemTime::now() >= deadline) {
+            return Err(ProviderConnectionManagementError::ReceiptExpired);
+        }
+
+        let stream_position = append_stream(
+            self.publisher,
+            self.subject.clone(),
+            Some(position.map_or(0, StreamPosition::as_u64)),
+            request.events,
+        )
+        .await
+        .map_err(ProviderConnectionManagementError::Append)?;
+        Ok(AppendStreamResponse { stream_position })
     }
 }
 

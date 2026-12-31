@@ -1993,9 +1993,31 @@ fn required_command_rule_uses_required_stream_write_precondition() {
 }
 
 #[test]
+fn recovery_requires_the_entire_decision_to_match_the_recorded_event() {
+    let command = TestCommand::new("alpha", TestAction::Register);
+    let mut recorded = stream_event(1, TestEvent::Registered { id: "alpha".into() }).event;
+    crate::verify_recorded_event(TestState::Missing, &command, &recorded).unwrap();
+    let batch = TestCommand::new("alpha", TestAction::RegisterThenDisable);
+    assert!(matches!(
+        crate::verify_recorded_event(TestState::Missing, &batch, &recorded),
+        Err(crate::VerificationError::Mismatch)
+    ));
+    let different = TestCommand::new("beta", TestAction::Register);
+    assert!(matches!(
+        crate::verify_recorded_event(TestState::Missing, &different, &recorded),
+        Err(crate::VerificationError::Mismatch)
+    ));
+    recorded.r#type.push_str(".other");
+    assert!(matches!(
+        crate::verify_recorded_event(TestState::Missing, &command, &recorded),
+        Err(crate::VerificationError::Mismatch)
+    ));
+}
+
+#[test]
 fn required_register_decision_rejects_present_state() {
     let command = RequiredRegisterCommand::new("alpha");
-    let error = trogon_decider::evaluate_decision(TestState::Present { enabled: true }, &command).unwrap_err();
+    let error = crate::validate_command(TestState::Present { enabled: true }, &command).unwrap_err();
     assert_eq!(
         error,
         trogon_decider::DecisionError::Rejected(TestDecisionError::AlreadyRegistered)

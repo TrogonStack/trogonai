@@ -1,5 +1,6 @@
 use super::*;
-use trogon_decider::{DecisionError, evaluate_decision};
+use trogon_decider::DecisionError;
+use trogon_decider::testing::evaluate_decision;
 
 fn owner() -> InboxOwner {
     InboxOwner {

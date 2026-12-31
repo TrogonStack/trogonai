@@ -9,14 +9,14 @@ use futures::TryStreamExt as _;
 use std::collections::HashSet;
 
 use async_nats::jetstream::{self, kv};
-use trogon_decider::{Decider, DecisionError, Evolve, evaluate_decision};
+use trogon_decider::{Decider, DecisionError, Evolve};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventEncode as _, EventId, EventType as _, ReadFrom, ReadStreamRequest, StreamEvent,
-    StreamPosition, StreamRead,
+    CommandExecution, CommandId, EventId, ReadFrom, ReadStreamRequest, StreamEvent, StreamPosition, StreamRead,
+    VerificationError, verify_recorded_event,
 };
 use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
 use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
@@ -830,23 +830,16 @@ impl ConnectorRuntime {
             return Err(RuntimeError::CommandConflict);
         }
         let before = replay_connection_events(preceding)?;
-        let (_, events) = evaluate_decision(before, command).map_err(|error| match error {
-            DecisionError::Terminal(_) => RuntimeError::CommandConflict,
-            DecisionError::Rejected(error) => RuntimeError::Command(error.to_string()),
-            DecisionError::Evolve(error) => RuntimeError::Evolve(error.to_string()),
+        verify_recorded_event(before, command, &recorded.event).map_err(|error| match error {
+            VerificationError::Decision(DecisionError::Rejected(error)) => RuntimeError::Command(error.to_string()),
+            VerificationError::Decision(DecisionError::Evolve(error)) => RuntimeError::Evolve(error.to_string()),
+            VerificationError::Decision(DecisionError::Terminal(_)) | VerificationError::Mismatch => {
+                RuntimeError::CommandConflict
+            }
+            VerificationError::EventType(error) | VerificationError::Payload(error) => {
+                RuntimeError::Decode(error.to_string())
+            }
         })?;
-        let [expected] = events.as_slice() else {
-            return Err(RuntimeError::CommandConflict);
-        };
-        let event_type = expected
-            .event_type()
-            .map_err(|error| RuntimeError::Decode(error.to_string()))?;
-        let content = expected
-            .encode()
-            .map_err(|error| RuntimeError::Decode(error.to_string()))?;
-        if recorded.event.r#type != event_type || recorded.event.content != content {
-            return Err(RuntimeError::CommandConflict);
-        }
         Ok(Some(recorded.stream_position.as_u64()))
     }
 

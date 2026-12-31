@@ -88,6 +88,24 @@ async fn persists_and_recovers_exact_lifecycle_deliveries_after_reopening() {
     ));
     let pending = management.read(&tenant, &connection).await.unwrap();
     assert_eq!(pending.revision, Some(registered));
+    let subject = management.history.subject(&tenant, &connection).unwrap();
+    let history = management.read_history(&subject, &connection).await.unwrap();
+    let [stored] = history.events.as_slice() else {
+        panic!("registration must append exactly one event");
+    };
+    let scope = format!("provider-connection-transition:{}", subject.as_str());
+    assert_eq!(
+        stored.event.id,
+        CommandId::derive(&command_id(1).as_uuid(), scope.as_bytes()).event_id(0)
+    );
+    assert_eq!(stored.event.r#type, v1alpha1::ProviderConnectionRegistered::FULL_NAME);
+    assert_eq!(
+        stored.event.content,
+        v1alpha1::ProviderConnectionRegistered {
+            registration: buffa::MessageField::some(registration.clone()),
+        }
+        .encode_to_vec()
+    );
     assert_eq!(
         lifecycle(&pending),
         Some(v1alpha1::ProviderConnectionLifecycle::Pending)
@@ -146,6 +164,10 @@ async fn persists_and_recovers_exact_lifecycle_deliveries_after_reopening() {
     let latest = reopened.read(&tenant, &connection).await.unwrap();
     assert_eq!(latest.revision, Some(revoked));
     assert_eq!(lifecycle(&latest), Some(v1alpha1::ProviderConnectionLifecycle::Revoked));
+    assert!(matches!(
+        reopened.revoke(&tenant, command_id(4), revoked, revoke.clone()).await,
+        Err(ProviderConnectionManagementError::Revoked)
+    ));
     assert_eq!(
         reopened.register(&tenant, command_id(1), register).await.unwrap(),
         registered

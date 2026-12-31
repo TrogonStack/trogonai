@@ -27,7 +27,7 @@ impl<S, Event> DeciderState<Event> for S where S: Default + Evolve<Event> + Term
 /// Callers cannot wrap an unchecked state themselves.
 ///
 /// ```compile_fail,E0451
-/// use trogon_decider::Active;
+/// use trogon_decider_engine::Active;
 ///
 /// fn unchecked<S>(state: &S) -> Active<S> {
 ///     Active { state }
@@ -37,7 +37,7 @@ impl<S, Event> DeciderState<Event> for S where S: Default + Evolve<Event> + Term
 /// A decision can read the checked state but cannot mutate it.
 ///
 /// ```compile_fail,E0594
-/// use trogon_decider::Active;
+/// use trogon_decider_engine::Active;
 ///
 /// fn change(mut state: Active<u64>) {
 ///     *state += 1;

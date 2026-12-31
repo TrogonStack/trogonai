@@ -41,9 +41,8 @@ the payload for encoding. Native stores keep using the protobuf payload type.
 `decide` returns a `Decision<Self>`, which is either a flat batch of events
 (`Decision::Events`) or an `Act` plan whose steps observe the state produced by previous
 steps and produce one ordered batch. The guest bridge
-(`decide_command` below) evaluates both forms through the same `evaluate_decision` entry point
-the native runtime uses, so a decider's WASM behavior is identical to its native behavior,
-`Decision::Act` included.
+and the native runtime use the same internal engine for admission, decisions and
+event application.
 
 `Self::Event` must also implement `EventEncode` (`encode(&self) -> Result<Vec<u8>, Error>`),
 `EventType` (`event_type(&self) -> Result<&'static str, Error>`), and `EventDecode`

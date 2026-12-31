@@ -22,6 +22,10 @@
 //! domain rejection as a storage problem, and it lets storage adapters stay
 //! focused on backend-specific read, append, and snapshot operations.
 //!
+//! ```compile_fail,E0432
+//! use trogon_decider_runtime::evaluate_decision;
+//! ```
+//!
 //! # Snapshot Policy
 //!
 //! The application selects a [`SnapshotPolicy`] when starting an execution.
@@ -106,6 +110,7 @@ pub mod snapshot;
 pub mod store_contract;
 /// Stream read/write contracts shared by event store backends.
 pub mod stream;
+mod verification;
 
 pub use admission::{
     AdmissionLimit, AdmissionLimitError, CommandAdmission, ConcurrencyAdmission, OverloadedError, WithoutAdmission,
@@ -150,6 +155,7 @@ pub use trogon_decider::testing;
 pub use trogon_decider::testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
 pub use trogon_decider::{
     Act, ActBuilder, Active, Decider, DeciderState, Decision, DecisionError, DecisionResult, Events, Evolve,
-    EvolveError, SnapshotRestoreError, StateSnapshot, Terminal, TerminalOutcome, WritePrecondition, evaluate_decision,
+    EvolveError, SnapshotRestoreError, StateSnapshot, Terminal, TerminalOutcome, WritePrecondition,
 };
 pub use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
+pub use verification::{VerificationError, validate_command, verify_recorded_event};

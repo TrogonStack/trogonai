@@ -13070,6 +13070,7 @@ version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
  "trogon-decider-codec",
+ "trogon-decider-engine",
  "trybuild",
 ]
 
@@ -13082,6 +13083,13 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "trogon-decider-engine"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -13108,6 +13116,7 @@ dependencies = [
  "buffa",
  "thiserror 2.0.21",
  "trogon-decider",
+ "trogon-decider-engine",
  "trogon-decider-guest-macros",
  "trogonai-scheduler-proto",
  "trybuild",
@@ -13200,6 +13209,7 @@ dependencies = [
  "tracing-subscriber",
  "trogon-decider",
  "trogon-decider-codec",
+ "trogon-decider-engine",
  "trogon-identity-types",
  "trogon-semconv",
  "trogon-std",
@@ -18116,6 +18126,7 @@ dependencies = [
  "buffa-types",
  "serde",
  "serde_json",
+ "trogon-decider-codec",
  "trogonai-base-proto",
  "trogonai-connection-types-proto",
  "trogonai-identity-proto",

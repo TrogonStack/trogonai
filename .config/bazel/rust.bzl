@@ -196,6 +196,7 @@ def workspace_crate(
         env = {},
         rustc_env = {},
         library_tags = [],
+        library_visibility = ["//visibility:public"],
         unit_test_args = [],
         unit_test_data = [],
         unit_test_tags = [],
@@ -218,6 +219,7 @@ def workspace_crate(
             on a `data` label.
         rustc_env: Environment for compiling every target.
         library_tags: Tags for the library target.
+        library_visibility: Packages allowed to depend on the native and wasm libraries.
         unit_test_args: Arguments for the library's unit test binary.
         unit_test_data: Additional runfiles required by unit tests.
         unit_test_tags: Tags for every unit test target, library and binaries.
@@ -303,6 +305,7 @@ def workspace_crate(
             test_deps = test_deps,
             test_proc_macro_deps = test_proc_macro_deps,
             library_tags = library_tags,
+            library_visibility = library_visibility,
             unit_test_args = unit_test_args,
             unit_test_data = unit_test_data,
             unit_test_tags = unit_test_tags,
@@ -328,6 +331,7 @@ def _crate_targets(
         test_deps,
         test_proc_macro_deps,
         library_tags,
+        library_visibility,
         unit_test_args,
         unit_test_data,
         unit_test_tags,
@@ -471,7 +475,7 @@ def _crate_targets(
         rustc_flags = library_rustc_flags,
         tags = library_tags,
         version = version,
-        visibility = ["//visibility:public"],
+        visibility = library_visibility,
         deps = normal_deps,
     )
 
@@ -532,7 +536,7 @@ def _crate_targets(
                 rustc_flags = _RUSTC_FLAGS,
                 target_compatible_with = ["@platforms//cpu:wasm32"],
                 version = version,
-                visibility = ["//visibility:public"],
+                visibility = library_visibility,
                 deps = settings["deps"] + build_script_deps,
             )
         if crate["component"]:

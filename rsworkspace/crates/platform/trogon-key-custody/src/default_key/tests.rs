@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use async_nats::jetstream::kv;
 use buffa::MessageField;
-use trogon_decider::evaluate_decision;
+use trogon_decider::testing::evaluate_decision;
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ensure_bucket};
 use trogon_decider_runtime::{CommandError, CommandId, InMemoryStore, StoreError, StreamAppendError, StreamPosition};
 use trogon_key_management::{

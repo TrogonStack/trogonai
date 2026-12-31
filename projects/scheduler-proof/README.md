@@ -65,8 +65,8 @@ translation is trusted. Aeneas supplies the Charon distribution. Its Lean
 backend cannot currently translate the original fold.
 
 The domain extraction treats generic Decider calls as opaque. The evaluator
-models the admission check in [`Active::try_new` and `Deref`](../../rsworkspace/crates/decider/trogon-decider/src/decider_state.rs)
-and the ordering in [`evaluate_decision`](../../rsworkspace/crates/decider/trogon-decider/src/decision.rs).
+models the admission check in [`Active::try_new` and `Deref`](../../rsworkspace/crates/decider/trogon-decider-engine/src/decider_state.rs)
+and the ordering in [`evaluate_decision`](../../rsworkspace/crates/decider/trogon-decider-engine/src/decision.rs).
 The runner checks the whitespace-normalized Rust definitions against reviewed
 hashes. A changed definition stops the proof for review. This source check
 leaves the correspondence between generic dispatch and the model as an
@@ -93,16 +93,17 @@ writers, recovery and durable persistence are outside this check.
 ## Interpret failures and evidence
 
 The controls change disposable Rust sources while keeping the properties
-fixed. Bypassing admission alone reaches the command's fallback for a missing
-or deleted schedule. The acceptance control also changes the command to
-emit a resume event for a deleted schedule. The runner requires a
+fixed. Removal preserves the completion flag. Bypassing admission alone
+lets a removed schedule reach the command's completion check. The acceptance
+control also limits that check to paused schedules, so a completed and
+removed schedule emits a resume event. The runner requires a
 failure at the intended theorem and a separate Lean witness for the changed
 behavior. A compilation error cannot pass a control.
 
 | Source change | Required counterexample |
 | --- | --- |
-| Bypass admission | Deleted with no completion flag reports `ScheduleNotFound` with the command ID |
-| Bypass admission and accept deleted | Deleted with no completion flag emits resume |
+| Bypass admission | A completed and removed schedule reports `AlreadyCompleted` with the command ID |
+| Bypass admission and accept deleted | A completed and removed schedule emits resume |
 | Revive on replay | Deleted followed by resume becomes enabled |
 | Reject every resume | Disabled with completion false rejects as completed |
 | Change the protobuf field | Disabled with completion absent encodes field 2 |
@@ -119,7 +120,7 @@ Every listed theorem must be free of Lean axioms.
 
 The runner fingerprints the disposable source files before extraction. It
 checks the workspace manifest, lockfile, Rust toolchain, Cargo configuration,
-Lean properties and files in the domain, protobuf and Decider crates,
+Lean properties and files in the domain, protobuf, Decider and Decider engine crates,
 including build scripts. It excludes `.git` and `target` directories.
 After restoring the mutations, it compares the snapshot and the checkout
 with the original fingerprints before publishing a result.

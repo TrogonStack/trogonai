@@ -417,6 +417,23 @@ fn replay_rejects_duplicate_live_variable_names() {
 }
 
 #[test]
+fn replay_and_restore_keep_the_recorded_vault_id() {
+    let recorded = VaultId::parse("vlt_811204f1-c169-5a92-9c7b-e6706fb4d644").unwrap();
+    let mut event = opened();
+    let Some(AgentVaultEventCase::AgentVaultOpened(value)) = &mut event.event else {
+        panic!("expected AgentVaultOpened");
+    };
+    value.project_id = ProjectId::parse("project-1").unwrap().to_proto().into();
+    value.owner_principal_id = PrincipalId::parse("alice").unwrap().to_proto().into();
+    value.vault_id = recorded.to_proto().into();
+    let vault = replay([event]).unwrap();
+    assert_eq!(vault.vault_id(), Some(recorded));
+    let mut snapshot = vault.as_ref().clone();
+    snapshot.identity_version = None;
+    assert_eq!(VaultState::try_from(snapshot), Ok(vault));
+}
+
+#[test]
 fn a_vault_opened_without_an_identity_version_is_v1_and_unknown_versions_are_refused() {
     let opened_under = |identity_version| {
         let mut event = opened();
@@ -434,6 +451,12 @@ fn a_vault_opened_without_an_identity_version_is_v1_and_unknown_versions_are_ref
         assert_eq!(
             opened_under(Some(unknown)).unwrap_err(),
             EvolveError::UnknownIdentityVersion
+        );
+        let mut snapshot = vault_with([opened()]).as_ref().clone();
+        snapshot.identity_version = Some(unknown);
+        assert_eq!(
+            VaultState::try_from(snapshot),
+            Err(crate::StateInvariantError("identity_version"))
         );
     }
 }

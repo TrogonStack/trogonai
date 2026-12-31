@@ -34,14 +34,6 @@ impl Default for ScheduleState {
     }
 }
 
-impl Evolve<v1::ScheduleEvent> for ScheduleState {
-    type Error = EvolveError;
-
-    fn evolve(self, event: &v1::ScheduleEvent) -> Result<Self, Self::Error> {
-        transition(self, event)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScheduleOutcome {
     Removed,
@@ -107,89 +99,87 @@ pub enum EvolveError {
     Lifecycle(#[from] LifecycleError),
 }
 
-pub fn evolve(state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state_v1::State, EvolveError> {
-    transition(ScheduleState::try_from(state)?, event).map(Into::into)
-}
+impl Evolve<v1::ScheduleEvent> for ScheduleState {
+    type Error = EvolveError;
 
-fn transition(current: ScheduleState, event: &v1::ScheduleEvent) -> Result<ScheduleState, EvolveError> {
-    let mut state = current.0;
-    let current_state = current.1;
-
-    let next_state = match &event.event {
-        Some(ScheduleEventCase::ScheduleCreated(inner)) => {
-            // A creation event must carry the schedule and a resolvable status; reject malformed
-            // ones rather than promoting them to a present state with empty/assumed fields.
-            if inner.schedule.as_option().is_none() {
-                return Err(EvolveError::MissingSchedule);
-            }
-            let status = inner.status.as_option().ok_or(EvolveError::MissingStatus)?;
-            let status_kind = status.kind.as_ref().ok_or(EvolveError::MissingStatus)?;
-            state.last_occurrence_at = MessageField::default();
-            state.last_occurrence_sequence = None;
-            state.pending_occurrence_at = MessageField::default();
-            state.completed = None;
-            state.schedule = inner.schedule.clone();
-            if current_state == Lifecycle::Deleted {
-                Lifecycle::Deleted
-            } else if matches!(status_kind, ScheduleStatusKind::Paused(_)) {
-                Lifecycle::PresentDisabled
-            } else {
-                Lifecycle::PresentEnabled
-            }
-        }
-        Some(ScheduleEventCase::ScheduleRemoved(_)) => {
-            state.pending_occurrence_at = MessageField::default();
-            Lifecycle::Deleted
-        }
-        Some(ScheduleEventCase::SchedulePaused(_)) => {
-            if current_state == Lifecycle::Deleted {
-                Lifecycle::Deleted
-            } else {
-                Lifecycle::PresentDisabled
-            }
-        }
-        Some(ScheduleEventCase::ScheduleResumed(_)) => {
-            if current_state == Lifecycle::Deleted {
-                Lifecycle::Deleted
-            } else {
-                // Resume is the boundary that discards an unrecorded paused wakeup
-                // so scheduling can re-arm from durable occurrence progress.
+    fn evolve(self, event: &v1::ScheduleEvent) -> Result<Self, Self::Error> {
+        let Self(mut state, current_state) = self;
+        let next_state = match &event.event {
+            Some(ScheduleEventCase::ScheduleCreated(inner)) => {
+                // A creation event must carry the schedule and a resolvable status; reject malformed
+                // ones rather than promoting them to a present state with empty/assumed fields.
+                if inner.schedule.as_option().is_none() {
+                    return Err(EvolveError::MissingSchedule);
+                }
+                let status = inner.status.as_option().ok_or(EvolveError::MissingStatus)?;
+                let status_kind = status.kind.as_ref().ok_or(EvolveError::MissingStatus)?;
+                state.last_occurrence_at = MessageField::default();
+                state.last_occurrence_sequence = None;
                 state.pending_occurrence_at = MessageField::default();
-                Lifecycle::PresentEnabled
+                state.completed = None;
+                state.schedule = inner.schedule.clone();
+                if current_state == Lifecycle::Deleted {
+                    Lifecycle::Deleted
+                } else if matches!(status_kind, ScheduleStatusKind::Paused(_)) {
+                    Lifecycle::PresentDisabled
+                } else {
+                    Lifecycle::PresentEnabled
+                }
             }
-        }
-        Some(ScheduleEventCase::ScheduleOccurrenceRecorded(inner)) => {
-            let occurrence_at = inner
-                .occurrence_at
-                .as_option()
-                .ok_or(EvolveError::MissingOccurrenceAt)?;
-            state.last_occurrence_at = MessageField::some(occurrence_at.clone());
-            state.last_occurrence_sequence = Some(
-                inner
-                    .occurrence_sequence
-                    .ok_or(EvolveError::MissingOccurrenceSequence)?,
-            );
-            state.pending_occurrence_at = MessageField::default();
-            current_state
-        }
-        Some(ScheduleEventCase::ScheduleOccurrenceScheduled(inner)) => {
-            let occurrence_at = inner
-                .occurrence_at
-                .as_option()
-                .ok_or(EvolveError::MissingOccurrenceAt)?;
-            state.pending_occurrence_at = MessageField::some(occurrence_at.clone());
-            current_state
-        }
-        Some(ScheduleEventCase::ScheduleCompleted(_)) => {
-            state.pending_occurrence_at = MessageField::default();
-            state.completed = Some(true);
-            current_state
-        }
-        None => return Err(EvolveError::UnsupportedEvent),
-    };
+            Some(ScheduleEventCase::ScheduleRemoved(_)) => {
+                state.pending_occurrence_at = MessageField::default();
+                Lifecycle::Deleted
+            }
+            Some(ScheduleEventCase::SchedulePaused(_)) => {
+                if current_state == Lifecycle::Deleted {
+                    Lifecycle::Deleted
+                } else {
+                    Lifecycle::PresentDisabled
+                }
+            }
+            Some(ScheduleEventCase::ScheduleResumed(_)) => {
+                if current_state == Lifecycle::Deleted {
+                    Lifecycle::Deleted
+                } else {
+                    // Resume is the boundary that discards an unrecorded paused wakeup
+                    // so scheduling can re-arm from durable occurrence progress.
+                    state.pending_occurrence_at = MessageField::default();
+                    Lifecycle::PresentEnabled
+                }
+            }
+            Some(ScheduleEventCase::ScheduleOccurrenceRecorded(inner)) => {
+                let occurrence_at = inner
+                    .occurrence_at
+                    .as_option()
+                    .ok_or(EvolveError::MissingOccurrenceAt)?;
+                state.last_occurrence_at = MessageField::some(occurrence_at.clone());
+                state.last_occurrence_sequence = Some(
+                    inner
+                        .occurrence_sequence
+                        .ok_or(EvolveError::MissingOccurrenceSequence)?,
+                );
+                state.pending_occurrence_at = MessageField::default();
+                current_state
+            }
+            Some(ScheduleEventCase::ScheduleOccurrenceScheduled(inner)) => {
+                let occurrence_at = inner
+                    .occurrence_at
+                    .as_option()
+                    .ok_or(EvolveError::MissingOccurrenceAt)?;
+                state.pending_occurrence_at = MessageField::some(occurrence_at.clone());
+                current_state
+            }
+            Some(ScheduleEventCase::ScheduleCompleted(_)) => {
+                state.pending_occurrence_at = MessageField::default();
+                state.completed = Some(true);
+                current_state
+            }
+            None => return Err(EvolveError::UnsupportedEvent),
+        };
 
-    state.state = Some(state_v1::StateValue::from(next_state).into());
-    Ok(ScheduleState(state, next_state))
+        state.state = Some(state_v1::StateValue::from(next_state).into());
+        Ok(Self(state, next_state))
+    }
 }
 
 #[cfg(test)]

@@ -57,12 +57,10 @@ impl AttemptState {
         self.project_id().ok_or(StateInvariantError("project_id"))?;
         self.session_id().ok_or(StateInvariantError("session_id"))?;
         self.status().ok_or(StateInvariantError("status"))?;
-        let item = self.item_id().ok_or(StateInvariantError("item_id"))?;
-        let agent = self.agent_id().ok_or(StateInvariantError("agent_id"))?;
+        self.item_id().ok_or(StateInvariantError("item_id"))?;
+        self.agent_id().ok_or(StateInvariantError("agent_id"))?;
+        self.grant_id().ok_or(StateInvariantError("grant_id"))?;
         let kind = self.use_kind().ok_or(StateInvariantError("use_kind"))?;
-        if self.grant_id() != Some(GrantId::for_use(&item, &agent, kind)) {
-            return Err(StateInvariantError("grant_id"));
-        }
         if (kind == UseKind::CardCharge) != self.0.charge.is_set()
             || (self.0.charge.is_set() && self.charge().is_none())
         {
@@ -237,14 +235,6 @@ impl Terminal for AttemptState {
     }
 }
 
-impl Evolve<v1alpha1::VaultUseAttemptEvent> for AttemptState {
-    type Error = EvolveError;
-
-    fn evolve(self, event: &v1alpha1::VaultUseAttemptEvent) -> Result<Self, Self::Error> {
-        apply(self.0, event).map(Self)
-    }
-}
-
 pub fn evolve(
     state: state::VaultUseAttemptState,
     event: &v1alpha1::VaultUseAttemptEvent,
@@ -252,105 +242,112 @@ pub fn evolve(
     AttemptState::try_from(state)?.evolve(event).map(Into::into)
 }
 
-fn apply(
-    mut state: state::VaultUseAttemptState,
-    event: &v1alpha1::VaultUseAttemptEvent,
-) -> Result<state::VaultUseAttemptState, EvolveError> {
-    let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
-    let (attempt_id, item_id, kind, status) = match case {
-        Case::VaultUseAttemptStarted(started) => {
-            if state.attempt_id.is_set() {
-                return Err(EvolveError::AlreadyStarted);
+impl Evolve<v1alpha1::VaultUseAttemptEvent> for AttemptState {
+    type Error = EvolveError;
+
+    fn evolve(mut self, event: &v1alpha1::VaultUseAttemptEvent) -> Result<Self, Self::Error> {
+        let state = &mut self.0;
+        let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
+        let (attempt_id, item_id, kind, status) = match case {
+            Case::VaultUseAttemptStarted(started) => {
+                if state.attempt_id.is_set() {
+                    return Err(EvolveError::AlreadyStarted);
+                }
+                state.attempt_id = MessageField::some(
+                    started
+                        .attempt_id
+                        .as_option()
+                        .ok_or(EvolveError::MissingField("attempt_id"))?
+                        .clone(),
+                );
+                state.grant_id = started.grant_id.clone();
+                state.project_id = started.project_id.clone();
+                state.item_id = started.item_id.clone();
+                state.agent_id = started.agent_id.clone();
+                state.session_id = started.session_id.clone();
+                state.use_kind = Some(started.use_kind);
+                let kind = UseKind::try_from(&started.use_kind).map_err(|_| EvolveError::MissingField("use_kind"))?;
+                if (kind == UseKind::CardCharge) != started.charge.is_set() {
+                    return Err(EvolveError::ChargeMismatch);
+                }
+                state.charge = started.charge.clone();
+                state.origin = started.origin.clone().filter(|origin| !origin.is_empty());
+                state.submit = started.submit.filter(|submit| *submit);
+                state.status = Some(EnumValue::from(AttemptStatus::Started.to_proto_enum()));
+                self.validate()?;
+                return Ok(self);
             }
-            state.attempt_id = MessageField::some(
-                started
+            Case::VaultUseAttemptDispatched(e) => {
+                let attempt_id = e
                     .attempt_id
                     .as_option()
-                    .ok_or(EvolveError::MissingField("attempt_id"))?
-                    .clone(),
-            );
-            state.grant_id = started.grant_id.clone();
-            state.project_id = started.project_id.clone();
-            state.item_id = started.item_id.clone();
-            state.agent_id = started.agent_id.clone();
-            state.session_id = started.session_id.clone();
-            state.use_kind = Some(started.use_kind);
-            let kind = UseKind::try_from(&started.use_kind).map_err(|_| EvolveError::MissingField("use_kind"))?;
-            if (kind == UseKind::CardCharge) != started.charge.is_set() {
-                return Err(EvolveError::ChargeMismatch);
+                    .ok_or(EvolveError::MissingField("attempt_id"))?;
+                match state.status.as_ref().and_then(AttemptStatus::from_proto) {
+                    None => return Err(EvolveError::NotStarted),
+                    Some(AttemptStatus::Started) => {}
+                    Some(_) => return Err(EvolveError::AlreadyCompleted),
+                }
+                if !AttemptId::try_from(attempt_id).is_ok_and(|attempt_id| {
+                    state
+                        .attempt_id
+                        .as_option()
+                        .is_some_and(|stored| attempt_id.matches(stored))
+                }) {
+                    return Err(EvolveError::ForeignAttempt);
+                }
+                if e.item_id.as_option() != state.item_id.as_option() {
+                    return Err(StateInvariantError("item_id").into());
+                }
+                if DispatchId::parse(e.dispatch_id.as_str()).is_err() {
+                    return Err(EvolveError::MissingField("dispatch_id"));
+                }
+                let current = state.claim_number.unwrap_or(0);
+                if current.checked_add(1) != Some(e.claim_number) {
+                    return Err(EvolveError::ClaimOutOfOrder {
+                        current,
+                        got: e.claim_number,
+                    });
+                }
+                state.claim_number = Some(e.claim_number);
+                state.dispatch_id = Some(e.dispatch_id.clone());
+                return Ok(self);
             }
-            state.charge = started.charge.clone();
-            state.origin = started.origin.clone().filter(|origin| !origin.is_empty());
-            state.submit = started.submit.filter(|submit| *submit);
-            state.status = Some(EnumValue::from(AttemptStatus::Started.to_proto_enum()));
-            return Ok(AttemptState::try_from(state)?.into());
+            Case::LoginSignedIn(e) => (&e.attempt_id, &e.item_id, K::LoginSignIn, AttemptStatus::Succeeded),
+            Case::LoginSignInFailed(e) => (&e.attempt_id, &e.item_id, K::LoginSignIn, AttemptStatus::Failed),
+            Case::EnvironmentSecretBound(e) => {
+                (&e.attempt_id, &e.item_id, K::EnvironmentBind, AttemptStatus::Succeeded)
+            }
+            Case::EnvironmentSecretBindFailed(e) => {
+                (&e.attempt_id, &e.item_id, K::EnvironmentBind, AttemptStatus::Failed)
+            }
+            Case::ContactFilled(e) => (&e.attempt_id, &e.item_id, K::ContactFill, AttemptStatus::Succeeded),
+            Case::ContactFillFailed(e) => (&e.attempt_id, &e.item_id, K::ContactFill, AttemptStatus::Failed),
+            Case::PaymentCardCharged(e) => (&e.attempt_id, &e.item_id, K::CardCharge, AttemptStatus::Succeeded),
+            Case::PaymentCardChargeFailed(e) => (&e.attempt_id, &e.item_id, K::CardCharge, AttemptStatus::Failed),
+        };
+        match state.status.as_ref().and_then(AttemptStatus::from_proto) {
+            None => return Err(EvolveError::NotStarted),
+            Some(AttemptStatus::Started) => {}
+            Some(_) => return Err(EvolveError::AlreadyCompleted),
         }
-        Case::VaultUseAttemptDispatched(e) => {
-            let attempt_id = e
+        let attempt_id = attempt_id.as_option().ok_or(EvolveError::MissingField("attempt_id"))?;
+        if !AttemptId::try_from(attempt_id).is_ok_and(|attempt_id| {
+            state
                 .attempt_id
                 .as_option()
-                .ok_or(EvolveError::MissingField("attempt_id"))?;
-            match state.status.as_ref().and_then(AttemptStatus::from_proto) {
-                None => return Err(EvolveError::NotStarted),
-                Some(AttemptStatus::Started) => {}
-                Some(_) => return Err(EvolveError::AlreadyCompleted),
-            }
-            if !AttemptId::try_from(attempt_id).is_ok_and(|attempt_id| {
-                state
-                    .attempt_id
-                    .as_option()
-                    .is_some_and(|stored| attempt_id.matches(stored))
-            }) {
-                return Err(EvolveError::ForeignAttempt);
-            }
-            if e.item_id.as_option() != state.item_id.as_option() {
-                return Err(StateInvariantError("item_id").into());
-            }
-            if DispatchId::parse(e.dispatch_id.as_str()).is_err() {
-                return Err(EvolveError::MissingField("dispatch_id"));
-            }
-            let current = state.claim_number.unwrap_or(0);
-            if current.checked_add(1) != Some(e.claim_number) {
-                return Err(EvolveError::ClaimOutOfOrder {
-                    current,
-                    got: e.claim_number,
-                });
-            }
-            state.claim_number = Some(e.claim_number);
-            state.dispatch_id = Some(e.dispatch_id.clone());
-            return Ok(state);
+                .is_some_and(|stored| attempt_id.matches(stored))
+        }) {
+            return Err(EvolveError::ForeignAttempt);
         }
-        Case::LoginSignedIn(e) => (&e.attempt_id, &e.item_id, K::LoginSignIn, AttemptStatus::Succeeded),
-        Case::LoginSignInFailed(e) => (&e.attempt_id, &e.item_id, K::LoginSignIn, AttemptStatus::Failed),
-        Case::EnvironmentSecretBound(e) => (&e.attempt_id, &e.item_id, K::EnvironmentBind, AttemptStatus::Succeeded),
-        Case::EnvironmentSecretBindFailed(e) => (&e.attempt_id, &e.item_id, K::EnvironmentBind, AttemptStatus::Failed),
-        Case::ContactFilled(e) => (&e.attempt_id, &e.item_id, K::ContactFill, AttemptStatus::Succeeded),
-        Case::ContactFillFailed(e) => (&e.attempt_id, &e.item_id, K::ContactFill, AttemptStatus::Failed),
-        Case::PaymentCardCharged(e) => (&e.attempt_id, &e.item_id, K::CardCharge, AttemptStatus::Succeeded),
-        Case::PaymentCardChargeFailed(e) => (&e.attempt_id, &e.item_id, K::CardCharge, AttemptStatus::Failed),
-    };
-    match state.status.as_ref().and_then(AttemptStatus::from_proto) {
-        None => return Err(EvolveError::NotStarted),
-        Some(AttemptStatus::Started) => {}
-        Some(_) => return Err(EvolveError::AlreadyCompleted),
+        if item_id.as_option() != state.item_id.as_option() {
+            return Err(StateInvariantError("item_id").into());
+        }
+        if state.use_kind != Some(kind.to_proto()) {
+            return Err(EvolveError::WrongUseKind);
+        }
+        state.status = Some(EnumValue::from(status.to_proto_enum()));
+        Ok(self)
     }
-    let attempt_id = attempt_id.as_option().ok_or(EvolveError::MissingField("attempt_id"))?;
-    if !AttemptId::try_from(attempt_id).is_ok_and(|attempt_id| {
-        state
-            .attempt_id
-            .as_option()
-            .is_some_and(|stored| attempt_id.matches(stored))
-    }) {
-        return Err(EvolveError::ForeignAttempt);
-    }
-    if item_id.as_option() != state.item_id.as_option() {
-        return Err(StateInvariantError("item_id").into());
-    }
-    if state.use_kind != Some(kind.to_proto()) {
-        return Err(EvolveError::WrongUseKind);
-    }
-    state.status = Some(EnumValue::from(status.to_proto_enum()));
-    Ok(state)
 }
 
 /// The attempt an event belongs to.

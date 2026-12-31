@@ -2,9 +2,8 @@ use crate::connection_permissions_writer::{
     ConnectionPermissionCommandError, ConnectionPermissionWriteState, InitializeConnectionPermissionCommand,
 };
 use buffa::MessageField;
-use trogon_decider::{
-    DecisionError, EventData, EventDecode as _, EventEncode as _, EventType as _, Evolve as _, evaluate_decision,
-};
+use trogon_decider::testing::evaluate_decision;
+use trogon_decider::{DecisionError, EventData, EventDecode as _, EventEncode as _, EventType as _, Evolve as _};
 use trogonai_policy_proto::connection_permissions::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1::ConnectionId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;

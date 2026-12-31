@@ -78,7 +78,7 @@ where
     /// # Example
     ///
     /// ```
-    /// # use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+    /// # use trogon_decider_engine::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
     /// # struct PlaceAndDiscount { order_id: String }
     /// # #[derive(Debug, PartialEq, Eq)]
     /// # enum OrderEvent {

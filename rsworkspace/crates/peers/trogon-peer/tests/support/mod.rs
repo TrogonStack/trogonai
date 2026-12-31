@@ -1,7 +1,8 @@
 #![allow(dead_code, clippy::panic)]
 use chrono::{DateTime, TimeZone, Utc};
 use sha2::Digest as _;
-use trogon_decider::{Decider, DecisionError, evaluate_decision};
+use trogon_decider::testing::evaluate_decision;
+use trogon_decider::{Decider, DecisionError};
 use trogon_peer::PeerState;
 use trogon_peer::*;
 use trogonai_peers_proto::v1alpha1 as proto;

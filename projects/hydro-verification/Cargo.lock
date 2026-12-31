@@ -2172,8 +2172,8 @@ dependencies = [
 name = "trogon-decider"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.21",
  "trogon-decider-codec",
+ "trogon-decider-engine",
 ]
 
 [[package]]
@@ -2181,6 +2181,13 @@ name = "trogon-decider-codec"
 version = "0.1.0"
 dependencies = [
  "buffa",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "trogon-decider-engine"
+version = "0.1.0"
+dependencies = [
  "thiserror 2.0.21",
 ]
 

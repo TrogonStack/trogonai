@@ -4,7 +4,7 @@ error[E0624]: associated function `try_new` is private
 8 |     let _ = Active::try_new(&TestState::Missing);
   |                     ^^^^^^^ private associated function
   |
- ::: src/decider_state.rs
+ ::: $WORKSPACE/crates/decider/trogon-decider-engine/src/decider_state.rs
   |
   |     pub(crate) fn try_new(state: &'a S) -> Result<Self, S::Outcome> {
   |     --------------------------------------------------------------- private associated function defined here

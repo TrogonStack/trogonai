@@ -60,8 +60,8 @@
       "projects/scheduler-proof/verify.py",
       "projects/scheduler-proof/Properties.lean",
       "projects/scheduler-proof/SETUP.md",
-      "rsworkspace/crates/decider/trogon-decider/src/decider_state.rs",
-      "rsworkspace/crates/decider/trogon-decider/src/decision.rs",
+      "rsworkspace/crates/decider/trogon-decider-engine/src/decider_state.rs",
+      "rsworkspace/crates/decider/trogon-decider-engine/src/decision.rs",
       "rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/state.rs",
       "rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs"
     ],

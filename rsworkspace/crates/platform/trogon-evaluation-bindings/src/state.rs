@@ -53,67 +53,61 @@ impl Terminal for EvaluationBindingState {
 impl Evolve<EvaluationBindingEvent> for EvaluationBindingState {
     type Error = EvaluationBindingEvolveError;
 
-    fn evolve(self, event: &EvaluationBindingEvent) -> Result<Self, Self::Error> {
-        apply(self, event)
+    fn evolve(mut self, event: &EvaluationBindingEvent) -> Result<Self, Self::Error> {
+        let event = event.event.as_ref().ok_or(EvaluationBindingEvolveError::MissingEvent)?;
+
+        match event {
+            EvaluationBindingEventCase::RubricBound(bound) => {
+                if self.status != BindingStatus::Missing {
+                    return Err(EvaluationBindingEvolveError::BoundTwice);
+                }
+                let binding = bound
+                    .binding
+                    .as_option()
+                    .ok_or(EvaluationBindingEvolveError::MissingField { field: "binding" })?;
+                checked_binding_id(binding)
+                    .map_err(|error| EvaluationBindingEvolveError::InvalidField { field: error.field })?;
+                if judge_is_subject(binding) {
+                    return Err(EvaluationBindingEvolveError::InvalidField { field: "binding.judge" });
+                }
+                self.status = BindingStatus::Bound(binding.clone());
+            }
+            EvaluationBindingEventCase::RubricUnbound(unbound) => {
+                let BindingStatus::Bound(binding) = &self.status else {
+                    return Err(EvaluationBindingEvolveError::UnboundWithoutActiveBinding);
+                };
+                if binding.binding_id != unbound.binding_id {
+                    return Err(EvaluationBindingEvolveError::WrongBinding);
+                }
+                self.status = BindingStatus::Unbound;
+            }
+            EvaluationBindingEventCase::EvaluationResultRecorded(recorded) => {
+                let BindingStatus::Bound(binding) = &self.status else {
+                    return Err(EvaluationBindingEvolveError::RecordedWithoutActiveBinding);
+                };
+                if binding.binding_id != recorded.binding_id {
+                    return Err(EvaluationBindingEvolveError::WrongBinding);
+                }
+                let id =
+                    recorded
+                        .evaluation_result_id
+                        .as_option()
+                        .ok_or(EvaluationBindingEvolveError::MissingField {
+                            field: "evaluation_result_id",
+                        })?;
+                if id.value.is_empty() {
+                    return Err(EvaluationBindingEvolveError::InvalidField {
+                        field: "evaluation_result_id",
+                    });
+                }
+                if !self.recorded_results.insert(id.value.clone()) {
+                    return Err(EvaluationBindingEvolveError::ResultRecordedTwice(id.value.clone()));
+                }
+            }
+        }
+
+        Ok(self)
     }
-}
-
-fn apply(
-    mut state: EvaluationBindingState,
-    event: &EvaluationBindingEvent,
-) -> Result<EvaluationBindingState, EvaluationBindingEvolveError> {
-    let event = event.event.as_ref().ok_or(EvaluationBindingEvolveError::MissingEvent)?;
-
-    match event {
-        EvaluationBindingEventCase::RubricBound(bound) => {
-            if state.status != BindingStatus::Missing {
-                return Err(EvaluationBindingEvolveError::BoundTwice);
-            }
-            let binding = bound
-                .binding
-                .as_option()
-                .ok_or(EvaluationBindingEvolveError::MissingField { field: "binding" })?;
-            checked_binding_id(binding)
-                .map_err(|error| EvaluationBindingEvolveError::InvalidField { field: error.field })?;
-            if judge_is_subject(binding) {
-                return Err(EvaluationBindingEvolveError::InvalidField { field: "binding.judge" });
-            }
-            state.status = BindingStatus::Bound(binding.clone());
-        }
-        EvaluationBindingEventCase::RubricUnbound(unbound) => {
-            let BindingStatus::Bound(binding) = &state.status else {
-                return Err(EvaluationBindingEvolveError::UnboundWithoutActiveBinding);
-            };
-            if binding.binding_id != unbound.binding_id {
-                return Err(EvaluationBindingEvolveError::WrongBinding);
-            }
-            state.status = BindingStatus::Unbound;
-        }
-        EvaluationBindingEventCase::EvaluationResultRecorded(recorded) => {
-            let BindingStatus::Bound(binding) = &state.status else {
-                return Err(EvaluationBindingEvolveError::RecordedWithoutActiveBinding);
-            };
-            if binding.binding_id != recorded.binding_id {
-                return Err(EvaluationBindingEvolveError::WrongBinding);
-            }
-            let id = recorded
-                .evaluation_result_id
-                .as_option()
-                .ok_or(EvaluationBindingEvolveError::MissingField {
-                    field: "evaluation_result_id",
-                })?;
-            if id.value.is_empty() {
-                return Err(EvaluationBindingEvolveError::InvalidField {
-                    field: "evaluation_result_id",
-                });
-            }
-            if !state.recorded_results.insert(id.value.clone()) {
-                return Err(EvaluationBindingEvolveError::ResultRecordedTwice(id.value.clone()));
-            }
-        }
-    }
-
-    Ok(state)
 }
 
 #[cfg(test)]

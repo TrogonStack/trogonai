@@ -16,13 +16,12 @@ use std::convert::Infallible;
 
 use async_nats::jetstream::{self, kv};
 use buffa::MessageField;
-use trogon_decider::{
-    Active, Decider, Decision, DecisionError, Evolve, Terminal, WritePrecondition, evaluate_decision,
-};
+use trogon_decider::{Active, Decider, Decision, DecisionError, Evolve, Terminal, WritePrecondition};
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ProtectedHistoryError};
 use trogon_decider_runtime::{
     CommandError, CommandExecution, CommandId, EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError,
     EventType, ReadFrom, ReadStreamRequest, StoreError, StreamEvent, StreamPosition, StreamRead as _,
+    VerificationError, verify_recorded_event,
 };
 use trogon_identity_types::{PrincipalId as IdentityPrincipalId, SubjectPrincipalId};
 use trogonai_policy_proto::connection_permissions::v1alpha1 as v1;
@@ -245,8 +244,6 @@ pub enum ConnectionPermissionWriteError {
     RevisionConflict,
     #[error("connection-permission history is already initialized")]
     AlreadyInitialized,
-    #[error("connection-permission decision did not produce exactly one event")]
-    NoDecidedEvent,
     #[error("failed to read connection-permission history: {0}")]
     Read(#[source] BoxError),
     #[error("failed to decode connection-permission history: {0}")]
@@ -624,7 +621,7 @@ where
         {
             return Ok(revision);
         }
-        decide_event(ConnectionPermissionWriteState::default(), &command)?;
+        validate_permission_command(ConnectionPermissionWriteState::default(), &command)?;
         self.authorize_policy_changes(actor, &subject, None, Some(command.policy()?), origin)
             .await?;
         if origin == Change::DirectOwner
@@ -681,7 +678,7 @@ where
             return Ok(revision);
         }
         let (state, revision) = self.reader.load_state(&subject).await?;
-        decide_event(ConnectionPermissionWriteState(state.clone()), &command)?;
+        validate_permission_command(ConnectionPermissionWriteState(state.clone()), &command)?;
         let previous_policy = state.initialized().and_then(|current| current.policy.as_option());
         let next_policy = command.policy()?;
         self.authorize_policy_changes(actor, &subject, previous_policy, Some(next_policy), Change::Update)
@@ -745,7 +742,7 @@ where
             return Ok(revision);
         }
         let (state, revision) = self.reader.load_state(&subject).await?;
-        decide_event(ConnectionPermissionWriteState(state.clone()), &command)?;
+        validate_permission_command(ConnectionPermissionWriteState(state.clone()), &command)?;
         let previous_policy = state.initialized().and_then(|current| current.policy.as_option());
         self.authorize_policy_changes(actor, &subject, previous_policy, None, Change::Update)
             .await?;
@@ -985,16 +982,14 @@ where
             return Err(ConnectionPermissionWriteError::CommandConflict);
         }
         let before = replay(preceding)?;
-        let expected = decide_event(before, command).map_err(|_| ConnectionPermissionWriteError::CommandConflict)?;
-        let event_type = expected
-            .event_type()
-            .map_err(|error| ConnectionPermissionWriteError::Decode(Box::new(error)))?;
-        let content = expected
-            .encode()
-            .map_err(|error| ConnectionPermissionWriteError::Decode(Box::new(error)))?;
-        if recorded.event.r#type != event_type || recorded.event.content != content {
-            return Err(ConnectionPermissionWriteError::CommandConflict);
-        }
+        verify_recorded_event(before, command, &recorded.event).map_err(|error| match error {
+            VerificationError::Decision(_) | VerificationError::Mismatch => {
+                ConnectionPermissionWriteError::CommandConflict
+            }
+            VerificationError::EventType(error) | VerificationError::Payload(error) => {
+                ConnectionPermissionWriteError::Decode(Box::new(error))
+            }
+        })?;
         Ok(Some(recorded.stream_position.as_u64()))
     }
 }
@@ -1127,10 +1122,10 @@ fn changed_targets<'a>(
     Ok(changed)
 }
 
-fn decide_event<C>(
+fn validate_permission_command<C>(
     state: ConnectionPermissionWriteState,
     command: &C,
-) -> Result<ConnectionPermissionWriteEvent, ConnectionPermissionWriteError>
+) -> Result<(), ConnectionPermissionWriteError>
 where
     C: Decider<
             State = ConnectionPermissionWriteState,
@@ -1138,16 +1133,11 @@ where
             DecideError = ConnectionPermissionCommandError,
         >,
 {
-    let (_, events) = evaluate_decision(state, command).map_err(|error| match error {
+    trogon_decider_runtime::validate_command(state, command).map_err(|error| match error {
         DecisionError::Terminal(outcome) => match outcome {},
         DecisionError::Rejected(error) => ConnectionPermissionWriteError::Command(error),
         DecisionError::Evolve(error) => ConnectionPermissionWriteError::Evolve(error),
-    })?;
-    let [event]: [_; 1] = events
-        .into_vec()
-        .try_into()
-        .map_err(|_| ConnectionPermissionWriteError::NoDecidedEvent)?;
-    Ok(event)
+    })
 }
 
 fn replay(events: &[StreamEvent]) -> Result<ConnectionPermissionWriteState, ConnectionPermissionWriteError> {

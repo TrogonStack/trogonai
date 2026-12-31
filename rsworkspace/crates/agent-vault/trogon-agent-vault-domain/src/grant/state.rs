@@ -19,12 +19,10 @@ impl GrantState {
         self.vault_id().ok_or(StateInvariantError("vault_id"))?;
         self.project_id().ok_or(StateInvariantError("project_id"))?;
         self.0.live.ok_or(StateInvariantError("live"))?;
-        let item = self.item_id().ok_or(StateInvariantError("item_id"))?;
-        let agent = self.agent_id().ok_or(StateInvariantError("agent_id"))?;
-        let kind = self.use_kind().ok_or(StateInvariantError("use_kind"))?;
-        if self.grant_id() != Some(GrantId::for_use(&item, &agent, kind)) {
-            return Err(StateInvariantError("grant_id"));
-        }
+        self.item_id().ok_or(StateInvariantError("item_id"))?;
+        self.agent_id().ok_or(StateInvariantError("agent_id"))?;
+        self.use_kind().ok_or(StateInvariantError("use_kind"))?;
+        self.grant_id().ok_or(StateInvariantError("grant_id"))?;
         Ok(())
     }
 
@@ -76,9 +74,12 @@ impl TryFrom<state::VaultUseGrantState> for GrantState {
     type Error = StateInvariantError;
 
     fn try_from(value: state::VaultUseGrantState) -> Result<Self, Self::Error> {
-        let state = Self(value);
+        let mut state = Self(value);
         if state.0 != state::VaultUseGrantState::default() {
             state.validate()?;
+            let version = recorded_identity_version(state.0.identity_version.as_ref())
+                .map_err(|_| StateInvariantError("identity_version"))?;
+            state.0.identity_version = Some(version.into());
         }
         Ok(state)
     }
@@ -127,14 +128,6 @@ impl Terminal for GrantState {
     }
 }
 
-impl Evolve<v1alpha1::VaultUseGrantEvent> for GrantState {
-    type Error = EvolveError;
-
-    fn evolve(self, event: &v1alpha1::VaultUseGrantEvent) -> Result<Self, Self::Error> {
-        apply(self.0, event).map(Self)
-    }
-}
-
 /// The rule a grant id was derived by. Records written before the field existed
 /// were derived under V1.
 fn recorded_identity_version(
@@ -156,59 +149,64 @@ pub fn evolve(
     GrantState::try_from(state)?.evolve(event).map(Into::into)
 }
 
-fn apply(
-    mut state: state::VaultUseGrantState,
-    event: &v1alpha1::VaultUseGrantEvent,
-) -> Result<state::VaultUseGrantState, EvolveError> {
-    match event.event.as_ref().ok_or(EvolveError::MissingEvent)? {
-        VaultUseGrantEventCase::VaultUseGranted(granted) => {
-            if state.live.unwrap_or(false) {
-                return Err(EvolveError::AlreadyLive);
+impl Evolve<v1alpha1::VaultUseGrantEvent> for GrantState {
+    type Error = EvolveError;
+
+    fn evolve(mut self, event: &v1alpha1::VaultUseGrantEvent) -> Result<Self, Self::Error> {
+        let state = &mut self.0;
+        match event.event.as_ref().ok_or(EvolveError::MissingEvent)? {
+            VaultUseGrantEventCase::VaultUseGranted(granted) => {
+                if state.live.unwrap_or(false) {
+                    return Err(EvolveError::AlreadyLive);
+                }
+                let grant_id = granted
+                    .grant_id
+                    .as_option()
+                    .ok_or(EvolveError::MissingField("grant_id"))?;
+                if state.grant_id.is_set()
+                    && (state.item_id.as_option() != granted.item_id.as_option()
+                        || state.agent_id.as_option() != granted.agent_id.as_option()
+                        || state.use_kind != Some(granted.use_kind)
+                        || !GrantId::try_from(grant_id).is_ok_and(|grant_id| {
+                            state
+                                .grant_id
+                                .as_option()
+                                .is_some_and(|stored| grant_id.matches(stored))
+                        }))
+                {
+                    return Err(EvolveError::ForeignGrant);
+                }
+                state.identity_version = Some(recorded_identity_version(granted.identity_version.as_ref())?.into());
+                state.grant_id = MessageField::some(grant_id.clone());
+                state.vault_id = granted.vault_id.clone();
+                state.project_id = granted.project_id.clone();
+                state.item_id = granted.item_id.clone();
+                state.agent_id = granted.agent_id.clone();
+                state.use_kind = Some(granted.use_kind);
+                state.live = Some(true);
+                self.validate()?;
             }
-            let grant_id = granted
-                .grant_id
-                .as_option()
-                .ok_or(EvolveError::MissingField("grant_id"))?;
-            if state.grant_id.is_set()
-                && !GrantId::try_from(grant_id).is_ok_and(|grant_id| {
+            VaultUseGrantEventCase::VaultUseGrantRevoked(revoked) => {
+                let grant_id = revoked
+                    .grant_id
+                    .as_option()
+                    .ok_or(EvolveError::MissingField("grant_id"))?;
+                if !GrantId::try_from(grant_id).is_ok_and(|grant_id| {
                     state
                         .grant_id
                         .as_option()
                         .is_some_and(|stored| grant_id.matches(stored))
-                })
-            {
-                return Err(EvolveError::ForeignGrant);
+                }) {
+                    return Err(EvolveError::ForeignGrant);
+                }
+                if !state.live.unwrap_or(false) {
+                    return Err(EvolveError::NotLive);
+                }
+                state.live = Some(false);
             }
-            state.identity_version = Some(recorded_identity_version(granted.identity_version.as_ref())?.into());
-            state.grant_id = MessageField::some(grant_id.clone());
-            state.vault_id = granted.vault_id.clone();
-            state.project_id = granted.project_id.clone();
-            state.item_id = granted.item_id.clone();
-            state.agent_id = granted.agent_id.clone();
-            state.use_kind = Some(granted.use_kind);
-            state.live = Some(true);
-            return Ok(GrantState::try_from(state)?.into());
         }
-        VaultUseGrantEventCase::VaultUseGrantRevoked(revoked) => {
-            let grant_id = revoked
-                .grant_id
-                .as_option()
-                .ok_or(EvolveError::MissingField("grant_id"))?;
-            if !GrantId::try_from(grant_id).is_ok_and(|grant_id| {
-                state
-                    .grant_id
-                    .as_option()
-                    .is_some_and(|stored| grant_id.matches(stored))
-            }) {
-                return Err(EvolveError::ForeignGrant);
-            }
-            if !state.live.unwrap_or(false) {
-                return Err(EvolveError::NotLive);
-            }
-            state.live = Some(false);
-        }
+        Ok(self)
     }
-    Ok(state)
 }
 
 /// The grant an event belongs to.

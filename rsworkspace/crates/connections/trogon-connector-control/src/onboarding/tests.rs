@@ -5,7 +5,8 @@ use crate::admin::{AdminNamespace, AllowAll, InMemoryAdminRequests};
 use crate::connections::{ConnectionDecideError, ConnectionEvent, ConnectionEvolveError, ConnectionState};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use trogon_decider::{DecisionError, Evolve as _, evaluate_decision};
+use trogon_decider::testing::evaluate_decision;
+use trogon_decider::{DecisionError, Evolve as _};
 use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
 
 struct FixedClock;

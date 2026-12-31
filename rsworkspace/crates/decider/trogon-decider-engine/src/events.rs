@@ -6,7 +6,7 @@
 /// # Example
 ///
 /// ```
-/// use trogon_decider::Events;
+/// use trogon_decider_engine::Events;
 ///
 /// #[derive(Debug, PartialEq, Eq)]
 /// enum OrderEvent {

@@ -85,7 +85,7 @@ def project(domain_path, proto_path):
     domain.require_variants(COMMANDS + "::state::ScheduleOutcome", {"Removed"})
     terminal = domain.method(COMMANDS + "::state::terminal_outcome", COMMANDS + "::state::ScheduleState")
     restore = domain.method(COMMANDS + "::state::try_from", COMMANDS + "::state::ScheduleState")
-    evolve = domain.method(COMMANDS + "::state::transition")
+    evolve = domain.method(COMMANDS + "::state::evolve", COMMANDS + "::state::ScheduleState")
     command = record(domain, command_type, id=IDENTIFIER)
     if domain.evaluate(domain.method(decider + "::stream_id", command_type), command) is not IDENTIFIER:
         raise ValueError("Resume must target the command schedule")

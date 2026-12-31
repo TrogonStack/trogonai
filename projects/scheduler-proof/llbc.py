@@ -128,7 +128,7 @@ class Crate:
                 return x == y
             case "core::bool::then_some", [bool(enabled), value]:
                 return some(value) if enabled else NONE
-            case "trogon_decider::decider_state::deref", [Value("Active", (state,))]:
+            case "trogon_decider_engine::decider_state::deref", [Value("Active", (state,))]:
                 return state
             case "trogon_scheduler_domain::commands::domain::generated::eq", [Value(x, ()), Value(y, ())]:
                 return x == y
@@ -147,7 +147,7 @@ class Crate:
                     return v
                 conversion = self.proto.method(PROTO + "::__buffa::oneof::schedule_event::from", dest, source)
                 return self.proto.evaluate(conversion, v)
-            case "trogon_decider::decision::event", [event]:
+            case "trogon_decider_engine::decision::event", [event]:
                 return Value("One", (event,))
             case "buffa::message::Message::encode_to_vec", [message]:
                 ty = self.type_name(target["generics"]["types"][0])

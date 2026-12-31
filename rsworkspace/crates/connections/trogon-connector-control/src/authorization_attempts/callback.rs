@@ -408,7 +408,7 @@ where
             resource_parent: self.parent.clone().into(),
         };
         let claim_transition = AttemptTransition::ClaimCallback(claim);
-        if let Err(error) = trogon_decider::evaluate_decision(attempt_state.clone(), &claim_transition) {
+        if let Err(error) = trogon_decider_runtime::validate_command(attempt_state.clone(), &claim_transition) {
             return match error {
                 DecisionError::Terminal(_) | DecisionError::Rejected(_) => Ok(CallbackReply::Neutral),
                 DecisionError::Evolve(error) => Err(CallbackError::Internal(error.to_string())),

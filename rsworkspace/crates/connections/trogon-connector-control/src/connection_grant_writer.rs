@@ -20,14 +20,14 @@ use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{Active, Decider, Decision, Evolve as _, Terminal as _, WritePrecondition, evaluate_decision};
+use trogon_decider::{Active, Decider, Decision, Evolve as _, Terminal as _, WritePrecondition};
 use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, ProtectedHistoryError, SubjectScope, require_protected_history,
 };
 use trogon_decider_runtime::{
-    AdmissionError, CommandError, CommandExecution, CommandId, DecisionError, EventEncode as _, EventId, EventIdentity,
-    EventPayloadError, EventType as _, ReadFrom, ReadStreamRequest, ReplayLimit, StoreError, StreamEvent,
-    StreamPosition, StreamRead as _,
+    AdmissionError, CommandError, CommandExecution, CommandId, DecisionError, EventId, EventIdentity,
+    EventPayloadError, ReadFrom, ReadStreamRequest, ReplayLimit, StoreError, StreamEvent, StreamPosition,
+    StreamRead as _, VerificationError, verify_recorded_event,
 };
 use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
@@ -1624,16 +1624,14 @@ impl ConnectionGrantWriter {
             return Err(ConnectionGrantWriteError::CommandIdConflict);
         }
         let before = replay(&history.events[..*index])?;
-        let (_, events) =
-            evaluate_decision(before, command).map_err(|_| ConnectionGrantWriteError::CommandIdConflict)?;
-        let [expected] = events.as_slice() else {
-            return Err(ConnectionGrantWriteError::CommandIdConflict);
-        };
-        let event_type = expected.event_type()?;
-        let content = expected.encode()?;
-        if recorded.event.r#type != event_type || recorded.event.content != content {
-            return Err(ConnectionGrantWriteError::CommandIdConflict);
-        }
+        verify_recorded_event(before, command, &recorded.event).map_err(|error| match error {
+            VerificationError::Decision(_) | VerificationError::Mismatch => {
+                ConnectionGrantWriteError::CommandIdConflict
+            }
+            VerificationError::EventType(error) | VerificationError::Payload(error) => {
+                ConnectionGrantWriteError::Decode(error)
+            }
+        })?;
         Ok(Some(ConnectionGrantWrite {
             stream_revision: recorded.stream_position.as_u64(),
             event_id: Some(event_id),

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use chrono::TimeZone as _;
-use trogon_decider::evaluate_decision;
+use trogon_decider::testing::evaluate_decision;
 mod support;
 use support::*;
 use trogon_decider::{Decider, testing::TestCase};

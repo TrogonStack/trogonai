@@ -37,7 +37,8 @@ use crate::{
     ConflictRetryLimit, Decider, Event, EventDecode, EventEncode, EventId, EventIdentity, EventType, Events, Evolve,
     EvolveError, Headers, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, StreamEvent, WritePrecondition,
 };
-use trogon_decider::{DecisionError, SnapshotRestoreError, StateSnapshot, TerminalOutcome, evaluate_decision};
+use trogon_decider::{DecisionError, SnapshotRestoreError, StateSnapshot, TerminalOutcome};
+use trogon_decider_engine::evaluate_decision;
 use trogon_semconv::{attribute, metric, span};
 use trogon_std::{NowV7, UuidV7Generator};
 

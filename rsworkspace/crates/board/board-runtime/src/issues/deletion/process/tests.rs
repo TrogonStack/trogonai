@@ -1,5 +1,6 @@
 use buffa::Message as _;
-use trogon_decider::{DecisionError, EventData, EventDecode, Evolve, Terminal, evaluate_decision};
+use trogon_decider::testing::evaluate_decision;
+use trogon_decider::{DecisionError, EventData, EventDecode, Evolve, Terminal};
 use trogonai_board_issues_proto::v1;
 
 use super::{
