@@ -4,7 +4,7 @@ use trogon_connection_audit::relay_journal::{
 };
 use trogon_decider::Terminal as _;
 use trogon_decider_nats::require_protected_history;
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, ConnectionGrantRef};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, ConnectionGrantRef};
 
 use super::{
     AdmissionError, ConnectionCorrelationEvidence, CorrelationProof, InvocationAcknowledgement, InvocationQuery,

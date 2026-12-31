@@ -4,10 +4,10 @@ use crate::admin_requests::InMemoryAdminMutations;
 use crate::authorization_attempts::AuthorizationAttemptState;
 use std::sync::{Arc, Mutex};
 use trogon_decider::Evolve as _;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::connections::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_connections_proto::connections::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 const NOW: i64 = 1_000_000;
 
@@ -482,7 +482,7 @@ fn authorization_attempt() -> AuthorizationAttemptState {
             .into(),
         }
         .into(),
-        capsule_ref: trogonai_proto::secrets::v1alpha1::SecretRef { id: "a".repeat(43) }.into(),
+        capsule_ref: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef { id: "a".repeat(43) }.into(),
         expires_at: timestamp(NOW + 600).into(),
         resource_parent: project_parent("project").into(),
     };

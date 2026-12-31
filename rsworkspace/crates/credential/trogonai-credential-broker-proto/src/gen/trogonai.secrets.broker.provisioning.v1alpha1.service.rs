@@ -262,9 +262,9 @@ pub struct QualifiedConnection {
     /// Field 1: `authorization`
     #[serde(rename = "authorization")]
     pub authorization: ::buffa::MessageField<
-        super::super::super::super::connections::connections::v1alpha1::AuthorizationRecord,
+        ::trogonai_connections_proto::trogonai::connections::connections::v1alpha1::AuthorizationRecord,
         ::buffa::Inline<
-            super::super::super::super::connections::connections::v1alpha1::AuthorizationRecord,
+            ::trogonai_connections_proto::trogonai::connections::connections::v1alpha1::AuthorizationRecord,
         >,
     >,
     /// Field 2: `registry_epoch`

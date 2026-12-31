@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 use buffa::Message;
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
 use nkeys::XKey;
-use trogonai_proto::secrets::exchange::v1alpha1::ResolveForReleaseRequest;
+use trogonai_secrets_exchange_proto::v1alpha1::ResolveForReleaseRequest;
 
 use super::ReceivedRelease;
 use super::fake_answer::FakeAnswer;

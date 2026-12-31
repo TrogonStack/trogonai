@@ -2,14 +2,16 @@ use std::time::SystemTime;
 
 use buffa::MessageField;
 use trogon_secret_store::SecretStoreTokenSetGet;
-use trogonai_proto::connections::types::v1alpha1::{CredentialResourceParent, credential_resource_parent};
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    CredentialResourceParent, credential_resource_parent,
+};
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationRef, custody_operation_receipt,
 };
-use trogonai_proto::secrets::broker::state::v1alpha1::acquisition::Phase;
-use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialPurpose, credential_subject};
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_credential_broker_proto::state::v1alpha1::acquisition::Phase;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialPurpose, credential_subject};
 
 use crate::broker::acquisition::read_acquisition;
 use crate::broker::custody_runtime::read_custody;

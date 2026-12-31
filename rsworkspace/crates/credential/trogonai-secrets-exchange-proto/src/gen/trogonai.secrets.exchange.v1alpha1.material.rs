@@ -29,12 +29,16 @@ pub struct SubmitMaterialRequest {
     >,
     /// Field 2: `kind`
     #[serde(rename = "kind", with = "::buffa::json_helpers::proto_enum")]
-    pub kind: ::buffa::EnumValue<super::super::credentials::v1alpha1::CredentialKind>,
+    pub kind: ::buffa::EnumValue<
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::CredentialKind,
+    >,
     /// Field 3: `subject`
     #[serde(rename = "subject")]
     pub subject: ::buffa::MessageField<
-        super::super::credentials::v1alpha1::CredentialSubject,
-        ::buffa::Inline<super::super::credentials::v1alpha1::CredentialSubject>,
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::CredentialSubject,
+        ::buffa::Inline<
+            ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::CredentialSubject,
+        >,
     >,
     /// The material, sealed by the control plane to the secrets service's public
     /// xkey. It is unsealed in memory for the OpenBao write only.
@@ -544,7 +548,7 @@ pub struct DestroyRequest {
     /// Field 2: `scope`
     #[serde(rename = "scope", with = "::buffa::json_helpers::proto_enum")]
     pub scope: ::buffa::EnumValue<
-        super::super::credentials::v1alpha1::MaterialDestroyScope,
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::MaterialDestroyScope,
     >,
     /// Must match the existing credential's immutable custody container and the
     /// authenticated management route before any storage operation.

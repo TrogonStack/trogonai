@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use trogon_decider::{DecisionError, Evolve as _};
 use trogon_decider_testing::evaluate_decision;
-use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
+use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
 
 struct FixedClock;
 
@@ -145,7 +145,7 @@ fn app(project: &str, app_id: &str) -> ProviderApp {
                     }
                     .into(),
                     client_authentication: Some(apps_v1::grant_client_app::ClientAuthentication::ClientSecretBasic(
-                        Box::new(trogonai_proto::secrets::v1alpha1::SecretRef {
+                        Box::new(trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef {
                             id: "secret".to_owned(),
                         }),
                     )),
@@ -376,7 +376,7 @@ impl QualificationClient for FakeQualification {
                     value: "access".to_owned(),
                 }
                 .into(),
-                secret_ref: trogonai_proto::secrets::v1alpha1::SecretRef {
+                secret_ref: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef {
                     id: "credential".to_owned(),
                 }
                 .into(),

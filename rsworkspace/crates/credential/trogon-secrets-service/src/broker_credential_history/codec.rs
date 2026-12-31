@@ -1,6 +1,6 @@
 use buffa::{Message as _, MessageName as _};
 use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialBundleStaged, CredentialCleanupDebtRecorded, CredentialEstablished, CredentialEvent,
     CredentialInvalidated, CredentialMaterialDestroyed, CredentialMaterialRotated, CredentialProviderRevokeSettled,
     CredentialRefreshCommitted, CredentialRefreshDispatched, CredentialRefreshOutcomeUnknown,

@@ -22,10 +22,10 @@ use trogon_model_access::provider_connection::{
 };
 use trogon_nats::{Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, test_support::TlsTestServer};
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionGrantRef, HttpMethod, InvocationId, ProxyBindingId, connection_owner::Owner,
 };
+use trogonai_connections_proto::grants::state::v1alpha1::ConnectionGrant;
 use zeroize::Zeroizing;
 
 mod authority;

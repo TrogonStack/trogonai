@@ -2,9 +2,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nkeys::{KeyPair, XKey};
 use trogon_decider_testing::TestCase;
-use trogonai_proto::connections::types::v1alpha1::PrincipalId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 use crate::{RequesterXkey, TenantAccount};

@@ -9,12 +9,12 @@ use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use trogon_connector_relay::{RelayFetchResponse, RelayTransport, SignedRelayRequest};
-use trogonai_proto::connections::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::{
     connections::{state::v1alpha1::Connection, v1alpha1::ConnectionLifecycle},
     grants::{state::v1alpha1::ConnectionGrant, v1alpha1 as grants_v1},
-    types::v1alpha1 as types,
 };
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
 
 const RESPONSES_MODEL: &str = "gpt-4.1-2025-04-14";
 const MESSAGES_MODEL: &str = "claude-sonnet-4-6";
@@ -329,7 +329,7 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
     permit.kind = PolicyRuleKind::ConnectionPermission.into();
     permit.stream_revision = 1;
     permit.subject.get_or_insert_default().subject = Some(policy_subject::Subject::Node(Box::new(
-        trogonai_proto::hierarchy::v1alpha1::NodeId { value: project.into() },
+        trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId { value: project.into() },
     )));
     let timestamp = terms.expires_at.get_or_insert_default();
     let remaining = expiry.duration_since(UNIX_EPOCH).unwrap();
@@ -350,11 +350,12 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
         value: session.digest.value.clone(),
     }
     .into();
-    holder.agent_revision_ref = trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef::decode_from_slice(
-        &plan.agent_revision.encode_to_vec(),
-    )
-    .unwrap()
-    .into();
+    holder.agent_revision_ref =
+        trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentRevisionRef::decode_from_slice(
+            &plan.agent_revision.encode_to_vec(),
+        )
+        .unwrap()
+        .into();
     terms.holder = Some(grants_v1::connection_grant_terms::Holder::SessionAttempt(Box::new(
         holder,
     )));

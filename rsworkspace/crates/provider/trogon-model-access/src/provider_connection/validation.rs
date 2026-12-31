@@ -16,8 +16,8 @@ use trogon_credential_domain::CredentialVersion;
 use trogon_decider_nats::{ProtectedHistoryError, require_protected_history};
 use trogon_decider_runtime::{CommandId, StreamPosition, validate_command};
 use trogon_secrets_client::TenantAccount;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest;
 use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
-use trogonai_proto::agents::agents::v1alpha1::Digest;
 
 use super::authentication::executable_authentication;
 use super::commands::{

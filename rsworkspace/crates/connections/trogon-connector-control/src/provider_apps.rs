@@ -10,9 +10,9 @@ use std::convert::Infallible;
 use buffa::{Message as _, MessageName as _};
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
-use trogonai_proto::connections::provider_apps::state::v1alpha1::{self as state_v1, ProviderApp};
-use trogonai_proto::connections::provider_apps::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::provider_apps::state::v1alpha1::{self as state_v1, ProviderApp};
+use trogonai_connections_proto::provider_apps::v1alpha1 as v1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProviderAppEvolveError {
@@ -207,7 +207,7 @@ fn kind_has_role(kind: &v1::ProviderAppKind, role: i32) -> bool {
 fn replace_role_credential(
     kind: &mut v1::ProviderAppKind,
     role: i32,
-    credential: &trogonai_proto::secrets::v1alpha1::SecretRef,
+    credential: &trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
 ) -> bool {
     match kind.kind.as_mut() {
         Some(v1::provider_app_kind::Kind::OauthClient(app)) => match role {
@@ -330,7 +330,7 @@ impl Evolve<ProviderAppEvent> for ProviderAppState {
                 if failed.reason.to_i32() == v1::ProviderAppRegistrationFailureReason::OutcomeUnknown as i32 {
                     app.cleanup.push(state_v1::CleanupRecord {
                         step: v1::ProviderAppCleanupStep::RegistrationDeleted.into(),
-                        outcome: trogonai_proto::connections::types::v1alpha1::EffectOutcome::Unknown.into(),
+                        outcome: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::EffectOutcome::Unknown.into(),
                         obligation: failed.obligation,
                     });
                 }

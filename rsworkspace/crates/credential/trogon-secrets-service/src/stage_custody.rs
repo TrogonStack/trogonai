@@ -54,8 +54,10 @@ pub use wire::{StageAnswer, resolve_failure};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::types::v1alpha1::{AuthorizationAttemptId, ConnectionId, ProjectResourceParent};
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuthorizationAttemptId, ConnectionId, ProjectResourceParent,
+};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
 
 /// Derives the staged token-set `SecretRef` from its authorization attempt.
 ///

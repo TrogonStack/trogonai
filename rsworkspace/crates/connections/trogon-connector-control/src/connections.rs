@@ -6,9 +6,9 @@
 use buffa::{Message as _, MessageName as _};
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
-use trogonai_proto::connections::connections::state::v1alpha1::{self as state_v1, Connection};
-use trogonai_proto::connections::connections::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::connections::state::v1alpha1::{self as state_v1, Connection};
+use trogonai_connections_proto::connections::v1alpha1 as v1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConnectionEvolveError {

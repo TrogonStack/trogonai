@@ -1,6 +1,6 @@
 use std::fmt;
 
-use trogonai_proto::secrets::broker::material::v1alpha1 as material_v1;
+use trogonai_credential_broker_proto::material::v1alpha1 as material_v1;
 use zeroize::Zeroizing;
 
 /// A replacement intent and its sealed `StaticCredentialSubmission`.

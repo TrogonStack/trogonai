@@ -4,9 +4,9 @@ use base64::Engine as _;
 use buffa::{Message as _, MessageName as _};
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
-use trogonai_proto::connections::account_claims::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::account_claims::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::account_claims::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::account_claims::v1alpha1 as v1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProviderAccountClaimEvolveError {

@@ -1,7 +1,7 @@
 use buffa::MessageField;
-use trogonai_proto::connections::control::v1alpha1::{ControlFailureReason, ControlRequestPhase, ControlRequestRecord};
-use trogonai_proto::connections::types::v1alpha1::CredentialBinding;
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialBinding;
+use trogonai_connections_proto::control::v1alpha1::{ControlFailureReason, ControlRequestPhase, ControlRequestRecord};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
 
 use super::{
     PreparedRequest, QualificationStep, StaticControlDependencyProvider, StaticControlError,

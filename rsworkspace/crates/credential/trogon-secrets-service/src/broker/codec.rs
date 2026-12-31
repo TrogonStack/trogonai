@@ -7,8 +7,8 @@
 use buffa::{Message as _, MessageName as _};
 use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 use trogon_decider_runtime::EventIdentity;
-use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationEvent;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::CustodyOperationEvent;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionAccepted, AcquisitionDispatched, AcquisitionEvent as ProtoAcquisitionEvent, AcquisitionFailed,
     AcquisitionOutcomeUnknown, AcquisitionReplyOutcomeUnknown, AcquisitionReplyPublished, AcquisitionReplyReserved,
     AcquisitionReplyWithheld, AcquisitionSucceeded, ModelAcquisitionAccepted, acquisition_event,
@@ -48,8 +48,8 @@ pub struct CustodyOperationEventEnvelope(pub CustodyOperationEvent);
 impl CustodyOperationEventEnvelope {
     /// Wraps one concrete custody operation event.
     pub fn from_parts(
-        operation: trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef,
-        event: trogonai_proto::secrets::broker::custody::v1alpha1::custody_operation_event::Event,
+        operation: trogonai_credential_broker_proto::custody::v1alpha1::CustodyOperationRef,
+        event: trogonai_credential_broker_proto::custody::v1alpha1::custody_operation_event::Event,
     ) -> Self {
         Self(CustodyOperationEvent {
             operation: buffa::MessageField::some(operation),

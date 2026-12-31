@@ -115,6 +115,29 @@ packages = ["trogonai.platform.audit"]
 path = "rsworkspace/crates/provider/trogonai-model-access-proto"
 packages = ["trogonai.model_access"]
 
+[crates.trogonai-secrets-credentials-proto]
+path = "rsworkspace/crates/credential/trogonai-secrets-credentials-proto"
+packages = ["trogonai.secrets.credentials"]
+
+# The secrets exchange refers to these, and the rest of the connection contracts
+# refer to credentials, so audit and execution live below both.
+[crates.trogonai-connection-audit-proto]
+path = "rsworkspace/crates/connections/trogonai-connection-audit-proto"
+packages = ["trogonai.connections.audit", "trogonai.connections.execution"]
+
+[crates.trogonai-secrets-exchange-proto]
+path = "rsworkspace/crates/credential/trogonai-secrets-exchange-proto"
+packages = ["trogonai.secrets.exchange"]
+
+# Any connection contract without a longer prefix elsewhere in this file.
+[crates.trogonai-connections-proto]
+path = "rsworkspace/crates/connections/trogonai-connections-proto"
+packages = ["trogonai.connections"]
+
+[crates.trogonai-credential-broker-proto]
+path = "rsworkspace/crates/credential/trogonai-credential-broker-proto"
+packages = ["trogonai.secrets.broker"]
+
 # Also keeps the options only the domain generator reads at build time
 # (trogonai.domain and the buf.validate rules), which no wire type refers to.
 [crates.trogonai-proto]

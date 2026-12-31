@@ -8,10 +8,12 @@ use trogon_decider_nats::{
     require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamAppend, StreamEvent, StreamPosition, StreamRead};
-use trogonai_proto::connections::types::v1alpha1::{CredentialResourceParent, credential_resource_parent};
-use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    CredentialResourceParent, credential_resource_parent,
+};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
 
 use super::codec::CredentialHistoryEvent;
 use super::error::CredentialHistoryStoreError;
@@ -63,7 +65,7 @@ pub struct RefreshAdmission {
     pub resource_parent: CredentialResourceParent,
     pub bundle_generation: u64,
     pub last_fence: u64,
-    pub current_version: trogonai_proto::secrets::v1alpha1::SecretVersionRef,
+    pub current_version: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
 }
 
 /// Reads native credential history before any token material is read.

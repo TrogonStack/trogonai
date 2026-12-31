@@ -1,8 +1,8 @@
 use grpc_nats_micro::answer;
 use grpc_nats_micro::status_codec::decode_reply;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
-use trogonai_proto::secrets::exchange::v1alpha1::resolve_for_release_response::Result as Outcome;
-use trogonai_proto::secrets::exchange::v1alpha1::{ResolveFailureCategory, ResolveForReleaseResponse};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_secrets_exchange_proto::v1alpha1::resolve_for_release_response::Result as Outcome;
+use trogonai_secrets_exchange_proto::v1alpha1::{ResolveFailureCategory, ResolveForReleaseResponse};
 
 use super::*;
 use crate::THROTTLED_RETRY_AFTER;

@@ -7,11 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 use trogon_decider::Terminal as _;
-use trogonai_proto::connections::catalog::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    HttpMethod, HttpRequestRestrictions, HttpRequestRule,
+};
+use trogonai_connections_proto::catalog::v1alpha1::{
     ApiDestination, CredentialInjection, ProxyProfile, api_destination::Authentication, credential_injection::Placement,
 };
-use trogonai_proto::connections::catalog::v1alpha1::{ResponsePolicyId, ResponsePolicyRef};
-use trogonai_proto::connections::types::v1alpha1::{HttpMethod, HttpRequestRestrictions, HttpRequestRule};
+use trogonai_connections_proto::catalog::v1alpha1::{ResponsePolicyId, ResponsePolicyRef};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -22,22 +24,22 @@ use nkeys::XKey;
 use serde_json::Value;
 use trogon_aauth_verify::TimeSource;
 use trogon_decider_runtime::InMemoryStore;
-use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence as AccessExpiryEvidence;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::access_expiry::Evidence as AccessExpiryEvidence;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, ApiDestinationId, AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName,
     Digest, HttpTransportProfile, InvocationId, ProjectResourceParent, ProviderAccountRef, ProxyBinding,
     ProxyBindingId, ProxyBindingRef, provider_account_ref,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionId, AcquisitionPurpose, AcquisitionRef,
     ConnectorCredentialUse, CredentialReply, SealedCredentialReply, acquisition_purpose, connector_credential_use,
     credential_reply,
 };
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::*;
@@ -533,7 +535,7 @@ fn admitted_invocation(artifact: &Value, claimed: &AdmittedHttpRequest<'_>) -> A
         .unwrap()
 }
 
-fn provider_profile(binding: &AdmittedHttpBinding) -> trogonai_proto::connections::catalog::v1alpha1::ProxyProfile {
+fn provider_profile(binding: &AdmittedHttpBinding) -> trogonai_connections_proto::catalog::v1alpha1::ProxyProfile {
     let role = binding.binding().credential_role.as_option().unwrap().clone();
     ProxyProfile {
         api_destinations: vec![ApiDestination {
@@ -574,7 +576,7 @@ async fn signed_request_outside_provider_restrictions_never_reaches_custody() {
             value: LINEAR_RESPONSE_POLICY_ID.to_owned(),
         }
         .into(),
-        policy_digest: trogonai_proto::connections::types::v1alpha1::Digest {
+        policy_digest: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest {
             algorithm: "sha256".to_owned(),
             value: LINEAR_RESPONSE_POLICY_SHA256.to_vec(),
         }

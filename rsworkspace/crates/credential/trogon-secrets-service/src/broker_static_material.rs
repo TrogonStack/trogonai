@@ -37,16 +37,16 @@ use buffa_types::google::protobuf::Timestamp;
 use trogon_credential_domain::{AuditCorrelationId, CredentialRef};
 use trogon_secret_store::{SecretMaterial, SecretStoreCorrelatedGet, SecretStoreError};
 use trogon_std::time::EpochClock;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, ConnectionRef, CredentialBinding, CredentialRoleName, access_expiry::Evidence,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquiredAccessMetadata, AcquisitionFailureReason, CredentialReply, StaticCredentialKind, acquisition_method,
     acquisition_purpose, credential_reply,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialKind, CredentialLifecycle};
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialKind, CredentialLifecycle};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::broker::ports::{

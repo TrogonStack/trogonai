@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use trogonai_proto::agents::agents::v1alpha1;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Sha256Digest([u8; 32]);

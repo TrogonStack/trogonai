@@ -9,19 +9,19 @@ use trogon_secrets_service::broker::acquisition::{
     RecordReplyOutcomeUnknown, RecordReplyWithheld, ReserveReply, WithholdAwaitingReply,
 };
 use trogon_secrets_service::broker::codec::AcquisitionEvent;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionGrantRef, CredentialOperationId, ProjectResourceParent, ProxyBindingRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::state::v1alpha1::acquisition::Phase;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::state::v1alpha1::acquisition::Phase;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquiredAccessMetadata, AcquisitionAcceptance, AcquisitionAccepted, AcquisitionDispatched, AcquisitionFailed,
     AcquisitionFailure, AcquisitionFailureReason, AcquisitionFailureRecord, AcquisitionId, AcquisitionPurpose,
     AcquisitionRef, AcquisitionReplyPublished, AcquisitionReplyReserved, AcquisitionReplyWithheld,
     AcquisitionSucceeded, ConnectorCredentialUse, ReplyWithholdingReason, acquisition_event,
     acquisition_failure_record, acquisition_purpose, connector_credential_use,
 };
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 fn project(value: &str) -> ProjectResourceParent {
     ProjectResourceParent {
@@ -60,7 +60,7 @@ fn acceptance() -> AcquisitionAcceptance {
         purpose: MessageField::some(AcquisitionPurpose {
             purpose: Some(acquisition_purpose::Purpose::Initial(Box::default())),
         }),
-        granted_use: MessageField::some(trogonai_proto::connections::audit::v1alpha1::GrantedUse {
+        granted_use: MessageField::some(trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse {
             grant_ref: MessageField::some(ConnectionGrantRef {
                 resource_parent: MessageField::some(project("execution")),
                 ..Default::default()
@@ -143,12 +143,12 @@ fn folds_the_full_success_and_publication_path() {
 
     let status = state.status().expect("status");
     let custody = status.custody.expect("custody");
-    let trogonai_proto::secrets::broker::v1alpha1::acquisition_status::Custody::Succeeded(completed) = custody else {
+    let trogonai_credential_broker_proto::v1alpha1::acquisition_status::Custody::Succeeded(completed) = custody else {
         panic!("expected success status");
     };
     assert!(matches!(
         completed.reply.publication,
-        Some(trogonai_proto::secrets::broker::v1alpha1::acquisition_reply_status::Publication::Published(_))
+        Some(trogonai_credential_broker_proto::v1alpha1::acquisition_reply_status::Publication::Published(_))
     ));
 }
 
@@ -285,7 +285,7 @@ fn failure_before_dispatch_is_terminal() {
     let status = state.status().expect("status");
     assert!(matches!(
         status.custody,
-        Some(trogonai_proto::secrets::broker::v1alpha1::acquisition_status::Custody::Failed(_))
+        Some(trogonai_credential_broker_proto::v1alpha1::acquisition_status::Custody::Failed(_))
     ));
     assert_eq!(
         state.evolve(&dispatched()),
@@ -312,14 +312,14 @@ fn withheld_requires_a_successful_custody_outcome() {
         .expect("withheld");
     assert_eq!(state.terminal_outcome(), Some(&BrokerAcquisitionOutcome::ReplyWithheld));
     let status = state.status().expect("status");
-    let Some(trogonai_proto::secrets::broker::v1alpha1::acquisition_status::Custody::Succeeded(completed)) =
+    let Some(trogonai_credential_broker_proto::v1alpha1::acquisition_status::Custody::Succeeded(completed)) =
         status.custody
     else {
         panic!("expected success");
     };
     assert!(matches!(
         completed.reply.publication,
-        Some(trogonai_proto::secrets::broker::v1alpha1::acquisition_reply_status::Publication::Withheld(_))
+        Some(trogonai_credential_broker_proto::v1alpha1::acquisition_reply_status::Publication::Withheld(_))
     ));
 }
 

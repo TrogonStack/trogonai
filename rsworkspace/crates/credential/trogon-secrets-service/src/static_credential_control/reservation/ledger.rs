@@ -1,7 +1,7 @@
 use trogon_decider_runtime::{
     CommandError, CommandExecution, DecisionError, Evolve, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead,
 };
-use trogonai_proto::connections::control::v1alpha1::ControlRequestRecord;
+use trogonai_connections_proto::control::v1alpha1::ControlRequestRecord;
 
 use super::lifecycle::{
     AcceptReservation, ImportLegacyReservation, LifecycleError, LifecycleEvent, LifecycleState, ReservationSnapshot,
@@ -211,7 +211,7 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
     async fn load(
         &self,
         stream_id: &str,
-        reservation: &trogonai_proto::secrets::broker::material::v1alpha1::StaticCandidateReservation,
+        reservation: &trogonai_credential_broker_proto::material::v1alpha1::StaticCandidateReservation,
     ) -> Result<Option<ReservationEntry>, StaticReservationStoreError> {
         let result = self
             .store
@@ -237,7 +237,7 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
 }
 
 fn entry_from_state(
-    reservation: &trogonai_proto::secrets::broker::material::v1alpha1::StaticCandidateReservation,
+    reservation: &trogonai_credential_broker_proto::material::v1alpha1::StaticCandidateReservation,
     state: &LifecycleState,
     revision: Option<StreamPosition>,
 ) -> Result<Option<ReservationEntry>, StaticReservationStoreError> {

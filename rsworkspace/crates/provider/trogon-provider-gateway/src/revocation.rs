@@ -10,11 +10,11 @@ use trogon_model_access::provider_connection::commands::{RevokeProviderConnectio
 use trogon_model_access::provider_connection::management::{
     ProviderConnectionManagement, ProviderConnectionManagementError as Error,
 };
+use trogonai_base_proto::google::rpc::Code;
 use trogonai_model_access_proto::provider_connections::state::v1alpha1::state::State;
 use trogonai_model_access_proto::provider_management::v1alpha1::{
     RevokeConnectionRequest as Request, RevokeConnectionResponse as Confirmation,
 };
-use trogonai_proto::google::rpc::Code;
 
 use crate::connection_status::{Grant, PREFIX, STREAM, valid_scope};
 use crate::constants::REVOCATION_METHOD;

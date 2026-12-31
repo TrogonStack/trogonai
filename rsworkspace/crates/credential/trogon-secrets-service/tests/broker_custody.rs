@@ -8,24 +8,32 @@ use trogon_secrets_service::broker::custody::{
     CustodyOperationCommandError, CustodyOperationEvolveError, CustodyOperationOutcome, CustodyOperationState,
     RecordCustodyOutcomeUnknown, RecordCustodySucceeded, ReserveConsumptiveExchange,
 };
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, CredentialOperationId};
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, CredentialOperationId,
+};
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CustodyOperationClaimed, CustodyOperationRef, custody_operation_event, custody_operation_receipt,
 };
-use trogonai_proto::secrets::broker::v1alpha1::{AcquiredAccessMetadata, AcquisitionFailure, AcquisitionFailureReason};
+use trogonai_credential_broker_proto::v1alpha1::{
+    AcquiredAccessMetadata, AcquisitionFailure, AcquisitionFailureReason,
+};
 
 fn operation() -> CustodyOperationRef {
     CustodyOperationRef {
-        acquisition_ref: MessageField::some(trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef {
-            tenant_id: MessageField::some(trogonai_proto::hierarchy::v1alpha1::NodeId {
+        acquisition_ref: MessageField::some(trogonai_credential_broker_proto::v1alpha1::AcquisitionRef {
+            tenant_id: MessageField::some(trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId {
                 value: "node-tenant".to_owned(),
             }),
-            resource_parent: MessageField::some(trogonai_proto::connections::types::v1alpha1::ProjectResourceParent {
-                project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
-                    value: "execution".to_owned(),
-                }),
-            }),
-            acquisition_id: MessageField::some(trogonai_proto::secrets::broker::v1alpha1::AcquisitionId {
+            resource_parent: MessageField::some(
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent {
+                    project_id: MessageField::some(
+                        trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId {
+                            value: "execution".to_owned(),
+                        },
+                    ),
+                },
+            ),
+            acquisition_id: MessageField::some(trogonai_credential_broker_proto::v1alpha1::AcquisitionId {
                 sha256: vec![3; 32],
             }),
         }),

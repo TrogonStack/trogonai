@@ -3,14 +3,13 @@ use std::convert::Infallible;
 
 use buffa::MessageField;
 use trogon_decider::{Evolve, Terminal};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CleanupObligationKind, ConnectionHealthReason, CredentialOperationId, CredentialResourceParent, GrantedAuthority,
     ProjectResourceParent, ProviderAppRef, credential_resource_parent, provider_app_parent,
 };
-use trogonai_proto::secrets::credentials::state::v1alpha1::{
-    Credential, State, UnsettledRefresh, state as state_oneof,
-};
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::state::v1alpha1::{Credential, State, UnsettledRefresh, state as state_oneof};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialCleanupDebtRecorded, CredentialConnectionSubject, CredentialEstablished, CredentialInvalidated,
     CredentialKind, CredentialLifecycle, CredentialMaterialDestroyed, CredentialMaterialRotated,
     CredentialProviderRevokeSettled, CredentialPurpose, CredentialRefreshCommitted, CredentialRefreshDispatched,
@@ -18,7 +17,6 @@ use trogonai_proto::secrets::credentials::v1alpha1::{
     CredentialSubject, CredentialTokenSetPromoted, RefreshRejectionReason, RefreshTrigger, TokenBundle,
     credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::codec::CredentialHistoryEvent;
 use super::error::CredentialHistoryEvolveError;
@@ -143,7 +141,7 @@ fn require_token_bundle(bundle: Option<&TokenBundle>) -> Result<&TokenBundle, Cr
     let authority = bundle.granted_authority.as_option().ok_or_else(missing_field)?;
     if authority.evidence.as_known().is_none()
         || authority.evidence.as_known()
-            == Some(trogonai_proto::connections::types::v1alpha1::ScopeEvidence::Unspecified)
+            == Some(trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ScopeEvidence::Unspecified)
     {
         return Err(invalid("bundle granted_authority evidence is unspecified"));
     }
@@ -249,49 +247,49 @@ impl Evolve<CredentialHistoryEvent> for CredentialHistoryState {
             .as_ref()
             .ok_or(CredentialHistoryEvolveError::MissingEvent)?;
         match payload {
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::Established(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Established(event) => {
                 self.apply_established(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::MaterialRotated(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::MaterialRotated(event) => {
                 self.apply_material_rotated(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::TokenSetPromoted(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::TokenSetPromoted(event) => {
                 self.apply_token_set_promoted(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::RefreshDispatched(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::RefreshDispatched(event) => {
                 self.apply_refresh_dispatched(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::RefreshCommitted(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::RefreshCommitted(event) => {
                 self.apply_refresh_committed(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::RefreshRejected(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::RefreshRejected(event) => {
                 self.apply_refresh_rejected(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::RefreshOutcomeUnknown(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::RefreshOutcomeUnknown(event) => {
                 self.apply_refresh_outcome_unknown(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::Invalidated(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Invalidated(event) => {
                 self.apply_invalidated(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::Revoked(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Revoked(event) => {
                 self.apply_revoked(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::ProviderRevokeSettled(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::ProviderRevokeSettled(event) => {
                 self.apply_provider_revoke_settled(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::MaterialDestroyed(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::MaterialDestroyed(event) => {
                 self.apply_material_destroyed(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::CleanupDebtRecorded(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::CleanupDebtRecorded(event) => {
                 self.apply_cleanup_debt_recorded(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::Resealed(event) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Resealed(event) => {
                 self.apply_resealed(event)
             }
-            trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::BundleStaged(_)
-            | trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::StagePromoted(_)
-            | trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::StageDiscarded(_)
-            | trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::StagePromotionProtected(_) => {
+            trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::BundleStaged(_)
+            | trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::StagePromoted(_)
+            | trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::StageDiscarded(_)
+            | trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::StagePromotionProtected(_) => {
                 Err(CredentialHistoryEvolveError::UnsupportedEvent)
             }
         }
@@ -524,7 +522,7 @@ impl CredentialHistoryState {
                     || !unsettled.outcome_unknown
                     || superseded == &operation_id
                     || Some(superseded) != unsettled.operation_id.as_option()
-                    || evidence == trogonai_proto::secrets::credentials::v1alpha1::RedispatchEvidence::Unspecified
+                    || evidence == trogonai_secrets_credentials_proto::v1alpha1::RedispatchEvidence::Unspecified
                 {
                     return Err(CredentialHistoryEvolveError::InvalidTransition);
                 }
@@ -772,12 +770,12 @@ impl CredentialHistoryState {
         let current = self.present_mut().ok_or(CredentialHistoryEvolveError::MissingGenesis)?;
         require_scope(current, secret_ref, parent)?;
         match scope {
-            trogonai_proto::secrets::credentials::v1alpha1::MaterialDestroyScope::SupersededVersions => {
+            trogonai_secrets_credentials_proto::v1alpha1::MaterialDestroyScope::SupersededVersions => {
                 if current.lifecycle.as_known() != Some(CredentialLifecycle::Active) {
                     return Err(CredentialHistoryEvolveError::InvalidTransition);
                 }
             }
-            trogonai_proto::secrets::credentials::v1alpha1::MaterialDestroyScope::AllVersions => {
+            trogonai_secrets_credentials_proto::v1alpha1::MaterialDestroyScope::AllVersions => {
                 if !matches!(
                     current.lifecycle.as_known(),
                     Some(CredentialLifecycle::Retired | CredentialLifecycle::Revoked | CredentialLifecycle::Destroyed)
@@ -789,7 +787,7 @@ impl CredentialHistoryState {
                     .open_cleanup_debt
                     .retain(|kind| kind.as_known() != Some(CleanupObligationKind::MaterialUndestroyed));
             }
-            trogonai_proto::secrets::credentials::v1alpha1::MaterialDestroyScope::Unspecified => {
+            trogonai_secrets_credentials_proto::v1alpha1::MaterialDestroyScope::Unspecified => {
                 return Err(invalid("material destroy scope is unspecified"));
             }
         }

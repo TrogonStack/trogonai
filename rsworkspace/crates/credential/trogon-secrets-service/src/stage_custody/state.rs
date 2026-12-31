@@ -1,15 +1,15 @@
 use buffa_types::google::protobuf::Timestamp;
 use trogon_decider::{Evolve, Terminal};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CleanupObligationKind, ConnectionId, CredentialResourceParent, ProjectResourceParent,
     StageDiscardEvidence, StageDiscardTerminalOutcome, StagePromotionBinding, StagePromotionProtection,
     credential_resource_parent,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialBundleStaged, CredentialCleanupDebtRecorded, CredentialMaterialDestroyed, CredentialStageDiscarded,
     CredentialStagePromoted, CredentialStagePromotionProtected, StageDiscardReason, TokenBundle, credential_event,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use super::error::StageCommandError;
 use crate::broker_credential_history::{CredentialHistoryEvent, is_valid_resource_parent, is_valid_secret_ref};
@@ -123,7 +123,7 @@ fn require_bundle<'a>(
         .ok_or_else(|| invalid("bundle granted_authority is required"))?;
     if authority.evidence.as_known().is_none()
         || authority.evidence.as_known()
-            == Some(trogonai_proto::connections::types::v1alpha1::ScopeEvidence::Unspecified)
+            == Some(trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ScopeEvidence::Unspecified)
     {
         return Err(invalid("bundle granted_authority evidence is unspecified"));
     }
@@ -373,7 +373,7 @@ impl StagedCredentialState {
         }
         if staged.lifecycle != StagedLifecycle::Retired
             || event.scope.as_known()
-                != Some(trogonai_proto::secrets::credentials::v1alpha1::MaterialDestroyScope::AllVersions)
+                != Some(trogonai_secrets_credentials_proto::v1alpha1::MaterialDestroyScope::AllVersions)
         {
             if staged.lifecycle == StagedLifecycle::Destroyed {
                 return Ok(self);

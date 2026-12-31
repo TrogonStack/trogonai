@@ -10,8 +10,8 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use trogon_nats::DottedNatsToken;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_secrets_exchange_proto::v1alpha1::{
     FingerprintAccountIdentityResponse, GetAccountIdentityReceiptResponse, fingerprint_account_identity_response,
     get_account_identity_receipt_response,
 };

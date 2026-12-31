@@ -28,8 +28,8 @@ use trogon_secrets_service::broker_credential_history::RevokeCredentialCommand;
 use trogon_secrets_service::broker_material::LiveTokenSetOwnerKey;
 use trogon_secrets_service::chatgpt::Error as ChatError;
 use trogon_std::env::{ReadEnv as _, SystemEnv};
-use trogonai_proto::secrets::credentials::v1alpha1::credential_subject::Subject;
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialLifecycle, RevokeCredential};
+use trogonai_secrets_credentials_proto::v1alpha1::credential_subject::Subject;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialLifecycle, RevokeCredential};
 
 #[path = "managed_broker/constants.rs"]
 mod managed_broker_constants;
@@ -155,7 +155,7 @@ impl GrantPins {
         &self,
         grant: &str,
         invocation: InvocationId,
-        rejected: trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess,
+        rejected: trogonai_credential_broker_proto::v1alpha1::ReplaceRejectedAccess,
     ) -> Result<(), ()> {
         let original = &rejected.original_acquisition_ref;
         if original.tenant_id.as_option() != Some(&tenant_node())
@@ -250,8 +250,8 @@ impl NativeBrokerFixture {
     #[allow(dead_code)]
     pub(crate) async fn provider_account(
         &self,
-        connection: &trogonai_proto::connections::connections::state::v1alpha1::Connection,
-    ) -> Result<trogonai_proto::connections::types::v1alpha1::ProviderAccount, ()> {
+        connection: &trogonai_connections_proto::connections::state::v1alpha1::Connection,
+    ) -> Result<trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccount, ()> {
         if connection
             .authorization
             .bindings

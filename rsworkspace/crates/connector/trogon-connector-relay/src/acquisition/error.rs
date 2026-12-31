@@ -1,6 +1,6 @@
 use grpc_nats_micro::status_codec::ReplyError;
-use trogonai_proto::connections::types::v1alpha1::Digest;
-use trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest;
+use trogonai_credential_broker_proto::v1alpha1::AcquisitionRef;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AcquisitionClientError<E>

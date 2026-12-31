@@ -1,14 +1,14 @@
 use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, Evolve as _, WritePrecondition};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CredentialResourceParent, StageDiscardEvidence, StagePromotionProtection,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialBundleStaged, CredentialCleanupDebtRecorded, CredentialMaterialDestroyed, CredentialStageDiscarded,
     CredentialStagePromoted, CredentialStagePromotionProtected, MaterialDestroyScope, ProtectStagePromotion,
     StageDiscardReason, StageTokenBundle,
 };
-use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::error::StageCommandError;
 use super::state::StagedCredentialState;
@@ -175,7 +175,7 @@ pub struct RecordStageCleanupDebtCommand {
     pub stream_id: String,
     pub secret_ref: SecretRef,
     pub resource_parent: CredentialResourceParent,
-    pub kind: trogonai_proto::connections::types::v1alpha1::CleanupObligationKind,
+    pub kind: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
 }
 
 impl Decider for RecordStageCleanupDebtCommand {

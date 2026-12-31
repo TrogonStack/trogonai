@@ -19,18 +19,18 @@ use trogon_connector_control::provider_account_claims::{
     ProviderAccountClaimStore, ProviderAccountClaimStoreError, claim_id_for_fingerprint,
 };
 use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
-use trogonai_proto::connections::account_claims::state::v1alpha1::ProviderAccountClaim;
-use trogonai_proto::connections::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
-use trogonai_proto::connections::authorization_attempts::v1alpha1::AuthorizationAttemptPhase;
-use trogonai_proto::connections::connections::state::v1alpha1::Connection;
-use trogonai_proto::connections::connections::v1alpha1::{AuthorizationRecord, ConnectionLifecycle};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, CredentialBinding, ProjectResourceParent,
     ProviderAccountClaimId, ProviderAccountFingerprint, StageDiscardTerminalOutcome, StagePromotionBinding,
     StagePromotionProtection,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connections_proto::account_claims::state::v1alpha1::ProviderAccountClaim;
+use trogonai_connections_proto::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::AuthorizationAttemptPhase;
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
+use trogonai_connections_proto::connections::v1alpha1::{AuthorizationRecord, ConnectionLifecycle};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use super::ports::{
     AttemptStageFacts, CommittedActivation, StageAuthority, StageCaller, StageClaimState, StageTarget,
@@ -291,7 +291,7 @@ where
         parent: &ProjectResourceParent,
         attempt_id: &AuthorizationAttemptId,
         connection_id: &ConnectionId,
-        captured: &trogonai_proto::connections::authorization_attempts::v1alpha1::CapturedAuthority,
+        captured: &trogonai_connections_proto::authorization_attempts::v1alpha1::CapturedAuthority,
     ) -> Result<StageClaimState, StageError> {
         let account = captured
             .provider_account
@@ -492,7 +492,7 @@ fn terminal_attempt(phase: AuthorizationAttemptPhase, revision: u64) -> Option<S
 }
 
 fn captured_staged_ref(
-    captured: &trogonai_proto::connections::authorization_attempts::v1alpha1::CapturedAuthority,
+    captured: &trogonai_connections_proto::authorization_attempts::v1alpha1::CapturedAuthority,
     parent: &ProjectResourceParent,
     attempt_id: &AuthorizationAttemptId,
 ) -> Result<SecretVersionRef, StageError> {
@@ -645,7 +645,7 @@ fn verify_reconnect_account(
 }
 
 fn observe_claim(
-    claim: Option<&trogonai_proto::connections::account_claims::state::v1alpha1::ProviderAccountClaim>,
+    claim: Option<&trogonai_connections_proto::account_claims::state::v1alpha1::ProviderAccountClaim>,
     parent: &ProjectResourceParent,
     claim_id: &ProviderAccountClaimId,
     connection_id: &ConnectionId,

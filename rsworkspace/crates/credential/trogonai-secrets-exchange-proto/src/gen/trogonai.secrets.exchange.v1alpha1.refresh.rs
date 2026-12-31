@@ -43,15 +43,19 @@ pub struct RefreshProviderAuthorityRequest {
     pub expected_bundle_generation: u64,
     /// Field 4: `trigger`
     #[serde(rename = "trigger", with = "::buffa::json_helpers::proto_enum")]
-    pub trigger: ::buffa::EnumValue<super::super::credentials::v1alpha1::RefreshTrigger>,
+    pub trigger: ::buffa::EnumValue<
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::RefreshTrigger,
+    >,
     /// Field 5: `redispatch`
     #[serde(
         rename = "redispatch",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub redispatch: ::buffa::MessageField<
-        super::super::credentials::v1alpha1::RefreshRedispatch,
-        ::buffa::Inline<super::super::credentials::v1alpha1::RefreshRedispatch>,
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::RefreshRedispatch,
+        ::buffa::Inline<
+            ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::RefreshRedispatch,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RefreshProviderAuthorityRequest {
@@ -744,8 +748,10 @@ pub struct RefreshCommitted {
     /// Field 2: `bundle`
     #[serde(rename = "bundle")]
     pub bundle: ::buffa::MessageField<
-        super::super::credentials::v1alpha1::TokenBundle,
-        ::buffa::Inline<super::super::credentials::v1alpha1::TokenBundle>,
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::TokenBundle,
+        ::buffa::Inline<
+            ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::TokenBundle,
+        >,
     >,
 }
 impl ::core::fmt::Debug for RefreshCommitted {
@@ -881,7 +887,7 @@ pub struct RefreshRejected {
     /// Field 1: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
     pub reason: ::buffa::EnumValue<
-        super::super::credentials::v1alpha1::RefreshRejectionReason,
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::RefreshRejectionReason,
     >,
     /// Field 2: `provider_error`
     #[serde(
@@ -891,7 +897,9 @@ pub struct RefreshRejected {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub provider_error: ::core::option::Option<
-        ::buffa::EnumValue<super::super::credentials::v1alpha1::TokenEndpointError>,
+        ::buffa::EnumValue<
+            ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::TokenEndpointError,
+        >,
     >,
     /// Field 3: `retry_after`
     #[serde(
@@ -927,7 +935,9 @@ impl RefreshRejected {
     pub fn with_provider_error(
         mut self,
         value: impl Into<
-            ::buffa::EnumValue<super::super::credentials::v1alpha1::TokenEndpointError>,
+            ::buffa::EnumValue<
+                ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::TokenEndpointError,
+            >,
         >,
     ) -> Self {
         self.provider_error = Some(value.into());

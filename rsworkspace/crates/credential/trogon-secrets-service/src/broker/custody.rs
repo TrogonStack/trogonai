@@ -7,12 +7,12 @@
 
 use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-use trogonai_proto::secrets::broker::custody::state::v1alpha1::CustodyOperation;
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_credential_broker_proto::custody::state::v1alpha1::CustodyOperation;
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationClaimed, CustodyOperationReceipt, CustodyOperationRef,
     custody_operation_event, custody_operation_receipt,
 };
-use trogonai_proto::secrets::broker::v1alpha1::{AcquiredAccessMetadata, AcquisitionFailure};
+use trogonai_credential_broker_proto::v1alpha1::{AcquiredAccessMetadata, AcquisitionFailure};
 
 use super::codec::CustodyOperationEventEnvelope as CustodyOperationEvent;
 
@@ -271,7 +271,7 @@ fn pending(state: &CustodyOperation) -> Result<(), CustodyOperationCommandError>
 pub struct ClaimCustodyOperation {
     pub stream_id: String,
     pub operation: CustodyOperationRef,
-    pub correlation_id: trogonai_proto::connections::types::v1alpha1::AuditCorrelationId,
+    pub correlation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
 }
 
 impl Decider for ClaimCustodyOperation {

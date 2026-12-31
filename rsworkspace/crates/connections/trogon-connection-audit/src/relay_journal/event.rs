@@ -2,7 +2,7 @@ use std::convert::Infallible;
 
 use serde::{Deserialize, Serialize};
 use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventType};
-use trogonai_proto::connections::audit::v1alpha1::{ModelInferenceUse, WorkloadUse};
+use trogonai_connection_audit_proto::audit::v1alpha1::{ModelInferenceUse, WorkloadUse};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Claimed {

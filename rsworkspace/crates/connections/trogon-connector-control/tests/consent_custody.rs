@@ -8,11 +8,11 @@ use grpc_nats_micro::{ContentType, ServiceFault};
 use trogon_connector_control::authorization_attempts::ConsentCustody;
 use trogon_connector_control::consent_custody::{ConsentCustodyError, NatsConsentCustody};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::google::rpc::{Code, Status};
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
-use trogonai_proto::secrets::exchange::v1alpha1::open_transaction_capsule_response::Result as OpenResult;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_base_proto::google::rpc::{Code, Status};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
+use trogonai_secrets_exchange_proto::v1alpha1::open_transaction_capsule_response::Result as OpenResult;
 
 const TENANT: &str = "tenant";
 const RUNTIME_SERVICE: &str = "connections";
@@ -26,7 +26,7 @@ fn request() -> exchange_v1::OpenTransactionCapsuleRequest {
             }
             .into(),
             resource_parent: types::ProjectResourceParent {
-                project_id: trogonai_proto::projects::projects::v1alpha1::ProjectId {
+                project_id: trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId {
                     value: "project".to_owned(),
                 }
                 .into(),

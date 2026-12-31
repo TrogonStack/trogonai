@@ -5,7 +5,9 @@ use serde::Deserialize;
 use trogon_connector_control::provider_account_claims::ProviderAccountClaimStore;
 use trogon_connector_control::runtime::ConnectorRuntime;
 use trogon_decider_nats::{SubjectScope, require_protected_history};
-use trogonai_proto::connections::types::v1alpha1::{ConnectionRef, ConnectorReleaseRef, ProviderAppRef};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ConnectionRef, ConnectorReleaseRef, ProviderAppRef,
+};
 
 use super::{ConnectorAuthoritiesError, HistoryLocation, open_history};
 use crate::broker::admission::{
@@ -125,7 +127,7 @@ impl NativeAccountClaims {
 
     pub(super) fn for_project(
         &self,
-        parent: &trogonai_proto::connections::types::v1alpha1::ProjectResourceParent,
+        parent: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
     ) -> Result<ProviderAccountClaimStore, AdmissionError> {
         let history = self.0.as_ref().ok_or(AdmissionError::Unavailable)?;
         ProviderAccountClaimStore::new(

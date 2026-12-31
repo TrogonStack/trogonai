@@ -39,7 +39,7 @@ use trogon_nats::{
     test_support::TlsTestServer,
 };
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::connections::{
+use trogonai_connections_proto::{
     catalog::v1alpha1::{ApiDestination, CredentialInjection, ProxyProfile, api_destination, credential_injection},
     grants::v1alpha1::{ConnectionGrantTerms, connection_grant_terms},
 };

@@ -5,12 +5,14 @@ use async_nats::jetstream::{kv, stream};
 use trogon_decider_runtime::{CommandId, StreamPosition};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_policy_eval::egress_history::{ChangeEgressHistory, InitializeEgressHistory};
-use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, Digest as ConfigurationDigest};
-use trogonai_proto::connections::grants::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
+    ClearEgressPermission, EgressDestination, EgressPermissionPolicy, InitializeEgressPermission,
+};
+use trogonai_connections_proto::grants::v1alpha1::{
     ConnectionGrantTerms, SessionAttemptHolder, connection_grant_terms,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::{
-    ClearEgressPermission, EgressDestination, EgressPermissionPolicy, InitializeEgressPermission,
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::{
+    AgentConfigurationRef, Digest as ConfigurationDigest,
 };
 
 use crate::broker::admission::tests::{FakeFacts, connection_ref, context, destination, fixture, node, request};

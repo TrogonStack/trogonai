@@ -12,7 +12,8 @@ use trogon_secrets_service::{
         AuthorizedBoundary, FingerprintBoundary, FingerprintInput, ProviderIdentityTuple, provider_account,
     },
 };
-use trogonai_proto::connections::{connections::state::v1alpha1::Connection, types::v1alpha1 as types};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
 use zeroize::Zeroizing;
 
 #[path = "managed_identity/constants.rs"]

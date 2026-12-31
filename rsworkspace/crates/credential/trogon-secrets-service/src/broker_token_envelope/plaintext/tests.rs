@@ -3,11 +3,11 @@ use std::time::Duration;
 
 fn binding(generation: u64) -> TokenSetSealBinding {
     TokenSetSealBinding {
-        tenant_id: trogonai_proto::hierarchy::v1alpha1::NodeId {
+        tenant_id: trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId {
             value: "tenant-node".to_owned(),
         },
-        secret_ref: trogonai_proto::secrets::v1alpha1::SecretRef { id: "a".repeat(43) },
-        purpose: trogonai_proto::secrets::credentials::v1alpha1::CredentialPurpose::Live,
+        secret_ref: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef { id: "a".repeat(43) },
+        purpose: trogonai_secrets_credentials_proto::v1alpha1::CredentialPurpose::Live,
         bundle_generation: generation,
     }
 }

@@ -13,14 +13,16 @@ use trogon_decider::{EventData, EventDecode as _, EventEncode as _, EventType as
 use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{Event, EventId, Headers};
 use trogon_nats::test_support::JetStreamTestServer;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_connections_proto::grants::v1alpha1 as grants_v1;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentRevisionRef;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{
+    PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject,
+};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use trogonai_policy_proto::connection_permissions::v1alpha1 as permissions_v1;
-use trogonai_proto::agents::agents::v1alpha1::AgentId;
-use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
-use trogonai_proto::connections::grants::v1alpha1 as grants_v1;
-use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 fn project(value: &str) -> types::ProjectResourceParent {

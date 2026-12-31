@@ -20,14 +20,14 @@ use trogon_connector_control::consent_runtime::{ConsentRuntime, ConsentRuntimeCo
 use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::connections::v1alpha1 as connections_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_connections_proto::connections::v1alpha1 as connections_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 const ATTEMPT_PREFIX: &str = "connections.authorization_attempts.events.v1alpha1";
 const CONNECTION_PREFIX: &str = "connections.connections.events.v1alpha1";
@@ -365,7 +365,7 @@ impl ConsentRedirect for TestRedirect {
 
     async fn redirect(
         &self,
-        attempt: &trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt,
+        attempt: &trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt,
         capsule: &exchange_v1::TransactionCapsule,
     ) -> Result<control_v1::BrowserAuthorizationRedirect, Self::Error> {
         if let Some(directory) = &self.directory {

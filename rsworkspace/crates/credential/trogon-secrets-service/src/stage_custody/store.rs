@@ -7,13 +7,13 @@ use trogon_decider_runtime::{
     AppendFailure, CommandError, CommandExecution, CommandId, DecisionError, ReadFrom, ReadStreamRequest, StoreError,
     StreamAppend, StreamEvent, StreamPosition, StreamRead,
 };
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CredentialResourceParent, StagePromotionProtection,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialTokenSetPromoted, PromoteTokenBundle, StageTokenBundle, credential_event,
 };
-use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::commands::{
     CloseStageCommand, DestroyStageMaterialCommand, ProtectStagePromotionCommand, RecordStageCleanupDebtCommand,
@@ -99,11 +99,11 @@ impl StageSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LivePromotion {
     pub secret_ref: SecretRef,
-    pub connection_id: trogonai_proto::connections::types::v1alpha1::ConnectionId,
+    pub connection_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
     pub attempt_ref: AuthorizationAttemptRef,
     pub staged_secret_ref: SecretRef,
     pub bundle_generation: u64,
-    pub bundle: trogonai_proto::secrets::credentials::v1alpha1::TokenBundle,
+    pub bundle: trogonai_secrets_credentials_proto::v1alpha1::TokenBundle,
     pub resource_parent: CredentialResourceParent,
     pub promotion_protection: StagePromotionProtection,
     pub stream_position: u64,
@@ -212,7 +212,7 @@ where
     /// Appends the promotion protection and returns its stream position.
     pub async fn protect(
         &self,
-        command: trogonai_proto::secrets::credentials::v1alpha1::ProtectStagePromotion,
+        command: trogonai_secrets_credentials_proto::v1alpha1::ProtectStagePromotion,
         command_id: CommandId,
         expected_revision: Option<StreamPosition>,
     ) -> Result<u64, StageStoreError> {

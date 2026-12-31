@@ -8,8 +8,8 @@ use trogon_decider_runtime::{
     CommandError, CommandExecution, CommandId, DecisionError, ReadFrom, ReadStreamRequest, ReadStreamResponse,
     StoreError, StreamEvent, StreamPosition, StreamRead, VerificationError, verify_recorded_event,
 };
-use trogonai_proto::connections::account_claims::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::account_claims::v1alpha1 as v1;
 
 use super::decider::{
     BindProviderAccount, ClaimTransition, HoldProviderAccount, HoldProvisionedAccount,

@@ -1,6 +1,6 @@
 use buffa::{Message as _, MessageName as _};
 use trogon_proto_preflight::{WireLimits, WireLimitsError, WireMessageDescriptor, WireSchemaPool, preflight};
-use trogonai_proto::secrets::exchange::v1alpha1::ResolveForTrustedUseRequest;
+use trogonai_secrets_exchange_proto::v1alpha1::ResolveForTrustedUseRequest;
 
 use super::MAX_STAGED_PROBE_REQUEST_BYTES;
 

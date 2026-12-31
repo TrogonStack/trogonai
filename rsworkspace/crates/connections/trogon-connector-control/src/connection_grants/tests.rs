@@ -1,15 +1,17 @@
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_decider::{EventData, EventDecode as _, EventEncode as _, EventType as _, Evolve as _, Terminal as _};
-use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
-use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
-use trogonai_proto::connections::grants::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     self as types, ConnectionUseMode, ProviderAccountRef, provider_account_ref,
 };
-use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connections_proto::grants::v1alpha1 as v1;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentRevisionRef;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{
+    PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject,
+};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::{ConnectionGrantEvent, ConnectionGrantEvolveError, ConnectionGrantOutcome, ConnectionGrantState};
@@ -41,7 +43,7 @@ fn terms(parent: &types::ProjectResourceParent, expires_at: i64) -> v1::Connecti
             kind: PolicyRuleKind::ConnectionPermission.into(),
             subject: MessageField::some(PolicySubject {
                 subject: Some(policy_subject::Subject::Node(Box::new(
-                    trogonai_proto::hierarchy::v1alpha1::NodeId {
+                    trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId {
                         value: "node-1".to_owned(),
                     },
                 ))),

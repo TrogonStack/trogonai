@@ -71,11 +71,14 @@ trogon-secrets-client = { workspace = true }
 trogon-semconv = { workspace = true }
 trogon-std = { workspace = true, features = ["rpc-health", "signal", "tls"] }
 trogon-telemetry = { workspace = true }
+trogonai-base-proto = { workspace = true }
+trogonai-connection-types-proto = { workspace = true }
+trogonai-connections-proto = { workspace = true }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }
 trogonai-harness-host = { workspace = true }
+trogonai-identity-proto = { workspace = true }
 trogonai-model-access-proto = { workspace = true }
-trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro", "secrets-exchange"] }
 url = { workspace = true }
 uuid = { workspace = true }
 
@@ -110,5 +113,8 @@ trogon-decider-testing = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-secrets-client = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
+trogonai-connection-audit-proto = { workspace = true }
+trogonai-credential-broker-proto = { workspace = true }
 trogonai-platform-audit-proto = { workspace = true }
 trogonai-policy-proto = { workspace = true }
+trogonai-secrets-credentials-proto = { workspace = true }

@@ -4,15 +4,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use buffa_types::google::protobuf::Timestamp;
 use trogon_secret_store::{TokenSetLocator, TokenSetRef};
 use trogon_std::SecretString;
-use trogonai_proto::connections::types::v1alpha1::{AccessExpiry, access_expiry::Evidence};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::credentials::v1alpha1::CredentialPurpose;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AccessExpiry, access_expiry::Evidence};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::CredentialPurpose;
 
 use super::BrokerMaterialError;
 
 /// The custody lifecycle values this module understands.
-pub type CredentialLifecycleView = trogonai_proto::secrets::credentials::v1alpha1::CredentialLifecycle;
+pub type CredentialLifecycleView = trogonai_secrets_credentials_proto::v1alpha1::CredentialLifecycle;
 
 /// Whether `token_set` addresses the live ADR 0095 token-set envelope for
 /// `secret_ref`. The owner comes from the authoritative custody resolver; the
@@ -121,7 +121,7 @@ pub trait TokenSetOpener: Send + Sync {
         &self,
         sealed: &[u8],
         binding: &TokenSetSealBinding,
-        correlation_id: &trogonai_proto::connections::types::v1alpha1::AuditCorrelationId,
+        correlation_id: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
     ) -> impl Future<Output = Result<OpenedTokenSet, TokenSetOpenError>> + Send;
 }
 
@@ -133,7 +133,7 @@ pub trait TokenSetSealer: Send + Sync {
         &self,
         plaintext: &TokenSetPlaintext,
         binding: &TokenSetSealBinding,
-        correlation_id: &trogonai_proto::connections::types::v1alpha1::AuditCorrelationId,
+        correlation_id: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
     ) -> impl Future<Output = Result<Vec<u8>, TokenSetSealError>> + Send;
 }
 
@@ -151,7 +151,7 @@ pub trait RefreshTokenSetSealer: Send + Sync {
     fn prepare_refresh_seal(
         &self,
         binding: &TokenSetSealBinding,
-        correlation_id: &trogonai_proto::connections::types::v1alpha1::AuditCorrelationId,
+        correlation_id: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
     ) -> impl Future<Output = Result<Self::Prepared, TokenSetSealError>> + Send;
 }
 

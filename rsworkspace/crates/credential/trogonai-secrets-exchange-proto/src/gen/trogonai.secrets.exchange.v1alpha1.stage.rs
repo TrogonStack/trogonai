@@ -514,8 +514,10 @@ pub struct StagedTokenBundle {
     /// Field 2: `bundle`
     #[serde(rename = "bundle")]
     pub bundle: ::buffa::MessageField<
-        super::super::credentials::v1alpha1::TokenBundle,
-        ::buffa::Inline<super::super::credentials::v1alpha1::TokenBundle>,
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::TokenBundle,
+        ::buffa::Inline<
+            ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::TokenBundle,
+        >,
     >,
     /// Custody assigns this target from the admitted attempt and live history.
     ///

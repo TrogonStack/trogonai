@@ -1,5 +1,5 @@
 use std::time::{Duration, SystemTime};
-use trogonai_proto::secrets::exchange::v1alpha1::TrustedAccessDeliveryProfile;
+use trogonai_secrets_exchange_proto::v1alpha1::TrustedAccessDeliveryProfile;
 
 use buffa::MessageField;
 use buffa_types::TimestampError;

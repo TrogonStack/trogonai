@@ -2,16 +2,16 @@ use buffa::MessageField;
 use trogon_decider::Evolve;
 use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, CredentialOperationId, ProjectResourceParent, ProxyBindingRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::CustodyOperationRef;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionEvidence, AcquisitionId, AcquisitionPurpose, AcquisitionRef, ConnectorCredentialUse,
     acquisition_purpose, connector_credential_use,
 };
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 use crate::broker::acquisition::{AcceptAcquisition, AcquisitionState};
@@ -56,7 +56,7 @@ fn acceptance() -> AcquisitionEvidence {
         purpose: MessageField::some(AcquisitionPurpose {
             purpose: Some(acquisition_purpose::Purpose::Initial(Box::default())),
         }),
-        granted_use: MessageField::some(trogonai_proto::connections::audit::v1alpha1::GrantedUse {
+        granted_use: MessageField::some(trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse {
             grant_ref: MessageField::some(ConnectionGrantRef {
                 resource_parent: MessageField::some(ProjectResourceParent {
                     project_id: MessageField::some(ProjectId {

@@ -5,7 +5,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
-use trogonai_proto::connections::types::v1alpha1::{ProviderAccountIdentityInput, ProviderIdentityComponent};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ProviderAccountIdentityInput, ProviderIdentityComponent,
+};
 
 use super::ports::ProviderIdentityResponse;
 use trogon_connector_control::authorization_attempts::IdentityError;

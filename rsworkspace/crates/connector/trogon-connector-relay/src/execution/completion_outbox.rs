@@ -9,16 +9,16 @@ use futures::StreamExt;
 use tokio_util::sync::CancellationToken;
 use trogon_connection_audit::{AuditAuthorization, AuditReadQuery, ConnectionAuditWriter};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
-use trogonai_proto::connections::audit::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::{
     ConnectionUseCompleted, ProviderRequestAbsence, connection_audit_fact, connection_use_completed,
 };
-use trogonai_proto::connections::types::v1alpha1::ConnectionUseMode;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, ConnectionUseResult, InvocationId,
     ProjectResourceParent, ProviderStatusClass,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use crate::journal::{
     JetStreamRelayJournal, RELAY_TERMINAL_EVENT_TYPE, RelayInvocationKey, RelayInvocationOutcome, RelayInvocationState,

@@ -2,7 +2,7 @@ use super::*;
 use async_nats::jetstream::{self, Context};
 use trogon_decider_nats::{ensure_bucket, ensure_stream};
 use trogon_secrets_service::broker::executor_authority::history::ExecutorRegistrationEvent;
-use trogonai_proto::secrets::credentials::v1alpha1::credential_subject::Subject;
+use trogonai_secrets_credentials_proto::v1alpha1::credential_subject::Subject;
 use zeroize::Zeroizing;
 
 use openbao_fixture::{TransitRequest, scoped_token_with_admin};

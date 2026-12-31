@@ -1,17 +1,17 @@
 use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CleanupObligationKind, ConnectionHealthReason, CredentialOperationId, CredentialResourceParent,
     ProjectResourceParent, credential_resource_parent,
 };
-use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialCleanupDebtRecorded, CredentialInvalidated, CredentialKind, CredentialLifecycle, CredentialPurpose,
     CredentialRefreshCommitted, CredentialRefreshDispatched, CredentialRefreshOutcomeUnknown,
     CredentialRefreshRejected, CredentialRevoked, CredentialTokenSetPromoted, RefreshRejectionReason, RefreshTrigger,
     TokenBundle,
 };
-use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::codec::CredentialHistoryEvent;
 use super::error::CredentialHistoryCommandError;
@@ -125,7 +125,7 @@ fn require_token_bundle<'a>(
     let authority = bundle.granted_authority.as_option().ok_or_else(missing_field)?;
     if authority.evidence.as_known().is_none()
         || authority.evidence.as_known()
-            == Some(trogonai_proto::connections::types::v1alpha1::ScopeEvidence::Unspecified)
+            == Some(trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ScopeEvidence::Unspecified)
     {
         return Err(invalid("bundle granted_authority evidence is unspecified"));
     }
@@ -140,7 +140,7 @@ fn require_token_bundle<'a>(
 }
 
 fn promoted_event(
-    command: &trogonai_proto::secrets::credentials::v1alpha1::PromoteTokenBundle,
+    command: &trogonai_secrets_credentials_proto::v1alpha1::PromoteTokenBundle,
 ) -> Result<CredentialTokenSetPromoted, CredentialHistoryCommandError> {
     let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
     let staged_secret_ref = require_secret_ref(command.staged_secret_ref.as_option())?;
@@ -192,7 +192,7 @@ fn promoted_event(
 #[derive(Clone, Debug)]
 pub struct PromoteTokenSet {
     pub stream_id: String,
-    pub command: trogonai_proto::secrets::credentials::v1alpha1::PromoteTokenBundle,
+    pub command: trogonai_secrets_credentials_proto::v1alpha1::PromoteTokenBundle,
 }
 
 impl Decider for PromoteTokenSet {
@@ -222,7 +222,7 @@ impl Decider for PromoteTokenSet {
 #[derive(Clone, Debug)]
 pub struct ReconnectTokenSet {
     pub stream_id: String,
-    pub command: trogonai_proto::secrets::credentials::v1alpha1::PromoteTokenBundle,
+    pub command: trogonai_secrets_credentials_proto::v1alpha1::PromoteTokenBundle,
 }
 
 impl Decider for ReconnectTokenSet {
@@ -264,7 +264,7 @@ impl Decider for ReconnectTokenSet {
 #[derive(Clone, Debug)]
 pub struct DispatchRefreshCommand {
     pub stream_id: String,
-    pub command: trogonai_proto::secrets::credentials::v1alpha1::DispatchRefresh,
+    pub command: trogonai_secrets_credentials_proto::v1alpha1::DispatchRefresh,
 }
 
 impl Decider for DispatchRefreshCommand {
@@ -318,7 +318,7 @@ impl Decider for DispatchRefreshCommand {
                     .evidence
                     .as_known()
                     .ok_or_else(|| invalid("redispatch evidence is unspecified"))?;
-                if evidence == trogonai_proto::secrets::credentials::v1alpha1::RedispatchEvidence::Unspecified {
+                if evidence == trogonai_secrets_credentials_proto::v1alpha1::RedispatchEvidence::Unspecified {
                     return Err(invalid("redispatch evidence is unspecified"));
                 }
                 if redispatch.superseded_operation_id.as_option() != unsettled.operation_id.as_option() {
@@ -351,7 +351,7 @@ impl Decider for DispatchRefreshCommand {
 #[derive(Clone, Debug)]
 pub struct CommitRefreshCommand {
     pub stream_id: String,
-    pub command: trogonai_proto::secrets::credentials::v1alpha1::CommitRefresh,
+    pub command: trogonai_secrets_credentials_proto::v1alpha1::CommitRefresh,
 }
 
 impl Decider for CommitRefreshCommand {
@@ -425,7 +425,7 @@ impl Decider for CommitRefreshCommand {
 #[derive(Clone, Debug)]
 pub struct RejectRefreshCommand {
     pub stream_id: String,
-    pub command: trogonai_proto::secrets::credentials::v1alpha1::RejectRefresh,
+    pub command: trogonai_secrets_credentials_proto::v1alpha1::RejectRefresh,
 }
 
 impl Decider for RejectRefreshCommand {
@@ -508,7 +508,7 @@ impl Decider for RejectRefreshCommand {
 #[derive(Clone, Debug)]
 pub struct RecordRefreshOutcomeUnknownCommand {
     pub stream_id: String,
-    pub command: trogonai_proto::secrets::credentials::v1alpha1::RecordRefreshOutcomeUnknown,
+    pub command: trogonai_secrets_credentials_proto::v1alpha1::RecordRefreshOutcomeUnknown,
 }
 
 impl Decider for RecordRefreshOutcomeUnknownCommand {
@@ -571,7 +571,7 @@ impl Decider for RecordRefreshOutcomeUnknownCommand {
 #[derive(Clone, Debug)]
 pub struct InvalidateCredentialCommand {
     pub stream_id: String,
-    pub command: trogonai_proto::secrets::credentials::v1alpha1::InvalidateCredential,
+    pub command: trogonai_secrets_credentials_proto::v1alpha1::InvalidateCredential,
 }
 
 impl Decider for InvalidateCredentialCommand {
@@ -662,7 +662,7 @@ impl Decider for InvalidateCredentialCommand {
 #[derive(Clone, Debug)]
 pub struct RevokeCredentialCommand {
     pub stream_id: String,
-    pub command: trogonai_proto::secrets::credentials::v1alpha1::RevokeCredential,
+    pub command: trogonai_secrets_credentials_proto::v1alpha1::RevokeCredential,
 }
 
 impl Decider for RevokeCredentialCommand {
@@ -704,7 +704,7 @@ impl Decider for RevokeCredentialCommand {
 #[derive(Clone, Debug)]
 pub struct RecordCredentialCleanupDebtCommand {
     pub stream_id: String,
-    pub command: trogonai_proto::secrets::credentials::v1alpha1::RecordCredentialCleanupDebt,
+    pub command: trogonai_secrets_credentials_proto::v1alpha1::RecordCredentialCleanupDebt,
 }
 
 impl Decider for RecordCredentialCleanupDebtCommand {
