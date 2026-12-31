@@ -6,7 +6,7 @@ mod support;
 use support::{contract, stored_bytes, valid_plan};
 use trogon_session_plan::wire::plan;
 use trogon_session_plan::{PlanError, RegisteredPlanDecoder};
-use trogonai_proto::session_contracts::trogonai::{
+use trogonai_session_contracts_proto::trogonai::{
     agents::agents::v1alpha1 as agent, session::sessions::v1alpha1 as session,
 };
 

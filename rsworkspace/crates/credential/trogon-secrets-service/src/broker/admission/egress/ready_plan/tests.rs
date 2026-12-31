@@ -38,7 +38,7 @@ fn ready_egress_binds_the_grant_to_the_owned_project_and_exact_agent_configurati
         destination: Default::default(),
     };
     let plan = ReadyPlanIdentity {
-        project_id: trogonai_proto::session_contracts::trogonai::projects::projects::v1alpha1::ProjectId {
+        project_id: trogonai_session_contracts_proto::trogonai::projects::projects::v1alpha1::ProjectId {
             value: "project".into(),
         },
         agent_revision: agent::AgentRevisionRef::decode_from_slice(&revision.encode_to_vec()).unwrap(),

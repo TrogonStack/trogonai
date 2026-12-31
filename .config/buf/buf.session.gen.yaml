@@ -31,7 +31,7 @@ inputs:
       - proto/trogonai/session/sessions/artifacts/v1alpha1
 plugins:
   - local: [.config/mise/lib/proto-plugin, protoc-gen-buffa]
-    out: rsworkspace/crates/platform/trogonai-proto/src/session_gen
+    out: rsworkspace/crates/session/trogonai-session-contracts-proto/src/gen
     include_imports: true
     strategy: all
     opt:
@@ -41,7 +41,7 @@ plugins:
       - exclude_package=.buf.validate
       - exclude_package=.elixirpb
   - local: [.config/mise/lib/proto-plugin, protoc-gen-buffa-packaging]
-    out: rsworkspace/crates/platform/trogonai-proto/src/session_gen
+    out: rsworkspace/crates/session/trogonai-session-contracts-proto/src/gen
     include_imports: true
     strategy: all
     opt:

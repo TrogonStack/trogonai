@@ -226,8 +226,6 @@ sh_test(
     ],
 )
 
-_TROGONAI_PROTO = "rsworkspace/crates/platform/trogonai-proto"
-
 # The crates .config/buf/proto-crates.toml lists.
 _RUST_PROTO_CRATES = [
     "rsworkspace/crates/agent-vault/trogonai-agent-vault-proto",
@@ -244,6 +242,7 @@ _RUST_PROTO_CRATES = [
     "rsworkspace/crates/files/trogonai-files-proto",
     "rsworkspace/crates/peers/trogonai-peers-proto",
     "rsworkspace/crates/platform/trogonai-base-proto",
+    "rsworkspace/crates/platform/trogonai-domain-options-proto",
     "rsworkspace/crates/platform/trogonai-evaluation-proto",
     "rsworkspace/crates/platform/trogonai-gateway-proto",
     "rsworkspace/crates/platform/trogonai-identity-proto",
@@ -258,7 +257,6 @@ _RUST_PROTO_CRATES = [
     "rsworkspace/crates/scheduler/trogonai-t3code-tasks-proto",
     "rsworkspace/crates/session/trogonai-session-references-proto",
     "rsworkspace/crates/teams/trogonai-teams-proto",
-    _TROGONAI_PROTO,
 ]
 
 # Regenerates the Rust bindings the way `mise run proto:generate` does and
@@ -310,6 +308,8 @@ py_binary(
     srcs = ["run_workspace_script.py"],
 )
 
+_SESSION_CONTRACTS = "rsworkspace/crates/session/trogonai-session-contracts-proto"
+
 sh_test(
     name = "session_proto_generated_test",
     srcs = ["buf_test.sh"],
@@ -317,8 +317,8 @@ sh_test(
         "$(rootpath //.config/bazel:buf)",
         "$(rootpath :buf_cache)",
         "rust-session",
-        _TROGONAI_PROTO + "/src/session_gen",
-        "$(rootpath //%s:Cargo.toml)" % _TROGONAI_PROTO,
+        _SESSION_CONTRACTS + "/src/gen",
+        "$(rootpath //%s:Cargo.toml)" % _SESSION_CONTRACTS,
         "$(rootpath @mise//tools/protoc-gen-buffa)",
         "$(rootpath @mise//tools/protoc-gen-buffa-packaging)",
         "$(rootpath @mise_rust//:bin/rustfmt)",
@@ -333,8 +333,8 @@ sh_test(
         ":buf_cache",
         "//.config/bazel:buf",
         "//.config/buf:buf.session.gen.yaml",
-        "//%s:Cargo.toml" % _TROGONAI_PROTO,
-        "//%s:session_generated" % _TROGONAI_PROTO,
+        "//%s:Cargo.toml" % _SESSION_CONTRACTS,
+        "//%s:generated" % _SESSION_CONTRACTS,
         "//rsworkspace:rustfmt.toml",
         "@mise//tools/protoc-gen-buffa",
         "@mise//tools/protoc-gen-buffa-packaging",

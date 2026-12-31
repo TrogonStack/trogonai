@@ -154,6 +154,7 @@ trogonai-connection-audit-proto = { path = "crates/connections/trogonai-connecti
 trogonai-connection-types-proto = { path = "crates/connections/trogonai-connection-types-proto" }
 trogonai-connections-proto = { path = "crates/connections/trogonai-connections-proto" }
 trogonai-credential-broker-proto = { path = "crates/credential/trogonai-credential-broker-proto" }
+trogonai-domain-options-proto = { path = "crates/platform/trogonai-domain-options-proto" }
 trogonai-evaluation-proto = { path = "crates/platform/trogonai-evaluation-proto" }
 trogonai-files-proto = { path = "crates/files/trogonai-files-proto" }
 trogonai-gateway-proto = { path = "crates/platform/trogonai-gateway-proto" }
@@ -165,11 +166,11 @@ trogonai-peers-proto = { path = "crates/peers/trogonai-peers-proto" }
 trogonai-platform-audit-proto = { path = "crates/platform/trogonai-platform-audit-proto" }
 trogonai-policy-proto = { path = "crates/policy/trogonai-policy-proto" }
 trogonai-project-memberships-proto = { path = "crates/policy/trogonai-project-memberships-proto" }
-trogonai-proto = { path = "crates/platform/trogonai-proto" }
 trogonai-rex-proto = { path = "crates/platform/trogonai-rex-proto" }
 trogonai-scheduler-proto = { path = "crates/scheduler/trogonai-scheduler-proto" }
 trogonai-secrets-credentials-proto = { path = "crates/credential/trogonai-secrets-credentials-proto" }
 trogonai-secrets-exchange-proto = { path = "crates/credential/trogonai-secrets-exchange-proto" }
+trogonai-session-contracts-proto = { path = "crates/session/trogonai-session-contracts-proto" }
 trogonai-session-references-proto = { path = "crates/session/trogonai-session-references-proto" }
 trogonai-t3code-tasks-proto = { path = "crates/scheduler/trogonai-t3code-tasks-proto" }
 trogonai-teams-proto = { path = "crates/teams/trogonai-teams-proto" }

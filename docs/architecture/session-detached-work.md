@@ -108,8 +108,8 @@ It attaches at `ToolCallCompleted.detached` and `CompleteToolCall.detached`.
 
 ## Status
 
-Shipped: `detached_work.proto`, lint-clean, formatted, building, and generating
-Rust bindings reachable at `trogonai_proto::session::sessions::v1alpha1`.
+Shipped: `detached_work.proto`, lint-clean, formatted, and building. No Rust
+bindings are generated for it yet.
 
 Not shipped: the runner registry that holds live leases, the reconciler that
 turns an expired one into a finding, and any enforcement of
