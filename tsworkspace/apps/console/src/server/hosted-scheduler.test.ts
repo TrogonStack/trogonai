@@ -18,6 +18,7 @@ import {
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { DashboardFeature } from '../lib/dashboard-features';
+import { nodeLauncherEnv } from '../test/node-launcher-env.ts';
 import { hostedScheduler, refuseScheduler, SchedulerSetupError } from './hosted-scheduler';
 import { providerConsole } from './provider-console';
 import * as bundle from './scheduler';
@@ -341,7 +342,7 @@ describe('the settings', () => {
     ['start-local-oauth.ts', {}],
   ])('stop %s with %o', (entry, mode) => {
     const { status, stderr } = spawnSync(process.execPath, [resolve('src/server', entry)], {
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env, ...mode },
+      env: { ...nodeLauncherEnv, PATH: process.env.PATH, HOME: process.env.HOME, ...env, ...mode },
       encoding: 'utf8',
       timeout: 15_000,
     });
