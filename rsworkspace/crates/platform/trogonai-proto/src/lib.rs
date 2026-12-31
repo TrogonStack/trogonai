@@ -21,6 +21,7 @@
     feature = "files",
     feature = "agent-vault",
     feature = "project-memberships",
+    feature = "t3code-tasks",
     feature = "grpc-nats-micro",
     feature = "rex",
     feature = "policy",
@@ -45,7 +46,8 @@ pub mod domain_codegen;
     feature = "teams",
     feature = "files",
     feature = "agent-vault",
-    feature = "project-memberships"
+    feature = "project-memberships",
+    feature = "t3code-tasks"
 ))]
 mod codec;
 
@@ -98,6 +100,9 @@ pub mod agent_vault;
 
 #[cfg(feature = "project-memberships")]
 pub mod project_memberships;
+
+#[cfg(feature = "t3code-tasks")]
+pub mod t3code_tasks;
 
 #[cfg(feature = "schedules")]
 pub use crate::r#gen::trogon::content;

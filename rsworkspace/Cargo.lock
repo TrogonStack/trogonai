@@ -11726,6 +11726,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3code-tasks"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "buffa",
+ "buffa-types",
+ "chrono",
+ "chrono-tz",
+ "futures",
+ "hex",
+ "serde",
+ "sha2 0.11.3",
+ "testcontainers-modules",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-nats-server",
+ "trogon-decider-runtime",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-scheduler",
+ "trogon-std",
+ "trogon-telemetry",
+ "trogon_object_id",
+ "trogonai-proto",
+ "uuid",
+]
+
+[[package]]
 name = "tagptr"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
