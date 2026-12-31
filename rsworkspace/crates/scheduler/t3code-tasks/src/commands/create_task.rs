@@ -33,6 +33,7 @@ impl Decider for CreateTask {
                 enabled: command.enabled,
                 timer_revision: 1,
                 source_task_id: command.source_task_id.as_str().to_owned(),
+                identity_version: Some(SourceTaskId::IDENTITY_VERSION.into()),
             }))),
             Lifecycle::LIFECYCLE_PRESENT => Err(TaskRefusalError::AlreadyExists),
             Lifecycle::LIFECYCLE_REMOVED => Err(TaskRefusalError::Removed),

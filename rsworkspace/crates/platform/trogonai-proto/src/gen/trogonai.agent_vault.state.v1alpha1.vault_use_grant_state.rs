@@ -70,6 +70,18 @@ pub struct VaultUseGrantState {
     /// Field 7: `live`
     #[serde(rename = "live", skip_serializing_if = "::core::option::Option::is_none")]
     pub live: ::core::option::Option<bool>,
+    /// The rule grant_id was derived by. Absent means V1.
+    ///
+    /// Field 8: `identity_version`
+    #[serde(
+        rename = "identityVersion",
+        alias = "identity_version",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub identity_version: ::core::option::Option<
+        ::buffa::EnumValue<super::super::types::v1alpha1::GrantIdentityVersion>,
+    >,
 }
 impl ::core::fmt::Debug for VaultUseGrantState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -81,6 +93,7 @@ impl ::core::fmt::Debug for VaultUseGrantState {
             .field("agent_id", &self.agent_id)
             .field("use_kind", &self.use_kind)
             .field("live", &self.live)
+            .field("identity_version", &self.identity_version)
             .finish()
     }
 }
@@ -107,6 +120,18 @@ impl VaultUseGrantState {
     ///Sets [`Self::live`] to `Some(value)`, consuming and returning `self`.
     pub fn with_live(mut self, value: bool) -> Self {
         self.live = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::identity_version`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_identity_version(
+        mut self,
+        value: impl Into<
+            ::buffa::EnumValue<super::super::types::v1alpha1::GrantIdentityVersion>,
+        >,
+    ) -> Self {
+        self.identity_version = Some(value.into());
         self
     }
 }
@@ -176,6 +201,9 @@ impl ::buffa::Message for VaultUseGrantState {
         if self.live.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if let Some(ref v) = self.identity_version {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -230,6 +258,9 @@ impl ::buffa::Message for VaultUseGrantState {
         }
         if let Some(v) = self.live {
             ::buffa::types::put_bool_field(7u32, v, buf);
+        }
+        if let Some(ref v) = self.identity_version {
+            ::buffa::types::put_int32_field(8u32, v.to_i32(), buf);
         }
     }
     fn merge_field(
@@ -316,6 +347,15 @@ impl ::buffa::Message for VaultUseGrantState {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.identity_version = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -330,6 +370,7 @@ impl ::buffa::Message for VaultUseGrantState {
         self.agent_id = ::buffa::MessageField::none();
         self.use_kind = ::core::option::Option::None;
         self.live = ::core::option::Option::None;
+        self.identity_version = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultUseGrantState {

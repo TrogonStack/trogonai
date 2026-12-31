@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-use buffa::{MessageField, ProtoBox};
+use buffa::{EnumValue, MessageField, ProtoBox};
 use chrono::{DateTime, Utc};
 use trogon_decider::{Evolve, StateSnapshot};
 use trogonai_proto::convert::datetime_from_timestamp;
@@ -226,6 +226,8 @@ pub enum EvolveError {
     AlreadyRequested,
     #[error("file import event arrived before FileImportRequested")]
     NotRequested,
+    #[error("file import was derived by an unknown identity version")]
+    UnknownIdentityVersion,
     #[error("file import event names another import")]
     ForeignImport,
     #[error("requester is already in the requester set")]
@@ -246,6 +248,20 @@ pub enum EvolveError {
     Invariant(#[from] StateInvariantError),
 }
 
+/// The rule a file import id was derived by. Records written before the field existed
+/// were derived under V1.
+fn recorded_identity_version(
+    recorded: Option<&EnumValue<types::FileImportIdentityVersion>>,
+) -> Result<types::FileImportIdentityVersion, EvolveError> {
+    let Some(recorded) = recorded else {
+        return Ok(types::FileImportIdentityVersion::FILE_IMPORT_IDENTITY_VERSION_V1);
+    };
+    recorded
+        .as_known()
+        .filter(|version| *version != types::FileImportIdentityVersion::FILE_IMPORT_IDENTITY_VERSION_UNSPECIFIED)
+        .ok_or(EvolveError::UnknownIdentityVersion)
+}
+
 pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Result<state::State, EvolveError> {
     let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
 
@@ -263,6 +279,7 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
         state.declared = MessageField::some(required(&requested.declared, "declared")?.clone());
         state.connection = MessageField::some(required(&requested.connection, "connection")?.clone());
         state.max_bytes = Some(requested.max_bytes);
+        state.identity_version = Some(recorded_identity_version(requested.identity_version.as_ref())?.into());
         state.requesters = vec![required(&requested.requester_ref, "requester_ref")?.clone()];
         state.attempts = vec![state::Attempt {
             number: AttemptNumber::FIRST.get(),

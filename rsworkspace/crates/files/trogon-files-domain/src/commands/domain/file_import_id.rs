@@ -26,6 +26,10 @@ pub enum FileImportIdError {
 }
 
 impl FileImportId {
+    /// The rule `derive` applies.
+    pub const IDENTITY_VERSION: types::FileImportIdentityVersion =
+        types::FileImportIdentityVersion::FILE_IMPORT_IDENTITY_VERSION_V1;
+
     /// Derives the id of `provider_ref` within `tenant`.
     pub fn derive(tenant: &TenantAccount, provider_ref: &ProviderFileRef) -> Self {
         Self::from_uuid(Uuid::new_v5(

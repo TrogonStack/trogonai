@@ -5,6 +5,7 @@ package trogonai.files.imports.v1alpha1;
 import "trogonai/connections/types/v1alpha1/connection_resource_name.proto";
 import "trogonai/files/types/v1alpha1/declared_file.proto";
 import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/files/types/v1alpha1/file_import_identity_version.proto";
 import "trogonai/files/types/v1alpha1/provider_file_ref.proto";
 import "trogonai/files/types/v1alpha1/provider_location.proto";
 import "trogonai/files/types/v1alpha1/requester_ref.proto";
@@ -24,4 +25,6 @@ message FileImportRequested {
   trogonai.files.types.v1alpha1.RequesterRef requester_ref = 6 [features.field_presence = LEGACY_REQUIRED];
   // The size cap in force when the import was requested.
   uint64 max_bytes = 7 [features.field_presence = LEGACY_REQUIRED];
+  // The rule file_import_id was derived by. Absent means V1.
+  trogonai.files.types.v1alpha1.FileImportIdentityVersion identity_version = 8;
 }

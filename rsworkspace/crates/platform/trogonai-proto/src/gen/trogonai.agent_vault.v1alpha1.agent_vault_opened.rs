@@ -28,6 +28,18 @@ pub struct AgentVaultOpened {
         super::types::v1alpha1::PrincipalId,
         ::buffa::Inline<super::types::v1alpha1::PrincipalId>,
     >,
+    /// The rule vault_id was derived by. Absent means V1.
+    ///
+    /// Field 4: `identity_version`
+    #[serde(
+        rename = "identityVersion",
+        alias = "identity_version",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub identity_version: ::core::option::Option<
+        ::buffa::EnumValue<super::types::v1alpha1::VaultIdentityVersion>,
+    >,
 }
 impl ::core::fmt::Debug for AgentVaultOpened {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -35,6 +47,7 @@ impl ::core::fmt::Debug for AgentVaultOpened {
             .field("vault_id", &self.vault_id)
             .field("project_id", &self.project_id)
             .field("owner_principal_id", &self.owner_principal_id)
+            .field("identity_version", &self.identity_version)
             .finish()
     }
 }
@@ -44,6 +57,20 @@ impl AgentVaultOpened {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.agent_vault.v1alpha1.AgentVaultOpened";
+}
+impl AgentVaultOpened {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::identity_version`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_identity_version(
+        mut self,
+        value: impl Into<
+            ::buffa::EnumValue<super::types::v1alpha1::VaultIdentityVersion>,
+        >,
+    ) -> Self {
+        self.identity_version = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(AgentVaultOpened);
 impl ::buffa::MessageName for AgentVaultOpened {
@@ -89,6 +116,9 @@ impl ::buffa::Message for AgentVaultOpened {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.identity_version {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -121,6 +151,9 @@ impl ::buffa::Message for AgentVaultOpened {
                 buf,
             );
             self.owner_principal_id.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.identity_version {
+            ::buffa::types::put_int32_field(4u32, v.to_i32(), buf);
         }
     }
     fn merge_field(
@@ -167,6 +200,15 @@ impl ::buffa::Message for AgentVaultOpened {
                     ctx,
                 )?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.identity_version = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -177,6 +219,7 @@ impl ::buffa::Message for AgentVaultOpened {
         self.vault_id = ::buffa::MessageField::none();
         self.project_id = ::buffa::MessageField::none();
         self.owner_principal_id = ::buffa::MessageField::none();
+        self.identity_version = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for AgentVaultOpened {

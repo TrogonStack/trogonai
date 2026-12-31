@@ -1,14 +1,15 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use buffa::MessageField;
-use trogon_decider::TestCase;
+use buffa::{EnumValue, MessageField};
+use trogon_decider::{Evolve, TestCase};
 use trogon_decider_runtime::CommandPrincipal;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_scheduler::ScheduleOwner;
 use trogonai_proto::t3code_tasks::{TaskEventCase, TaskRunStartedSource, TimerStatusKind, v1alpha1};
 
 use super::domain::*;
+use super::state::{EvolveError, TaskStateView};
 use super::*;
 
 const TASK: &str = "tsk_0b84cdde-fedb-579c-8851-72e59ce00dab";
@@ -65,6 +66,7 @@ fn created(enabled: bool) -> v1alpha1::TaskEvent {
         enabled,
         timer_revision: 1,
         source_task_id: SOURCE_TASK_ID.to_owned(),
+        identity_version: Some(SourceTaskId::IDENTITY_VERSION.into()),
     })
 }
 
@@ -543,4 +545,29 @@ fn a_task_id_is_the_uuid_v5_of_its_source_task_id() {
         Err(SourceTaskIdError::ContainsControlCharacter)
     );
     assert_eq!(SourceTaskId::parse(&"x".repeat(1025)), Err(SourceTaskIdError::TooLong));
+}
+
+#[test]
+fn a_task_created_without_an_identity_version_is_v1_and_unknown_versions_are_refused() {
+    let created_under = |identity_version| {
+        let mut event = created(true);
+        let Some(TaskEventCase::TaskCreated(created)) = event.event.as_mut() else {
+            panic!("expected TaskCreated");
+        };
+        created.identity_version = identity_version;
+        TaskStateView::default().evolve(&event)
+    };
+    assert_eq!(
+        created_under(None).unwrap(),
+        TaskStateView::default().evolve(&created(true)).unwrap()
+    );
+    for unknown in [
+        v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_UNSPECIFIED.into(),
+        EnumValue::from(99),
+    ] {
+        assert_eq!(
+            created_under(Some(unknown)).unwrap_err(),
+            EvolveError::UnknownIdentityVersion
+        );
+    }
 }

@@ -44,6 +44,18 @@ pub struct VaultUseGranted {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub use_kind: ::buffa::EnumValue<super::types::v1alpha1::VaultUseKind>,
+    /// The rule grant_id was derived by. Absent means V1.
+    ///
+    /// Field 7: `identity_version`
+    #[serde(
+        rename = "identityVersion",
+        alias = "identity_version",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub identity_version: ::core::option::Option<
+        ::buffa::EnumValue<super::types::v1alpha1::GrantIdentityVersion>,
+    >,
 }
 impl ::core::fmt::Debug for VaultUseGranted {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -54,6 +66,7 @@ impl ::core::fmt::Debug for VaultUseGranted {
             .field("item_id", &self.item_id)
             .field("agent_id", &self.agent_id)
             .field("use_kind", &self.use_kind)
+            .field("identity_version", &self.identity_version)
             .finish()
     }
 }
@@ -63,6 +76,20 @@ impl VaultUseGranted {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.agent_vault.v1alpha1.VaultUseGranted";
+}
+impl VaultUseGranted {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::identity_version`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_identity_version(
+        mut self,
+        value: impl Into<
+            ::buffa::EnumValue<super::types::v1alpha1::GrantIdentityVersion>,
+        >,
+    ) -> Self {
+        self.identity_version = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(VaultUseGranted);
 impl ::buffa::MessageName for VaultUseGranted {
@@ -128,6 +155,9 @@ impl ::buffa::Message for VaultUseGranted {
             let val = self.use_kind.to_i32();
             size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
         }
+        if let Some(ref v) = self.identity_version {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -178,6 +208,9 @@ impl ::buffa::Message for VaultUseGranted {
             self.agent_id.write_to(__cache, buf);
         }
         ::buffa::types::put_int32_field(6u32, self.use_kind.to_i32(), buf);
+        if let Some(ref v) = self.identity_version {
+            ::buffa::types::put_int32_field(7u32, v.to_i32(), buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -254,6 +287,15 @@ impl ::buffa::Message for VaultUseGranted {
                     ::buffa::types::decode_int32(buf)?,
                 );
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.identity_version = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -267,6 +309,7 @@ impl ::buffa::Message for VaultUseGranted {
         self.item_id = ::buffa::MessageField::none();
         self.agent_id = ::buffa::MessageField::none();
         self.use_kind = ::buffa::EnumValue::from(0);
+        self.identity_version = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultUseGranted {

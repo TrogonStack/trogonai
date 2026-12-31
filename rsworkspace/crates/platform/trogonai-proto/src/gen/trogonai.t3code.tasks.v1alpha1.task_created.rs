@@ -37,6 +37,18 @@ pub struct TaskCreated {
         with = "::buffa::json_helpers::proto_string"
     )]
     pub source_task_id: ::buffa::alloc::string::String,
+    /// The rule task_id was derived by. Absent means V1.
+    ///
+    /// Field 6: `identity_version`
+    #[serde(
+        rename = "identityVersion",
+        alias = "identity_version",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub identity_version: ::core::option::Option<
+        ::buffa::EnumValue<TaskIdentityVersion>,
+    >,
 }
 impl ::core::fmt::Debug for TaskCreated {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -46,6 +58,7 @@ impl ::core::fmt::Debug for TaskCreated {
             .field("enabled", &self.enabled)
             .field("timer_revision", &self.timer_revision)
             .field("source_task_id", &self.source_task_id)
+            .field("identity_version", &self.identity_version)
             .finish()
     }
 }
@@ -55,6 +68,18 @@ impl TaskCreated {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.t3code.tasks.v1alpha1.TaskCreated";
+}
+impl TaskCreated {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::identity_version`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_identity_version(
+        mut self,
+        value: impl Into<::buffa::EnumValue<TaskIdentityVersion>>,
+    ) -> Self {
+        self.identity_version = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(TaskCreated);
 impl ::buffa::MessageName for TaskCreated {
@@ -88,6 +113,9 @@ impl ::buffa::Message for TaskCreated {
         size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.timer_revision) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.source_task_id) as u64;
+        if let Some(ref v) = self.identity_version {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -109,6 +137,9 @@ impl ::buffa::Message for TaskCreated {
         ::buffa::types::put_bool_field(3u32, self.enabled, buf);
         ::buffa::types::put_uint64_field(4u32, self.timer_revision, buf);
         ::buffa::types::put_string_field(5u32, &self.source_task_id, buf);
+        if let Some(ref v) = self.identity_version {
+            ::buffa::types::put_int32_field(6u32, v.to_i32(), buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -160,6 +191,15 @@ impl ::buffa::Message for TaskCreated {
                 )?;
                 ::buffa::types::merge_string(&mut self.source_task_id, buf)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.identity_version = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -172,6 +212,7 @@ impl ::buffa::Message for TaskCreated {
         self.enabled = false;
         self.timer_revision = 0u64;
         self.source_task_id.clear();
+        self.identity_version = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskCreated {

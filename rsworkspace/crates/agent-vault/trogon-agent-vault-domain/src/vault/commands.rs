@@ -77,6 +77,7 @@ impl Decider for OpenAgentVault {
             vault_id: command.vault_id.to_proto().into(),
             project_id: command.project_id.to_proto().into(),
             owner_principal_id: command.owner.to_proto().into(),
+            identity_version: Some(VaultId::IDENTITY_VERSION.into()),
         })))
     }
 }

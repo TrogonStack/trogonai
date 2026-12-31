@@ -4,6 +4,7 @@ package trogonai.t3code.tasks.v1alpha1;
 
 import "buf/validate/validate.proto";
 import "trogonai/t3code/tasks/v1alpha1/task_definition.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_identity_version.proto";
 
 message TaskCreated {
   string task_id = 1 [
@@ -15,4 +16,6 @@ message TaskCreated {
   uint64 timer_revision = 4 [features.field_presence = LEGACY_REQUIRED];
   // What task_id was derived from. A UUIDv5 cannot be reversed.
   string source_task_id = 5 [features.field_presence = LEGACY_REQUIRED];
+  // The rule task_id was derived by. Absent means V1.
+  TaskIdentityVersion identity_version = 6;
 }

@@ -5,6 +5,7 @@ package trogonai.agent_vault.v1alpha1;
 import "trogonai/agent_vault/types/v1alpha1/principal_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_identity_version.proto";
 
 // The owner opened a vault in a custody project. A closed vault can be opened again
 // on the same stream.
@@ -14,4 +15,6 @@ message AgentVaultOpened {
   // stream does not join another.
   trogonai.agent_vault.types.v1alpha1.ProjectId project_id = 2 [features.field_presence = LEGACY_REQUIRED];
   trogonai.agent_vault.types.v1alpha1.PrincipalId owner_principal_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  // The rule vault_id was derived by. Absent means V1.
+  trogonai.agent_vault.types.v1alpha1.VaultIdentityVersion identity_version = 4;
 }

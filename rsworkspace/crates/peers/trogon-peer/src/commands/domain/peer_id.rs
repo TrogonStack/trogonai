@@ -1,6 +1,7 @@
 use std::fmt;
 
 use sha2::{Digest, Sha256};
+use trogonai_proto::peers::v1alpha1::PeerIdentityVersion;
 
 use super::{InstallationId, NativeSessionId, TrustedPeerOwner};
 
@@ -8,6 +9,9 @@ use super::{InstallationId, NativeSessionId, TrustedPeerOwner};
 pub struct PeerId(String);
 
 impl PeerId {
+    /// The rule `derive` applies.
+    pub const IDENTITY_VERSION: PeerIdentityVersion = PeerIdentityVersion::PEER_IDENTITY_VERSION_V1;
+
     pub fn parse(value: impl Into<String>) -> Result<Self, super::PeerValueError> {
         let value = value.into();
         if value.len() != 64
