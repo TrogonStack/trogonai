@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use trogon_nats::DottedNatsToken;
 use trogon_std::EpochClock;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
 
 use crate::release_server::respond;
 use crate::{AdmissionLimit, Sealer};

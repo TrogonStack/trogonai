@@ -11,9 +11,9 @@ pub struct TrustedUseExecutionRef {
     /// Field 1: `authority`
     #[serde(rename = "authority")]
     pub authority: ::buffa::MessageField<
-        super::super::super::connections::execution::v1alpha1::ExecutionAuthorityRef,
+        ::trogonai_connection_audit_proto::trogonai::connections::execution::v1alpha1::ExecutionAuthorityRef,
         ::buffa::Inline<
-            super::super::super::connections::execution::v1alpha1::ExecutionAuthorityRef,
+            ::trogonai_connection_audit_proto::trogonai::connections::execution::v1alpha1::ExecutionAuthorityRef,
         >,
     >,
     /// Field 2: `invocation_id`

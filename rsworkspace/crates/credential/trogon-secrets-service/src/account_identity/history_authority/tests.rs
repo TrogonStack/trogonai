@@ -5,32 +5,32 @@ use std::time::{Duration, SystemTime};
 use buffa::MessageField;
 use nkeys::{KeyPair, XKey};
 use trogon_credential_domain::RuntimeServiceId;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{
-    AuthorizationAttemptPhase, AuthorizationRequest, AuthorizationTarget,
-};
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, IdentityProbe, IdentityProbeField,
-    ProviderAccountAttribute, identity_probe,
-};
-use trogonai_proto::connections::connections::state::v1alpha1::Connection;
-use trogonai_proto::connections::connections::v1alpha1::{
-    Authentication, CommittedConfiguration, ConnectionConfiguration, ConnectionLifecycle, OAuthAuthorizationGrant,
-    authentication,
-};
-use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
-use trogonai_proto::connections::provider_apps::v1alpha1::{
-    OAuthClientApp, ProviderAppKind, ProviderAppLifecycle, ProviderAppOrigin, provider_app_kind,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, ConnectorId, ConnectorReleaseId,
     ConnectorReleaseRef, Digest, Issuer, ProjectResourceParent, ProviderAccount, ProviderAccountFingerprint,
     ProviderAppId, ProviderAppParent, ProviderAppRef, ProviderSubjectKind, connection_owner, provider_app_parent,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::exchange::v1alpha1::AttemptRef;
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{
+    AuthorizationAttemptPhase, AuthorizationRequest, AuthorizationTarget,
+};
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_connections_proto::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, IdentityProbe, IdentityProbeField,
+    ProviderAccountAttribute, identity_probe,
+};
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
+use trogonai_connections_proto::connections::v1alpha1::{
+    Authentication, CommittedConfiguration, ConnectionConfiguration, ConnectionLifecycle, OAuthAuthorizationGrant,
+    authentication,
+};
+use trogonai_connections_proto::provider_apps::state::v1alpha1::ProviderApp;
+use trogonai_connections_proto::provider_apps::v1alpha1::{
+    OAuthClientApp, ProviderAppKind, ProviderAppLifecycle, ProviderAppOrigin, provider_app_kind,
+};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_exchange_proto::v1alpha1::AttemptRef;
 
 use super::*;
 use crate::account_identity::AccountIdentityMethod;
@@ -200,10 +200,10 @@ fn issuer() -> Issuer {
     }
 }
 
-fn owner() -> trogonai_proto::connections::types::v1alpha1::ConnectionOwner {
-    trogonai_proto::connections::types::v1alpha1::ConnectionOwner {
+fn owner() -> trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner {
+    trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner {
         owner: Some(connection_owner::Owner::Project(Box::new(
-            trogonai_proto::connections::types::v1alpha1::ProjectOwner {
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectOwner {
                 project_id: MessageField::some(ProjectId {
                     value: PROJECT.to_owned(),
                 }),
@@ -245,11 +245,13 @@ fn release_ref() -> ConnectorReleaseRef {
             algorithm: "sha256".to_owned(),
             value: Sha256::digest(&bytes).to_vec(),
         }),
-        resource_parent: MessageField::some(trogonai_proto::connections::types::v1alpha1::ConnectorReleaseParent {
-            connector_id: MessageField::some(ConnectorId {
-                value: "connector-1".to_owned(),
-            }),
-        }),
+        resource_parent: MessageField::some(
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent {
+                connector_id: MessageField::some(ConnectorId {
+                    value: "connector-1".to_owned(),
+                }),
+            },
+        ),
     }
 }
 
@@ -267,11 +269,13 @@ fn release() -> ConnectorRelease {
         }),
         definition_bytes: bytes,
         standing: ConnectorReleaseStanding::Published.into(),
-        resource_parent: MessageField::some(trogonai_proto::connections::types::v1alpha1::ConnectorReleaseParent {
-            connector_id: MessageField::some(ConnectorId {
-                value: "connector-1".to_owned(),
-            }),
-        }),
+        resource_parent: MessageField::some(
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent {
+                connector_id: MessageField::some(ConnectorId {
+                    value: "connector-1".to_owned(),
+                }),
+            },
+        ),
         ..Default::default()
     }
 }
@@ -729,7 +733,7 @@ async fn probe_rejects_captured_or_protected_stage_but_receipt_read_allows_recov
 
     let mut captured = snapshot();
     captured.attempt.captured = MessageField::some(
-        trogonai_proto::connections::authorization_attempts::v1alpha1::CapturedAuthority {
+        trogonai_connections_proto::authorization_attempts::v1alpha1::CapturedAuthority {
             staged_bundle_ref: MessageField::some(staged_ref()),
             provider_account: MessageField::some(provider_account()),
             resource_parent: MessageField::some(project()),
@@ -739,14 +743,13 @@ async fn probe_rejects_captured_or_protected_stage_but_receipt_read_allows_recov
     captured.stage.protected = true;
     captured.connection.lifecycle = ConnectionLifecycle::Active.into();
     captured.connection.configuration = MessageField::some(oauth_configuration());
-    captured.connection.authorization = MessageField::some(
-        trogonai_proto::connections::connections::v1alpha1::AuthorizationRecord {
+    captured.connection.authorization =
+        MessageField::some(trogonai_connections_proto::connections::v1alpha1::AuthorizationRecord {
             provider_account: MessageField::some(provider_account()),
             authorization_generation: 1,
             attempt_id: MessageField::some(attempt_id()),
             ..Default::default()
-        },
-    );
+        });
 
     assert_eq!(
         authority_for(&tenant, captured.clone())
@@ -764,7 +767,7 @@ async fn probe_rejects_captured_or_protected_stage_but_receipt_read_allows_recov
 
     let mut promoted = snapshot();
     promoted.attempt.captured = MessageField::some(
-        trogonai_proto::connections::authorization_attempts::v1alpha1::CapturedAuthority {
+        trogonai_connections_proto::authorization_attempts::v1alpha1::CapturedAuthority {
             staged_bundle_ref: MessageField::some(staged_ref()),
             provider_account: MessageField::some(provider_account()),
             resource_parent: MessageField::some(project()),
@@ -775,14 +778,13 @@ async fn probe_rejects_captured_or_protected_stage_but_receipt_read_allows_recov
     promoted.stage.protected = true;
     promoted.connection.lifecycle = ConnectionLifecycle::Active.into();
     promoted.connection.configuration = MessageField::some(oauth_configuration());
-    promoted.connection.authorization = MessageField::some(
-        trogonai_proto::connections::connections::v1alpha1::AuthorizationRecord {
+    promoted.connection.authorization =
+        MessageField::some(trogonai_connections_proto::connections::v1alpha1::AuthorizationRecord {
             provider_account: MessageField::some(provider_account()),
             authorization_generation: 1,
             attempt_id: MessageField::some(attempt_id()),
             ..Default::default()
-        },
-    );
+        });
     assert!(
         authority_for(&tenant, promoted)
             .admit_connections(&receipt, &wire_attempt(), &correlation())
@@ -842,7 +844,7 @@ async fn missing_live_sources_are_typed_and_fail_closed() {
 #[tokio::test]
 async fn mcp_resource_is_taken_from_the_attempt_and_bound_into_the_fingerprint() {
     let tenant = tenant();
-    let resource = trogonai_proto::connections::types::v1alpha1::CanonicalResourceUri {
+    let resource = trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri {
         value: "https://mcp.example.invalid/mcp".to_owned(),
     };
     let mut snapshot = snapshot();
@@ -864,11 +866,13 @@ async fn mcp_resource_is_taken_from_the_attempt_and_bound_into_the_fingerprint()
             algorithm: "sha256".to_owned(),
             value: Sha256::digest(&bytes).to_vec(),
         }),
-        resource_parent: MessageField::some(trogonai_proto::connections::types::v1alpha1::ConnectorReleaseParent {
-            connector_id: MessageField::some(ConnectorId {
-                value: "connector-1".to_owned(),
-            }),
-        }),
+        resource_parent: MessageField::some(
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent {
+                connector_id: MessageField::some(ConnectorId {
+                    value: "connector-1".to_owned(),
+                }),
+            },
+        ),
     };
     snapshot.attempt.target.as_option_mut().unwrap().connector_release = MessageField::some(release_ref.clone());
     snapshot.connection.connector_release_ref = MessageField::some(release_ref);

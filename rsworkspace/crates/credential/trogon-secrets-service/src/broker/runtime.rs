@@ -14,12 +14,12 @@ use buffa::MessageField;
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandExecution, StreamAppend, StreamRead};
 use trogon_std::time::{EpochClock, SystemClock};
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CustodyOperationReceipt, CustodyOperationRef, CustodyRequestFailure, custody_operation_receipt,
 };
-use trogonai_proto::secrets::broker::state::v1alpha1::acquisition::Phase;
-use trogonai_proto::secrets::broker::state::v1alpha1::successful_acquisition::Reply;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::state::v1alpha1::acquisition::Phase;
+use trogonai_credential_broker_proto::state::v1alpha1::successful_acquisition::Reply;
+use trogonai_credential_broker_proto::v1alpha1::{
     AbortedAcquisitionDispatch, AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionEvidence,
     AcquisitionFailure, AcquisitionFailureReason, AcquisitionFailureRecord, AcquisitionId, AcquisitionRef,
     AcquisitionStatus, CustodyAcquisitionFailure, GetCredentialAcquisitionRequest, ReplyWithholdingReason,
@@ -364,10 +364,10 @@ where
             return Err(denied());
         }
         let grant_ref = match use_ref.binding.as_ref().ok_or_else(denied)? {
-            trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::HttpProxy(binding) => {
+            trogonai_credential_broker_proto::v1alpha1::connector_credential_use::Binding::HttpProxy(binding) => {
                 binding.grant_ref.as_option().ok_or_else(denied)?
             }
-            trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::McpSession(binding) => {
+            trogonai_credential_broker_proto::v1alpha1::connector_credential_use::Binding::McpSession(binding) => {
                 binding.grant_ref.as_option().ok_or_else(denied)?
             }
         };
@@ -386,7 +386,7 @@ where
                 sha256: acquisition_id.to_vec(),
             }),
         };
-        let request_digest = trogonai_proto::connections::types::v1alpha1::Digest {
+        let request_digest = trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest {
             algorithm: "sha256".to_owned(),
             value: Sha256::digest(original_payload).to_vec(),
         };
@@ -842,7 +842,7 @@ fn custody_operation(acquisition_ref: &AcquisitionRef) -> CustodyOperationRef {
     CustodyOperationRef {
         acquisition_ref: MessageField::some(acquisition_ref.clone()),
         credential_operation_id: MessageField::some(
-            trogonai_proto::connections::types::v1alpha1::CredentialOperationId {
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId {
                 value: format!("custody-{}", super::store::hex(&digest)),
             },
         ),

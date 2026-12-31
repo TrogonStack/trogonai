@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::convert::Infallible;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
 
 use async_nats::jetstream::{self, kv};
 use buffa::MessageField;
@@ -14,13 +14,13 @@ use trogon_connector_control::connection_permissions_writer::{
 use trogon_decider_runtime::CommandId;
 use trogon_identity_types::{PrincipalId as IdentityPrincipalId, SubjectPrincipalId};
 use trogon_nats::test_support::JetStreamTestServer;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use trogonai_policy_proto::connection_permissions::v1alpha1 as v1;
-use trogonai_proto::agents::agents::v1alpha1::AgentId;
-use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
 const PREFIX: &str = "policy.permissions";
 

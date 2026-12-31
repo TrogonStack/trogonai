@@ -2,8 +2,8 @@ use attempts_v1::__buffa::oneof::callback_handoff_reply::Result as WireResult;
 use attempts_v1::__buffa::oneof::claimed_callback_handoff::Outcome;
 
 use buffa::Message as _;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
 use zeroize::Zeroizing;
 
 use crate::authorization_attempts::callback_gateway::CallbackIngressReply;

@@ -5,7 +5,7 @@
 //! is the exact stream named by the request and exposes its current lifecycle;
 //! `NativeAdmission` still requires Activated and an unexpired lease.
 
-use trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef;
 
 use super::facts::{AdmissionError, ConnectionGrantRecord, GrantObservation};
 use super::ports::{ConnectionGrantStateSource, GrantHistory};

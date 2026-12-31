@@ -13,7 +13,7 @@ pub mod connector_credential_use {
         ),
         McpSession(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::exchange::v1alpha1::McpGrantRef,
+                ::trogonai_secrets_exchange_proto::trogonai::secrets::exchange::v1alpha1::McpGrantRef,
             >,
         ),
     }
@@ -27,20 +27,13 @@ pub mod connector_credential_use {
             Self::HttpProxy(::buffa::alloc::boxed::Box::new(v))
         }
     }
-    impl From<super::super::super::super::super::exchange::v1alpha1::McpGrantRef>
-    for Binding {
+    impl From<
+        ::trogonai_secrets_exchange_proto::trogonai::secrets::exchange::v1alpha1::McpGrantRef,
+    > for Binding {
         fn from(
-            v: super::super::super::super::super::exchange::v1alpha1::McpGrantRef,
+            v: ::trogonai_secrets_exchange_proto::trogonai::secrets::exchange::v1alpha1::McpGrantRef,
         ) -> Self {
             Self::McpSession(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::exchange::v1alpha1::McpGrantRef>
-    for ::core::option::Option<Binding> {
-        fn from(
-            v: super::super::super::super::super::exchange::v1alpha1::McpGrantRef,
-        ) -> Self {
-            Self::Some(Binding::from(v))
         }
     }
     impl ::serde::Serialize for Binding {

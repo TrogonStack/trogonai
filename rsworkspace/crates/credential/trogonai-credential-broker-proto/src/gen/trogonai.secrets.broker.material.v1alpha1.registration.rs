@@ -188,23 +188,23 @@ pub struct RegistrationMaterialIntent {
     /// Field 1: `resource`
     #[serde(rename = "resource")]
     pub resource: ::buffa::MessageField<
-        super::super::super::super::connections::resources::v1alpha1::ProviderAppResourceName,
+        ::trogonai_connections_proto::trogonai::connections::resources::v1alpha1::ProviderAppResourceName,
         ::buffa::Inline<
-            super::super::super::super::connections::resources::v1alpha1::ProviderAppResourceName,
+            ::trogonai_connections_proto::trogonai::connections::resources::v1alpha1::ProviderAppResourceName,
         >,
     >,
     /// Field 2: `mutation`
     #[serde(rename = "mutation")]
     pub mutation: ::buffa::MessageField<
-        super::super::super::super::connections::control::v1alpha1::ControlMutation,
+        ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlMutation,
         ::buffa::Inline<
-            super::super::super::super::connections::control::v1alpha1::ControlMutation,
+            ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlMutation,
         >,
     >,
     /// Field 3: `role`
     #[serde(rename = "role", with = "::buffa::json_helpers::proto_enum")]
     pub role: ::buffa::EnumValue<
-        super::super::super::super::connections::provider_apps::v1alpha1::ProviderAppCredentialRole,
+        ::trogonai_connections_proto::trogonai::connections::provider_apps::v1alpha1::ProviderAppCredentialRole,
     >,
     /// Field 4: `purpose`
     #[serde(rename = "purpose", with = "::buffa::json_helpers::proto_enum")]
@@ -1852,12 +1852,12 @@ impl<'de> ::serde::Deserialize<'de> for RegistrationMaterialReceipt {
                         }
                         "failed" => {
                             let v: ::core::option::Option<
-                                super::super::super::exchange::v1alpha1::ResolveFailure,
+                                ::trogonai_secrets_exchange_proto::trogonai::secrets::exchange::v1alpha1::ResolveFailure,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::exchange::v1alpha1::ResolveFailure,
+                                            ::trogonai_secrets_exchange_proto::trogonai::secrets::exchange::v1alpha1::ResolveFailure,
                                         >::new(),
                                     ),
                                 )?;
@@ -2055,17 +2055,17 @@ pub struct GetRegistrationMaterialReceiptRequest {
     /// Field 1: `resource`
     #[serde(rename = "resource")]
     pub resource: ::buffa::MessageField<
-        super::super::super::super::connections::resources::v1alpha1::ProviderAppResourceName,
+        ::trogonai_connections_proto::trogonai::connections::resources::v1alpha1::ProviderAppResourceName,
         ::buffa::Inline<
-            super::super::super::super::connections::resources::v1alpha1::ProviderAppResourceName,
+            ::trogonai_connections_proto::trogonai::connections::resources::v1alpha1::ProviderAppResourceName,
         >,
     >,
     /// Field 2: `request_id`
     #[serde(rename = "requestId", alias = "request_id")]
     pub request_id: ::buffa::MessageField<
-        super::super::super::super::connections::control::v1alpha1::ControlRequestId,
+        ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlRequestId,
         ::buffa::Inline<
-            super::super::super::super::connections::control::v1alpha1::ControlRequestId,
+            ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlRequestId,
         >,
     >,
 }

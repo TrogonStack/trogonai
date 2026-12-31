@@ -19,9 +19,9 @@ pub struct ProvisionStaticConnectionIntent {
     /// Field 2: `mutation`
     #[serde(rename = "mutation")]
     pub mutation: ::buffa::MessageField<
-        super::super::super::super::connections::control::v1alpha1::ControlMutation,
+        ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlMutation,
         ::buffa::Inline<
-            super::super::super::super::connections::control::v1alpha1::ControlMutation,
+            ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlMutation,
         >,
     >,
     /// Field 3: `connector_release`
@@ -240,9 +240,9 @@ pub struct ReplaceStaticCredentialIntent {
     /// Field 2: `mutation`
     #[serde(rename = "mutation")]
     pub mutation: ::buffa::MessageField<
-        super::super::super::super::connections::control::v1alpha1::ControlMutation,
+        ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlMutation,
         ::buffa::Inline<
-            super::super::super::super::connections::control::v1alpha1::ControlMutation,
+            ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlMutation,
         >,
     >,
 }
@@ -1069,9 +1069,9 @@ pub struct ProvisionStaticConnectionResponse {
     /// Field 1: `receipt`
     #[serde(rename = "receipt")]
     pub receipt: ::buffa::MessageField<
-        super::super::super::super::connections::control::v1alpha1::ControlRequestRecord,
+        ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlRequestRecord,
         ::buffa::Inline<
-            super::super::super::super::connections::control::v1alpha1::ControlRequestRecord,
+            ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlRequestRecord,
         >,
     >,
 }
@@ -1339,9 +1339,9 @@ pub struct ReplaceStaticCredentialResponse {
     /// Field 1: `receipt`
     #[serde(rename = "receipt")]
     pub receipt: ::buffa::MessageField<
-        super::super::super::super::connections::control::v1alpha1::ControlRequestRecord,
+        ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlRequestRecord,
         ::buffa::Inline<
-            super::super::super::super::connections::control::v1alpha1::ControlRequestRecord,
+            ::trogonai_connections_proto::trogonai::connections::control::v1alpha1::ControlRequestRecord,
         >,
     >,
 }

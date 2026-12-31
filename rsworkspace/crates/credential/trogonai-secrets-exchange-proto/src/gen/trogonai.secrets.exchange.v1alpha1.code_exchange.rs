@@ -1035,8 +1035,10 @@ pub struct ExchangeStaged {
     /// Field 2: `bundle`
     #[serde(rename = "bundle")]
     pub bundle: ::buffa::MessageField<
-        super::super::credentials::v1alpha1::TokenBundle,
-        ::buffa::Inline<super::super::credentials::v1alpha1::TokenBundle>,
+        ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::TokenBundle,
+        ::buffa::Inline<
+            ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::TokenBundle,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ExchangeStaged {
@@ -1195,7 +1197,9 @@ pub struct ExchangeFailure {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub provider_error: ::core::option::Option<
-        ::buffa::EnumValue<super::super::credentials::v1alpha1::TokenEndpointError>,
+        ::buffa::EnumValue<
+            ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::TokenEndpointError,
+        >,
     >,
     /// Field 3: `retry_after`
     #[serde(
@@ -1231,7 +1235,9 @@ impl ExchangeFailure {
     pub fn with_provider_error(
         mut self,
         value: impl Into<
-            ::buffa::EnumValue<super::super::credentials::v1alpha1::TokenEndpointError>,
+            ::buffa::EnumValue<
+                ::trogonai_secrets_credentials_proto::trogonai::secrets::credentials::v1alpha1::TokenEndpointError,
+            >,
         >,
     ) -> Self {
         self.provider_error = Some(value.into());

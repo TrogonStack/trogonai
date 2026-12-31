@@ -4,9 +4,9 @@ use grpc_nats_micro::{ContentType, ReplyError, ServiceErrorCode, answer};
 use nkeys::{KeyPair, XKey};
 use tokio::time::Instant;
 use trogon_std::log_capture::{CapturedEvents, LevelFilter};
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
-use trogonai_proto::secrets::exchange::v1alpha1::resolve_for_release_response::Result as Outcome;
-use trogonai_proto::secrets::exchange::v1alpha1::{ResolveFailureCategory, ResolveForReleaseResponse};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_secrets_exchange_proto::v1alpha1::resolve_for_release_response::Result as Outcome;
+use trogonai_secrets_exchange_proto::v1alpha1::{ResolveFailureCategory, ResolveForReleaseResponse};
 
 use super::*;
 use crate::fixtures::{RUNTIME_SERVICE, release_subject, release_wire, request, sealed_release, tenant};

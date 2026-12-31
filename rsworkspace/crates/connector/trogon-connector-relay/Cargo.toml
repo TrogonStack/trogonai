@@ -47,9 +47,14 @@ trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
 trogon-std = { workspace = true, features = ["signal", "tls"] }
+trogonai-base-proto = { workspace = true }
+trogonai-connection-audit-proto = { workspace = true }
+trogonai-connection-types-proto = { workspace = true }
+trogonai-connections-proto = { workspace = true }
+trogonai-credential-broker-proto = { workspace = true }
 trogonai-identity-proto = { workspace = true }
 trogonai-policy-proto = { workspace = true }
-trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro"] }
+trogonai-secrets-exchange-proto = { workspace = true }
 trogon-secrets-service = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }

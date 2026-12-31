@@ -101,7 +101,7 @@ pub mod registration_material_receipt {
         ),
         Failed(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::exchange::v1alpha1::ResolveFailure,
+                ::trogonai_secrets_exchange_proto::trogonai::secrets::exchange::v1alpha1::ResolveFailure,
             >,
         ),
     }
@@ -115,21 +115,12 @@ pub mod registration_material_receipt {
         }
     }
     impl From<
-        super::super::super::super::super::super::exchange::v1alpha1::ResolveFailure,
+        ::trogonai_secrets_exchange_proto::trogonai::secrets::exchange::v1alpha1::ResolveFailure,
     > for Outcome {
         fn from(
-            v: super::super::super::super::super::super::exchange::v1alpha1::ResolveFailure,
+            v: ::trogonai_secrets_exchange_proto::trogonai::secrets::exchange::v1alpha1::ResolveFailure,
         ) -> Self {
             Self::Failed(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::exchange::v1alpha1::ResolveFailure,
-    > for ::core::option::Option<Outcome> {
-        fn from(
-            v: super::super::super::super::super::super::exchange::v1alpha1::ResolveFailure,
-        ) -> Self {
-            Self::Some(Outcome::from(v))
         }
     }
     impl ::serde::Serialize for Outcome {

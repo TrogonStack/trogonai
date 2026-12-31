@@ -17,10 +17,10 @@ use trogon_model_access::provider_connection::{
 };
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, ServiceXkey};
 use trogon_std::time::SystemClock;
+use trogonai_base_proto::google::rpc::Code;
 use trogonai_model_access_proto::provider_management::v1alpha1::{
     ValidateConnectionRequest as Request, ValidateConnectionResponse as Confirmation,
 };
-use trogonai_proto::google::rpc::Code;
 
 use crate::connection_approval::Approval;
 use crate::connection_status::{PREFIX, STREAM, valid_scope};

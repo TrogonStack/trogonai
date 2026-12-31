@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use nkeys::XKey;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::material::v1alpha1 as material_v1;
-use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_credential_broker_proto::material::v1alpha1 as material_v1;
+use trogonai_credential_broker_proto::v1alpha1::StaticCredentialKind;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 

@@ -19,8 +19,8 @@ use trogon_key_management::{
     KeyAdmission, KeyAdmissionView, KeyBackendLifecycle, KeyBinding, KeyCapability, KeyOperationError, KeyPurpose,
     KeyRef, KeyState, KeyUseDenialReason, TenantId,
 };
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 

@@ -8,17 +8,17 @@ use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadFrom, ReadStreamRequest, ReadStreamResponse,
     StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
 };
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, CleanupObligationKind, ConnectionId,
     CredentialResourceParent, GrantedAuthority, ProjectResourceParent, ProviderScope, ScopeEvidence,
     StageDiscardTerminalOutcome, StagePromotionBinding, StagePromotionProtection, access_expiry,
     credential_resource_parent,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialKind, CredentialLifecycle, CredentialPurpose, PromoteTokenBundle, StageTokenBundle, TokenBundle,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use super::ports::{
     AttemptStageFacts, CommittedActivation, StageAuthority, StageCaller, StageClaimState, StageMaterial,
@@ -30,7 +30,7 @@ use super::store::StageStore;
 use super::wire::{get_staged, resolve_failure};
 use super::{StageError, live_secret_ref_for_connection, staged_secret_ref_for_attempt};
 use crate::broker_credential_history::CredentialHistoryStore;
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_secrets_exchange_proto::v1alpha1::{
     GetStagedTokenBundleRequest, ResolveFailureCategory, get_staged_token_bundle_response,
 };
 

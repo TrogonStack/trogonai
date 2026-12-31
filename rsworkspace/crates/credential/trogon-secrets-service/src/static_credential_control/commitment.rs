@@ -5,7 +5,7 @@ use aws_lc_rs::hmac;
 use buffa::Message as _;
 use zeroize::Zeroizing;
 
-use trogonai_proto::secrets::broker::material::v1alpha1::{
+use trogonai_credential_broker_proto::material::v1alpha1::{
     ProvisionStaticConnectionIntent, ReplaceStaticCredentialIntent, StaticCandidateReservation,
 };
 

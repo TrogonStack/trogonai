@@ -3,8 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use buffa_types::google::protobuf::Timestamp;
 use trogon_decider_runtime::{StreamAppend, StreamRead};
-use trogonai_proto::secrets::credentials::v1alpha1::TokenBundle;
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_credentials_proto::v1alpha1::TokenBundle;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
 
 use super::{AdmittedStagedProbe, StagedProbeAccessError};
 use crate::stage_custody::{StageStore, StagedLifecycle, staged_secret_ref_for_attempt};

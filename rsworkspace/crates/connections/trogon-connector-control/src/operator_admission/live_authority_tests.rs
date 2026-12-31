@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use trogon_identity_types::PrincipalKind;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, membership_key_for};
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 

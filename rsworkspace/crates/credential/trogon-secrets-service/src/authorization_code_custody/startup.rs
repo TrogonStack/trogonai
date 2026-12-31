@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_nats::Client;
 use async_nats::jetstream;
 #[cfg(feature = "connector-authority")]
-use trogonai_proto::connections::types::v1alpha1::ProjectResourceParent;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent;
 
 #[cfg(feature = "connector-authority")]
 use crate::TenantAccount;

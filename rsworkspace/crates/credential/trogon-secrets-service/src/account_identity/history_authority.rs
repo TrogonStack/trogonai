@@ -25,26 +25,24 @@ use trogon_connector_control::authorization_attempts::{AttemptStore, ConsentConn
 use trogon_connector_control::consent_redirect::ConsentRedirectAuthority;
 use trogon_connector_control::runtime::ConnectorRuntime;
 use trogon_decider_runtime::{StreamAppend, StreamRead};
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{
-    AuthorizationAttemptPhase, AuthorizationRequest, AuthorizationTarget,
-};
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, ProviderAccountAttribute,
-};
-use trogonai_proto::connections::connections::state::v1alpha1::Connection;
-use trogonai_proto::connections::connections::v1alpha1::{ConnectionLifecycle, authentication};
-use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
-use trogonai_proto::connections::provider_apps::v1alpha1::{
-    ProviderAppLifecycle, ProviderAppOrigin, provider_app_kind,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectorReleaseRef, CredentialResourceParent,
     ProjectResourceParent, ProviderAppRef, ProviderSubjectKind, credential_resource_parent,
 };
-use trogonai_proto::secrets::exchange::v1alpha1::AttemptRef;
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{
+    AuthorizationAttemptPhase, AuthorizationRequest, AuthorizationTarget,
+};
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_connections_proto::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, ProviderAccountAttribute,
+};
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
+use trogonai_connections_proto::connections::v1alpha1::{ConnectionLifecycle, authentication};
+use trogonai_connections_proto::provider_apps::state::v1alpha1::ProviderApp;
+use trogonai_connections_proto::provider_apps::v1alpha1::{ProviderAppLifecycle, ProviderAppOrigin, provider_app_kind};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_exchange_proto::v1alpha1::AttemptRef;
 
 use super::authority::{
     AccountIdentityAuthority, AccountIdentityAuthorityOwner, AccountIdentityCaller, AuthorityError, AuthorizedAttempt,
@@ -60,7 +58,7 @@ use crate::{RequesterXkey, TenantAccount};
 pub struct AccountIdentityStage {
     pub attempt_ref: AuthorizationAttemptRef,
     pub staged_bundle_ref: SecretVersionRef,
-    pub connection_id: trogonai_proto::connections::types::v1alpha1::ConnectionId,
+    pub connection_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
     pub resource_parent: CredentialResourceParent,
     pub written_at: SystemTime,
     pub lifecycle: StagedLifecycle,
@@ -836,12 +834,12 @@ fn verify_provider_app(
         return Err(AuthorityError::Denied);
     }
     let platform = match app_parent.scope.as_ref() {
-        Some(trogonai_proto::connections::types::v1alpha1::provider_app_parent::Scope::Project(project))
+        Some(trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::provider_app_parent::Scope::Project(project))
             if project.as_ref() == parent =>
         {
             false
         }
-        Some(trogonai_proto::connections::types::v1alpha1::provider_app_parent::Scope::Platform(_)) => true,
+        Some(trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::provider_app_parent::Scope::Platform(_)) => true,
         _ => return Err(AuthorityError::Denied),
     };
     let origin = app.origin.as_known().ok_or(AuthorityError::Denied)?;
@@ -976,7 +974,7 @@ fn live_connection(connection: &Connection) -> bool {
 }
 
 fn verify_configuration(
-    configuration: &trogonai_proto::connections::connections::v1alpha1::ConnectionConfiguration,
+    configuration: &trogonai_connections_proto::connections::v1alpha1::ConnectionConfiguration,
     target: &AuthorizationTarget,
     request: &AuthorizationRequest,
     release_ref: &ConnectorReleaseRef,
@@ -1001,7 +999,7 @@ fn verify_configuration(
                 if exchange.actor_app_ref.as_option() == own_grant.actor_app_ref.as_option()
                     && matches!(
                         exchange.subject_source,
-                        Some(trogonai_proto::connections::connections::v1alpha1::user_exchange_grant::SubjectSource::OwnGrant(_))
+                        Some(trogonai_connections_proto::connections::v1alpha1::user_exchange_grant::SubjectSource::OwnGrant(_))
                     )
         ) {
             return Err(AuthorityError::Denied);

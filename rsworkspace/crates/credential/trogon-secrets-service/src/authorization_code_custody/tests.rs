@@ -23,8 +23,8 @@ use trogon_credential_domain::RuntimeServiceId;
 use trogon_decider_runtime::CommandId;
 use trogon_key_management::TenantId;
 #[cfg(feature = "connector-authority")]
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::{State, state};
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::{State, state};
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
 use zeroize::Zeroizing;
 
 use buffa::Message as _;
@@ -33,24 +33,24 @@ use grpc_nats_micro::ContentType;
 use nkeys::{KeyPair, XKey};
 use trogon_std::SecretString;
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{
-    AuthorizationAttemptPhase, AuthorizationRequest, AuthorizationTarget, CallbackBinding, ExchangeOrigin, RedirectUri,
-    RequestedAuthority,
-};
-use trogonai_proto::connections::catalog::v1alpha1::{PkceRequirement, ScopeOmission};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, ConnectionOwner, ConnectorReleaseId,
     ConnectorReleaseRef, Digest, GrantedAuthority, Issuer, ProjectResourceParent, ProviderAppId, ProviderAppParent,
     ProviderAppRef, ProviderScope, ScopeEvidence, access_expiry,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::v1alpha1::{TokenBundle, TokenEndpointError};
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{
+    AuthorizationAttemptPhase, AuthorizationRequest, AuthorizationTarget, CallbackBinding, ExchangeOrigin, RedirectUri,
+    RequestedAuthority,
+};
+use trogonai_connections_proto::catalog::v1alpha1::{PkceRequirement, ScopeOmission};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{TokenBundle, TokenEndpointError};
+use trogonai_secrets_exchange_proto::v1alpha1::{
     ExchangeAuthorizationCodeRequest, ExchangeAuthorizationCodeResponse, ExchangeFailureReason,
     exchange_authorization_code_response,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use crate::capsule::CapsuleScope;
 use crate::provider_grants::{
@@ -117,7 +117,7 @@ fn app() -> ProviderAppRef {
         .into(),
         resource_parent: ProviderAppParent {
             scope: Some(
-                trogonai_proto::connections::types::v1alpha1::provider_app_parent::Scope::Project(Box::new(parent())),
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::provider_app_parent::Scope::Project(Box::new(parent())),
             ),
         }
         .into(),
@@ -1396,7 +1396,7 @@ impl CodeExchangeProfileSource for FakeProfileSource {
     async fn profile(
         &self,
         _tenant: &TenantAccount,
-        _connector_release: &trogonai_proto::connections::types::v1alpha1::ConnectorReleaseRef,
+        _connector_release: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
         _provider_app: &ProviderAppRef,
         _request: &AuthorizationRequest,
     ) -> Result<ReviewedCodeExchangeProfile, ProfileSourceError> {

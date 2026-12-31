@@ -8,13 +8,13 @@ use trogon_identity_types::SubjectPrincipal;
 use trogon_model_access::provider_connection::commands::domain::ProviderConnectionId;
 use trogon_model_access::provider_connection::management::ProviderConnectionManagement;
 use trogon_secrets_client::TenantAccount;
+use trogonai_base_proto::google::rpc::Code;
 use trogonai_model_access_proto::provider_connections::{
     state::v1alpha1::state::State, v1alpha1::ProviderConnectionLifecycle as Lifecycle,
 };
 use trogonai_model_access_proto::provider_management::v1alpha1::{
     GetConnectionStatusRequest as Query, GetConnectionStatusResponse as View,
 };
-use trogonai_proto::google::rpc::Code;
 
 use crate::constants::STATUS_METHOD;
 pub(crate) use crate::constants::{CONNECTION_PREFIX as PREFIX, CONNECTION_STREAM as STREAM};

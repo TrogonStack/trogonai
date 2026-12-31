@@ -3,8 +3,10 @@ use std::time::SystemTime;
 
 use buffa::MessageField;
 use trogon_std::EpochClock;
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, ProviderAccountFingerprint};
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, ProviderAccountFingerprint,
+};
+use trogonai_secrets_exchange_proto::v1alpha1::{
     AccountIdentityFailure, AccountIdentityFailureReason, AccountIdentityReceipt, AttemptRef,
     FingerprintAccountIdentityRequest, GetAccountIdentityReceiptRequest, ResolveFailure, ResolveFailureCategory,
 };

@@ -1,7 +1,7 @@
 use std::future::Future;
 
-use trogonai_proto::connections::types::v1alpha1::InvocationId;
-use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId;
+use trogonai_secrets_exchange_proto::v1alpha1::McpGrantRef;
 
 use super::{McpToolRequest, McpToolResponse};
 use crate::acquisition::VerifiedCredential;
