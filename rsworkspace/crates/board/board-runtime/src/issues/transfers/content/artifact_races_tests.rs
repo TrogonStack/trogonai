@@ -47,7 +47,7 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
                     .await
                 {
                     Ok(_) => Ok(true),
-                    Err(CommandError::Decision(DecisionError::Decide(SaveTaskOutputsError::Artifact(
+                    Err(CommandError::Decision(DecisionError::Rejected(SaveTaskOutputsError::Artifact(
                         ArtifactError::TransferFenceConflict,
                     )))) => Ok(false),
                     Err(error) => Err(anyhow::Error::from(error)),
@@ -68,7 +68,7 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
                     .await
                 {
                     Ok(_) => Ok(true),
-                    Err(CommandError::Decision(DecisionError::Decide(ArtifactError::TransferFenceConflict))) => {
+                    Err(CommandError::Decision(DecisionError::Rejected(ArtifactError::TransferFenceConflict))) => {
                         Ok(false)
                     }
                     Err(error) => Err(anyhow::Error::from(error)),

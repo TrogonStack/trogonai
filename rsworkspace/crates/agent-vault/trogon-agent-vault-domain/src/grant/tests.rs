@@ -227,3 +227,24 @@ fn grant_reason_codes_are_stable() {
         "GRANT_NOT_LIVE"
     );
 }
+
+#[test]
+fn grant_identity_cannot_change_in_a_snapshot_or_an_event() {
+    let grant = grant_with([granted(&item(1), UseKind::LoginSignIn)]);
+    let mut snapshot = grant.as_ref().clone();
+    assert_eq!(GrantState::try_from(snapshot.clone()), Ok(grant));
+    snapshot.item_id = item(2).to_proto().into();
+    assert_eq!(
+        GrantState::try_from(snapshot),
+        Err(crate::StateInvariantError("grant_id"))
+    );
+
+    let mut event = granted(&item(1), UseKind::LoginSignIn);
+    if let Some(trogonai_proto::agent_vault::VaultUseGrantEventCase::VaultUseGranted(value)) = &mut event.event {
+        value.item_id = item(2).to_proto().into();
+    }
+    assert_eq!(
+        GrantState::default().evolve(&event),
+        Err(EvolveError::InvalidState(crate::StateInvariantError("grant_id")))
+    );
+}

@@ -61,7 +61,8 @@ pub enum ReservationError {
 
 /// The current owner of one reservation key, if any.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ReservationState(pub state_v1::ReservationStateSnapshot);
+#[repr(transparent)]
+pub struct ReservationState(state_v1::ReservationStateSnapshot);
 
 impl ReservationState {
     pub fn owner(&self) -> Option<&str> {
@@ -69,9 +70,32 @@ impl ReservationState {
     }
 }
 
-impl From<state_v1::ReservationStateSnapshot> for ReservationState {
-    fn from(value: state_v1::ReservationStateSnapshot) -> Self {
-        Self(value)
+fn check_fingerprint(fingerprint: Option<&[u8]>) -> Result<(), ReservationError> {
+    if fingerprint.is_some_and(|bytes| bytes.len() != 32) {
+        return Err(ReservationError::Invalid);
+    }
+    Ok(())
+}
+
+impl TryFrom<state_v1::ReservationStateSnapshot> for ReservationState {
+    type Error = ReservationError;
+
+    fn try_from(value: state_v1::ReservationStateSnapshot) -> Result<Self, Self::Error> {
+        check_fingerprint(value.fingerprint.as_deref())?;
+        let mut transfers = std::collections::BTreeSet::new();
+        if let Some(active) = value.provisional.as_option() {
+            if value.owner.as_ref().is_some_and(|owner| owner != &active.owner) {
+                return Err(ReservationError::Invalid);
+            }
+            transfers.insert(&active.transfer_id);
+        }
+        for prior in &value.settled {
+            let claim = prior.claim.as_option().ok_or(ReservationError::Invalid)?;
+            if !transfers.insert(&claim.transfer_id) {
+                return Err(ReservationError::Invalid);
+            }
+        }
+        Ok(Self(value))
     }
 }
 
@@ -94,6 +118,7 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
                 if self.0.owner.is_some() || self.0.provisional.is_set() {
                     return Err(ReservationError::Invalid);
                 }
+                check_fingerprint(reserved.fingerprint.as_deref())?;
                 self.0.owner = Some(reserved.owner.clone());
                 self.0.fingerprint.clone_from(&reserved.fingerprint);
                 Ok(self)
@@ -123,13 +148,17 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
                 {
                     return Err(ReservationError::Invalid);
                 }
+                let active = self.0.provisional.as_option();
+                if active.is_some_and(|prior| prior.transfer_id == claim.transfer_id && prior != claim) {
+                    return Err(ReservationError::Invalid);
+                }
                 if event.accepted {
-                    if self.0.provisional.as_option() != Some(claim) {
+                    if active != Some(claim) {
                         return Err(ReservationError::Invalid);
                     }
                     self.0.owner = Some(claim.owner.clone());
                 }
-                if self.0.provisional.as_option() == Some(claim) {
+                if active == Some(claim) {
                     self.0.provisional = Default::default();
                 }
                 self.0.settled.push(*event.clone());

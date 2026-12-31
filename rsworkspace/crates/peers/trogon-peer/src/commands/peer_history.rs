@@ -8,7 +8,6 @@ use trogonai_proto::peers::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct PeerHistory {
     state: PeerState,
-    enrollment: Option<EnrollmentFacts>,
     accepted: Vec<AcceptedOutbox>,
     inbox: Vec<IntakenMessage>,
 }
@@ -17,7 +16,6 @@ impl PeerHistory {
     pub fn initial() -> Self {
         Self {
             state: state::initial_state(),
-            enrollment: None,
             accepted: Vec::new(),
             inbox: Vec::new(),
         }
@@ -25,11 +23,9 @@ impl PeerHistory {
 
     pub fn evolve(self, event: &PeerEvent) -> Result<Self, EvolveError> {
         let transition = state::transition(self.state, event)?;
-        let mut enrollment = self.enrollment;
         let mut accepted = self.accepted;
         let mut inbox = self.inbox;
         match transition.update {
-            Some(ProjectionUpdate::Enrolled(facts)) => enrollment = Some(facts),
             Some(ProjectionUpdate::Accepted(message)) => accepted.push(*message),
             Some(ProjectionUpdate::Intaken(message)) => inbox.push(*message),
             Some(ProjectionUpdate::InboxReplacements(replacements)) => {
@@ -42,7 +38,6 @@ impl PeerHistory {
         }
         Ok(Self {
             state: transition.state,
-            enrollment,
             accepted,
             inbox,
         })
@@ -53,7 +48,7 @@ impl PeerHistory {
     }
 
     pub fn enrollment(&self) -> Option<&EnrollmentFacts> {
-        self.enrollment.as_ref()
+        self.state.facts.as_ref()
     }
 
     pub fn accepted(&self, key: &IdempotencyKey) -> Option<&AcceptedMessage> {

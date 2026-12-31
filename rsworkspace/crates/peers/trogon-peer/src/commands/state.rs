@@ -4,9 +4,7 @@ use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
 
 pub use super::evolve_error::EvolveError;
 pub use super::peer_state::PeerState;
-pub(super) use super::state_values::{
-    parse_enrollment, read_time, required, timestamp_seconds_supported, validate_attachment,
-};
+pub(super) use super::state_values::{compare_time, read_time, timestamp_seconds_supported, validate_attachment};
 
 impl Terminal for PeerState {
     type Outcome = std::convert::Infallible;
@@ -38,7 +36,6 @@ pub(super) struct Transition {
 }
 
 pub(super) enum ProjectionUpdate {
-    Enrolled(super::EnrollmentFacts),
     Accepted(Box<super::accepted_outbox::AcceptedOutbox>),
     Intaken(Box<super::IntakenMessage>),
     InboxReplacements(Vec<super::inbox_replacement::InboxReplacement>),
@@ -53,8 +50,8 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
             }
             let enrollment = event.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
             let facts = super::state_values::parse_enrollment_facts(enrollment)?;
-            state.enrollment = MessageField::some(enrollment.clone());
-            update = Some(ProjectionUpdate::Enrolled(facts));
+            state.payload.enrollment = MessageField::some(enrollment.clone());
+            state.facts = Some(facts);
         }
         PeerEventCase::PeerAttached(event) => {
             let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
@@ -93,9 +90,9 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
             } else if generation != 1 {
                 return Err(EvolveError::InvalidAttachment);
             }
-            state.attachment = MessageField::some(attachment.clone());
-            state.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
-            state.condition = None;
+            state.payload.attachment = MessageField::some(attachment.clone());
+            state.payload.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
+            state.payload.condition = None;
         }
         PeerEventCase::PeerHeartbeatRecorded(event) => {
             let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
@@ -140,10 +137,10 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
             {
                 return Err(EvolveError::InvalidObservation);
             }
-            state.attachment = MessageField::some(attachment.clone());
-            state.availability = event.availability;
-            state.condition = event.condition;
-            state.active_at = event.active_at.clone();
+            state.payload.attachment = MessageField::some(attachment.clone());
+            state.payload.availability = event.availability;
+            state.payload.condition = event.condition;
+            state.payload.active_at = event.active_at.clone();
         }
         PeerEventCase::PeerDetached(event) => {
             let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
@@ -158,7 +155,7 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
             {
                 return Err(EvolveError::InvalidAttachment);
             }
-            state.attachment = MessageField::some(proto::PeerAttachment {
+            state.payload.attachment = MessageField::some(proto::PeerAttachment {
                 attachment_ref: previous.attachment_ref.clone(),
                 status: Some(proto::AttachmentStatus::ATTACHMENT_STATUS_DETACHED.into()),
                 observed_at: event.detached_at.clone(),

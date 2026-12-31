@@ -125,3 +125,22 @@ fn decode(bytes: &[u8]) -> Result<Loaded, CodecError> {
     GzDecoder::new(bytes).read_to_end(&mut json)?;
     Ok(serde_json::from_slice(&json)?)
 }
+
+#[cfg(test)]
+mod tests {
+    use trogon_agent_vault_domain::vault::VaultState;
+    use trogonai_proto::agent_vault::state_v1alpha1 as state;
+
+    #[test]
+    fn projection_json_cannot_bypass_snapshot_validation() {
+        let partial = state::AgentVaultState {
+            open: Some(true),
+            ..Default::default()
+        };
+        let json = serde_json::to_vec(&partial).unwrap();
+        assert!(serde_json::from_slice::<VaultState>(&json).is_err());
+        let valid = VaultState::default();
+        let json = serde_json::to_vec(&valid).unwrap();
+        assert_eq!(serde_json::from_slice::<VaultState>(&json).unwrap(), valid);
+    }
+}

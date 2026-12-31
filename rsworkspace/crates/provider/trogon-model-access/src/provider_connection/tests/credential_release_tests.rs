@@ -11,6 +11,7 @@ use trogon_credential_domain::{
     AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, CredentialVersion, ReleaseHost,
     RuntimeServiceId,
 };
+use trogon_decider::Evolve;
 use trogon_secrets_client::{
     FakeOutcome, FakeSecretsService, ReleaseClient, ReleaseClientConfig, ReleaseDestination, ReleaseError,
     RuntimeService, TenantAccount,
@@ -121,18 +122,13 @@ fn bearer_registration() -> v1alpha1::ProviderConnectionRegistration {
 }
 
 fn pending(registration: &v1alpha1::ProviderConnectionRegistration) -> ProviderConnectionState {
-    evolve(
-        ProviderConnectionState::default().into(),
-        &registered_event(registration),
-    )
-    .unwrap()
-    .into()
+    ProviderConnectionState::default()
+        .evolve(&registered_event(registration))
+        .unwrap()
 }
 
 fn active(registration: &v1alpha1::ProviderConnectionRegistration) -> ProviderConnectionState {
-    evolve(pending(registration).into(), &activated_event(registration))
-        .unwrap()
-        .into()
+    pending(registration).evolve(&activated_event(registration)).unwrap()
 }
 
 fn mapping(
@@ -638,9 +634,7 @@ async fn a_pinned_credential_is_fenced_by_version_digest_expiry_and_revocation()
                 .await,
             Err(ModelCredentialReleaseError::CredentialPinMismatch)
         ));
-        let revoked = evolve(state.clone().into(), &revoked_event(&registration))
-            .unwrap()
-            .into();
+        let revoked = state.clone().evolve(&revoked_event(&registration)).unwrap();
         assert!(matches!(
             service
                 .authorize_pinned_request(
@@ -806,9 +800,7 @@ async fn releases_the_exact_custody_binding_and_never_reuses_material_on_revocat
         correlation_id().as_str()
     );
 
-    let revoked = evolve(active.clone().into(), &revoked_event(&registration))
-        .unwrap()
-        .into();
+    let revoked = active.clone().evolve(&revoked_event(&registration)).unwrap();
     assert!(matches!(
         service.release(&pinned, &revoked, &endpoint, correlation_id()).await,
         Err(ModelCredentialReleaseError::IneligibleBinding)
@@ -1023,9 +1015,7 @@ async fn validation_uses_a_separate_runtime_and_only_the_pending_binding() {
     let pinned = pinned_binding(tenant.clone(), "binding-1");
     let registration = bearer_registration();
     let current = pending(&registration);
-    let revoked: ProviderConnectionState = evolve(current.clone().into(), &revoked_event(&registration))
-        .unwrap()
-        .into();
+    let revoked: ProviderConnectionState = current.clone().evolve(&revoked_event(&registration)).unwrap();
     let key = credential("custody.owner");
     let mappings = || ModelCredentialMappings::new([mapping(pinned.clone(), &registration, key.clone())]).unwrap();
     let approved = "https://model-provider.example:8443/v1/responses"
@@ -1364,9 +1354,7 @@ async fn every_managed_scheme_refuses_an_expired_or_revoked_binding() {
     for scheme in MANAGED_SCHEMES {
         let fixture = ManagedRelease::new(scheme);
         let live = active(&fixture.registration);
-        let revoked: ProviderConnectionState = evolve(live.clone().into(), &revoked_event(&fixture.registration))
-            .unwrap()
-            .into();
+        let revoked: ProviderConnectionState = live.clone().evolve(&revoked_event(&fixture.registration)).unwrap();
         for state in [
             revoked,
             pending(&fixture.registration),

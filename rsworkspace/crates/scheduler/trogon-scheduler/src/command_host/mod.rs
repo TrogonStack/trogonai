@@ -277,7 +277,7 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
                     &[],
                 ));
             }
-            Err(CommandError::Decision(DecisionError::Decide(error))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => {
                 history
                     .check_rejection("rejected", &error.to_string())
                     .await

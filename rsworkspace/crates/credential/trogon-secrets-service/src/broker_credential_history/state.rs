@@ -25,7 +25,7 @@ use super::error::CredentialHistoryEvolveError;
 
 /// The folded `secrets/credentials` state of one SecretRef.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct CredentialHistoryState(pub State);
+pub struct CredentialHistoryState(State);
 
 impl CredentialHistoryState {
     /// Returns the present credential, if the stream has a genesis event.
@@ -36,8 +36,15 @@ impl CredentialHistoryState {
         }
     }
 
-    /// Returns the present credential mutably.
-    pub fn present_mut(&mut self) -> Option<&mut Credential> {
+    /// Query adapters exercise malformed stored records as well as valid ones.
+    #[cfg(test)]
+    pub(crate) fn from_query_fixture(credential: Credential) -> Self {
+        let mut state = Self::default();
+        state.replace(credential);
+        state
+    }
+
+    fn present_mut(&mut self) -> Option<&mut Credential> {
         match self.0.state.as_mut() {
             Some(state_oneof::State::Present(credential)) => Some(credential),
             _ => None,
@@ -146,6 +153,21 @@ fn require_token_bundle(bundle: Option<&TokenBundle>) -> Result<&TokenBundle, Cr
     }
     let _ = secret;
     Ok(bundle)
+}
+
+pub(super) fn valid_sender_expiry(expiry: &buffa_types::google::protobuf::Timestamp) -> bool {
+    expiry.seconds > 0 && (0..1_000_000_000).contains(&expiry.nanos)
+}
+
+pub(super) fn has_successor_version(current: &Credential, bundle: &TokenBundle) -> bool {
+    let Some((stored, candidate)) = current
+        .current_version
+        .as_option()
+        .zip(bundle.secret_version_ref.as_option())
+    else {
+        return false;
+    };
+    stored.version.checked_add(1) == Some(candidate.version)
 }
 
 fn require_live_token_set(credential: &Credential) -> Result<(), CredentialHistoryEvolveError> {
@@ -373,6 +395,9 @@ impl CredentialHistoryState {
             return Err(CredentialHistoryEvolveError::ScopeMismatch);
         }
         let connection_id = event.connection_id.as_option().ok_or_else(missing_field)?;
+        if connection_id.value.is_empty() {
+            return Err(invalid("connection_id is empty"));
+        }
         let attempt_ref = event.attempt_ref.as_option().ok_or_else(missing_field)?;
         let staged_secret_ref = require_secret_ref(event.staged_secret_ref.as_option())?;
         let protection = event.promotion_protection.as_option().ok_or_else(missing_field)?;
@@ -434,7 +459,7 @@ impl CredentialHistoryState {
                 if event.bundle_generation == current_generation && current.bundle.as_option() == Some(bundle) {
                     return Ok(self.clone());
                 }
-                if event.bundle_generation != current_generation.saturating_add(1) {
+                if current_generation.checked_add(1) != Some(event.bundle_generation) {
                     return Err(invalid("reconnect must advance the bundle generation by one"));
                 }
                 let mut next = current.clone();
@@ -464,6 +489,12 @@ impl CredentialHistoryState {
             .trigger
             .as_known()
             .ok_or_else(|| invalid("refresh trigger is unspecified"))?;
+        // Dispatches written before sender expiry was introduced have no deadline.
+        if let Some(expiry) = event.sender_expires_at.as_option()
+            && !valid_sender_expiry(expiry)
+        {
+            return Err(invalid("sender expiry is invalid"));
+        }
         let redispatch = event.redispatch.as_option();
         if (trigger == RefreshTrigger::Recovery) != redispatch.is_some() {
             return Err(invalid("redispatch is present exactly for a recovery trigger"));
@@ -491,6 +522,7 @@ impl CredentialHistoryState {
                     .ok_or_else(missing_field)?;
                 if trigger != RefreshTrigger::Recovery
                     || !unsettled.outcome_unknown
+                    || superseded == &operation_id
                     || Some(superseded) != unsettled.operation_id.as_option()
                     || evidence == trogonai_proto::secrets::credentials::v1alpha1::RedispatchEvidence::Unspecified
                 {
@@ -539,7 +571,8 @@ impl CredentialHistoryState {
         require_live_token_set(current)?;
         if let Some(unsettled) = current.unsettled_refresh.as_option() {
             if unsettled.operation_id.as_option() != Some(operation_id)
-                || event.bundle_generation != unsettled.expected_bundle_generation.saturating_add(1)
+                || unsettled.expected_bundle_generation.checked_add(1) != Some(event.bundle_generation)
+                || !has_successor_version(current, bundle)
             {
                 return Err(CredentialHistoryEvolveError::InvalidTransition);
             }

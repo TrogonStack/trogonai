@@ -60,7 +60,7 @@ impl Row {
             panic!("the fixture connection is registered");
         };
         change(connection);
-        state.into()
+        state.try_into().unwrap()
     }
 }
 

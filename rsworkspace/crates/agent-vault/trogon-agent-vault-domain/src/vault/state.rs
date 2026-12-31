@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::ops::Deref;
 
@@ -5,6 +6,8 @@ use buffa::MessageField;
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_proto::agent_vault::{AgentVaultEventCase, state_v1alpha1 as state, v1alpha1};
 
+use super::Admission;
+use crate::StateInvariantError;
 use crate::domain::{ItemId, ItemKind, PrincipalId, ProjectId, VariableName, VaultId};
 
 /// Replayed state of one `AgentVault` stream: whether the vault is open, who
@@ -12,9 +15,65 @@ use crate::domain::{ItemId, ItemKind, PrincipalId, ProjectId, VariableName, Vaul
 /// of ADR#0119, section 4.
 #[repr(transparent)]
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "state::AgentVaultState")]
 pub struct VaultState(state::AgentVaultState);
 
+impl TryFrom<&state::AdmittedItem> for Admission {
+    type Error = StateInvariantError;
+
+    fn try_from(item: &state::AdmittedItem) -> Result<Self, Self::Error> {
+        let kind = ItemKind::try_from(&item.item_kind).map_err(|_| StateInvariantError("item_kind"))?;
+        match (kind, item.variable_name.as_deref()) {
+            (ItemKind::Login, None) => Ok(Self::Login),
+            (ItemKind::PaymentCard, None) => Ok(Self::PaymentCard),
+            (ItemKind::Contact, None) => Ok(Self::Contact),
+            (ItemKind::EnvironmentSecret, Some(name)) => VariableName::parse(name)
+                .map(Self::EnvironmentSecret)
+                .map_err(|_| StateInvariantError("variable_name")),
+            _ => Err(StateInvariantError("variable_name")),
+        }
+    }
+}
+
 impl VaultState {
+    fn validate(&self) -> Result<(), StateInvariantError> {
+        let project = self.project_id().ok_or(StateInvariantError("project_id"))?;
+        let owner = self
+            .0
+            .owner_principal_id
+            .as_option()
+            .and_then(|id| PrincipalId::try_from(id).ok())
+            .ok_or(StateInvariantError("owner_principal_id"))?;
+        if self.vault_id() != Some(VaultId::for_owner(&project, &owner)) {
+            return Err(StateInvariantError("vault_id"));
+        }
+        if !self.0.open.ok_or(StateInvariantError("open"))? && !self.0.items.is_empty() {
+            return Err(StateInvariantError("items"));
+        }
+        let mut items = HashSet::new();
+        let mut names = HashSet::new();
+        for item in &self.0.items {
+            let id = item
+                .item_id
+                .as_option()
+                .and_then(|id| ItemId::try_from(id).ok())
+                .ok_or(StateInvariantError("item_id"))?;
+            if !items.insert(id) {
+                return Err(StateInvariantError("item_id"));
+            }
+            if let Admission::EnvironmentSecret(name) = Admission::try_from(item)?
+                && !names.insert(name)
+            {
+                return Err(StateInvariantError("variable_name"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn admission(&self, item_id: &ItemId) -> Option<Admission> {
+        self.admitted(item_id).and_then(|item| Admission::try_from(item).ok())
+    }
+
     /// Whether an `AgentVaultOpened` exists on this stream.
     pub fn exists(&self) -> bool {
         self.0.vault_id.is_set()
@@ -88,9 +147,15 @@ impl Deref for VaultState {
     }
 }
 
-impl From<state::AgentVaultState> for VaultState {
-    fn from(value: state::AgentVaultState) -> Self {
-        Self(value)
+impl TryFrom<state::AgentVaultState> for VaultState {
+    type Error = StateInvariantError;
+
+    fn try_from(value: state::AgentVaultState) -> Result<Self, Self::Error> {
+        let state = Self(value);
+        if state.0 != state::AgentVaultState::default() {
+            state.validate()?;
+        }
+        Ok(state)
     }
 }
 
@@ -113,6 +178,8 @@ impl StateSnapshot for VaultState {
 /// A history no valid command could have produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum EvolveError {
+    #[error(transparent)]
+    InvalidState(#[from] StateInvariantError),
     #[error("agent vault event carries no event case")]
     MissingEvent,
     #[error("agent vault event is missing {0}")]
@@ -148,7 +215,7 @@ impl Evolve<v1alpha1::AgentVaultEvent> for VaultState {
     type Error = EvolveError;
 
     fn evolve(self, event: &v1alpha1::AgentVaultEvent) -> Result<Self, Self::Error> {
-        evolve(self.0, event).map(Self)
+        apply(self.0, event).map(Self)
     }
 }
 
@@ -159,6 +226,13 @@ macro_rules! req {
 }
 
 pub fn evolve(
+    state: state::AgentVaultState,
+    event: &v1alpha1::AgentVaultEvent,
+) -> Result<state::AgentVaultState, EvolveError> {
+    VaultState::try_from(state)?.evolve(event).map(Into::into)
+}
+
+fn apply(
     mut state: state::AgentVaultState,
     event: &v1alpha1::AgentVaultEvent,
 ) -> Result<state::AgentVaultState, EvolveError> {
@@ -186,7 +260,7 @@ pub fn evolve(
         state.project_id = MessageField::some(project_id.clone());
         state.owner_principal_id = MessageField::some(owner.clone());
         state.open = Some(true);
-        return Ok(state);
+        return Ok(VaultState::try_from(state)?.into());
     }
     if !state.vault_id.is_set() {
         return Err(EvolveError::NotOpened);
@@ -221,18 +295,29 @@ pub fn evolve(
             }) {
                 return Err(EvolveError::ForeignVault);
             }
-            let item_id = req!(admitted.item_id, "item_id");
-            if state.items.iter().any(|item| {
-                ItemId::try_from(item_id)
-                    .is_ok_and(|item_id| item.item_id.as_option().is_some_and(|stored| item_id.matches(stored)))
-            }) {
+            let raw_id = req!(admitted.item_id, "item_id");
+            let id = ItemId::try_from(raw_id).map_err(|_| StateInvariantError("item_id"))?;
+            if state
+                .items
+                .iter()
+                .any(|item| item.item_id.as_option().is_some_and(|stored| id.matches(stored)))
+            {
                 return Err(EvolveError::DuplicateItem);
             }
-            state.items.push(state::AdmittedItem {
-                item_id: MessageField::some(item_id.clone()),
+            let item = state::AdmittedItem {
+                item_id: MessageField::some(raw_id.clone()),
                 item_kind: admitted.item_kind,
                 variable_name: admitted.variable_name.clone(),
-            });
+            };
+            if let Admission::EnvironmentSecret(name) = Admission::try_from(&item)?
+                && state
+                    .items
+                    .iter()
+                    .any(|item| item.variable_name.as_deref() == Some(name.as_str()))
+            {
+                return Err(StateInvariantError("variable_name").into());
+            }
+            state.items.push(item);
         }
         AgentVaultEventCase::VaultItemReleased(released) => {
             let vault_id = req!(released.vault_id, "vault_id");

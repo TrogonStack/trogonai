@@ -77,7 +77,7 @@ impl Store {
                     .context("source admission missing")?
                     .outcome
             }
-            Err(CommandError::Decision(DecisionError::Decide(AdmissionError::Recorded(outcome)))) => outcome,
+            Err(CommandError::Decision(DecisionError::Rejected(AdmissionError::Recorded(outcome)))) => outcome,
             Err(error) => return Err(error.into()),
         };
         #[cfg(feature = "test-support")]
@@ -142,7 +142,7 @@ impl Store {
             .await
         {
             Ok(_) => Ok(true),
-            Err(CommandError::Decision(DecisionError::Decide(ProcessError::AlreadyRecorded))) => Ok(false),
+            Err(CommandError::Decision(DecisionError::Rejected(ProcessError::AlreadyRecorded))) => Ok(false),
             Err(CommandError::Decision(DecisionError::Terminal(_))) => {
                 self.transfer_process_state(board, &command.id)
                     .await?

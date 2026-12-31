@@ -36,6 +36,10 @@ pub enum EvaluationBindingEvolveError {
     MissingEvent,
     #[error("evaluation binding event is missing '{field}'")]
     MissingField { field: &'static str },
+    #[error("evaluation binding event has an invalid '{field}'")]
+    InvalidField { field: &'static str },
+    #[error("evaluation binding event references a different binding")]
+    WrongBinding,
     #[error("rubric was bound to a stream that already has a binding")]
     BoundTwice,
     #[error("rubric was unbound without an active binding")]

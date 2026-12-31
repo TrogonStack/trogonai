@@ -7,7 +7,7 @@ use testcontainers_modules::testcontainers::{
     core::{IntoContainerPort, WaitFor},
 };
 use trogon_credential_aggregate::proto::{
-    activated_to_proto, decode_active_state, pending_write_to_proto_state, revoked_to_proto,
+    activated_to_proto, decode_active_state, decode_revoked_state, pending_write_to_proto_state, revoked_to_proto,
     rotation_requested_to_proto, write_requested_to_proto,
 };
 use trogon_decider_runtime::{
@@ -493,6 +493,26 @@ fn recovery_plan_skips_completed_state() {
     let command = activation_recovery_command(&stream_id(), &state, None).unwrap();
 
     assert_eq!(command, None);
+}
+
+#[tokio::test]
+async fn invalid_snapshot_cannot_resume_a_pending_write() {
+    let events = HandlerTestStreamStore::default();
+    let request = RequestCredentialWrite::new(identity());
+    CommandExecution::new(&events, &request).execute().await.unwrap();
+    events.snapshots.lock().unwrap().insert(
+        stream_id().to_string(),
+        Snapshot::new(position(1), state_v1::CredentialStateSnapshot::default()),
+    );
+    let handler = CredentialHandler::new(events.clone(), FailingSecretStore);
+    let error = handler.ensure_write_requested(&request).await.unwrap_err();
+    assert!(matches!(
+        error,
+        CredentialHandlerError::RequestWrite {
+            source: CommandError::Replay(ReplayError::InvalidSnapshot(CredentialEvolveError::MissingState))
+        }
+    ));
+    assert_eq!(events.decoded_events(), [write_requested_event()]);
 }
 
 #[tokio::test]
@@ -1583,7 +1603,7 @@ async fn revoke_rejects_an_already_revoked_credential_with_a_different_ref() {
     assert!(matches!(
         error,
         CredentialHandlerError::Revoke {
-            source: CommandError::Decision(DecisionError::Decide(
+            source: CommandError::Decision(DecisionError::Rejected(
                 CredentialDecideError::CredentialNotActive { credential_id },
             )),
         } if credential_id == *credential_ref.id()

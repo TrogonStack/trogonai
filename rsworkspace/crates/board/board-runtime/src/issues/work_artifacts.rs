@@ -170,7 +170,7 @@ impl Store {
                 Ok(None)
             }
             Err(CommandError::Admission(AdmissionError::PreconditionConflict(_))) => Ok(None),
-            Err(CommandError::Decision(DecisionError::Decide(error))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => {
                 if let ThreadAction::Task {
                     command: TaskCommand::Complete { epoch },
                     ..

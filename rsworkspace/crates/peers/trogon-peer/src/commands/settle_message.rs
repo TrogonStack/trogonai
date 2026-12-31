@@ -1,7 +1,7 @@
+use super::MessageError;
 use super::authoritative_receipt::AuthoritativeReceipt;
 use super::domain::*;
 use super::state::PeerState;
-use super::{EvolveError, MessageError, state};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::peers::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
@@ -30,8 +30,7 @@ impl Decider for SettleMessage {
         &self.sender
     }
     fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
-        let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-        let identity = state::parse_enrollment(enrollment)?;
+        let identity = state.facts.as_ref().ok_or(MessageError::MissingEnrollment)?.identity();
         if identity.peer_id() != &command.sender {
             return Err(MessageError::RecipientMismatch);
         }
@@ -47,8 +46,9 @@ impl Decider for SettleMessage {
             .iter()
             .find(|e| e.message.message_id == receipt.message_id)
             .ok_or(MessageError::MessageNotFound)?;
-        super::message_rules::outbox_entry(entry)?;
-        super::message_rules::receipt_matches_message(receipt, &entry.message)?;
+        if !super::message_rules::receipt_matches_message(receipt, &entry.message) {
+            return Err(MessageError::InvalidTransition);
+        }
         if let Some(old) = entry.settlement.as_option() {
             let mut bound = old.clone();
             if bound.sender_peer_id.is_none() {

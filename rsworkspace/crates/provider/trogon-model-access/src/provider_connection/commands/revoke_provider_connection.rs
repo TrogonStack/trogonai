@@ -1,9 +1,8 @@
 use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
+use trogonai_proto::model_access::provider_connections::v1alpha1;
 
 use super::domain::ProviderConnectionId;
-use super::validation::{ProviderConnectionValidationError, validate_state};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevokeProviderConnection {
@@ -20,8 +19,6 @@ impl RevokeProviderConnection {
 pub enum RevokeProviderConnectionError {
     #[error("provider connection has not been registered")]
     NotFound,
-    #[error("provider connection state is invalid: {0}")]
-    InvalidState(#[source] ProviderConnectionValidationError),
     #[error("command connection id does not match the stream state")]
     ConnectionIdMismatch,
 }
@@ -53,20 +50,9 @@ impl Decider for RevokeProviderConnection {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        validate_state(&state).map_err(RevokeProviderConnectionError::InvalidState)?;
-        let connection = match state.state.as_ref() {
-            Some(state_v1::state::State::Present(connection)) => connection,
-            Some(state_v1::state::State::Missing(_)) | None => {
-                return Err(RevokeProviderConnectionError::NotFound);
-            }
-        };
-
-        let state_id = connection
-            .id
-            .as_option()
-            .ok_or(RevokeProviderConnectionError::NotFound)?;
-        let state_id = ProviderConnectionId::try_from(state_id).map_err(|_| RevokeProviderConnectionError::NotFound)?;
-        if state_id != command.connection_id {
+        let (registered, _) = state.registered().ok_or(RevokeProviderConnectionError::NotFound)?;
+        let state_id = &registered.id;
+        if state_id != &command.connection_id {
             return Err(RevokeProviderConnectionError::ConnectionIdMismatch);
         }
 

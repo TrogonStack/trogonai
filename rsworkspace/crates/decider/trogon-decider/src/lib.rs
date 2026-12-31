@@ -130,7 +130,7 @@ pub use decision::{Decision, DecisionError, DecisionResult, evaluate_decision};
 pub use event::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 pub use events::Events;
 pub use snapshot_cadence::SnapshotCadence;
-pub use state_snapshot::StateSnapshot;
+pub use state_snapshot::{SnapshotRestoreError, StateSnapshot};
 #[cfg(feature = "test-support")]
 pub use testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
 pub use write_precondition::WritePrecondition;
@@ -140,7 +140,8 @@ pub trait Evolve<Event>: Sized {
     /// Error returned when an event cannot be applied to state.
     type Error: std::error::Error;
 
-    /// Applies one event to the current state, yielding the new state.
+    /// Applies one recorded or proposed event. Return an error here if
+    /// the transition would leave state invalid for the next decision.
     fn evolve(self, event: &Event) -> Result<Self, Self::Error>;
 }
 
@@ -164,7 +165,8 @@ pub trait Decider: Sized {
     /// Domain event appended to the stream.
     type Event;
 
-    /// Error returned when a command cannot be turned into events.
+    /// The reason a command was rejected against valid state. Errors in
+    /// recorded history belong to [`Evolve`] or [`StateSnapshot`].
     type DecideError: std::error::Error;
 
     /// Concurrency guard applied when persisting the resulting events.

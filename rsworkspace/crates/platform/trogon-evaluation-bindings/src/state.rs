@@ -4,6 +4,7 @@ use trogon_decider::{Evolve, Terminal};
 use trogonai_proto::evaluation::bindings::v1alpha1::EvaluationBindingEvent;
 use trogonai_proto::evaluation::bindings::{EvaluationBindingEventCase, v1alpha1::EvaluationBinding};
 
+use crate::binding::{checked_binding_id, judge_is_subject};
 use crate::error::EvaluationBindingEvolveError;
 
 /// Where the binding is in its life. A binding is immutable once bound, so there is no state in
@@ -19,8 +20,18 @@ pub enum BindingStatus {
 /// Fold of one binding stream: its life and the ids of the results already recorded on it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EvaluationBindingState {
-    pub status: BindingStatus,
-    pub recorded_results: BTreeSet<String>,
+    status: BindingStatus,
+    recorded_results: BTreeSet<String>,
+}
+
+impl EvaluationBindingState {
+    pub fn status(&self) -> &BindingStatus {
+        &self.status
+    }
+
+    pub fn recorded_results(&self) -> &BTreeSet<String> {
+        &self.recorded_results
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,17 +70,28 @@ fn apply(
                 .binding
                 .as_option()
                 .ok_or(EvaluationBindingEvolveError::MissingField { field: "binding" })?;
+            checked_binding_id(binding)
+                .map_err(|error| EvaluationBindingEvolveError::InvalidField { field: error.field })?;
+            if judge_is_subject(binding) {
+                return Err(EvaluationBindingEvolveError::InvalidField { field: "binding.judge" });
+            }
             state.status = BindingStatus::Bound(binding.clone());
         }
-        EvaluationBindingEventCase::RubricUnbound(_) => {
-            if !matches!(state.status, BindingStatus::Bound(_)) {
+        EvaluationBindingEventCase::RubricUnbound(unbound) => {
+            let BindingStatus::Bound(binding) = &state.status else {
                 return Err(EvaluationBindingEvolveError::UnboundWithoutActiveBinding);
+            };
+            if binding.binding_id != unbound.binding_id {
+                return Err(EvaluationBindingEvolveError::WrongBinding);
             }
             state.status = BindingStatus::Unbound;
         }
         EvaluationBindingEventCase::EvaluationResultRecorded(recorded) => {
-            if !matches!(state.status, BindingStatus::Bound(_)) {
+            let BindingStatus::Bound(binding) = &state.status else {
                 return Err(EvaluationBindingEvolveError::RecordedWithoutActiveBinding);
+            };
+            if binding.binding_id != recorded.binding_id {
+                return Err(EvaluationBindingEvolveError::WrongBinding);
             }
             let id = recorded
                 .evaluation_result_id
@@ -77,6 +99,11 @@ fn apply(
                 .ok_or(EvaluationBindingEvolveError::MissingField {
                     field: "evaluation_result_id",
                 })?;
+            if id.value.is_empty() {
+                return Err(EvaluationBindingEvolveError::InvalidField {
+                    field: "evaluation_result_id",
+                });
+            }
             if !state.recorded_results.insert(id.value.clone()) {
                 return Err(EvaluationBindingEvolveError::ResultRecordedTwice(id.value.clone()));
             }

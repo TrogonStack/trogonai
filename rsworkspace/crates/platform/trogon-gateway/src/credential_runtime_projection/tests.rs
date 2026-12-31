@@ -758,7 +758,8 @@ async fn registry_applies_revoked_state_incrementally_and_invalidates_cache() {
     );
 
     store.revoke(&credential).await.unwrap();
-    let revoked_state = CredentialState::from(active_state)
+    let revoked_state = CredentialState::try_from(active_state)
+        .unwrap()
         .evolve(&v1::CredentialEvent {
             event: Some(revoked_to_proto(&credential).into()),
         })
@@ -793,7 +794,8 @@ async fn a_stale_active_state_does_not_republish_a_revoked_credential() {
             event: Some(activated_to_proto(&metadata).into()),
         },
     ]);
-    let revoked_state = CredentialState::from(active_state.clone())
+    let revoked_state = CredentialState::try_from(active_state.clone())
+        .unwrap()
         .evolve(&revoked(&credential))
         .unwrap();
 
@@ -814,7 +816,8 @@ async fn a_stale_pending_write_state_does_not_evict_a_live_credential() {
     let registry = RuntimeCredentialRegistry::default();
     let resolver = registry.resolver(store.clone());
     let pending_state = build_state([write_requested(&credential)]);
-    let active_state = CredentialState::from(pending_state.clone())
+    let active_state = CredentialState::try_from(pending_state.clone())
+        .unwrap()
         .evolve(&v1::CredentialEvent {
             event: Some(activated_to_proto(&metadata).into()),
         })
@@ -894,7 +897,8 @@ async fn applying_a_rotated_state_invalidates_the_replaced_credential() {
         .rotate(&previous, SecretString::new("Bot new-token").unwrap())
         .await
         .unwrap();
-    let pending_state = CredentialState::from(active_state)
+    let pending_state = CredentialState::try_from(active_state)
+        .unwrap()
         .evolve(&v1::CredentialEvent {
             event: Some(rotation_requested_to_proto(&previous).into()),
         })
@@ -933,7 +937,8 @@ async fn registry_applies_destroyed_state_incrementally_and_invalidates_cache() 
     );
 
     store.revoke(&credential).await.unwrap();
-    let revoked_state = CredentialState::from(active_state)
+    let revoked_state = CredentialState::try_from(active_state)
+        .unwrap()
         .evolve(&v1::CredentialEvent {
             event: Some(revoked_to_proto(&credential).into()),
         })

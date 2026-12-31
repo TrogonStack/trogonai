@@ -34,7 +34,7 @@ fn execution<D, R, A>(error: ExecutionError<D, R, A>) -> ServiceFault {
         CommandError::Admission(AdmissionError::Unauthorized(_)) => {
             fault(Code::PERMISSION_DENIED, "peer operation denied")
         }
-        CommandError::Decision(DecisionError::Decide(_)) => {
+        CommandError::Decision(DecisionError::Rejected(_)) => {
             fault(Code::FAILED_PRECONDITION, "peer precondition failed")
         }
         CommandError::Store(StoreError::ReadStream(_)) => observed_fault(
@@ -43,6 +43,7 @@ fn execution<D, R, A>(error: ExecutionError<D, R, A>) -> ServiceFault {
             "peer storage unavailable",
         ),
         CommandError::Store(StoreError::ReadSnapshot(never))
+        | CommandError::Replay(ReplayError::InvalidSnapshot(never))
         | CommandError::Decision(DecisionError::Terminal(never)) => match never {},
         CommandError::Store(StoreError::Append(_)) => observed_fault(
             FaultOrigin::ExecutionAppend,

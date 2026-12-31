@@ -152,8 +152,8 @@ pub(super) async fn change_phase(store: &Store, board: &str, issue: &str, next: 
         .execute()
         .await
     {
-        Ok(_) | Err(CommandError::Decision(DecisionError::Decide(LifecycleError::Recorded))) => Ok(()),
-        Err(CommandError::Decision(DecisionError::Decide(LifecycleError::Conflict))) => {
+        Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(LifecycleError::Recorded))) => Ok(()),
+        Err(CommandError::Decision(DecisionError::Rejected(LifecycleError::Conflict))) => {
             Err(super::ContentError::Stale.into())
         }
         Err(error) => Err(error.into()),
@@ -199,7 +199,7 @@ pub(super) async fn cancel(store: &Store, board: &str, issue: &str, transfer: &s
         .execute()
         .await
     {
-        Ok(_) | Err(CommandError::Decision(DecisionError::Decide(LifecycleError::Recorded))) => Ok(()),
+        Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(LifecycleError::Recorded))) => Ok(()),
         Err(error) => Err(error.into()),
     }
 }

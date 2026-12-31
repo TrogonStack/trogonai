@@ -249,3 +249,52 @@ fn a_shared_event_needs_its_owner_and_a_fingerprint() {
         ReservationError::Invalid
     );
 }
+
+#[test]
+fn malformed_fingerprints_are_rejected_on_replay_and_restore() {
+    let malformed = v1::Reserved {
+        owner: "owner".into(),
+        fingerprint: Some(vec![1; 31]),
+    };
+    let snapshot = state_v1::ReservationStateSnapshot {
+        owner: Some(malformed.owner.clone()),
+        fingerprint: malformed.fingerprint.clone(),
+        ..Default::default()
+    };
+    assert_eq!(ReservationState::try_from(snapshot), Err(ReservationError::Invalid));
+    assert_eq!(
+        ReservationState::default().evolve(&v1::ReservationEvent {
+            event: Some(malformed.into())
+        }),
+        Err(ReservationError::Invalid)
+    );
+}
+
+#[test]
+fn a_provisional_transfer_cannot_also_be_settled_for_another_owner() {
+    let claim = v1::TransferClaim {
+        transfer_id: "transfer".into(),
+        owner: "owner".into(),
+    };
+    let wrong = v1::TransferClaimSettled {
+        claim: v1::TransferClaim {
+            owner: "other".into(),
+            ..claim.clone()
+        }
+        .into(),
+        accepted: false,
+    };
+    let mut snapshot = state_v1::ReservationStateSnapshot {
+        provisional: claim.into(),
+        ..Default::default()
+    };
+    let active = ReservationState::try_from(snapshot.clone()).unwrap();
+    snapshot.settled.push(wrong.clone());
+    assert_eq!(ReservationState::try_from(snapshot), Err(ReservationError::Invalid));
+    assert_eq!(
+        active.evolve(&v1::ReservationEvent {
+            event: Some(wrong.into())
+        }),
+        Err(ReservationError::Invalid)
+    );
+}

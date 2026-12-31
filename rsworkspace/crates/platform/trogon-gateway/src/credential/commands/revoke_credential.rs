@@ -1,9 +1,9 @@
-use trogon_credential_aggregate::proto::{active_credential_ref, decode_message_field, revoked_to_proto};
+use trogon_credential_aggregate::proto::revoked_to_proto;
 use trogon_credential_domain::{CredentialKey, CredentialRef};
 use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, state_v1, v1};
+use trogonai_proto::gateway::credentials::v1;
 
-use super::state::{CredentialDecideError, ensure_recorded_ref};
+use super::state::{CredentialDecideError, CredentialPhase, ensure_recorded_ref};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RevokeCredential {
@@ -19,23 +19,17 @@ impl RevokeCredential {
         }
     }
 
-    pub(crate) fn ensure_revocable(
-        &self,
-        state: &state_v1::CredentialStateSnapshot,
-    ) -> Result<(), CredentialDecideError> {
-        let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
+    pub(crate) fn ensure_revocable(&self, state: &super::state::CredentialState) -> Result<(), CredentialDecideError> {
+        let current = state.phase();
         let current_ref = match current {
-            CredentialStateSnapshotCase::Active(active) => active_credential_ref(active.as_ref())?,
-            CredentialStateSnapshotCase::RotationPending(rotation) => {
-                active_credential_ref(decode_message_field("rotation_pending.active", &rotation.active)?)?
-            }
+            CredentialPhase::Active(current_ref) | CredentialPhase::RotationPending(current_ref) => current_ref,
             _ => {
                 return Err(CredentialDecideError::CredentialNotActive {
                     credential_id: self.credential_ref.id().clone(),
                 });
             }
         };
-        ensure_recorded_ref(&current_ref, &self.credential_ref)
+        ensure_recorded_ref(current_ref, &self.credential_ref)
     }
 }
 
@@ -52,7 +46,7 @@ impl Decider for RevokeCredential {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        command.ensure_revocable(state.as_ref())?;
+        command.ensure_revocable(state.into_state())?;
         Ok(Decision::event(v1::CredentialEvent {
             event: Some(revoked_to_proto(&command.credential_ref).into()),
         }))

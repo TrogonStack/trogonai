@@ -176,3 +176,17 @@ fn missing_protobuf_event_is_rejected() {
         Err(RelationshipError::InvalidEvent)
     );
 }
+
+#[test]
+fn an_inconsistent_hierarchy_cannot_be_restored_for_a_command() {
+    let mut state =
+        state_v1::IssueGraphSnapshot::from(IssueGraph::default().evolve(&attach("child", "parent")).unwrap());
+    state.children.clear();
+    let bytes = SnapshotPayloadEncode::encode(&state).unwrap();
+    assert!(matches!(
+        IssueGraph::decode(SnapshotPayloadData::new(&bytes)),
+        Err(IssueGraphSnapshotDecodeError::Hierarchy(_))
+    ));
+    assert!(serde_json::from_value::<IssueGraph>(serde_json::to_value(&state).unwrap()).is_err());
+    assert_eq!(IssueGraph::try_from(state), Err(InconsistentHierarchyError));
+}

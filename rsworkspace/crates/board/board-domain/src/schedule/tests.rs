@@ -162,6 +162,27 @@ fn state_snapshot_payload_uses_generated_state() {
 }
 
 #[test]
+fn restore_rejects_occurrences_inconsistent_with_the_schedule() {
+    let mut view = scheduled().into_view().unwrap();
+    view.delivered = 1;
+    let invalid = ScheduleState(Some(view.clone()));
+    let encoded = <ScheduleState as SnapshotPayloadEncode>::encode(&invalid).unwrap();
+    assert!(<ScheduleState as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).is_err());
+    assert!(serde_json::from_value::<ScheduleState>(serde_json::to_value(&invalid).unwrap()).is_err());
+
+    view.status = ScheduleStatus::Finished;
+    assert_eq!(
+        ScheduleState::try_from(Some(view.clone())),
+        Err(ScheduleError::InvalidTiming)
+    );
+    view.delivered = 2;
+    let finished = ScheduleState::try_from(Some(view.clone())).unwrap();
+    assert_eq!(finished.terminal_outcome(), Some(&BoardScheduleOutcome::Finished));
+    view.delivered = 3;
+    assert_eq!(ScheduleState::try_from(Some(view)), Err(ScheduleError::InvalidTiming));
+}
+
+#[test]
 fn state_snapshot_preserves_recurrence_content_and_authorization_fields() {
     let channel: ChannelPath = "ops".parse().unwrap();
     let mut scope = GrantScope::new();

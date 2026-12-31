@@ -317,9 +317,9 @@ async fn apply(store: &Store, subject: &str, records: &[Record], seal: Option<&s
             .await
         {
             Ok(_) => continue,
-            Err(CommandError::Decision(DecisionError::Decide(PrefixError::Recorded))) => return Ok(()),
+            Err(CommandError::Decision(DecisionError::Rejected(PrefixError::Recorded))) => return Ok(()),
             Err(CommandError::Decision(
-                DecisionError::Decide(PrefixError::Divergent)
+                DecisionError::Rejected(PrefixError::Divergent)
                 | DecisionError::Terminal(IssueTransferPrefixOutcome::Deleted),
             )) => {
                 return Err(ContentError::Collision.into());
@@ -388,9 +388,9 @@ pub(super) async fn append_fence(store: &Store, subject: &str, transfer_id: &str
         .execute()
         .await
     {
-        Ok(_) | Err(CommandError::Decision(DecisionError::Decide(PrefixError::Recorded))) => Ok(()),
+        Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(PrefixError::Recorded))) => Ok(()),
         Err(CommandError::Decision(
-            DecisionError::Decide(PrefixError::Divergent)
+            DecisionError::Rejected(PrefixError::Divergent)
             | DecisionError::Terminal(IssueTransferPrefixOutcome::Deleted),
         )) => Err(ContentError::Collision.into()),
         Err(error) => Err(error.into()),

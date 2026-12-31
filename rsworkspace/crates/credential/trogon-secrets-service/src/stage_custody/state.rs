@@ -52,9 +52,10 @@ impl StagedCredential {
     }
 }
 
-/// `Missing` is the explicit initial state of a staged stream.
+/// An empty stream is the initial state. Only evolution can introduce a stage,
+/// after checking the bundle and its custody scope.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct StagedCredentialState(pub Option<StagedCredential>);
+pub struct StagedCredentialState(Option<StagedCredential>);
 
 impl StagedCredentialState {
     pub fn present(&self) -> Option<&StagedCredential> {
@@ -225,7 +226,7 @@ impl Terminal for StagedCredentialState {
 impl Evolve<CredentialHistoryEvent> for StagedCredentialState {
     type Error = StageCommandError;
 
-    fn evolve(mut self, event: &CredentialHistoryEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &CredentialHistoryEvent) -> Result<Self, Self::Error> {
         let payload = event
             .as_proto()
             .event
@@ -246,7 +247,7 @@ impl Evolve<CredentialHistoryEvent> for StagedCredentialState {
 }
 
 impl StagedCredentialState {
-    fn apply_bundle_staged(&mut self, event: &CredentialBundleStaged) -> Result<Self, StageCommandError> {
+    fn apply_bundle_staged(mut self, event: &CredentialBundleStaged) -> Result<Self, StageCommandError> {
         if self.0.is_some() {
             return Err(StageCommandError::AlreadyExists);
         }
@@ -279,11 +280,11 @@ impl StagedCredentialState {
             discard: None,
             cleanup_debt: Vec::new(),
         });
-        Ok(self.clone())
+        Ok(self)
     }
 
     fn apply_promotion_protected(
-        &mut self,
+        mut self,
         event: &CredentialStagePromotionProtected,
     ) -> Result<Self, StageCommandError> {
         let staged = self.0.as_mut().ok_or(StageCommandError::Missing)?;
@@ -303,10 +304,10 @@ impl StagedCredentialState {
             binding: event.binding.clone(),
             stage_stream_revision: 0,
         });
-        Ok(self.clone())
+        Ok(self)
     }
 
-    fn apply_stage_promoted(&mut self, event: &CredentialStagePromoted) -> Result<Self, StageCommandError> {
+    fn apply_stage_promoted(mut self, event: &CredentialStagePromoted) -> Result<Self, StageCommandError> {
         let staged = self.0.as_mut().ok_or(StageCommandError::Missing)?;
         if staged.lifecycle != StagedLifecycle::Staged {
             return Err(StageCommandError::AlreadyApplied);
@@ -324,10 +325,10 @@ impl StagedCredentialState {
         staged.protection = Some(protection.clone());
         staged.promoted_to = Some(promoted_to.clone());
         staged.lifecycle = StagedLifecycle::Retired;
-        Ok(self.clone())
+        Ok(self)
     }
 
-    fn apply_stage_discarded(&mut self, event: &CredentialStageDiscarded) -> Result<Self, StageCommandError> {
+    fn apply_stage_discarded(mut self, event: &CredentialStageDiscarded) -> Result<Self, StageCommandError> {
         let staged = self.0.as_mut().ok_or(StageCommandError::Missing)?;
         if staged.lifecycle != StagedLifecycle::Staged {
             return Err(StageCommandError::AlreadyApplied);
@@ -360,10 +361,10 @@ impl StagedCredentialState {
             evidence: evidence.clone(),
         });
         staged.lifecycle = StagedLifecycle::Retired;
-        Ok(self.clone())
+        Ok(self)
     }
 
-    fn apply_material_destroyed(&mut self, event: &CredentialMaterialDestroyed) -> Result<Self, StageCommandError> {
+    fn apply_material_destroyed(mut self, event: &CredentialMaterialDestroyed) -> Result<Self, StageCommandError> {
         let staged = self.0.as_mut().ok_or(StageCommandError::Missing)?;
         if event.secret_ref.as_option() != Some(&staged.secret_ref)
             || event.resource_parent.as_option() != Some(&staged.resource_parent)
@@ -375,7 +376,7 @@ impl StagedCredentialState {
                 != Some(trogonai_proto::secrets::credentials::v1alpha1::MaterialDestroyScope::AllVersions)
         {
             if staged.lifecycle == StagedLifecycle::Destroyed {
-                return Ok(self.clone());
+                return Ok(self);
             }
             return Err(StageCommandError::NotStaged);
         }
@@ -383,10 +384,10 @@ impl StagedCredentialState {
         staged
             .cleanup_debt
             .retain(|kind| kind != &CleanupObligationKind::MaterialUndestroyed);
-        Ok(self.clone())
+        Ok(self)
     }
 
-    fn apply_cleanup_debt(&mut self, event: &CredentialCleanupDebtRecorded) -> Result<Self, StageCommandError> {
+    fn apply_cleanup_debt(mut self, event: &CredentialCleanupDebtRecorded) -> Result<Self, StageCommandError> {
         let staged = self.0.as_mut().ok_or(StageCommandError::Missing)?;
         if event.secret_ref.as_option() != Some(&staged.secret_ref)
             || event.resource_parent.as_option() != Some(&staged.resource_parent)
@@ -394,7 +395,7 @@ impl StagedCredentialState {
             return Err(StageCommandError::ScopeMismatch);
         }
         if staged.lifecycle == StagedLifecycle::Destroyed {
-            return Ok(self.clone());
+            return Ok(self);
         }
         let kind = event
             .kind
@@ -403,6 +404,6 @@ impl StagedCredentialState {
         if !staged.cleanup_debt.iter().any(|existing| existing == &kind) {
             staged.cleanup_debt.push(kind);
         }
-        Ok(self.clone())
+        Ok(self)
     }
 }

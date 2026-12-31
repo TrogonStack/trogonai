@@ -207,7 +207,7 @@ pub(super) async fn open(
     };
     let policy = exact_policy(terms)?;
     let command = CommandId::new(Uuid::new_v4());
-    if prior.state.is_missing() {
+    if prior.initialized().is_none() {
         Box::pin(writer.initialize(
             &context,
             command,

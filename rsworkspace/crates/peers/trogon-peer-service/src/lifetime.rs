@@ -75,7 +75,7 @@ where
             if retries_left > 0
                 && matches!(
                     &result,
-                    Err(CommandError::Decision(DecisionError::Decide(
+                    Err(CommandError::Decision(DecisionError::Rejected(
                         HeartbeatError::ClockRegression
                     )))
                 )
@@ -144,7 +144,7 @@ where
             if retries_left > 0
                 && matches!(
                     &result,
-                    Err(CommandError::Decision(DecisionError::Decide(
+                    Err(CommandError::Decision(DecisionError::Rejected(
                         DetachError::ClockRegression
                     )))
                 )
@@ -169,7 +169,7 @@ where
         };
         match result {
             Ok(_) => Ok(proto::DetachResponse {}),
-            Err(CommandError::Decision(DecisionError::Decide(DetachError::AlreadyDetached))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(DetachError::AlreadyDetached))) => {
                 crate::history::load(&self.store, reference.peer_id())
                     .await
                     .map_err(PeerApplicationError::LifetimeHistory)?;

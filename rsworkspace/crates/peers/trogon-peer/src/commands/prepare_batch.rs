@@ -63,7 +63,7 @@ impl Decider for PrepareBatch {
         {
             return Err(MessageError::Conflict);
         }
-        let eligible = super::message_rules::eligible_inbox(state, command.now)?;
+        let eligible = super::message_rules::eligible_inbox(state, command.now);
         let ids: Vec<_> = command
             .plan
             .message_ids

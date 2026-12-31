@@ -39,7 +39,7 @@ impl Store {
                 CommandError::Store(StoreError::Append(FeedError::Conflict))
                 | CommandError::Admission(AdmissionError::PreconditionConflict(_)),
             ) => Ok(Guarded::Moved),
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Ok(Guarded::Rejected(error)),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Guarded::Rejected(error)),
             Err(error) => Err(error.into()),
         }
     }

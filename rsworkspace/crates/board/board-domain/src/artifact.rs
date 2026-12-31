@@ -86,7 +86,7 @@ pub enum ArtifactRequest {
 
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "state_v1::ArtifactsStateSnapshot")]
 pub struct Artifacts(state_v1::ArtifactsStateSnapshot);
 
 impl Artifacts {
@@ -196,22 +196,16 @@ impl Artifacts {
     }
 
     pub fn get(&self, number: u64) -> Result<&Artifact, ArtifactError> {
-        let artifact = self
-            .0
+        self.0
             .active
             .iter()
             .find(|artifact| artifact.number == number)
-            .ok_or(ArtifactError::Missing)?;
-        validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
-        Ok(artifact)
+            .ok_or(ArtifactError::Missing)
     }
 
-    pub fn list(mut self) -> Result<Vec<Artifact>, ArtifactError> {
-        for artifact in &self.0.active {
-            validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
-        }
+    pub fn list(mut self) -> Vec<Artifact> {
         self.0.active.sort_by_key(|artifact| artifact.number);
-        Ok(self.0.active)
+        self.0.active
     }
 }
 
@@ -223,9 +217,14 @@ impl Deref for Artifacts {
     }
 }
 
-impl From<state_v1::ArtifactsStateSnapshot> for Artifacts {
-    fn from(value: state_v1::ArtifactsStateSnapshot) -> Self {
-        Self(value)
+impl TryFrom<state_v1::ArtifactsStateSnapshot> for Artifacts {
+    type Error = ArtifactError;
+
+    fn try_from(value: state_v1::ArtifactsStateSnapshot) -> Result<Self, Self::Error> {
+        for artifact in &value.active {
+            validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
+        }
+        Ok(Self(value))
     }
 }
 

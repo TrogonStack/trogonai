@@ -50,9 +50,6 @@ impl Decider for BoardMutation {
                     return Err(AccessError::Denied);
                 }
                 let created = state.decide(&cmd.action)?;
-                let mut next = state.clone();
-                next.apply(&created).map_err(|_| BoardError::InvalidState)?;
-                let mut events = Events::one(created);
                 // The grant belongs to the stable principal even when a delegated profile created the board.
                 let grant = Grant {
                     id: "creator".into(),
@@ -66,8 +63,10 @@ impl Decider for BoardMutation {
                         Permission::React,
                     ]),
                 };
-                events.extend(Events::one(next.decide(&BoardAction::Grant(grant))?));
-                Ok(Decision::events(events))
+                Decision::<Self>::act()
+                    .execute(move |_, _| Decision::event(created))
+                    .execute(move |next, _| Ok(Decision::event(next.decide(&BoardAction::Grant(grant))?)))
+                    .into()
             }
             BoardAction::CreateChannel { path } => {
                 let rights = state.resolve(access, path).permissions;
@@ -91,7 +90,7 @@ impl Decider for BoardMutation {
                 Ok(Decision::event(state.decide(&cmd.action)?))
             }
             BoardAction::Grant(_) | BoardAction::Revoke { .. } => {
-                let projected = state.after_pending_changes()?;
+                let projected = state.after_pending_changes();
                 if !projected
                     .resolve_board(access)
                     .permissions
@@ -102,7 +101,7 @@ impl Decider for BoardMutation {
                 let proposed = projected.decide(&cmd.action)?;
                 let events = state.stage_authorization_change(vec![proposed])?;
                 Ok(Decision::events(
-                    Events::from_vec(events).ok_or(BoardError::InvalidState)?,
+                    Events::from_vec(events).ok_or(BoardError::InvalidAuthorizationChange)?,
                 ))
             }
             BoardAction::RegisterWatcher(_) | BoardAction::RevokeWatcher { .. } => {

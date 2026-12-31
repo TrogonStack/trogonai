@@ -35,7 +35,7 @@ use crate::{
     EvolveError, Headers, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, SnapshotCadence, StreamEvent,
     WritePrecondition,
 };
-use trogon_decider::{DecisionError, StateSnapshot, TerminalOutcome, evaluate_decision};
+use trogon_decider::{DecisionError, SnapshotRestoreError, StateSnapshot, TerminalOutcome, evaluate_decision};
 use trogon_semconv::{attribute, metric, span};
 use trogon_std::{NowV7, UuidV7Generator};
 
@@ -129,11 +129,11 @@ pub fn resolve_write_precondition(
     }
 }
 
-fn decision_outcome_for_error<D, EV, RS, RD, A, ET, EE, DE, O>(
-    error: &CommandError<D, EV, RS, RD, A, ET, EE, DE, O>,
+fn decision_outcome_for_error<D, EV, RS, RD, A, ET, EE, DE, O, R>(
+    error: &CommandError<D, EV, RS, RD, A, ET, EE, DE, O, R>,
 ) -> attribute::DecisionOutcome {
     match error {
-        CommandError::Decision(DecisionError::Terminal(_) | DecisionError::Decide(_)) => {
+        CommandError::Decision(DecisionError::Terminal(_) | DecisionError::Rejected(_)) => {
             attribute::DecisionOutcome::Rejected
         }
         CommandError::Admission(AdmissionError::Overloaded(_)) => attribute::DecisionOutcome::Shed,
@@ -515,7 +515,13 @@ pub struct ObservedExecution<R> {
 /// type keeps phase information here instead of forcing storage traits to wrap
 /// their own errors. The operation errors stay concrete and separate to preserve
 /// compiler diagnostics and avoid boxing or a lossy shared infrastructure enum.
-pub type CommandResult<C, ReadSnapshotError, ReadStreamError, AppendStreamError> = Result<
+pub type CommandResult<
+    C,
+    ReadSnapshotError,
+    ReadStreamError,
+    AppendStreamError,
+    RestoreError = std::convert::Infallible,
+> = Result<
     CommandSuccess<<C as Decider>::State, <C as Decider>::Event>,
     CommandError<
         <C as Decider>::DecideError,
@@ -527,7 +533,16 @@ pub type CommandResult<C, ReadSnapshotError, ReadStreamError, AppendStreamError>
         CommandEventPayloadEncodeError<C>,
         CommandEventDecodeError<C>,
         TerminalOutcome<C>,
+        RestoreError,
     >,
+>;
+
+type ExecutionResult<C, E, S> = CommandResult<
+    C,
+    <S as ExecutionSnapshots<C>>::ReadError,
+    CommandReadStreamError<E, C>,
+    CommandAppendStreamError<E, C>,
+    <S as ExecutionSnapshots<C>>::RestoreError,
 >;
 
 /// The stage that failed while executing a command.
@@ -547,6 +562,7 @@ pub enum CommandError<
     PayloadEncodeError,
     DecodeError,
     Outcome = std::convert::Infallible,
+    RestoreError = std::convert::Infallible,
 > {
     /// The runtime refused the command or its requested write precondition.
     #[error("{0}")]
@@ -556,7 +572,7 @@ pub enum CommandError<
     Store(#[from] StoreError<ReadSnapshotError, ReadStreamError, AppendStreamError>),
     /// The runtime could not rebuild state from recorded history.
     #[error("{0}")]
-    Replay(#[from] ReplayError<EvolveError, DecodeError>),
+    Replay(#[from] ReplayError<EvolveError, DecodeError, RestoreError>),
     /// The decider rejected the command or could not apply its proposed events.
     #[error("{0}")]
     Decision(#[from] DecisionError<DecideError, EvolveError, Outcome>),
@@ -684,7 +700,9 @@ impl std::fmt::Display for ReplayLimitExceededError {
 /// [`SnapshotFailurePolicy`] can inspect the failed operation before deciding
 /// whether the command should fail or recover.
 #[derive(Debug)]
-pub enum SnapshotFailure<'a, ReadSnapshotError> {
+pub enum SnapshotFailure<'a, ReadSnapshotError, RestoreError = std::convert::Infallible> {
+    /// The decoded payload failed the state's invariants.
+    InvalidSnapshot(&'a RestoreError),
     /// The loaded snapshot claims a position newer than the stream can prove.
     AheadOfStream(SnapshotAheadOfStreamError),
     /// Reading the snapshot failed, which also covers a snapshot payload that
@@ -695,11 +713,11 @@ pub enum SnapshotFailure<'a, ReadSnapshotError> {
 
 /// Context passed to a [`SnapshotFailurePolicy`] when a snapshot failure occurs.
 #[derive(Debug)]
-pub struct SnapshotFailureContext<'a, C: Decider, ReadSnapshotError> {
+pub struct SnapshotFailureContext<'a, C: Decider, ReadSnapshotError, RestoreError = std::convert::Infallible> {
     /// The command that triggered the failing execution.
     pub command: &'a C,
     /// The failure the policy must decide how to handle.
-    pub failure: SnapshotFailure<'a, ReadSnapshotError>,
+    pub failure: SnapshotFailure<'a, ReadSnapshotError, RestoreError>,
 }
 
 /// The outcome a [`SnapshotFailurePolicy`] chooses for a [`SnapshotFailure`].
@@ -720,11 +738,11 @@ pub enum SnapshotFailureDecision {
 /// [`DiscardAndReplaySnapshotFailure`] discards the bad snapshot and replays
 /// from the beginning of the stream. Custom implementations can choose
 /// per [`SnapshotFailure`] kind.
-pub trait SnapshotFailurePolicy<C: Decider, ReadSnapshotError> {
+pub trait SnapshotFailurePolicy<C: Decider, ReadSnapshotError, RestoreError = std::convert::Infallible> {
     /// Decides how the command execution should react to the given snapshot failure.
     fn decide_snapshot_failure(
         &self,
-        context: SnapshotFailureContext<'_, C, ReadSnapshotError>,
+        context: SnapshotFailureContext<'_, C, ReadSnapshotError, RestoreError>,
     ) -> SnapshotFailureDecision;
 }
 
@@ -733,10 +751,12 @@ pub trait SnapshotFailurePolicy<C: Decider, ReadSnapshotError> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FailOnSnapshotFailure;
 
-impl<C: Decider, ReadSnapshotError> SnapshotFailurePolicy<C, ReadSnapshotError> for FailOnSnapshotFailure {
+impl<C: Decider, ReadSnapshotError, RestoreError> SnapshotFailurePolicy<C, ReadSnapshotError, RestoreError>
+    for FailOnSnapshotFailure
+{
     fn decide_snapshot_failure(
         &self,
-        _context: SnapshotFailureContext<'_, C, ReadSnapshotError>,
+        _context: SnapshotFailureContext<'_, C, ReadSnapshotError, RestoreError>,
     ) -> SnapshotFailureDecision {
         SnapshotFailureDecision::Fail
     }
@@ -747,10 +767,12 @@ impl<C: Decider, ReadSnapshotError> SnapshotFailurePolicy<C, ReadSnapshotError> 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DiscardAndReplaySnapshotFailure;
 
-impl<C: Decider, ReadSnapshotError> SnapshotFailurePolicy<C, ReadSnapshotError> for DiscardAndReplaySnapshotFailure {
+impl<C: Decider, ReadSnapshotError, RestoreError> SnapshotFailurePolicy<C, ReadSnapshotError, RestoreError>
+    for DiscardAndReplaySnapshotFailure
+{
     fn decide_snapshot_failure(
         &self,
-        _context: SnapshotFailureContext<'_, C, ReadSnapshotError>,
+        _context: SnapshotFailureContext<'_, C, ReadSnapshotError, RestoreError>,
     ) -> SnapshotFailureDecision {
         SnapshotFailureDecision::DiscardAndReplay
     }
@@ -773,14 +795,17 @@ pub struct ReplayContext<State> {
 }
 
 /// What [`ExecutionSnapshots::load_replay_context`] hands back to the execution skeleton.
-pub type LoadReplayResult<State, ReadSnapshotError, ReadStreamError> =
-    Result<ReplayContext<State>, LoadReplayError<ReadSnapshotError, ReadStreamError>>;
+pub type LoadReplayResult<State, ReadSnapshotError, ReadStreamError, RestoreError = std::convert::Infallible> =
+    Result<ReplayContext<State>, LoadReplayError<ReadSnapshotError, ReadStreamError, RestoreError>>;
 
 /// Why a command execution could not assemble the state and history to replay.
 ///
 /// Widened into the matching [`CommandError`] variants by the skeleton that called it.
 #[derive(Debug, thiserror::Error)]
-pub enum LoadReplayError<ReadSnapshotError, ReadStreamError> {
+pub enum LoadReplayError<ReadSnapshotError, ReadStreamError, RestoreError = std::convert::Infallible> {
+    /// The decoded snapshot could not be restored, and the failure policy chose to fail.
+    #[error("invalid command snapshot: {0}")]
+    InvalidSnapshot(#[source] RestoreError),
     /// The snapshot store could not be read, and the failure policy chose to fail.
     #[error("{0}")]
     ReadSnapshot(#[source] ReadSnapshotError),
@@ -805,7 +830,8 @@ impl<
     PayloadEncodeError,
     DecodeError,
     Outcome,
-> From<LoadReplayError<ReadSnapshotError, ReadStreamError>>
+    RestoreError,
+> From<LoadReplayError<ReadSnapshotError, ReadStreamError, RestoreError>>
     for CommandError<
         DecideError,
         EvolveError,
@@ -816,10 +842,12 @@ impl<
         PayloadEncodeError,
         DecodeError,
         Outcome,
+        RestoreError,
     >
 {
-    fn from(error: LoadReplayError<ReadSnapshotError, ReadStreamError>) -> Self {
+    fn from(error: LoadReplayError<ReadSnapshotError, ReadStreamError, RestoreError>) -> Self {
         match error {
+            LoadReplayError::InvalidSnapshot(error) => Self::Replay(ReplayError::InvalidSnapshot(error)),
             LoadReplayError::ReadSnapshot(error) => Self::Store(StoreError::ReadSnapshot(error)),
             LoadReplayError::ReadStream(error) => Self::Store(StoreError::ReadStream(error)),
             LoadReplayError::SnapshotAheadOfStream(ahead) => Self::Replay(ReplayError::SnapshotAheadOfStream(ahead)),
@@ -846,6 +874,8 @@ where
     /// How a snapshot read can fail. [`Infallible`](std::convert::Infallible) when there is no
     /// store to read from.
     type ReadError;
+    /// How a decoded snapshot can fail to produce valid state.
+    type RestoreError;
 
     /// Loads the state to replay onto and the stream events recorded after it.
     ///
@@ -858,7 +888,9 @@ where
         command: &C,
         stream_id: &C::StreamId,
         bounds: ReplayBounds,
-    ) -> impl Future<Output = LoadReplayResult<C::State, Self::ReadError, CommandReadStreamError<E, C>>> + Send
+    ) -> impl Future<
+        Output = LoadReplayResult<C::State, Self::ReadError, CommandReadStreamError<E, C>, Self::RestoreError>,
+    > + Send
     where
         E: StreamRead<C::StreamId>;
 
@@ -883,6 +915,7 @@ where
     C::StreamId: Sync,
 {
     type ReadError = std::convert::Infallible;
+    type RestoreError = std::convert::Infallible;
 
     async fn load_replay_context<E>(
         &self,
@@ -890,7 +923,7 @@ where
         _command: &C,
         stream_id: &C::StreamId,
         bounds: ReplayBounds,
-    ) -> LoadReplayResult<C::State, Self::ReadError, CommandReadStreamError<E, C>>
+    ) -> LoadReplayResult<C::State, Self::ReadError, CommandReadStreamError<E, C>, Self::RestoreError>
     where
         E: StreamRead<C::StreamId>,
     {
@@ -973,6 +1006,7 @@ impl<C, S, P, Spawn, F> ExecutionSnapshots<C> for Snapshots<'_, S, P, Spawn, F>
 where
     C: Decider + Sync,
     C::State: StateSnapshot + Send + 'static,
+    SnapshotRestoreError<C::State>: std::error::Error + Send + Sync + 'static,
     <C::State as StateSnapshot>::Payload: Clone + SnapshotType + Send + 'static,
     C::StreamId: std::fmt::Display + Sync + ToOwned,
     <C::StreamId as ToOwned>::Owned: Borrow<C::StreamId> + Send + 'static,
@@ -982,9 +1016,10 @@ where
         + 'static,
     P: SnapshotPolicy<C> + Sync,
     Spawn: SnapshotTaskScheduler + Send + Sync,
-    F: SnapshotFailurePolicy<C, CommandReadSnapshotError<S, C>> + Sync,
+    F: SnapshotFailurePolicy<C, CommandReadSnapshotError<S, C>, SnapshotRestoreError<C::State>> + Sync,
 {
     type ReadError = CommandReadSnapshotError<S, C>;
+    type RestoreError = SnapshotRestoreError<C::State>;
 
     async fn load_replay_context<E>(
         &self,
@@ -992,7 +1027,7 @@ where
         command: &C,
         stream_id: &C::StreamId,
         bounds: ReplayBounds,
-    ) -> LoadReplayResult<C::State, Self::ReadError, CommandReadStreamError<E, C>>
+    ) -> LoadReplayResult<C::State, Self::ReadError, CommandReadStreamError<E, C>, Self::RestoreError>
     where
         E: StreamRead<C::StreamId>,
     {
@@ -1009,19 +1044,28 @@ where
             .instrument(read_snapshot_span.clone())
             .await
         {
-            Ok(response) => {
-                let snapshot = response.snapshot;
-                let snapshot_position = snapshot.as_ref().map(|snapshot| snapshot.position);
-                let outcome = if snapshot_position.is_some() {
-                    attribute::SnapshotOutcome::Hit
-                } else {
-                    attribute::SnapshotOutcome::Miss
-                };
-                let state = snapshot
-                    .map(|snapshot| C::State::from(snapshot.payload))
-                    .unwrap_or_else(C::State::default);
-                (snapshot_position, state, outcome)
-            }
+            Ok(response) => match response.snapshot {
+                None => (None, C::State::default(), attribute::SnapshotOutcome::Miss),
+                Some(snapshot) => match C::State::try_from(snapshot.payload) {
+                    Ok(state) => (Some(snapshot.position), state, attribute::SnapshotOutcome::Hit),
+                    Err(error) => {
+                        let decision = self.failure_policy.decide_snapshot_failure(SnapshotFailureContext {
+                            command,
+                            failure: SnapshotFailure::InvalidSnapshot(&error),
+                        });
+                        if decision == SnapshotFailureDecision::Fail {
+                            record_snapshot_read_outcome(&read_snapshot_span, attribute::SnapshotOutcome::Failed);
+                            return Err(LoadReplayError::InvalidSnapshot(error));
+                        }
+                        discarded_snapshot = true;
+                        (
+                            None,
+                            C::State::default(),
+                            attribute::SnapshotOutcome::DiscardedReadFailure,
+                        )
+                    }
+                },
+            },
             Err(error) => {
                 let decision = self.failure_policy.decide_snapshot_failure(SnapshotFailureContext {
                     command,
@@ -1613,9 +1657,7 @@ where
     /// [`with_authorizer`](Self::with_authorizer) authorizer, if one is
     /// configured, is consulted immediately after that permit, so a denied
     /// command reads nothing and appends nothing.
-    pub async fn execute(
-        self,
-    ) -> CommandResult<C, S::ReadError, CommandReadStreamError<E, C>, CommandAppendStreamError<E, C>> {
+    pub async fn execute(self) -> ExecutionResult<C, E, S> {
         self.execute_observed().await.result
     }
 
@@ -1626,10 +1668,7 @@ where
     /// finds its own effect already recorded, can acknowledge it at the
     /// position the decision was made against instead of reading the stream
     /// a second time.
-    pub async fn execute_observed(
-        self,
-    ) -> ObservedExecution<CommandResult<C, S::ReadError, CommandReadStreamError<E, C>, CommandAppendStreamError<E, C>>>
-    {
+    pub async fn execute_observed(self) -> ObservedExecution<ExecutionResult<C, E, S>> {
         let span = tracing::info_span!(
             span::DECIDER_EXECUTE_COMMAND,
             stream_id = tracing::field::Empty,
@@ -1647,10 +1686,7 @@ where
         ObservedExecution { result, observed }
     }
 
-    async fn execute_inner(
-        self,
-        observed: &mut Option<StreamPosition>,
-    ) -> CommandResult<C, S::ReadError, CommandReadStreamError<E, C>, CommandAppendStreamError<E, C>> {
+    async fn execute_inner(self, observed: &mut Option<StreamPosition>) -> ExecutionResult<C, E, S> {
         // Held until this execution ends, so the slot covers the reads, the
         // decide, and the append rather than only the moment of admission.
         // Held across retries too: a command that re-reads is still one
@@ -1717,7 +1753,7 @@ where
         stream_id: &C::StreamId,
         observed: &mut Option<StreamPosition>,
         precondition: WritePrecondition,
-    ) -> CommandResult<C, S::ReadError, CommandReadStreamError<E, C>, CommandAppendStreamError<E, C>> {
+    ) -> ExecutionResult<C, E, S> {
         // A command that may only create its stream has no history to load: any history at all
         // would already violate the precondition the append is about to be guarded on. Skipping
         // both reads keeps creation a single round trip.
@@ -1749,7 +1785,7 @@ where
             cursor.truncate_to_tail(&mut chunk);
             let replayed_event_count = cursor.advance(&chunk);
             ensure_replay_within_limit(self.replay_limit, replayed_event_count).map_err(ReplayError::LimitExceeded)?;
-            state = evolve_state_from_stream_events::<C>(state, chunk)?;
+            state = evolve_state_from_stream_events::<C, S::RestoreError>(state, chunk)?;
 
             let Some(next_read) = cursor.next_read() else {
                 break;
@@ -1797,7 +1833,7 @@ where
         current_position: Option<StreamPosition>,
         stream_id: &C::StreamId,
         state: C::State,
-    ) -> CommandResult<C, S::ReadError, CommandReadStreamError<E, C>, CommandAppendStreamError<E, C>> {
+    ) -> ExecutionResult<C, E, S> {
         let stream_write_precondition =
             resolve_write_precondition(precondition, self.expected_revision, current_position)
                 .map_err(AdmissionError::PreconditionConflict)?;
@@ -1967,10 +2003,10 @@ fn schedule_snapshot_write<S, Payload, StreamId, Spawn>(
     clippy::disallowed_methods,
     reason = "decider runtime replay path; the disallowed_methods rule targets test code calling decide/evolve directly"
 )]
-fn evolve_state_from_stream_events<C>(
+fn evolve_state_from_stream_events<C, RestoreError>(
     mut state: C::State,
     stream_events: Vec<StreamEvent>,
-) -> Result<C::State, ReplayError<EvolveError<C>, CommandEventDecodeError<C>>>
+) -> Result<C::State, ReplayError<EvolveError<C>, CommandEventDecodeError<C>, RestoreError>>
 where
     C: Decider,
     C::Event: EventDecode,

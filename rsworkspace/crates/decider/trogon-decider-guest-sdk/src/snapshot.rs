@@ -43,8 +43,8 @@ pub enum SnapshotDecodeError {
 /// Load guest state from an optional snapshot frame or its [`Default`] value.
 ///
 /// When `snapshot` is `None` the state starts from its default value. When a snapshot
-/// frame is supplied it must decode and match `schema_version`: a corrupt frame or schema
-/// mismatch traps rather than silently degrading to empty state, because the WIT session
+/// frame is supplied it must decode and match `schema_version`: a corrupt frame, invalid state,
+/// or schema mismatch traps rather than silently degrading to empty state, because the WIT session
 /// constructor has no error channel and a host applying only a post-snapshot event suffix
 /// would otherwise `decide` on incomplete state while believing the snapshot loaded.
 #[allow(
@@ -58,7 +58,7 @@ where
 {
     match snapshot {
         Some(bytes) => match decode_snapshot::<S::Payload>(&bytes, schema_version) {
-            Ok(payload) => S::from(payload),
+            Ok(payload) => S::try_from(payload).unwrap_or_else(|_| panic!("invalid decider snapshot state")),
             Err(error) => panic!("failed to load decider snapshot: {error}"),
         },
         None => S::default(),

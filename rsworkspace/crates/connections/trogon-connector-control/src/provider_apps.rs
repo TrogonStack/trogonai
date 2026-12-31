@@ -60,7 +60,7 @@ pub enum ProviderAppDecideError {
 
 /// Folded state of one ProviderApp stream.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ProviderAppState(pub state_v1::State);
+pub struct ProviderAppState(state_v1::State);
 
 impl ProviderAppState {
     pub fn present(&self) -> Option<&ProviderApp> {
@@ -148,6 +148,28 @@ fn kind_issuer(kind: &v1::ProviderAppKind) -> Option<&types::Issuer> {
         v1::provider_app_kind::Kind::DynamicClient(app) => app.issuer.as_option(),
         v1::provider_app_kind::Kind::GrantClient(app) => app.issuer.as_option(),
     }
+}
+
+fn validate_activation(
+    app: &ProviderApp,
+    kind: Option<&v1::ProviderAppKind>,
+    has_discovery: bool,
+) -> Result<(), ProviderAppDecideError> {
+    let kind = kind
+        .filter(|kind| kind.kind.is_some())
+        .ok_or(ProviderAppDecideError::MissingKind)?;
+    if kind_issuer(kind) != app.issuer.as_option() {
+        return Err(ProviderAppDecideError::IssuerMismatch);
+    }
+    let needs_discovery = matches!(
+        kind.kind,
+        Some(v1::provider_app_kind::Kind::DynamicClient(_))
+            | Some(v1::provider_app_kind::Kind::ClientIdMetadataDocument(_))
+    );
+    if needs_discovery != has_discovery {
+        return Err(ProviderAppDecideError::MissingDiscovery);
+    }
+    Ok(())
 }
 
 fn kind_has_role(kind: &v1::ProviderAppKind, role: i32) -> bool {
@@ -289,6 +311,8 @@ impl Evolve<ProviderAppEvent> for ProviderAppState {
                 if lifecycle(&app) != v1::ProviderAppLifecycle::Pending as i32 {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
+                validate_activation(&app, activated.kind.as_option(), activated.discovery.is_set())
+                    .map_err(|error| ProviderAppEvolveError::Invalid(error.to_string()))?;
                 app.lifecycle = v1::ProviderAppLifecycle::Active.into();
                 app.kind = activated.kind.clone();
                 app.discovery = activated.discovery.clone();
@@ -538,18 +562,7 @@ impl Decider for UpdateApp {
                 if current != pending {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }
-                let kind = command.kind.as_option().ok_or(ProviderAppDecideError::MissingKind)?;
-                if kind_issuer(kind) != app.issuer.as_option() {
-                    return Err(ProviderAppDecideError::IssuerMismatch);
-                }
-                let needs_discovery = matches!(
-                    kind.kind,
-                    Some(v1::provider_app_kind::Kind::DynamicClient(_))
-                        | Some(v1::provider_app_kind::Kind::ClientIdMetadataDocument(_))
-                );
-                if needs_discovery != command.discovery.is_set() {
-                    return Err(ProviderAppDecideError::MissingDiscovery);
-                }
+                validate_activation(app, command.kind.as_option(), command.discovery.is_set())?;
                 v1::provider_app_event::Event::Activated(Box::new(v1::ProviderAppActivated {
                     provider_app_id: command.provider_app_id.clone(),
                     kind: command.kind.clone(),
@@ -630,8 +643,7 @@ impl Decider for UpdateApp {
                 if !matches!(current, x if x == active || x == disabled || x == degraded) {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }
-                let kind = app.kind.as_option().ok_or(ProviderAppDecideError::MissingKind)?;
-                if !kind_has_role(kind, command.role.to_i32()) {
+                if !kind_has_role(&app.kind, command.role.to_i32()) {
                     return Err(ProviderAppDecideError::RoleNotFound);
                 }
                 v1::provider_app_event::Event::CredentialRotated(Box::new(v1::ProviderAppCredentialRotated {

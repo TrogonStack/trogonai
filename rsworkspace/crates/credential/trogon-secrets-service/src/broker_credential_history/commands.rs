@@ -15,7 +15,10 @@ use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::codec::CredentialHistoryEvent;
 use super::error::CredentialHistoryCommandError;
-use super::state::{CredentialHistoryState, authority_is_narrower, is_valid_resource_parent, is_valid_secret_ref};
+use super::state::{
+    CredentialHistoryState, authority_is_narrower, has_successor_version, is_valid_resource_parent,
+    is_valid_secret_ref, valid_sender_expiry,
+};
 
 fn missing_field() -> CredentialHistoryCommandError {
     CredentialHistoryCommandError::MissingField
@@ -293,7 +296,7 @@ impl Decider for DispatchRefreshCommand {
             return Err(invalid("redispatch is present exactly for a recovery trigger"));
         }
         let sender_expires_at = command.sender_expires_at.as_option().ok_or_else(missing_field)?;
-        if sender_expires_at.seconds <= 0 || !(0..1_000_000_000).contains(&sender_expires_at.nanos) {
+        if !valid_sender_expiry(sender_expires_at) {
             return Err(invalid("sender expiry is invalid"));
         }
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
@@ -378,23 +381,14 @@ impl Decider for CommitRefreshCommand {
         match current.unsettled_refresh.as_option() {
             Some(unsettled) => {
                 if unsettled.operation_id.as_option() != Some(operation_id)
-                    || command.bundle_generation != unsettled.expected_bundle_generation.saturating_add(1)
+                    || unsettled.expected_bundle_generation.checked_add(1) != Some(command.bundle_generation)
                 {
                     return Err(CredentialHistoryCommandError::OperationMismatch);
                 }
                 if unsettled.outcome_unknown && !command.recovery_settlement {
                     return Err(CredentialHistoryCommandError::RefreshPending);
                 }
-                let expected_version = current
-                    .current_version
-                    .as_option()
-                    .and_then(|version| version.version.checked_add(1))
-                    .ok_or(CredentialHistoryCommandError::VersionMismatch)?;
-                if bundle
-                    .secret_version_ref
-                    .as_option()
-                    .is_none_or(|candidate| candidate.version != expected_version)
-                {
+                if !has_successor_version(current, bundle) {
                     return Err(CredentialHistoryCommandError::VersionMismatch);
                 }
             }

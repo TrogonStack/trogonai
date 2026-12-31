@@ -20,7 +20,7 @@ use trogon_decider_nats::{
 };
 use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure,
-    FrequencySnapshot, Headers, ReplayError, Snapshots, TokioSnapshotTaskScheduler,
+    FrequencySnapshot, Headers, Snapshots, TokioSnapshotTaskScheduler,
 };
 use trogonai_proto::tenants::{TenantDefinitionsEventCase, v1};
 
@@ -121,13 +121,10 @@ impl Store {
         .await;
         match result {
             Ok(_) => Ok(()),
-            Err(CommandError::Decision(DecisionError::Decide(IssueError::Invalid(STARTER_ALREADY_INITIALIZED)))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(IssueError::Invalid(STARTER_ALREADY_INITIALIZED)))) => {
                 Ok(())
             }
-            Err(
-                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
-                | CommandError::Replay(ReplayError::Evolve(error)),
-            ) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
@@ -168,7 +165,7 @@ impl Store {
     }
 
     pub(crate) async fn tenant_definitions_at(&self, head: u64) -> Result<Catalog> {
-        Ok(self.tenant_state_at(head).await?.catalog()?)
+        Ok(self.tenant_state_at(head).await?.into_catalog())
     }
 
     pub(crate) async fn tenant_definitions(&self) -> Result<Catalog> {
@@ -238,10 +235,7 @@ impl Store {
                 };
                 Ok(DefinitionEvent::try_from(change.as_ref())?)
             }
-            Err(
-                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
-                | CommandError::Replay(ReplayError::Evolve(error)),
-            ) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

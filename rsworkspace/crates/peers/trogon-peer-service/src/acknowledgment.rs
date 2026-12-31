@@ -37,7 +37,7 @@ where
                 .find(|b| b.batch_id.as_deref() == Some(batch_id.as_str()))
                 .cloned()
                 .ok_or(PeerApplicationError::Scope)?,
-            Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+            Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
                 MessageError::AlreadyAcknowledged(batch),
             )))) => *batch,
             Err(error) => return Err(error),

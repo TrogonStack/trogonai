@@ -307,9 +307,10 @@ fn retry_receipt_survives_replay_and_delete_without_retaining_the_content() {
     assert!(state.visible_event(&old_reply).unwrap().effective_labels().is_empty());
     let snapshot = <state_v1::ThreadStateSnapshot as SnapshotPayloadEncode>::encode(state.as_ref()).unwrap();
     assert!(!snapshot.windows(9).any(|window| window == b"@ada root"));
-    let restored = ThreadState::from(
+    let restored = ThreadState::try_from(
         <state_v1::ThreadStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&snapshot)).unwrap(),
-    );
+    )
+    .unwrap();
     assert_eq!(
         restored.decide(&create),
         Err(ThreadError::AlreadyApplied {
@@ -607,7 +608,7 @@ fn fence_preserves_an_applied_receipt() {
     let mut create = post();
     create.idempotency_key = Some("before-fence".into());
     execute(&mut state, &create).unwrap();
-    state.0.transfer_fence = Some("transfer".into());
+    state = state.evolve(&transfer_fence()).unwrap();
     assert_eq!(
         state.decide(&create),
         Err(ThreadError::AlreadyApplied {
@@ -819,4 +820,78 @@ fn visible_event_hides_where_attachment_bytes_live() {
     let attachment = &visible.message.content.attachments[0];
     assert_eq!((attachment.name.as_str(), attachment.size), ("notes.txt", 5));
     assert!(attachment.source.is_none() && attachment.uploader.is_unset());
+}
+
+fn transfer_fence() -> ThreadEvent {
+    ThreadEvent {
+        change: ThreadChange {
+            change: Some(
+                v1::TransferFenceAcquired {
+                    transfer_id: "transfer".into(),
+                }
+                .into(),
+            ),
+        }
+        .into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn empty_and_fenced_threads_need_no_root_until_creation() {
+    let mut empty = ThreadState::try_from(state_v1::ThreadStateSnapshot::default()).unwrap();
+    assert_eq!(empty.decide(&reply("msg_2", "thr_1")), Err(ThreadError::NoThread));
+    let fenced = empty.clone().evolve(&transfer_fence()).unwrap();
+    let restored = ThreadState::try_from(state_v1::ThreadStateSnapshot::from(fenced)).unwrap();
+    assert_eq!(restored.decide(&post()), Err(ThreadError::TransferFenced));
+
+    execute(&mut empty, &post()).unwrap();
+    let restored = ThreadState::try_from(state_v1::ThreadStateSnapshot::from(empty)).unwrap();
+    let missing = command(ThreadAction::Delete {
+        id: "missing".into(),
+        if_revision: None,
+    });
+    assert_eq!(restored.decide(&missing), Err(ThreadError::NoMessage));
+}
+
+#[test]
+fn restore_rejects_inconsistent_message_and_receipt_indexes() {
+    let mut state = ThreadState::default();
+    let mut create = post();
+    create.idempotency_key = Some("request".into());
+    execute(&mut state, &create).unwrap();
+    execute(&mut state, &reply("msg_2", "thr_1")).unwrap();
+    let snapshot = state_v1::ThreadStateSnapshot::from(state);
+    let mut missing_root = snapshot.clone();
+    missing_root.messages.remove(0);
+    assert!(ThreadState::try_from(missing_root).is_err());
+    let mut wrong_id = snapshot.clone();
+    wrong_id.messages[0].id = "another".into();
+    assert!(ThreadState::try_from(wrong_id).is_err());
+    let mut duplicate = snapshot.clone();
+    duplicate.message_order[1] = "thr_1".into();
+    assert!(ThreadState::try_from(duplicate).is_err());
+    let mut missing_receipt = snapshot;
+    missing_receipt.receipts[0].entries[0].receipt = Default::default();
+    assert!(ThreadState::try_from(missing_receipt).is_err());
+}
+
+#[test]
+fn malformed_receipts_fail_on_event_application_and_restore() {
+    let mut create = post();
+    create.idempotency_key = Some("request".into());
+    let mut event = ThreadState::default().decide(&create).unwrap().remove(0);
+    let state = ThreadState::default().evolve(&event).unwrap();
+    let mut snapshot = state_v1::ThreadStateSnapshot::from(state);
+    let receipt = event.receipt.as_option_mut().unwrap();
+    receipt.fingerprint.clear();
+    snapshot.receipts[0].entries[0].receipt = receipt.clone().into();
+    assert_eq!(
+        ThreadState::try_from(snapshot),
+        Err(ThreadError::Invalid("message receipt"))
+    );
+    assert_eq!(
+        ThreadState::default().evolve(&event),
+        Err(ThreadError::Invalid("message receipt"))
+    );
 }

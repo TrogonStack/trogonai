@@ -1,26 +1,30 @@
 use super::state::PeerState;
 
 use super::accepted_message::AcceptedMessage;
-use super::{evolve_error::EvolveError, state_values};
+use super::state_values;
 
 pub(super) fn recipient_evidence(
     state: &PeerState,
     evidence: &AcceptedMessage,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), super::MessageError> {
-    let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-    let identity = state_values::parse_enrollment(enrollment)?;
+    let identity = state
+        .facts
+        .as_ref()
+        .ok_or(super::MessageError::MissingEnrollment)?
+        .identity();
     if identity.peer_id() != &evidence.recipient {
         return Err(super::MessageError::RecipientMismatch);
     }
     if identity.owner().tenant() != &evidence.tenant {
         return Err(super::MessageError::TenantMismatch);
     }
-    if enrollment.collaboration_ref != evidence.message.collaboration_ref {
+    if state.enrollment.collaboration_ref != evidence.message.collaboration_ref {
         return Err(super::MessageError::CollaborationMismatch);
     }
-    let accepted = state_values::read_time(evidence.message.accepted_at.as_option(), "accepted_at")?;
-    if now < accepted || !(-62_135_596_800..=253_402_300_799).contains(&now.timestamp()) {
+    if state_values::compare_time(&evidence.message.accepted_at, now).is_gt()
+        || !state_values::timestamp_seconds_supported(now.timestamp())
+    {
         return Err(super::MessageError::InvalidTransition);
     }
     Ok(())

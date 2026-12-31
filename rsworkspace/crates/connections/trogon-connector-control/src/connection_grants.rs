@@ -91,7 +91,7 @@ pub enum ConnectionGrantEvolveError {
 
 /// The explicit no-history state of one grant stream.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ConnectionGrantState(pub state_v1::State);
+pub struct ConnectionGrantState(state_v1::State);
 
 impl Default for ConnectionGrantState {
     fn default() -> Self {
@@ -509,13 +509,16 @@ impl EventDecode for ConnectionGrantEvent {
 /// The folded state and current stream revision of one grant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectionGrantRead {
-    pub state: ConnectionGrantState,
+    pub state: state_v1::State,
     pub stream_revision: u64,
 }
 
 impl ConnectionGrantRead {
     pub fn present(&self) -> Option<&state_v1::ConnectionGrant> {
-        self.state.present()
+        match self.state.state.as_ref() {
+            Some(state_v1::state::State::Present(grant)) => Some(grant),
+            _ => None,
+        }
     }
 }
 
@@ -601,7 +604,7 @@ impl ConnectionGrantReader {
             return Err(ConnectionGrantReadError::StreamIdentityMismatch);
         }
         Ok(ConnectionGrantRead {
-            state,
+            state: state.0,
             stream_revision: revision,
         })
     }

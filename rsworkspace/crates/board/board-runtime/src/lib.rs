@@ -79,7 +79,7 @@ use board_domain::board::{Board, BoardCommand, BoardEvent, valid_board_id, valid
 use board_domain::task::TaskCommand;
 use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState};
 use futures_util::StreamExt;
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{Evolve, SnapshotRestoreError, StateSnapshot};
 use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, ensure_bucket,
     ensure_stream, subject_current_position,
@@ -745,6 +745,7 @@ impl Store {
     async fn state<S, E>(&self, board: &str, family: Family, id: &str) -> Result<S>
     where
         S: Default + Evolve<E> + StateSnapshot,
+        SnapshotRestoreError<S>: std::error::Error + Send + Sync + 'static,
         S::Payload: SnapshotPayloadDecode + SnapshotPayloadEncode + SnapshotType,
         E: EventDecode,
         <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
@@ -759,6 +760,7 @@ impl Store {
     async fn state_at<S, E>(&self, board: &str, family: Family, id: &str) -> Result<(S, u64)>
     where
         S: Default + Evolve<E> + StateSnapshot,
+        SnapshotRestoreError<S>: std::error::Error + Send + Sync + 'static,
         S::Payload: SnapshotPayloadDecode + SnapshotPayloadEncode + SnapshotType,
         E: EventDecode,
         <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,

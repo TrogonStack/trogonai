@@ -66,7 +66,7 @@ pub struct Definition {
     pub kind: DefinitionKind,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Catalog {
     pub entries: BTreeMap<String, Definition>,
     revisions: BTreeMap<String, u64>,
@@ -80,25 +80,39 @@ pub struct DefinitionEvent {
     pub definition: Option<Definition>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct TenantDefinitionsState(pub state_v1::TenantDefinitionsStateSnapshot);
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(try_from = "state_v1::TenantDefinitionsStateSnapshot")]
+pub struct TenantDefinitionsState {
+    catalog: Catalog,
+    starter_initialized: bool,
+}
 
 impl TenantDefinitionsState {
-    pub fn catalog(&self) -> Result<Catalog, IssueError> {
-        Catalog::try_from(&self.0)
+    pub fn into_catalog(self) -> Catalog {
+        self.catalog
     }
 
     pub fn starter_initialized(&self) -> bool {
-        self.0.starter_initialized
+        self.starter_initialized
     }
 
-    pub fn from_catalog(catalog: &Catalog) -> Self {
-        Self::from_catalog_with_starter(catalog, false)
+    fn snapshot(&self) -> state_v1::TenantDefinitionsStateSnapshot {
+        state_v1::TenantDefinitionsStateSnapshot {
+            starter_initialized: self.starter_initialized,
+            ..state_v1::TenantDefinitionsStateSnapshot::from(&self.catalog)
+        }
     }
+}
 
-    fn from_catalog_with_starter(catalog: &Catalog, starter_initialized: bool) -> Self {
-        Self(state_v1::TenantDefinitionsStateSnapshot {
+impl Serialize for TenantDefinitionsState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.snapshot().serialize(serializer)
+    }
+}
+
+impl From<&Catalog> for state_v1::TenantDefinitionsStateSnapshot {
+    fn from(catalog: &Catalog) -> Self {
+        Self {
             entries: catalog
                 .entries
                 .iter()
@@ -123,26 +137,25 @@ impl TenantDefinitionsState {
                     option_ids: options.iter().cloned().collect(),
                 })
                 .collect(),
-            starter_initialized,
-        })
+            starter_initialized: false,
+        }
     }
 }
 
-impl From<state_v1::TenantDefinitionsStateSnapshot> for TenantDefinitionsState {
-    fn from(value: state_v1::TenantDefinitionsStateSnapshot) -> Self {
-        Self(value)
+impl TryFrom<state_v1::TenantDefinitionsStateSnapshot> for TenantDefinitionsState {
+    type Error = IssueError;
+
+    fn try_from(value: state_v1::TenantDefinitionsStateSnapshot) -> Result<Self, Self::Error> {
+        Ok(Self {
+            catalog: Catalog::try_from(&value)?,
+            starter_initialized: value.starter_initialized,
+        })
     }
 }
 
 impl From<TenantDefinitionsState> for state_v1::TenantDefinitionsStateSnapshot {
     fn from(value: TenantDefinitionsState) -> Self {
-        value.0
-    }
-}
-
-impl AsRef<state_v1::TenantDefinitionsStateSnapshot> for TenantDefinitionsState {
-    fn as_ref(&self) -> &state_v1::TenantDefinitionsStateSnapshot {
-        &self.0
+        value.snapshot()
     }
 }
 
@@ -160,7 +173,7 @@ impl SnapshotPayloadEncode for TenantDefinitionsState {
     type Error = std::convert::Infallible;
 
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        self.0.encode()
+        self.snapshot().encode()
     }
 }
 
@@ -176,9 +189,7 @@ impl SnapshotPayloadDecode for TenantDefinitionsState {
     type Error = TenantSnapshotDecodeError;
 
     fn decode(data: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        let state = Self(state_v1::TenantDefinitionsStateSnapshot::decode(data)?);
-        state.catalog()?;
-        Ok(state)
+        Ok(Self::try_from(state_v1::TenantDefinitionsStateSnapshot::decode(data)?)?)
     }
 }
 
@@ -196,13 +207,11 @@ impl Evolve<v1::TenantDefinitionsEvent> for TenantDefinitionsState {
     fn evolve(mut self, event: &v1::TenantDefinitionsEvent) -> Result<Self, Self::Error> {
         match &event.event {
             Some(TenantDefinitionsEventCase::DefinitionChanged(change)) => {
-                let starter_initialized = self.starter_initialized();
-                let mut catalog = self.catalog()?;
-                catalog.apply(&DefinitionEvent::try_from(change.as_ref())?)?;
-                Ok(Self::from_catalog_with_starter(&catalog, starter_initialized))
+                self.catalog.apply(&DefinitionEvent::try_from(change.as_ref())?)?;
+                Ok(self)
             }
             Some(TenantDefinitionsEventCase::StarterInitialized(_)) => {
-                self.0.starter_initialized = true;
+                self.starter_initialized = true;
                 Ok(self)
             }
             None => Err(IssueError::Invalid("tenant definition event")),
@@ -238,7 +247,7 @@ impl Decider for ChangeTenantDefinition {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let event = state
-            .catalog()?
+            .catalog
             .edit(&command.id, command.expected, command.definition.clone())?;
         Ok(Decision::event(v1::TenantDefinitionsEvent::from(&event)))
     }
@@ -263,7 +272,7 @@ impl Decider for InitializeTenantDefinitions {
             return Err(IssueError::Invalid(STARTER_ALREADY_INITIALIZED));
         }
         let mut events: Vec<_> = state
-            .catalog()?
+            .catalog
             .starter_definitions()?
             .iter()
             .map(v1::TenantDefinitionsEvent::from)
@@ -740,7 +749,9 @@ impl TryFrom<&state_v1::TenantDefinitionsStateSnapshot> for Catalog {
                     .ok_or(IssueError::Invalid("tenant definition state entry"))?,
             )?;
             definition.validate_ids(&entry.id)?;
-            entries.insert(entry.id.clone(), definition);
+            if entries.insert(entry.id.clone(), definition).is_some() {
+                return Err(IssueError::Invalid("duplicate tenant definition"));
+            }
         }
         if value.revisions.iter().any(|entry| !valid_definition_id(&entry.id))
             || value

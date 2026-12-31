@@ -2,4 +2,6 @@
 
 mod commands;
 
-pub use commands::{AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamState, TeamStreamId};
+pub use commands::{
+    AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamSnapshotError, TeamState, TeamStreamId,
+};

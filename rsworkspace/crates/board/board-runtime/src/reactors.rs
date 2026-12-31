@@ -173,7 +173,7 @@ impl ProcessManager {
             .with_conflict_retry(ConflictRetryLimit::try_new(CONFLICT_RETRIES)?);
         match Box::pin(execution.execute()).await {
             Ok(_) => Ok(Ok(())),
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Ok(Err(error)),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
     }

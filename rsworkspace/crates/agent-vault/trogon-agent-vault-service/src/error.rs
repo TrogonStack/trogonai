@@ -12,7 +12,7 @@ use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError, VaultItemO
 use trogon_agent_vault_domain::vault::{
     AdmitVaultItemError, CloseAgentVaultError, OpenAgentVaultError, ReleaseVaultItemError,
 };
-use trogon_decider_runtime::{AdmissionError, CommandError, DecisionError, StoreError};
+use trogon_decider_runtime::{AdmissionError, CommandError, DecisionError, ReplayError, StoreError};
 
 /// A domain refusal carries a stable code within the Agent Vault error domain.
 pub trait Refusal: Display {
@@ -119,8 +119,8 @@ impl From<VaultItemOutcome> for ServiceError {
     }
 }
 
-pub(crate) fn map_command_error<D, Ev, RS, RR, AP, ET, EE, DE, Outcome>(
-    error: CommandError<D, Ev, RS, RR, AP, ET, EE, DE, Outcome>,
+pub(crate) fn map_command_error<D, Ev, RS, RR, AP, ET, EE, DE, Outcome, RestoreError>(
+    error: CommandError<D, Ev, RS, RR, AP, ET, EE, DE, Outcome, RestoreError>,
     is_conflict: impl FnOnce(&AP) -> bool,
 ) -> ServiceError
 where
@@ -133,10 +133,11 @@ where
     ET: Display,
     EE: Display,
     DE: Display,
+    RestoreError: Display,
 {
     match error {
         CommandError::Decision(DecisionError::Terminal(outcome)) => outcome.into(),
-        CommandError::Decision(DecisionError::Decide(refusal)) => ServiceError::refused(&refusal),
+        CommandError::Decision(DecisionError::Rejected(refusal)) => ServiceError::refused(&refusal),
         CommandError::Admission(AdmissionError::Unauthorized(error)) => ServiceError::Denied(error.to_string()),
         CommandError::Admission(AdmissionError::Overloaded(error)) => ServiceError::Overloaded(error.to_string()),
         CommandError::Admission(AdmissionError::PreconditionConflict(error)) => {
@@ -152,6 +153,9 @@ where
         }
         CommandError::Store(StoreError::ReadSnapshot(error)) => ServiceError::Storage(error.to_string()),
         CommandError::Store(StoreError::ReadStream(error)) => ServiceError::Storage(error.to_string()),
+        CommandError::Replay(
+            error @ (ReplayError::Decode(_) | ReplayError::InvalidSnapshot(_) | ReplayError::Evolve(_)),
+        ) => ServiceError::Storage(error.to_string()),
         other => ServiceError::Internal(other.to_string()),
     }
 }

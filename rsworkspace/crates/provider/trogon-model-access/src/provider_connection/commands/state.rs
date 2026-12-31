@@ -5,17 +5,30 @@ use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::domain::{CredentialBindingId, ProviderConnectionId, ProviderValidationId};
-use super::validation::{ProviderConnectionValidationError, validate_registration, validate_state};
+use super::validation::{
+    ProviderConnectionValidationError, RegisteredConnection, restore_connection, validate_registration,
+};
 
-#[repr(transparent)]
 #[derive(Debug, Clone, PartialEq)]
-pub struct ProviderConnectionState(state_v1::State);
+pub struct ProviderConnectionState(state_v1::State, Option<RegisteredConnection>);
+
+impl ProviderConnectionState {
+    pub(super) fn registered(&self) -> Option<(&RegisteredConnection, &state_v1::ProviderConnection)> {
+        match (&self.1, &self.0.state) {
+            (Some(registered), Some(state_v1::state::State::Present(connection))) => Some((registered, connection)),
+            _ => None,
+        }
+    }
+}
 
 impl Default for ProviderConnectionState {
     fn default() -> Self {
-        Self(state_v1::State {
-            state: Some(state_v1::state::State::Missing(Box::default())),
-        })
+        Self(
+            state_v1::State {
+                state: Some(state_v1::state::State::Missing(Box::default())),
+            },
+            None,
+        )
     }
 }
 
@@ -28,8 +41,8 @@ impl Terminal for ProviderConnectionState {
     type Outcome = ProviderConnectionOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        present_connection(&self.0)
-            .is_ok_and(|connection| {
+        self.registered()
+            .is_some_and(|(_, connection)| {
                 connection.lifecycle.as_known() == Some(v1alpha1::ProviderConnectionLifecycle::Revoked)
             })
             .then_some(&ProviderConnectionOutcome::Revoked)
@@ -40,7 +53,7 @@ impl Evolve<v1alpha1::ProviderConnectionEvent> for ProviderConnectionState {
     type Error = EvolveError;
 
     fn evolve(self, event: &v1alpha1::ProviderConnectionEvent) -> Result<Self, Self::Error> {
-        evolve(self.0, event).map(Self)
+        transition(self.0, event)
     }
 }
 
@@ -52,9 +65,12 @@ impl Deref for ProviderConnectionState {
     }
 }
 
-impl From<state_v1::State> for ProviderConnectionState {
-    fn from(value: state_v1::State) -> Self {
-        Self(value)
+impl TryFrom<state_v1::State> for ProviderConnectionState {
+    type Error = ProviderConnectionValidationError;
+
+    fn try_from(value: state_v1::State) -> Result<Self, Self::Error> {
+        let registered = restore_connection(&value)?;
+        Ok(Self(value, registered))
     }
 }
 
@@ -112,11 +128,18 @@ pub fn evolve(
     state: state_v1::State,
     event: &v1alpha1::ProviderConnectionEvent,
 ) -> Result<state_v1::State, EvolveError> {
+    let state = ProviderConnectionState::try_from(state)?;
+    Ok(state.evolve(event)?.into())
+}
+
+fn transition(
+    state: state_v1::State,
+    event: &v1alpha1::ProviderConnectionEvent,
+) -> Result<ProviderConnectionState, EvolveError> {
     let event = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
 
     match event {
         v1alpha1::provider_connection_event::Event::Registered(registered) => {
-            validate_state(&state)?;
             if matches!(state.state, Some(state_v1::state::State::Present(_))) {
                 return Err(EvolveError::AlreadyRegistered);
             }
@@ -142,11 +165,9 @@ pub fn evolve(
             let next = state_v1::State {
                 state: Some(state_v1::state::State::Present(Box::new(connection))),
             };
-            validate_state(&next)?;
-            Ok(next)
+            ProviderConnectionState::try_from(next).map_err(Into::into)
         }
         v1alpha1::provider_connection_event::Event::Activated(activated) => {
-            validate_state(&state)?;
             let connection = present_connection(&state)?;
             let connection_id = event_connection_id(activated.connection_id.as_option())?;
             ensure_connection_id(connection, &connection_id)?;
@@ -191,11 +212,9 @@ pub fn evolve(
             let next = state_v1::State {
                 state: Some(state_v1::state::State::Present(Box::new(next_connection))),
             };
-            validate_state(&next)?;
-            Ok(next)
+            ProviderConnectionState::try_from(next).map_err(Into::into)
         }
         v1alpha1::provider_connection_event::Event::Revoked(revoked) => {
-            validate_state(&state)?;
             let connection = present_connection(&state)?;
             let connection_id = event_connection_id(revoked.connection_id.as_option())?;
             ensure_connection_id(connection, &connection_id)?;
@@ -220,8 +239,7 @@ pub fn evolve(
             let next = state_v1::State {
                 state: Some(state_v1::state::State::Present(Box::new(next_connection))),
             };
-            validate_state(&next)?;
-            Ok(next)
+            ProviderConnectionState::try_from(next).map_err(Into::into)
         }
         v1alpha1::provider_connection_event::Event::BindingReplaced(_)
         | v1alpha1::provider_connection_event::Event::BindingRevoked(_)

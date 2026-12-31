@@ -36,7 +36,7 @@ pub enum PlanError {
 
 /// The recorded receipt for one plan key, if any.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct TaskPlanState(pub TaskPlanStateSnapshot);
+pub struct TaskPlanState(TaskPlanStateSnapshot);
 
 impl TaskPlanState {
     pub fn recorded(&self) -> Option<&TaskPlanRecorded> {
@@ -44,9 +44,27 @@ impl TaskPlanState {
     }
 }
 
-impl From<TaskPlanStateSnapshot> for TaskPlanState {
-    fn from(value: TaskPlanStateSnapshot) -> Self {
-        Self(value)
+fn validate_receipt(receipt: &TaskPlanRecorded) -> Result<(), PlanError> {
+    let mut seen = std::collections::BTreeSet::new();
+    if receipt.actor.is_empty()
+        || receipt.key.trim().is_empty()
+        || receipt.fingerprint.len() != 32
+        || receipt.threads.is_empty()
+        || !receipt.threads.iter().all(|thread| seen.insert(thread.as_str()))
+    {
+        return Err(PlanError::Invalid);
+    }
+    Ok(())
+}
+
+impl TryFrom<TaskPlanStateSnapshot> for TaskPlanState {
+    type Error = PlanError;
+
+    fn try_from(value: TaskPlanStateSnapshot) -> Result<Self, Self::Error> {
+        if let Some(receipt) = value.recorded.as_option() {
+            validate_receipt(receipt)?;
+        }
+        Ok(Self(value))
     }
 }
 
@@ -69,6 +87,7 @@ impl Evolve<TaskPlanEvent> for TaskPlanState {
                 if self.recorded().is_some() {
                     return Err(PlanError::Invalid);
                 }
+                validate_receipt(recorded)?;
                 self.0.recorded = Some(recorded.as_ref().clone()).into();
                 Ok(self)
             }
@@ -130,15 +149,7 @@ impl Decider for RecordTaskPlan {
         if command.plan_id != plan_id(&receipt.actor, &receipt.key) {
             return Err(PlanError::Invalid);
         }
-        let mut seen = std::collections::BTreeSet::new();
-        if receipt.actor.is_empty()
-            || receipt.key.trim().is_empty()
-            || receipt.fingerprint.len() != 32
-            || receipt.threads.is_empty()
-            || !receipt.threads.iter().all(|thread| seen.insert(thread.as_str()))
-        {
-            return Err(PlanError::Invalid);
-        }
+        validate_receipt(receipt)?;
         Ok(Decision::event(TaskPlanEvent {
             event: Some(receipt.clone().into()),
         }))

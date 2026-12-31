@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use trogon_decider_runtime::{AdmissionError, CommandError, DecisionError, StoreError};
+use trogon_decider_runtime::{AdmissionError, CommandError, DecisionError, ReplayError, StoreError};
 use trogon_project_membership_domain::{
     EstablishProjectMembershipError, GrantProjectRoleError, RevokeProjectRoleError,
 };
@@ -67,7 +67,7 @@ where
     DE: Display,
 {
     match error {
-        CommandError::Decision(DecisionError::Decide(refusal)) => ServiceError::Refused {
+        CommandError::Decision(DecisionError::Rejected(refusal)) => ServiceError::Refused {
             code: refusal.code().to_owned(),
             message: refusal.to_string(),
         },
@@ -86,6 +86,9 @@ where
         }
         CommandError::Store(StoreError::ReadSnapshot(error)) => ServiceError::Storage(error.to_string()),
         CommandError::Store(StoreError::ReadStream(error)) => ServiceError::Storage(error.to_string()),
+        CommandError::Replay(error @ (ReplayError::Decode(_) | ReplayError::Evolve(_))) => {
+            ServiceError::Storage(error.to_string())
+        }
         other => ServiceError::Internal(other.to_string()),
     }
 }

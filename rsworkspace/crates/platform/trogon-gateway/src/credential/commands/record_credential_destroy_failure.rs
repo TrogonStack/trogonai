@@ -1,9 +1,9 @@
-use trogon_credential_aggregate::proto::{decode_destroy_requested_state, destroy_failed_to_proto};
+use trogon_credential_aggregate::proto::destroy_failed_to_proto;
 use trogon_credential_domain::{CredentialFailureReason, CredentialKey, CredentialRef};
 use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, v1};
+use trogonai_proto::gateway::credentials::v1;
 
-use super::state::{CredentialDecideError, ensure_recorded_ref};
+use super::state::{CredentialDecideError, CredentialPhase, ensure_recorded_ref};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordCredentialDestroyFailure {
@@ -35,14 +35,13 @@ impl Decider for RecordCredentialDestroyFailure {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
-        let CredentialStateSnapshotCase::DestroyRequested(pending) = current else {
+        let current = state.phase();
+        let CredentialPhase::DestroyRequested(current_ref) = current else {
             return Err(CredentialDecideError::CredentialDestroyNotPending {
                 credential_id: command.credential_ref.id().clone(),
             });
         };
-        let (current_ref, _) = decode_destroy_requested_state(pending)?;
-        ensure_recorded_ref(&current_ref, &command.credential_ref)?;
+        ensure_recorded_ref(current_ref, &command.credential_ref)?;
         Ok(Decision::event(v1::CredentialEvent {
             event: Some(destroy_failed_to_proto(&command.credential_ref, &command.reason).into()),
         }))

@@ -17,8 +17,6 @@ pub enum AdmissionError {
     Recorded(Outcome),
     #[error("transfer input differs from the recorded admission")]
     Conflict,
-    #[error("invalid queued authorization change")]
-    InvalidPendingChange,
 }
 
 impl Board {
@@ -51,11 +49,7 @@ impl Decider for AdmitSourceTransfer<'_> {
         if !state.view.pending_changes.is_empty() {
             let mut projected = state.clone();
             for pending in state.view.pending_changes.values() {
-                for event in &pending.changes {
-                    projected
-                        .apply(event)
-                        .map_err(|_| AdmissionError::InvalidPendingChange)?;
-                }
+                pending.apply(&mut projected);
                 if projected.references_unknown_group(state, cmd.caller, cmd.channel) {
                     permissions.clear();
                     break;

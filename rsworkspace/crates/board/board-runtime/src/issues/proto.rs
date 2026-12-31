@@ -1744,14 +1744,6 @@ impl AsRef<Book> for Book {
     }
 }
 
-impl From<state_v1::IssueBookState> for Book {
-    fn from(state: state_v1::IssueBookState) -> Self {
-        let mut book = Self::from_state(state.clone()).unwrap_or_default();
-        book.state = state;
-        book
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum BookSnapshotDecodeError {
     #[error("issue book snapshot payload is not valid protobuf: {0}")]

@@ -3,7 +3,7 @@ use crate::admin::AdminNamespace;
 use crate::admin_requests::InMemoryAdminMutations;
 use crate::authorization_attempts::AuthorizationAttemptState;
 use std::sync::{Arc, Mutex};
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as attempt_state_v1;
+use trogon_decider::Evolve as _;
 use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
 use trogonai_proto::connections::connections::state::v1alpha1 as state_v1;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
@@ -424,7 +424,7 @@ fn control_with_cursor(
 }
 
 fn authorization_attempt() -> AuthorizationAttemptState {
-    let attempt = attempt_state_v1::AuthorizationAttempt {
+    let begun = attempts_v1::AuthorizationBegun {
         attempt_id: types::AuthorizationAttemptId {
             value: "attempt".to_owned(),
         }
@@ -436,20 +436,58 @@ fn authorization_attempt() -> AuthorizationAttemptState {
             .into(),
             owner: project_owner("project").into(),
             connector_release: release_ref().into(),
-            provider_app: Default::default(),
+            provider_app: types::ProviderAppRef {
+                provider_app_id: types::ProviderAppId {
+                    value: "app".to_owned(),
+                }
+                .into(),
+                resource_parent: types::ProviderAppParent {
+                    scope: Some(types::provider_app_parent::Scope::Project(Box::new(project_parent(
+                        "project",
+                    )))),
+                }
+                .into(),
+            }
+            .into(),
             reconnect: None.into(),
             resource_parent: project_parent("project").into(),
             own_grant: None.into(),
         }
         .into(),
-        phase: attempts_v1::AuthorizationAttemptPhase::AwaitingConsent.into(),
+        request: attempts_v1::AuthorizationRequest {
+            authority: attempts_v1::RequestedAuthority::default().into(),
+            redirect_uri: attempts_v1::RedirectUri {
+                value: "https://console.example.invalid/callback".to_owned(),
+            }
+            .into(),
+            expected_issuer: types::Issuer {
+                value: "https://issuer.example.invalid".to_owned(),
+            }
+            .into(),
+            ..Default::default()
+        }
+        .into(),
+        callback: attempts_v1::CallbackBinding {
+            state_nonce_id: attempts_v1::StateNonceId {
+                value: "nonce".to_owned(),
+            }
+            .into(),
+            state_signing_version: attempts_v1::StateSigningKeyVersion { value: 1 }.into(),
+            browser_binding_digest: attempts_v1::BrowserBindingDigest { value: vec![1; 32] }.into(),
+            initiator_binding: attempts_v1::SessionInitiatorBinding {
+                key_version: 1,
+                digest: vec![2; 32],
+            }
+            .into(),
+        }
+        .into(),
+        capsule_ref: trogonai_proto::secrets::v1alpha1::SecretRef { id: "a".repeat(43) }.into(),
         expires_at: timestamp(NOW + 600).into(),
         resource_parent: project_parent("project").into(),
-        ..Default::default()
     };
-    AuthorizationAttemptState(attempt_state_v1::State {
-        state: Some(attempt_state_v1::state::State::Present(Box::new(attempt))),
-    })
+    AuthorizationAttemptState::default()
+        .evolve(&begun.into())
+        .expect("valid authorization attempt")
 }
 
 fn authorization_status_request() -> control_v1::GetAuthorizationStatusRequest {

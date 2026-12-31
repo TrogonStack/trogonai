@@ -1,9 +1,9 @@
-use trogon_credential_aggregate::proto::{active_credential_ref, decode_message_field, rotated_to_proto};
+use trogon_credential_aggregate::proto::rotated_to_proto;
 use trogon_credential_domain::{CredentialKey, CredentialMetadata};
 use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, v1};
+use trogonai_proto::gateway::credentials::v1;
 
-use super::state::{CredentialDecideError, ensure_active_metadata, ensure_recorded_identity};
+use super::state::{CredentialDecideError, CredentialPhase, ensure_active_metadata, ensure_recorded_identity};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivateCredentialRotation {
@@ -33,26 +33,21 @@ impl Decider for ActivateCredentialRotation {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
-        let CredentialStateSnapshotCase::RotationPending(rotation) = current else {
+        let current = state.phase();
+        let CredentialPhase::RotationPending(current_ref) = current else {
             return Err(CredentialDecideError::CredentialRotationNotPending {
                 credential_id: command.metadata.reference().id().clone(),
             });
         };
-        let active = decode_message_field("rotation_pending.active", &rotation.active)?;
-        let previous_credential_ref = active_credential_ref(active)?;
 
         ensure_active_metadata(&command.metadata)?;
-        ensure_recorded_identity(
-            previous_credential_ref.identity(),
-            command.metadata.reference().identity(),
-        )?;
-        if command.metadata.reference().version() <= previous_credential_ref.version() {
+        ensure_recorded_identity(current_ref.identity(), command.metadata.reference().identity())?;
+        if command.metadata.reference().version() <= current_ref.version() {
             return Err(CredentialDecideError::RotationVersionNotNewer);
         }
 
         Ok(Decision::event(v1::CredentialEvent {
-            event: Some(rotated_to_proto(&previous_credential_ref, &command.metadata).into()),
+            event: Some(rotated_to_proto(current_ref, &command.metadata).into()),
         }))
     }
 }

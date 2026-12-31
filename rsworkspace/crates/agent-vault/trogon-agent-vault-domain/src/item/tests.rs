@@ -132,16 +132,20 @@ fn an_environment_secret_keeps_its_label() {
 }
 
 #[test]
-fn reject_an_environment_secret_admitted_without_a_variable_name() {
+fn reject_an_environment_secret_admitted_as_a_login() {
     let id = item(2);
     TestCase::<AddEnvironmentSecret>::new()
         .given_no_history()
         .when(AddEnvironmentSecret {
-            evidence: admission(&id, ItemKind::EnvironmentSecret, None),
+            evidence: admission(&id, ItemKind::Login, None),
             label: None,
             usage_hint: None,
         })
-        .then_error(AddItemError::MissingVariableName { item_id: id.clone() });
+        .then_error(AddItemError::KindMismatch {
+            item_id: id,
+            admitted: "login",
+            requested: "environment_secret",
+        });
 }
 
 #[test]
@@ -739,10 +743,6 @@ fn every_rejection_has_a_stable_reason_code() {
             }
             .reason_code(),
             "ITEM_KIND_MISMATCH",
-        ),
-        (
-            AddItemError::MissingVariableName { item_id: id }.reason_code(),
-            "VARIABLE_NAME_MISSING",
         ),
     ];
     for (actual, expected) in codes {
@@ -1511,4 +1511,54 @@ fn evolve_refuses_out_of_order_replacement_events() {
             .unwrap_err(),
         EvolveError::ReplacementOutOfOrder
     );
+}
+
+#[test]
+fn an_active_login_requires_a_stored_secret_during_replay_and_restore() {
+    let id = item(1);
+    assert_eq!(
+        replay([login_reserved(&id), activated(&id)]),
+        Err(EvolveError::InvalidState(crate::StateInvariantError("secret_stored")))
+    );
+    let active = item_with(active_login(&id));
+    let mut snapshot = active.as_ref().clone();
+    assert_eq!(ItemState::try_from(snapshot.clone()), Ok(active));
+    snapshot.secret_ref = None;
+    assert_eq!(
+        ItemState::try_from(snapshot),
+        Err(crate::StateInvariantError("secret_stored"))
+    );
+}
+
+#[test]
+fn a_card_snapshot_cannot_drop_its_lifecycle_or_restore_a_partial_replacement() {
+    let card = item_with(active_card(&item(1)));
+    let mut snapshot = card.as_ref().clone();
+    snapshot.lifecycle = None;
+    assert_eq!(
+        ItemState::try_from(snapshot),
+        Err(crate::StateInvariantError("lifecycle"))
+    );
+    let mut snapshot = card.as_ref().clone();
+    snapshot.replacement_number = Some(1);
+    snapshot.replacement_token_ref = Some("replacement".to_owned());
+    assert_eq!(
+        ItemState::try_from(snapshot),
+        Err(crate::StateInvariantError("replacement details"))
+    );
+}
+
+#[test]
+fn exhausted_secret_versions_cannot_wrap_to_the_first_version() {
+    let id = item(1);
+    let mut snapshot = item_with(active_login(&id)).as_ref().clone();
+    snapshot.secret_version = Some(u32::MAX);
+    TestCase::<ReplaceVaultItemSecret>::new()
+        .given_state(ItemState::try_from(snapshot).unwrap())
+        .when(ReplaceVaultItemSecret {
+            item_id: id.clone(),
+            secret_ref: SecretRef::parse("next").unwrap(),
+            version: SecretVersion::FIRST,
+        })
+        .then_error(ItemCommandError::SecretVersionsExhausted { item_id: id });
 }

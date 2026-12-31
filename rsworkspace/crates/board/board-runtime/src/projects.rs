@@ -15,7 +15,7 @@ use board_domain::project::{
     ProjectLifecycle, ProjectMembership, ProjectMilestone, ProjectProgress, ProjectState,
 };
 use std::collections::BTreeMap;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, ReplayError};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 
 pub use board_domain::project::{
     PROJECT_CALCULATION_SCOPE_VISIBLE_MEMBERS, ProjectHealth as Health, ProjectLifecycle as Lifecycle,
@@ -93,11 +93,8 @@ impl Store {
         .await;
         match result {
             Ok(executed) => Ok(executed.state().project(&command.project_id).cloned()),
-            Err(CommandError::Decision(DecisionError::Decide(ProjectError::Unchanged))) => Ok(None),
-            Err(
-                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
-                | CommandError::Replay(ReplayError::Evolve(error)),
-            ) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(ProjectError::Unchanged))) => Ok(None),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
@@ -231,7 +228,7 @@ impl Store {
     pub async fn list_projects(&self, callers: &impl BoardCallers, viewer: &Caller) -> Result<Vec<ProjectView>> {
         let state = self.project_state().await?;
         let mut views = Vec::new();
-        for project in state.projects.into_values() {
+        for project in state.into_projects() {
             let rights = self.project_rights(callers, viewer, &project).await?;
             if rights.can_view {
                 views.push(self.project_view_with_rights(callers, project, rights).await?);

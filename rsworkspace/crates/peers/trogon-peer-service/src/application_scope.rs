@@ -133,7 +133,7 @@ where
                 && matches!(
                     &result,
                     Err(PeerApplicationError::Message(CommandError::Decision(
-                        DecisionError::Decide(MessageError::Guard(trogon_peer::HeartbeatError::ClockRegression))
+                        DecisionError::Rejected(MessageError::Guard(trogon_peer::HeartbeatError::ClockRegression))
                     )))
                 )
             {

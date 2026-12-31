@@ -52,14 +52,19 @@ fn state(now: DateTime<Utc>) -> PeerState {
         }),
         attachment: MessageField::some(attachment(&identity, "old_connector", 1, now)),
         availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
-        next_intake_ordinal: Some(19),
-        inbox: vec![proto::InboxEntry::default()],
-        outbox: vec![proto::OutboxEntry::default()],
-        batches: vec![proto::PeerBatch::default()],
-        dispositions: vec![proto::RecipientReceipt::default()],
+        next_intake_ordinal: Some(1),
+        dispositions: vec![proto::RecipientReceipt {
+            message_id: Some("prior_message".into()),
+            recipient_peer_id: Some(identity.peer_id().to_string()),
+            outcome: Some(proto::PreparationOutcome::PREPARATION_OUTCOME_UNAVAILABLE.into()),
+            recipient_revision: Some(1),
+            decided_at: MessageField::some(timestamp_from_datetime(&now)),
+            ..Default::default()
+        }],
         ..Default::default()
     }
-    .into()
+    .try_into()
+    .unwrap()
 }
 
 fn reference(connector: &str, generation: u64) -> AttachmentRef {
@@ -74,7 +79,8 @@ fn reference(connector: &str, generation: u64) -> AttachmentRef {
 fn command(connector: &str, generation: u64, now: DateTime<Utc>) -> Detach {
     Detach::new(identity().owner().clone(), reference(connector, generation), now)
 }
-fn detached_state(mut before: PeerState, now: DateTime<Utc>) -> PeerState {
+fn detached_state(before: PeerState, now: DateTime<Utc>) -> PeerState {
+    let mut before: state::PeerState = before.into();
     let previous = before.attachment.as_option().unwrap();
     before.attachment = MessageField::some(proto::PeerAttachment {
         attachment_ref: previous.attachment_ref.clone(),
@@ -82,7 +88,7 @@ fn detached_state(mut before: PeerState, now: DateTime<Utc>) -> PeerState {
         observed_at: MessageField::some(timestamp_from_datetime(&now)),
         expires_at: MessageField::some(timestamp_from_datetime(&now)),
     });
-    before
+    before.try_into().unwrap()
 }
 
 #[test]
@@ -152,7 +158,7 @@ fn detached_attachment_can_be_replaced_without_waiting_for_its_old_lease() {
         .resulting_state()
         .clone();
     let next = attachment(&identity(), "new_connector", 2, now);
-    let mut expected = detached.clone();
+    let mut expected = detached.as_ref().clone();
     expected.attachment = MessageField::some(next.clone());
     expected.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
     let reattached = TestCase::<Attach>::new()
@@ -171,7 +177,7 @@ fn detached_attachment_can_be_replaced_without_waiting_for_its_old_lease() {
                 .into(),
             ),
         }])
-        .then_state(expected)
+        .then_state(expected.try_into().unwrap())
         .resulting_state()
         .clone();
     let heartbeat = Heartbeat::new(

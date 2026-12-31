@@ -27,7 +27,7 @@ use trogon_decider_runtime::{
 use trogonai_proto::gateway::credentials::{CredentialEventCase, CredentialStateSnapshotCase, state_v1, v1 as proto};
 
 use super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
-use super::state::CredentialDecideError;
+use super::state::{CredentialDecideError, CredentialState};
 use super::{
     ActivateCredentialRotation, ActivateCredentialWrite, CompleteCredentialDestroy, RecordCredentialDestroyFailure,
     RecordCredentialRotationFailure, RecordCredentialWriteFailure, RequestCredentialDestroy, RequestCredentialRotation,
@@ -331,7 +331,7 @@ fn state_snapshot_round_trips_active_state() {
         <state_v1::CredentialStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded))
             .unwrap();
 
-    assert_eq!(decoded, state);
+    assert_eq!(CredentialState::try_from(decoded).unwrap().as_ref(), &state);
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn state_snapshot_round_trips_pending_write_state() {
         <state_v1::CredentialStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded))
             .unwrap();
 
-    assert_eq!(decoded, state);
+    assert_eq!(CredentialState::try_from(decoded).unwrap().as_ref(), &state);
 }
 
 #[test]
@@ -361,7 +361,7 @@ fn state_snapshot_round_trips_destroyed_state() {
         <state_v1::CredentialStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded))
             .unwrap();
 
-    assert_eq!(decoded, state);
+    assert_eq!(CredentialState::try_from(decoded).unwrap().as_ref(), &state);
 }
 
 #[test]
@@ -379,7 +379,7 @@ fn state_snapshot_round_trips_cleanup_failed_state() {
         <state_v1::CredentialStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded))
             .unwrap();
 
-    assert_eq!(decoded, state);
+    assert_eq!(CredentialState::try_from(decoded).unwrap().as_ref(), &state);
 }
 
 #[test]
@@ -508,22 +508,38 @@ fn given_when_then_rejects_rotation_into_a_different_scope() {
 }
 
 #[test]
-fn activation_rejects_a_pending_write_persisted_without_a_scope() {
+fn restore_rejects_a_pending_write_persisted_without_a_scope() {
     let mut pending = pending_write_to_proto_state(&identity());
     pending.identity.as_option_mut().unwrap().scope_key = String::new();
     let state = state_v1::CredentialStateSnapshot {
         state: Some(pending.into()),
     };
 
-    TestCase::<ActivateCredentialWrite>::new()
-        .given_state(state)
-        .when(ActivateCredentialWrite::new(metadata(1)))
-        .then_error(CredentialDecideError::InvalidProto(
+    assert_eq!(
+        CredentialState::try_from(state),
+        Err(CredentialEvolveError::InvalidProto(
             CredentialProtoDecodeError::InvalidField {
                 field: "pending_write.identity.scope_key".into(),
                 reason: CredentialFieldInvalidError::EmptyScopeKey,
-            },
-        ));
+            }
+        ))
+    );
+}
+
+#[test]
+fn restore_checks_the_entire_active_version_history() {
+    let metadata = metadata(3);
+    for versions in [[1, 1], [2, 1], [1, 3], [1, 4]] {
+        let mut active = active_state_to_proto(metadata.reference(), metadata.fingerprint(), &[]);
+        active.previous_versions = versions.to_vec();
+        let snapshot = state_v1::CredentialStateSnapshot {
+            state: Some(active.into()),
+        };
+        assert_eq!(
+            CredentialState::try_from(snapshot),
+            Err(CredentialEvolveError::RotationVersionNotNewer)
+        );
+    }
 }
 
 #[test]
@@ -1225,7 +1241,7 @@ async fn command_execution_rejects_duplicate_write_without_appending() {
 
     assert!(matches!(
         error,
-        CommandError::Decision(DecisionError::Decide(CredentialDecideError::AlreadyExists { .. }))
+        CommandError::Decision(DecisionError::Rejected(CredentialDecideError::AlreadyExists { .. }))
     ));
     assert_eq!(store.write_preconditions(), [StreamWritePrecondition::NoStream]);
     assert_eq!(store.events().len(), 1);

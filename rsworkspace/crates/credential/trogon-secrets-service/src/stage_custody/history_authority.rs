@@ -13,13 +13,13 @@ use std::future::Future;
 use buffa::MessageField;
 use trogon_connector_control::ConsentRuntime;
 use trogon_connector_control::authorization_attempts::{
-    AttemptStore, AuthorizationAttemptState, AuthorizationAttemptStore, AuthorizationAttemptStoreError,
+    AttemptStore, AuthorizationAttemptStore, AuthorizationAttemptStoreError,
 };
-use trogon_connector_control::connections::ConnectionState;
 use trogon_connector_control::provider_account_claims::{
-    ProviderAccountClaimState, ProviderAccountClaimStore, ProviderAccountClaimStoreError, claim_id_for_fingerprint,
+    ProviderAccountClaimStore, ProviderAccountClaimStoreError, claim_id_for_fingerprint,
 };
 use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
+use trogonai_proto::connections::account_claims::state::v1alpha1::ProviderAccountClaim;
 use trogonai_proto::connections::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
 use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
 use trogonai_proto::connections::authorization_attempts::v1alpha1::AuthorizationAttemptPhase;
@@ -50,19 +50,19 @@ pub trait StageAuthorityHistory: Send + Sync {
         &self,
         parent: &ProjectResourceParent,
         attempt_id: &str,
-    ) -> impl Future<Output = Result<(AuthorizationAttemptState, Option<u64>), StageError>> + Send;
+    ) -> impl Future<Output = Result<(Option<AuthorizationAttempt>, Option<u64>), StageError>> + Send;
 
     fn connection(
         &self,
         parent: &ProjectResourceParent,
         connection_id: &str,
-    ) -> impl Future<Output = Result<(ConnectionState, Option<u64>), StageError>> + Send;
+    ) -> impl Future<Output = Result<(Option<Connection>, Option<u64>), StageError>> + Send;
 
     fn claim(
         &self,
         parent: &ProjectResourceParent,
         claim_id: &ProviderAccountClaimId,
-    ) -> impl Future<Output = Result<(ProviderAccountClaimState, Option<u64>), StageError>> + Send;
+    ) -> impl Future<Output = Result<(Option<ProviderAccountClaim>, Option<u64>), StageError>> + Send;
 }
 
 /// Production reads over the connections service's protected histories.
@@ -92,10 +92,11 @@ impl StageAuthorityHistory for ConnectorStageHistory {
         &self,
         parent: &ProjectResourceParent,
         attempt_id: &str,
-    ) -> Result<(AuthorizationAttemptState, Option<u64>), StageError> {
+    ) -> Result<(Option<AuthorizationAttempt>, Option<u64>), StageError> {
         self.attempts
             .load_attempt(parent, attempt_id)
             .await
+            .map(|(state, revision)| (state.into_present(), revision))
             .map_err(map_attempt_error)
     }
 
@@ -103,10 +104,11 @@ impl StageAuthorityHistory for ConnectorStageHistory {
         &self,
         parent: &ProjectResourceParent,
         connection_id: &str,
-    ) -> Result<(ConnectionState, Option<u64>), StageError> {
+    ) -> Result<(Option<Connection>, Option<u64>), StageError> {
         self.connections
             .load_connection(parent, connection_id)
             .await
+            .map(|(state, revision)| (state.into_present(), revision))
             .map_err(map_runtime_error)
     }
 
@@ -114,14 +116,14 @@ impl StageAuthorityHistory for ConnectorStageHistory {
         &self,
         parent: &ProjectResourceParent,
         claim_id: &ProviderAccountClaimId,
-    ) -> Result<(ProviderAccountClaimState, Option<u64>), StageError> {
+    ) -> Result<(Option<ProviderAccountClaim>, Option<u64>), StageError> {
         let (state, revision) = self.claims.load(&claim_id.value).await.map_err(map_claim_error)?;
         if let Some(claim) = state.present()
             && claim.resource_parent.as_option() != Some(parent)
         {
             return Err(StageError::Denied);
         }
-        Ok((state, revision))
+        Ok((state.into_present(), revision))
     }
 }
 
@@ -197,7 +199,7 @@ where
         }
 
         let (attempt_state, revision) = self.history.attempt(parent, &attempt_id.value).await?;
-        let attempt = attempt_state.present().cloned().ok_or(StageError::Denied)?;
+        let attempt = attempt_state.ok_or(StageError::Denied)?;
         let revision = revision
             .filter(|revision| *revision > 0)
             .ok_or_else(|| StageError::Refused("the authorization attempt has no stream revision".to_owned()))?;
@@ -230,7 +232,7 @@ where
         let terminal = terminal_attempt(phase, revision);
 
         let (connection_state, connection_revision) = self.history.connection(parent, &connection_id.value).await?;
-        let connection = connection_state.present().cloned().ok_or(StageError::Denied)?;
+        let connection = connection_state.ok_or(StageError::Denied)?;
         if connection_revision.unwrap_or_default() == 0 {
             return Err(StageError::Refused(
                 "the target connection has no stream revision".to_owned(),
@@ -302,13 +304,13 @@ where
         let claim_id = claim_id_for_fingerprint(fingerprint)
             .ok_or_else(|| StageError::Refused("the captured provider fingerprint is invalid".to_owned()))?;
         let (state, revision) = self.history.claim(parent, &claim_id).await?;
-        if state.present().is_some() && revision.unwrap_or_default() == 0 {
+        if state.is_some() && revision.unwrap_or_default() == 0 {
             return Err(StageError::Refused(
                 "the provider account claim has no stream revision".to_owned(),
             ));
         }
         observe_claim(
-            state.present(),
+            state.as_ref(),
             parent,
             &claim_id,
             connection_id,

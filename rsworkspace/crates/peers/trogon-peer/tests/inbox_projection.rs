@@ -202,11 +202,12 @@ fn projected_record_and_raw_state_copies_cannot_mutate_the_closed_cursor() {
     copied_entry.message.as_option_mut().unwrap().content_size_bytes = Some(2049);
     let mut copied_metadata = copied.metadata().clone();
     copied_metadata.message_id = Some("different".into());
-    let mut copied_state = history.clone().into_state();
+    let mut copied_state: trogonai_proto::peers::state_v1alpha1::PeerState = history.clone().into_state().into();
     copied_state.inbox.reverse();
     assert_ne!(copied_entry.encode_to_vec(), copied.entry().encode_to_vec());
     assert_ne!(copied_metadata.encode_to_vec(), copied.metadata().encode_to_vec());
     assert_ne!(copied_state.encode_to_vec(), history.state().encode_to_vec());
+    assert!(trogon_peer::PeerState::try_from(copied_state).is_err());
     assert_eq!(
         history
             .inbox()

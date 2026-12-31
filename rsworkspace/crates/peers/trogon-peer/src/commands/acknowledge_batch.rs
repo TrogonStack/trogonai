@@ -1,6 +1,6 @@
 use super::domain::*;
 use super::state::PeerState;
-use super::{EvolveError, MessageError, state};
+use super::{MessageError, state};
 use chrono::{DateTime, Utc};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::peers::v1alpha1::PeerEvent;
@@ -50,14 +50,13 @@ impl Decider for AcknowledgeBatch {
         if batch.acknowledged_at.is_set() {
             return Err(MessageError::AlreadyAcknowledged(Box::new(batch.clone())));
         }
-        if command.now < state::read_time(batch.prepared_at.as_option(), "prepared_at")? {
+        if state::compare_time(&batch.prepared_at, command.now).is_gt() {
             return Err(MessageError::InvalidTransition);
         }
         if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
-            return Err(EvolveError::TimestampRange {
+            return Err(MessageError::TimestampRange {
                 field: "acknowledged_at",
-            }
-            .into());
+            });
         }
         Ok(Decision::event(PeerEvent {
             event: Some(

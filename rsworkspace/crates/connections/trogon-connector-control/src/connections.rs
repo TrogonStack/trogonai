@@ -55,9 +55,16 @@ pub enum ConnectionDecideError {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ConnectionState(pub state_v1::State);
+pub struct ConnectionState(state_v1::State);
 
 impl ConnectionState {
+    pub fn into_present(self) -> Option<Connection> {
+        match self.0.state {
+            Some(state_v1::state::State::Present(connection)) => Some(*connection),
+            _ => None,
+        }
+    }
+
     pub fn present(&self) -> Option<&Connection> {
         match &self.0.state {
             Some(state_v1::state::State::Present(connection)) => Some(connection),
@@ -158,9 +165,24 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                 }))
             }
             v1::connection_event::Event::Activated(activated) => {
-                let mut connection = self.present().cloned().ok_or(ConnectionEvolveError::MissingGenesis)?;
+                let mut connection = self.into_present().ok_or(ConnectionEvolveError::MissingGenesis)?;
                 if connection.lifecycle.to_i32() != v1::ConnectionLifecycle::Pending as i32 {
                     return Err(ConnectionEvolveError::LifecycleConflict);
+                }
+                let configuration = activated
+                    .configuration
+                    .as_option()
+                    .ok_or_else(|| ConnectionEvolveError::Invalid("missing configuration".into()))?;
+                verify_configuration(configuration)
+                    .map_err(|error| ConnectionEvolveError::Invalid(error.to_string()))?;
+                if activated
+                    .authorization
+                    .as_option()
+                    .is_none_or(|authorization| authorization.authorization_generation != 1)
+                {
+                    return Err(ConnectionEvolveError::Invalid(
+                        "activation requires authorization generation one".into(),
+                    ));
                 }
                 connection.lifecycle = v1::ConnectionLifecycle::Active.into();
                 connection.configuration = activated.configuration.clone();
@@ -172,7 +194,7 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                 }))
             }
             v1::connection_event::Event::Reconnected(reconnected) => {
-                let mut connection = self.present().cloned().ok_or(ConnectionEvolveError::MissingGenesis)?;
+                let mut connection = self.into_present().ok_or(ConnectionEvolveError::MissingGenesis)?;
                 if matches!(
                     connection.lifecycle.to_i32(),
                     x if x == v1::ConnectionLifecycle::Pending as i32
@@ -180,6 +202,14 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                         || x == v1::ConnectionLifecycle::Aborted as i32
                 ) {
                     return Err(ConnectionEvolveError::LifecycleConflict);
+                }
+                if reconnected.authorization.as_option().is_none_or(|next| {
+                    connection.authorization.authorization_generation.checked_add(1)
+                        != Some(next.authorization_generation)
+                }) {
+                    return Err(ConnectionEvolveError::Invalid(
+                        "reconnection must advance authorization by one generation".into(),
+                    ));
                 }
                 connection.lifecycle = v1::ConnectionLifecycle::Active.into();
                 connection.authorization = reconnected.authorization.clone();
@@ -191,7 +221,7 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                 }))
             }
             v1::connection_event::Event::CredentialBindingsReplaced(replaced) => {
-                let mut connection = self.present().cloned().ok_or(ConnectionEvolveError::MissingGenesis)?;
+                let mut connection = self.into_present().ok_or(ConnectionEvolveError::MissingGenesis)?;
                 if matches!(
                     connection.lifecycle.to_i32(),
                     x if x == v1::ConnectionLifecycle::Pending as i32
@@ -210,7 +240,7 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                 }))
             }
             v1::connection_event::Event::Revoked(revoked) => {
-                let mut connection = self.present().cloned().ok_or(ConnectionEvolveError::MissingGenesis)?;
+                let mut connection = self.into_present().ok_or(ConnectionEvolveError::MissingGenesis)?;
                 if connection.lifecycle.to_i32() == v1::ConnectionLifecycle::Revoked as i32 {
                     return Err(ConnectionEvolveError::LifecycleConflict);
                 }
@@ -225,7 +255,7 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                 }))
             }
             v1::connection_event::Event::Aborted(aborted) => {
-                let mut connection = self.present().cloned().ok_or(ConnectionEvolveError::MissingGenesis)?;
+                let mut connection = self.into_present().ok_or(ConnectionEvolveError::MissingGenesis)?;
                 if connection.lifecycle.to_i32() != v1::ConnectionLifecycle::Pending as i32 {
                     return Err(ConnectionEvolveError::LifecycleConflict);
                 }
@@ -350,11 +380,9 @@ impl Decider for UpdateConnection {
                     .authorization
                     .as_option()
                     .ok_or(ConnectionDecideError::MissingAuthorization)?;
-                let current = connection
-                    .authorization
-                    .as_option()
-                    .ok_or(ConnectionDecideError::MissingAuthorization)?;
-                if authorization.authorization_generation != current.authorization_generation + 1 {
+                if connection.authorization.authorization_generation.checked_add(1)
+                    != Some(authorization.authorization_generation)
+                {
                     return Err(ConnectionDecideError::GenerationConflict);
                 }
                 v1::connection_event::Event::Reconnected(Box::new(v1::ConnectionReconnected {

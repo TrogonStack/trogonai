@@ -46,7 +46,7 @@ fn steps_record_in_order_exactly_once() {
         let done = reached(&order[..=index]);
         assert!(matches!(
             evaluate_decision(done, &command(*step)),
-            Err(DecisionError::Decide(DeletionProcessError::AlreadyRecorded))
+            Err(DecisionError::Rejected(DeletionProcessError::AlreadyRecorded))
         ));
     }
 }
@@ -56,7 +56,7 @@ fn a_step_cannot_skip_its_predecessor() {
     let state = reached(&[DeletionStep::Started]);
     assert!(matches!(
         evaluate_decision(state, &command(DeletionStep::ArtifactsFenced)),
-        Err(DecisionError::Decide(DeletionProcessError::OutOfOrder(
+        Err(DecisionError::Rejected(DeletionProcessError::OutOfOrder(
             DeletionStep::ArtifactsFenced
         )))
     ));

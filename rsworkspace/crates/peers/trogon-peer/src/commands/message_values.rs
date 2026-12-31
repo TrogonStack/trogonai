@@ -94,8 +94,7 @@ fn semantic_fingerprint(message: &proto::MessageMetadata) -> Result<ContentSeman
     )
 }
 
-pub(super) fn semantic_digest(message: &proto::MessageMetadata) -> Result<Vec<u8>, EvolveError> {
-    let fingerprint = semantic_fingerprint(message)?;
+pub(super) fn semantic_digest(message: &proto::MessageMetadata, fingerprint: &ContentSemanticFingerprint) -> Vec<u8> {
     let mut hash = Sha256::new();
     for bytes in [
         b"peer-message-contract-v1".as_slice(),
@@ -109,7 +108,7 @@ pub(super) fn semantic_digest(message: &proto::MessageMetadata) -> Result<Vec<u8
         hash.update((bytes.len() as u64).to_be_bytes());
         hash.update(bytes);
     }
-    Ok(hash.finalize().to_vec())
+    hash.finalize().to_vec()
 }
 
 pub(super) fn outbox_entry(entry: &proto::OutboxEntry) -> Result<ParsedOutbox<'_>, EvolveError> {
@@ -122,11 +121,16 @@ pub(super) fn outbox_entry(entry: &proto::OutboxEntry) -> Result<ParsedOutbox<'_
         .as_option()
         .ok_or(EvolveError::MissingField { field: "message" })?;
     let metadata = metadata(message)?;
-    if entry.semantic_digest.as_deref() != Some(semantic_digest(message)?.as_slice()) {
+    if entry.semantic_digest.as_deref()
+        != Some(semantic_digest(message, &metadata.content.semantic_fingerprint).as_slice())
+    {
         return Err(EvolveError::InvalidMessageTransition);
     }
     if let Some(receipt) = entry.settlement.as_option() {
-        receipt_matches_message(receipt, message)?;
+        validate_receipt(receipt)?;
+        if !receipt_matches_message(receipt, message) {
+            return Err(EvolveError::InvalidMessageTransition);
+        }
     }
     Ok(ParsedOutbox { key, metadata })
 }
@@ -169,29 +173,42 @@ pub(super) fn validate_receipt(receipt: &proto::RecipientReceipt) -> Result<prot
     Ok(outcome)
 }
 
-pub(super) fn receipt_matches_message(
-    receipt: &proto::RecipientReceipt,
-    message: &proto::MessageMetadata,
-) -> Result<(), EvolveError> {
-    metadata(message)?;
-    let outcome = validate_receipt(receipt)?;
-    if receipt.message_id != message.message_id
-        || receipt.recipient_peer_id != message.recipient_peer_id
-        || receipt
+/// Compare individually validated facts from two streams.
+pub(super) fn receipt_matches_message(receipt: &proto::RecipientReceipt, message: &proto::MessageMetadata) -> bool {
+    let at = &receipt.decided_at;
+    let accepted = &message.accepted_at;
+    let expires = &message.expires_at;
+    let expired = (at.seconds, at.nanos) >= (expires.seconds, expires.nanos);
+    receipt.message_id == message.message_id
+        && receipt.recipient_peer_id == message.recipient_peer_id
+        && receipt
             .sender_peer_id
             .as_ref()
-            .is_some_and(|sender| Some(sender) != message.sender_peer_id.as_ref())
-    {
-        return Err(EvolveError::InvalidMessageTransition);
-    }
-    let at = state_values::read_time(receipt.decided_at.as_option(), "decided_at")?;
-    let accepted = state_values::read_time(message.accepted_at.as_option(), "accepted_at")?;
-    let expires = state_values::read_time(message.expires_at.as_option(), "expires_at")?;
-    if at < accepted
-        || (outcome == proto::PreparationOutcome::PREPARATION_OUTCOME_EXPIRED && at < expires)
-        || (outcome == proto::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED && at >= expires)
-    {
-        return Err(EvolveError::InvalidMessageTransition);
-    }
-    Ok(())
+            .is_none_or(|sender| Some(sender) == message.sender_peer_id.as_ref())
+        && (at.seconds, at.nanos) >= (accepted.seconds, accepted.nanos)
+        && match receipt.outcome.and_then(|outcome| outcome.as_known()) {
+            Some(proto::PreparationOutcome::PREPARATION_OUTCOME_EXPIRED) => expired,
+            Some(proto::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED) => !expired,
+            Some(proto::PreparationOutcome::PREPARATION_OUTCOME_UNAVAILABLE) => true,
+            _ => false,
+        }
+}
+
+pub(super) fn pending_inbox(state: &trogonai_proto::peers::state_v1alpha1::PeerState) -> (usize, u64) {
+    let pending_batch = state.batches.last().filter(|b| !b.acknowledged_at.is_set());
+    state
+        .inbox
+        .iter()
+        .filter(|entry| {
+            entry
+                .disposition
+                .as_option()
+                .is_none_or(|receipt| pending_batch.is_some_and(|batch| receipt.batch_id == batch.batch_id))
+        })
+        .fold((0, 0), |(count, bytes), entry| {
+            (
+                count + 1,
+                bytes + u64::from(entry.message.content_size_bytes.unwrap_or(0)),
+            )
+        })
 }

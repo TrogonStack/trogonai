@@ -203,10 +203,10 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    CommandError::Decision(DecisionError::Decide(ProviderAccountClaimCommandError::AlreadyHeld)) => {
+                    CommandError::Decision(DecisionError::Rejected(ProviderAccountClaimCommandError::AlreadyHeld)) => {
                         ProviderAccountClaimStoreError::AlreadyHeld
                     }
-                    CommandError::Decision(DecisionError::Decide(error)) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
                     CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
@@ -249,10 +249,10 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    CommandError::Decision(DecisionError::Decide(ProviderAccountClaimCommandError::AlreadyHeld)) => {
+                    CommandError::Decision(DecisionError::Rejected(ProviderAccountClaimCommandError::AlreadyHeld)) => {
                         ProviderAccountClaimStoreError::AlreadyHeld
                     }
-                    CommandError::Decision(DecisionError::Decide(error)) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
                     CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
@@ -296,10 +296,10 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    CommandError::Decision(DecisionError::Decide(ProviderAccountClaimCommandError::AlreadyHeld)) => {
+                    CommandError::Decision(DecisionError::Rejected(ProviderAccountClaimCommandError::AlreadyHeld)) => {
                         ProviderAccountClaimStoreError::AlreadyHeld
                     }
-                    CommandError::Decision(DecisionError::Decide(error)) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
                     CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
@@ -356,7 +356,7 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    CommandError::Decision(DecisionError::Decide(error)) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
                     CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {

@@ -832,7 +832,7 @@ impl ConnectorRuntime {
         let before = replay_connection_events(preceding)?;
         let (_, events) = evaluate_decision(before, command).map_err(|error| match error {
             DecisionError::Terminal(_) => RuntimeError::CommandConflict,
-            DecisionError::Decide(error) => RuntimeError::Command(error.to_string()),
+            DecisionError::Rejected(error) => RuntimeError::Command(error.to_string()),
             DecisionError::Evolve(error) => RuntimeError::Evolve(error.to_string()),
         })?;
         let [expected] = events.as_slice() else {

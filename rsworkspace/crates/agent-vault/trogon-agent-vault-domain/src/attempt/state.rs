@@ -6,6 +6,7 @@ use trogonai_proto::agent_vault::{
     VaultUseAttemptEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
 
+use crate::StateInvariantError;
 use crate::domain::{
     AgentId, AttemptId, DispatchId, GrantId, ItemId, Money, Origin, ProjectId, SessionId, UseKind, UseKind as K,
 };
@@ -47,9 +48,42 @@ impl AttemptStatus {
 /// Replayed state of one `VaultUseAttempt` stream.
 #[repr(transparent)]
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "state::VaultUseAttemptState")]
 pub struct AttemptState(state::VaultUseAttemptState);
 
 impl AttemptState {
+    fn validate(&self) -> Result<(), StateInvariantError> {
+        self.attempt_id().ok_or(StateInvariantError("attempt_id"))?;
+        self.project_id().ok_or(StateInvariantError("project_id"))?;
+        self.session_id().ok_or(StateInvariantError("session_id"))?;
+        self.status().ok_or(StateInvariantError("status"))?;
+        let item = self.item_id().ok_or(StateInvariantError("item_id"))?;
+        let agent = self.agent_id().ok_or(StateInvariantError("agent_id"))?;
+        let kind = self.use_kind().ok_or(StateInvariantError("use_kind"))?;
+        if self.grant_id() != Some(GrantId::for_use(&item, &agent, kind)) {
+            return Err(StateInvariantError("grant_id"));
+        }
+        if (kind == UseKind::CardCharge) != self.0.charge.is_set()
+            || (self.0.charge.is_set() && self.charge().is_none())
+        {
+            return Err(StateInvariantError("charge"));
+        }
+        // Contact attempts recorded before origins were introduced have none.
+        if self.0.origin.is_some()
+            && (!matches!(kind, UseKind::LoginSignIn | UseKind::ContactFill) || self.origin().is_none())
+        {
+            return Err(StateInvariantError("origin"));
+        }
+        if self.submit() && kind != UseKind::ContactFill {
+            return Err(StateInvariantError("submit"));
+        }
+        match (self.0.claim_number, &self.0.dispatch_id) {
+            (None, None) => Ok(()),
+            (Some(1..), Some(_)) if self.dispatch_id().is_some() => Ok(()),
+            _ => Err(StateInvariantError("dispatch_id")),
+        }
+    }
+
     pub fn exists(&self) -> bool {
         self.0.attempt_id.is_set()
     }
@@ -132,9 +166,15 @@ impl Deref for AttemptState {
     }
 }
 
-impl From<state::VaultUseAttemptState> for AttemptState {
-    fn from(value: state::VaultUseAttemptState) -> Self {
-        Self(value)
+impl TryFrom<state::VaultUseAttemptState> for AttemptState {
+    type Error = StateInvariantError;
+
+    fn try_from(value: state::VaultUseAttemptState) -> Result<Self, Self::Error> {
+        let state = Self(value);
+        if state.0 != state::VaultUseAttemptState::default() {
+            state.validate()?;
+        }
+        Ok(state)
     }
 }
 
@@ -156,6 +196,8 @@ impl StateSnapshot for AttemptState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum EvolveError {
+    #[error(transparent)]
+    InvalidState(#[from] StateInvariantError),
     #[error("vault use attempt event carries no event case")]
     MissingEvent,
     #[error("vault use attempt event is missing {0}")]
@@ -199,16 +241,23 @@ impl Evolve<v1alpha1::VaultUseAttemptEvent> for AttemptState {
     type Error = EvolveError;
 
     fn evolve(self, event: &v1alpha1::VaultUseAttemptEvent) -> Result<Self, Self::Error> {
-        evolve(self.0, event).map(Self)
+        apply(self.0, event).map(Self)
     }
 }
 
 pub fn evolve(
+    state: state::VaultUseAttemptState,
+    event: &v1alpha1::VaultUseAttemptEvent,
+) -> Result<state::VaultUseAttemptState, EvolveError> {
+    AttemptState::try_from(state)?.evolve(event).map(Into::into)
+}
+
+fn apply(
     mut state: state::VaultUseAttemptState,
     event: &v1alpha1::VaultUseAttemptEvent,
 ) -> Result<state::VaultUseAttemptState, EvolveError> {
     let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
-    let (attempt_id, kind, status) = match case {
+    let (attempt_id, item_id, kind, status) = match case {
         Case::VaultUseAttemptStarted(started) => {
             if state.attempt_id.is_set() {
                 return Err(EvolveError::AlreadyStarted);
@@ -234,14 +283,14 @@ pub fn evolve(
             state.origin = started.origin.clone().filter(|origin| !origin.is_empty());
             state.submit = started.submit.filter(|submit| *submit);
             state.status = Some(EnumValue::from(AttemptStatus::Started.to_proto_enum()));
-            return Ok(state);
+            return Ok(AttemptState::try_from(state)?.into());
         }
         Case::VaultUseAttemptDispatched(e) => {
             let attempt_id = e
                 .attempt_id
                 .as_option()
                 .ok_or(EvolveError::MissingField("attempt_id"))?;
-            match AttemptState(state.clone()).status() {
+            match state.status.as_ref().and_then(AttemptStatus::from_proto) {
                 None => return Err(EvolveError::NotStarted),
                 Some(AttemptStatus::Started) => {}
                 Some(_) => return Err(EvolveError::AlreadyCompleted),
@@ -254,12 +303,16 @@ pub fn evolve(
             }) {
                 return Err(EvolveError::ForeignAttempt);
             }
+            if e.item_id.as_option() != state.item_id.as_option() {
+                return Err(StateInvariantError("item_id").into());
+            }
             if DispatchId::parse(e.dispatch_id.as_str()).is_err() {
                 return Err(EvolveError::MissingField("dispatch_id"));
             }
-            if e.claim_number != AttemptState(state.clone()).claim_number().wrapping_add(1) {
+            let current = state.claim_number.unwrap_or(0);
+            if current.checked_add(1) != Some(e.claim_number) {
                 return Err(EvolveError::ClaimOutOfOrder {
-                    current: AttemptState(state.clone()).claim_number(),
+                    current,
                     got: e.claim_number,
                 });
             }
@@ -267,17 +320,16 @@ pub fn evolve(
             state.dispatch_id = Some(e.dispatch_id.clone());
             return Ok(state);
         }
-        Case::LoginSignedIn(e) => (&e.attempt_id, K::LoginSignIn, AttemptStatus::Succeeded),
-        Case::LoginSignInFailed(e) => (&e.attempt_id, K::LoginSignIn, AttemptStatus::Failed),
-        Case::EnvironmentSecretBound(e) => (&e.attempt_id, K::EnvironmentBind, AttemptStatus::Succeeded),
-        Case::EnvironmentSecretBindFailed(e) => (&e.attempt_id, K::EnvironmentBind, AttemptStatus::Failed),
-        Case::ContactFilled(e) => (&e.attempt_id, K::ContactFill, AttemptStatus::Succeeded),
-        Case::ContactFillFailed(e) => (&e.attempt_id, K::ContactFill, AttemptStatus::Failed),
-        Case::PaymentCardCharged(e) => (&e.attempt_id, K::CardCharge, AttemptStatus::Succeeded),
-        Case::PaymentCardChargeFailed(e) => (&e.attempt_id, K::CardCharge, AttemptStatus::Failed),
+        Case::LoginSignedIn(e) => (&e.attempt_id, &e.item_id, K::LoginSignIn, AttemptStatus::Succeeded),
+        Case::LoginSignInFailed(e) => (&e.attempt_id, &e.item_id, K::LoginSignIn, AttemptStatus::Failed),
+        Case::EnvironmentSecretBound(e) => (&e.attempt_id, &e.item_id, K::EnvironmentBind, AttemptStatus::Succeeded),
+        Case::EnvironmentSecretBindFailed(e) => (&e.attempt_id, &e.item_id, K::EnvironmentBind, AttemptStatus::Failed),
+        Case::ContactFilled(e) => (&e.attempt_id, &e.item_id, K::ContactFill, AttemptStatus::Succeeded),
+        Case::ContactFillFailed(e) => (&e.attempt_id, &e.item_id, K::ContactFill, AttemptStatus::Failed),
+        Case::PaymentCardCharged(e) => (&e.attempt_id, &e.item_id, K::CardCharge, AttemptStatus::Succeeded),
+        Case::PaymentCardChargeFailed(e) => (&e.attempt_id, &e.item_id, K::CardCharge, AttemptStatus::Failed),
     };
-    let current = AttemptState(state.clone());
-    match current.status() {
+    match state.status.as_ref().and_then(AttemptStatus::from_proto) {
         None => return Err(EvolveError::NotStarted),
         Some(AttemptStatus::Started) => {}
         Some(_) => return Err(EvolveError::AlreadyCompleted),
@@ -291,7 +343,10 @@ pub fn evolve(
     }) {
         return Err(EvolveError::ForeignAttempt);
     }
-    if current.use_kind() != Some(kind) {
+    if item_id.as_option() != state.item_id.as_option() {
+        return Err(StateInvariantError("item_id").into());
+    }
+    if state.use_kind != Some(kind.to_proto()) {
         return Err(EvolveError::WrongUseKind);
     }
     state.status = Some(EnumValue::from(status.to_proto_enum()));

@@ -209,11 +209,10 @@ impl Project {
                 return Err(ProjectError::Invalid("project milestone"));
             }
         }
-        let mut membership_ids = BTreeSet::new();
-        for membership in self.memberships.values() {
+        for (key, membership) in &self.memberships {
             if !valid_board_id(&membership.board_id)
                 || !valid_issue_id(&membership.issue_id)
-                || !membership_ids.insert(membership.coordinate())
+                || key != &membership.coordinate()
                 || !valid_optional_date(membership.planned_start_date.as_deref())
                 || !valid_optional_date(membership.planned_target_date.as_deref())
                 || membership
@@ -547,12 +546,16 @@ impl EventDecode for ProjectEvent {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ProjectState {
-    pub projects: BTreeMap<String, Project>,
+    projects: BTreeMap<String, Project>,
 }
 
 impl ProjectState {
+    pub fn into_projects(self) -> impl Iterator<Item = Project> {
+        self.projects.into_values()
+    }
+
     pub fn project(&self, id: &str) -> Option<&Project> {
         self.projects.get(id)
     }
@@ -569,7 +572,7 @@ impl Evolve<ProjectEvent> for ProjectState {
         project.validate()?;
         match self.projects.get(&project.id) {
             Some(current)
-                if current.parent == project.parent && project.revision == current.revision.saturating_add(1) => {}
+                if current.parent == project.parent && current.revision.checked_add(1) == Some(project.revision) => {}
             None if project.revision == 1 => {}
             _ => return Err(ProjectError::Invalid("project event revision")),
         }

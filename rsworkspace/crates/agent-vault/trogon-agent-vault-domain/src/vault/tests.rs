@@ -384,3 +384,32 @@ fn evolve_reports_a_missing_field() {
     };
     assert_eq!(replay([missing]).unwrap_err(), EvolveError::MissingField("vault_id"));
 }
+
+#[test]
+fn an_environment_secret_requires_its_name_at_admission_and_restore() {
+    let id = item(1);
+    assert_eq!(
+        replay([opened(), admitted(&id, ItemKind::EnvironmentSecret, None)]),
+        Err(EvolveError::InvalidState(crate::StateInvariantError("variable_name")))
+    );
+    let valid = vault_with([opened(), admitted(&id, ItemKind::EnvironmentSecret, Some("NAME"))]);
+    let mut snapshot = valid.as_ref().clone();
+    assert_eq!(VaultState::try_from(snapshot.clone()), Ok(valid));
+    snapshot.items[0].variable_name = None;
+    assert_eq!(
+        VaultState::try_from(snapshot),
+        Err(crate::StateInvariantError("variable_name"))
+    );
+}
+
+#[test]
+fn replay_rejects_duplicate_live_variable_names() {
+    assert_eq!(
+        replay([
+            opened(),
+            admitted(&item(1), ItemKind::EnvironmentSecret, Some("NAME")),
+            admitted(&item(2), ItemKind::EnvironmentSecret, Some("NAME")),
+        ]),
+        Err(EvolveError::InvalidState(crate::StateInvariantError("variable_name")))
+    );
+}

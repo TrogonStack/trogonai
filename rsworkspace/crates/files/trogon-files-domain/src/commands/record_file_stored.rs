@@ -4,7 +4,7 @@ use trogonai_proto::convert::timestamp_from_datetime;
 use trogonai_proto::files::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, ClaimCheck, FileImportId};
-use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_status};
+use super::state::{AttemptStatus, FileImportState};
 
 /// Records the stored object of an attempt. The object must lie under
 /// `imports/{file_import_id}/{attempt}/`, so a stored object always names the
@@ -51,8 +51,6 @@ pub enum RecordFileStoredError {
     },
     #[error("stored size {size} exceeds the import cap of {max_bytes} bytes")]
     TooLarge { size: u64, max_bytes: u64 },
-    #[error(transparent)]
-    CorruptState(#[from] StateInvariantError),
 }
 
 impl RecordFileStoredError {
@@ -69,7 +67,6 @@ impl RecordFileStoredError {
             Self::AttemptClosed { .. } => "ATTEMPT_CLOSED",
             Self::ForeignStorageRef { .. } => "FOREIGN_STORAGE_REF",
             Self::TooLarge { .. } => "STORED_SIZE_OVER_CAP",
-            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
         }
     }
 }
@@ -87,7 +84,6 @@ impl Decider for RecordFileStored {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        state.check_invariants()?;
         if !command
             .claim_check
             .storage_ref()
@@ -105,9 +101,9 @@ impl Decider for RecordFileStored {
                 attempt: command.attempt,
             });
         };
-        match attempt_status(attempt)? {
+        match attempt.status {
             AttemptStatus::Unstarted | AttemptStatus::Started { .. } => {
-                let max_bytes = state.max_bytes()?;
+                let max_bytes = attempt.max_bytes;
                 if command.size > max_bytes {
                     return Err(RecordFileStoredError::TooLarge {
                         size: command.size,
@@ -130,7 +126,7 @@ impl Decider for RecordFileStored {
                 if stored
                     .claim_check
                     .as_option()
-                    .is_some_and(|recorded| ClaimCheck::try_from(recorded).as_ref() == Ok(&command.claim_check)) =>
+                    .is_some_and(|recorded| recorded == &command.claim_check.to_proto()) =>
             {
                 Err(RecordFileStoredError::NoChange {
                     file_import_id: command.file_import_id.clone(),

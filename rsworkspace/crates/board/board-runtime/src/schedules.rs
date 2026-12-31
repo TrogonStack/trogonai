@@ -115,7 +115,7 @@ impl Schedules {
         match Box::pin(CommandExecution::new(&self.timers.event_store, &command).execute()).await {
             Ok(_)
             | Err(CommandError::Decision(
-                DecisionError::Decide(RemoveScheduleError::ScheduleNotFound { .. })
+                DecisionError::Rejected(RemoveScheduleError::ScheduleNotFound { .. })
                 | DecisionError::Terminal(trogon_scheduler::ScheduleOutcome::Removed),
             )) => Ok(()),
             Err(error) => Err(error.into()),
@@ -159,7 +159,7 @@ impl Schedules {
         store
             .state::<ScheduleState, ScheduleEvent>(board, Family::Schedule, id)
             .await?
-            .0
+            .into_view()
             .ok_or(ScheduleError::Missing.into())
     }
 
@@ -168,7 +168,7 @@ impl Schedules {
         let cmd = ScheduleCommand { id: id.into(), event };
         let execution = CommandExecution::new(&adapter, &cmd).with_headers(Headers::from_entries([("actor", actor)])?);
         match Box::pin(execution.execute()).await {
-            Ok(written) => written.into_state().0.context("missing schedule after write"),
+            Ok(written) => written.into_state().into_view().context("missing schedule after write"),
             Err(CommandError::Decision(DecisionError::Terminal(_))) => Err(match cmd.event {
                 ScheduleEvent::Created { .. } => ScheduleError::Exists,
                 _ => ScheduleError::Inactive,
@@ -211,7 +211,7 @@ impl Schedules {
             Ok(_)
             | Err(
                 CommandError::Decision(
-                    DecisionError::Decide(CreateScheduleDecideError::AlreadyExists { .. })
+                    DecisionError::Rejected(CreateScheduleDecideError::AlreadyExists { .. })
                     | DecisionError::Terminal(trogon_scheduler::ScheduleOutcome::Removed),
                 )
                 | CommandError::Store(StoreError::Append(SchedulerError::OptimisticConcurrencyConflict { .. })),
@@ -948,10 +948,13 @@ impl Schedules {
         .await;
         match result {
             Ok(written) => Ok(Applied::Taken(
-                written.into_state().0.context("missing schedule after write")?,
+                written
+                    .into_state()
+                    .into_view()
+                    .context("missing schedule after write")?,
             )),
             Err(CommandError::Decision(
-                DecisionError::Decide(ScheduleError::Inactive) | DecisionError::Terminal(_),
+                DecisionError::Rejected(ScheduleError::Inactive) | DecisionError::Terminal(_),
             )) => Ok(Applied::Refused(Self::load(&self.store, board, id).await?)),
             Err(error) => Err(error.into()),
         }

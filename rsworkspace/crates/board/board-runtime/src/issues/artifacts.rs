@@ -74,7 +74,7 @@ impl Store {
             .state::<Artifacts, ArtifactEvent>(board, Family::Artifacts, &format!("artifacts-{}", issue.id))
             .await?;
         let mut items = state
-            .list()?
+            .list()
             .into_iter()
             .filter(|a| a.number > after)
             .take(limit + 1)

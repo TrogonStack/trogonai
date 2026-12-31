@@ -9,7 +9,7 @@ use crate::domain::{
 };
 use crate::grant::GrantState;
 use crate::item::ItemState;
-use crate::vault::VaultState;
+use crate::vault::{Admission, VaultState};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EvidenceError {
@@ -52,8 +52,7 @@ pub struct AdmissionEvidence {
     vault_id: VaultId,
     project_id: ProjectId,
     item_id: ItemId,
-    kind: ItemKind,
-    variable_name: Option<VariableName>,
+    admission: Admission,
 }
 
 impl AdmissionEvidence {
@@ -64,17 +63,14 @@ impl AdmissionEvidence {
         if !vault.is_open() {
             return Err(EvidenceError::VaultNotOpen);
         }
-        let kind = vault
-            .admitted_kind(item_id)
-            .ok_or_else(|| EvidenceError::ItemNotAdmitted {
-                item_id: item_id.clone(),
-            })?;
+        let admission = vault.admission(item_id).ok_or_else(|| EvidenceError::ItemNotAdmitted {
+            item_id: item_id.clone(),
+        })?;
         Ok(Self {
             vault_id,
             project_id,
             item_id: item_id.clone(),
-            kind,
-            variable_name: vault.admitted_variable_name(item_id),
+            admission,
         })
     }
 
@@ -91,11 +87,14 @@ impl AdmissionEvidence {
     }
 
     pub const fn kind(&self) -> ItemKind {
-        self.kind
+        self.admission.kind()
     }
 
     pub fn variable_name(&self) -> Option<&VariableName> {
-        self.variable_name.as_ref()
+        match &self.admission {
+            Admission::EnvironmentSecret(name) => Some(name),
+            _ => None,
+        }
     }
 }
 

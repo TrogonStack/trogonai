@@ -50,7 +50,7 @@ async fn expired_claim_cannot_settle_after_takeover() {
         CommandExecution::new(&store, &claim(stream_id, b"second-owner", 129))
             .execute()
             .await,
-        Err(CommandError::Decision(DecisionError::Decide(LifecycleError::Busy)))
+        Err(CommandError::Decision(DecisionError::Rejected(LifecycleError::Busy)))
     ));
     CommandExecution::new(&store, &claim(stream_id, b"second-owner", 130))
         .execute()
@@ -70,7 +70,7 @@ async fn expired_claim_cannot_settle_after_takeover() {
     };
     assert!(matches!(
         CommandExecution::new(&store, &stale_settlement).execute().await,
-        Err(CommandError::Decision(DecisionError::Decide(
+        Err(CommandError::Decision(DecisionError::Rejected(
             LifecycleError::OwnerMismatch
         )))
     ));

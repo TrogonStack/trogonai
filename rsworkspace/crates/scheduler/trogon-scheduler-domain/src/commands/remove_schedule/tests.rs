@@ -1,4 +1,4 @@
-use buffa::{EnumValue, MessageField};
+use buffa::MessageField;
 use trogon_decider::testing::TestCase;
 use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
@@ -114,53 +114,6 @@ fn errors_display_user_facing_messages() {
         RemoveScheduleError::ScheduleNotFound { id }.to_string(),
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' does not exist"
     );
-    assert_eq!(
-        RemoveScheduleError::Lifecycle(LifecycleError::Missing).to_string(),
-        "state value is missing"
-    );
-    assert_eq!(
-        RemoveScheduleError::Lifecycle(LifecycleError::Unknown(42)).to_string(),
-        "unknown state value: 42"
-    );
-}
-
-#[test]
-fn decide_rejects_invalid_state_values() {
-    TestCase::<RemoveSchedule>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: None,
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(remove_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(RemoveScheduleError::Lifecycle(LifecycleError::Missing));
-
-    TestCase::<RemoveSchedule>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: Some(EnumValue::from(123)),
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(remove_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(RemoveScheduleError::Lifecycle(LifecycleError::Unknown(123)));
-
-    TestCase::<RemoveSchedule>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_UNSPECIFIED)),
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(remove_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(RemoveScheduleError::Lifecycle(LifecycleError::Unknown(0)));
 }
 
 #[test]

@@ -370,7 +370,7 @@ where
 {
     let (_, events) = evaluate_decision(state, command).map_err(|error| match error {
         DecisionError::Terminal(ProviderConnectionOutcome::Revoked) => ProviderConnectionManagementError::Revoked,
-        DecisionError::Decide(source) => source.into(),
+        DecisionError::Rejected(source) => source.into(),
         DecisionError::Evolve(source) => ProviderConnectionManagementError::Evolve(source),
     })?;
     let mut events = events.into_vec();

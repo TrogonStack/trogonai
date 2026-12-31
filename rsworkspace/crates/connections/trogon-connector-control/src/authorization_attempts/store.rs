@@ -188,7 +188,7 @@ impl AuthorizationAttemptStore {
                     CommandError::Decision(DecisionError::Terminal(_)) => {
                         AuthorizationAttemptStoreError::Command(AuthorizationAttemptCommandError::LifecycleConflict)
                     }
-                    CommandError::Decision(DecisionError::Decide(error)) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         AuthorizationAttemptStoreError::Command(error)
                     }
                     other => AuthorizationAttemptStoreError::Append(other.to_string()),
@@ -226,7 +226,7 @@ impl AuthorizationAttemptStore {
                     CommandError::Decision(DecisionError::Terminal(_)) => {
                         AuthorizationAttemptStoreError::Command(AuthorizationAttemptCommandError::LifecycleConflict)
                     }
-                    CommandError::Decision(DecisionError::Decide(error)) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         AuthorizationAttemptStoreError::Command(error)
                     }
                     other => AuthorizationAttemptStoreError::Append(other.to_string()),

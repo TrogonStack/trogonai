@@ -1,7 +1,7 @@
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::convert::DurationConversionError;
 
-use super::domain::{Lifecycle, LifecycleError, ScheduleCreated, ScheduleId};
+use super::domain::{Lifecycle, ScheduleCreated, ScheduleId};
 use super::{CreateSchedule, ScheduleEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -13,8 +13,6 @@ pub enum CreateScheduleDecideError {
         #[from]
         source: DurationConversionError,
     },
-    #[error(transparent)]
-    Lifecycle(#[from] LifecycleError),
 }
 
 impl Decider for CreateSchedule {
@@ -30,7 +28,7 @@ impl Decider for CreateSchedule {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle()? {
+        match state.lifecycle() {
             Lifecycle::Missing => Ok(Decision::event(ScheduleEvent::try_from(ScheduleCreated {
                 id: &command.id,
                 status: command.status,

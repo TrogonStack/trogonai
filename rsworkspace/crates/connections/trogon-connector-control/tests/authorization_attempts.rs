@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_nats::jetstream::{self, kv};
 use buffa::MessageName as _;
+use trogon_decider::Evolve as _;
 use trogon_decider_runtime::{CommandId, EventEncode as _, EventType as _, Terminal as _};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as state_v1;
@@ -354,7 +355,7 @@ fn callback_binding_and_exchange_fence_are_enforced() {
     }
     assert_eq!(
         trogon_decider::evaluate_decision(state.clone(), &wrong).unwrap_err(),
-        trogon_decider::DecisionError::Decide(
+        trogon_decider::DecisionError::Rejected(
             authorization_attempts::AuthorizationAttemptCommandError::CallbackRejected
         )
     );
@@ -370,7 +371,7 @@ fn callback_binding_and_exchange_fence_are_enforced() {
     });
     assert_eq!(
         trogon_decider::evaluate_decision(state, &cancel).unwrap_err(),
-        trogon_decider::DecisionError::Decide(authorization_attempts::AuthorizationAttemptCommandError::ExchangeSent)
+        trogon_decider::DecisionError::Rejected(authorization_attempts::AuthorizationAttemptCommandError::ExchangeSent)
     );
 }
 
@@ -1238,4 +1239,17 @@ fn prerequisites_bind_owner_release_app_and_browser_proof() {
     };
     let cancel = CancelConnectPrerequisites::new(&cancel, &state, 1, None).expect("cancel prerequisites");
     assert!(matches!(cancel.cancel, AttemptTransition::Cancel(_)));
+}
+
+#[test]
+fn replay_rejects_an_attempt_without_a_callback_binding() {
+    let (_, mut events) = begin();
+    let Some(attempts_v1::authorization_attempt_event::Event::Begun(begun)) = events[0].0.event.as_mut() else {
+        panic!("expected authorization begun");
+    };
+    begun.callback = Default::default();
+    assert!(matches!(
+        AuthorizationAttemptState::default().evolve(&events[0]),
+        Err(authorization_attempts::AuthorizationAttemptEvolveError::Invalid(_))
+    ));
 }

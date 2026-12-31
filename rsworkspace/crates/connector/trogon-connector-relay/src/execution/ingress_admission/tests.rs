@@ -10,8 +10,8 @@ use buffa_types::google::protobuf::Timestamp;
 use ed25519_dalek::SigningKey;
 use trogon_aauth_verify::TimeSource;
 use trogon_connection_audit::{AuditAuthorization, AuditEventKind, relay_audit_event_id};
-use trogon_connector_control::connection_grants::{ConnectionGrantRead, ConnectionGrantState};
-use trogon_connector_control::connection_permissions::{ConnectionPermissionRead, ConnectionPermissionState};
+use trogon_connector_control::connection_grants::ConnectionGrantRead;
+use trogon_connector_control::connection_permissions::ConnectionPermissionRead;
 use trogon_connector_control::runtime::ConnectorRuntime;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentId, AgentRevisionRef};
@@ -214,8 +214,8 @@ fn grant_read_for(
     terms: ConnectionGrantTerms,
 ) -> ConnectionGrantRead {
     let mut read = grant_read_with_terms(lifecycle, terms);
-    let present = read.state.present().cloned().expect("present grant");
-    read.state = ConnectionGrantState(grant_state::State {
+    let present = read.present().cloned().expect("present grant");
+    read.state = grant_state::State {
         state: Some(grant_state::state::State::Present(Box::new(
             grant_state::ConnectionGrant {
                 grant_id: grant_ref.grant_id.clone(),
@@ -223,7 +223,7 @@ fn grant_read_for(
                 ..present
             },
         ))),
-    });
+    };
     read.stream_revision = 1;
     read
 }
@@ -413,7 +413,7 @@ fn session_holder(terms: &ConnectionGrantTerms) -> &SessionAttemptHolder {
 
 fn grant_read(lifecycle: ConnectionGrantLifecycle) -> ConnectionGrantRead {
     ConnectionGrantRead {
-        state: ConnectionGrantState(grant_state::State {
+        state: grant_state::State {
             state: Some(grant_state::state::State::Present(Box::new(
                 grant_state::ConnectionGrant {
                     grant_id: MessageField::some(ConnectionGrantId {
@@ -425,22 +425,22 @@ fn grant_read(lifecycle: ConnectionGrantLifecycle) -> ConnectionGrantRead {
                     resource_parent: MessageField::some(project(GRANT_PROJECT)),
                 },
             ))),
-        }),
+        },
         stream_revision: 1,
     }
 }
 
 fn grant_read_with_terms(lifecycle: ConnectionGrantLifecycle, terms: ConnectionGrantTerms) -> ConnectionGrantRead {
-    let present = grant_read(lifecycle).state.present().cloned().expect("present grant");
+    let present = grant_read(lifecycle).present().cloned().expect("present grant");
     ConnectionGrantRead {
-        state: ConnectionGrantState(grant_state::State {
+        state: grant_state::State {
             state: Some(grant_state::state::State::Present(Box::new(
                 grant_state::ConnectionGrant {
                     terms: MessageField::some(terms),
                     ..present
                 },
             ))),
-        }),
+        },
         stream_revision: 1,
     }
 }
@@ -508,7 +508,7 @@ fn permit_read_for_subject(
 ) -> ConnectionPermissionRead {
     ConnectionPermissionRead {
         subject: subject.clone(),
-        state: ConnectionPermissionState(permission_state::State {
+        state: permission_state::State {
             state: Some(permission_state::state::State::Initialized(Box::new(
                 permission_state::InitializedConnectionPermission {
                     subject: MessageField::some(subject.clone()),
@@ -522,7 +522,7 @@ fn permit_read_for_subject(
                     }),
                 },
             ))),
-        }),
+        },
         stream_revision: 1,
     }
 }
@@ -714,17 +714,17 @@ async fn refuses_a_binding_that_is_not_the_grants_proxy_binding() {
     other.binding_id = MessageField::some(ProxyBindingId {
         value: "other-binding".to_owned(),
     });
-    grant.state = ConnectionGrantState(grant_state::State {
+    grant.state = grant_state::State {
         state: Some(grant_state::state::State::Present(Box::new(
             grant_state::ConnectionGrant {
                 terms: MessageField::some(ConnectionGrantTerms {
                     proxy_binding: MessageField::some(other),
                     ..terms()
                 }),
-                ..grant.state.present().cloned().unwrap()
+                ..grant.present().cloned().unwrap()
             },
         ))),
-    });
+    };
     let binding = admitted_binding();
     let invocation = InvocationId {
         value: "invocation-1".to_owned(),
@@ -867,14 +867,14 @@ async fn grant_authority_restrictions_are_enforced_before_the_permit() {
             }],
         }),
     });
-    grant.state = ConnectionGrantState(grant_state::State {
+    grant.state = grant_state::State {
         state: Some(grant_state::state::State::Present(Box::new(
             grant_state::ConnectionGrant {
                 terms: MessageField::some(restricted_terms),
-                ..grant.state.present().cloned().unwrap()
+                ..grant.present().cloned().unwrap()
             },
         ))),
-    });
+    };
     let binding = admitted_binding();
     let invocation = InvocationId {
         value: "invocation-1".to_owned(),
@@ -927,14 +927,14 @@ async fn refuses_expired_and_revoked_grants() {
         ..Default::default()
     });
     let mut expired = grant_read(ConnectionGrantLifecycle::Activated);
-    expired.state = ConnectionGrantState(grant_state::State {
+    expired.state = grant_state::State {
         state: Some(grant_state::state::State::Present(Box::new(
             grant_state::ConnectionGrant {
                 terms: MessageField::some(expired_terms),
-                ..expired.state.present().cloned().unwrap()
+                ..expired.present().cloned().unwrap()
             },
         ))),
-    });
+    };
     let error = adapter(
         FakeGrants(Ok(expired)),
         FakePermits(Ok(permit_read(Some(permit_policy())))),
@@ -1032,15 +1032,15 @@ async fn acceptance_audit_uses_the_request_grant() {
         value: "invocation-1".to_owned(),
     };
     let mut stored = grant_read(ConnectionGrantLifecycle::Activated);
-    let present = stored.state.present().cloned().unwrap();
-    stored.state = ConnectionGrantState(grant_state::State {
+    let present = stored.present().cloned().unwrap();
+    stored.state = grant_state::State {
         state: Some(grant_state::state::State::Present(Box::new(
             grant_state::ConnectionGrant {
                 grant_id: request_grant.grant_id.clone(),
                 ..present
             },
         ))),
-    });
+    };
     let audit = FakeAudit::default();
     let adapter = adapter(
         FakeGrants(Ok(stored)),
@@ -1309,14 +1309,14 @@ async fn resolver_selects_the_grant_confirmation_key() {
     let mut grant_terms = terms();
     grant_terms.confirmation_key_thumbprint = MessageField::some(thumbprint);
     let mut grant = grant_read(ConnectionGrantLifecycle::Activated);
-    grant.state = ConnectionGrantState(grant_state::State {
+    grant.state = grant_state::State {
         state: Some(grant_state::state::State::Present(Box::new(
             grant_state::ConnectionGrant {
                 terms: MessageField::some(grant_terms),
-                ..grant.state.present().cloned().unwrap()
+                ..grant.present().cloned().unwrap()
             },
         ))),
-    });
+    };
     let resolver = ConnectorHttpGrantResolver::new(
         FakeGrants(Ok(grant)),
         vec![proxy_binding()],
@@ -1376,14 +1376,14 @@ async fn resolver_refuses_unknown_and_revoked_grants() {
     let mut grant_terms = terms();
     grant_terms.confirmation_key_thumbprint = MessageField::some(thumbprint);
     let mut revoked = grant_read(ConnectionGrantLifecycle::Revoked);
-    revoked.state = ConnectionGrantState(grant_state::State {
+    revoked.state = grant_state::State {
         state: Some(grant_state::state::State::Present(Box::new(
             grant_state::ConnectionGrant {
                 terms: MessageField::some(grant_terms),
-                ..revoked.state.present().cloned().unwrap()
+                ..revoked.present().cloned().unwrap()
             },
         ))),
-    });
+    };
     let revoked_resolver = ConnectorHttpGrantResolver::new(
         FakeGrants(Ok(revoked)),
         vec![proxy_binding()],

@@ -1,9 +1,9 @@
-use trogon_credential_aggregate::proto::{decode_destroyed_state, decode_write_failed_state, write_requested_to_proto};
+use trogon_credential_aggregate::proto::write_requested_to_proto;
 use trogon_credential_domain::{CredentialIdentity, CredentialKey};
 use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, v1};
+use trogonai_proto::gateway::credentials::v1;
 
-use super::state::{CredentialDecideError, ensure_recorded_identity};
+use super::state::{CredentialDecideError, CredentialPhase, ensure_recorded_identity};
 
 /// Opens a credential's stream, or reopens it after a failed write or a destroy.
 ///
@@ -45,17 +45,17 @@ impl Decider for RequestCredentialWrite {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
+        let current = state.phase();
 
         match current {
-            CredentialStateSnapshotCase::Missing(_) => {}
-            CredentialStateSnapshotCase::WriteFailed(failed) => {
-                ensure_recorded_identity(&decode_write_failed_state(failed)?.0, &command.identity)?;
+            CredentialPhase::Missing => {}
+            CredentialPhase::WriteFailed(failed) => {
+                ensure_recorded_identity(failed, &command.identity)?;
             }
-            CredentialStateSnapshotCase::Destroyed(destroyed) => {
-                ensure_recorded_identity(decode_destroyed_state(destroyed)?.identity(), &command.identity)?;
+            CredentialPhase::Destroyed(destroyed) => {
+                ensure_recorded_identity(destroyed.identity(), &command.identity)?;
             }
-            CredentialStateSnapshotCase::Revoked(_) => {
+            CredentialPhase::Revoked(_) => {
                 return Err(CredentialDecideError::Revoked {
                     credential_id: command.identity.id().clone(),
                 });

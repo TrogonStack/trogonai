@@ -81,7 +81,7 @@ fn agrees_with_history(
         .context("snapshot boundary is absent from the retained history")?;
     Ok(suffix.current_position == history.current_position
         && suffix.events == history.events[boundary + 1..]
-        && replay(snapshot.payload.clone().into(), &suffix.events)?
+        && replay(ScheduleState::try_from(snapshot.payload.clone())?, &suffix.events)?
             == replay(ScheduleState::default(), &history.events)?)
 }
 

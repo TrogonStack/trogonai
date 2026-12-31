@@ -1,22 +1,49 @@
 use std::ops::Deref;
 
-use trogon_credential_aggregate::CredentialProtoDecodeError;
+use trogon_credential_aggregate::CredentialEvolveError;
+use trogon_credential_aggregate::proto::{
+    decode_active_state, decode_cleanup_failed_state, decode_destroy_requested_state, decode_destroyed_state,
+    decode_message_field, decode_pending_write_state, decode_revoked_state, decode_write_failed_state,
+};
 use trogon_credential_domain::{
     CredentialId, CredentialIdentity, CredentialKey, CredentialMetadata, CredentialRef, CredentialStatus,
     CredentialVersion,
 };
 use trogon_decider_runtime::{Evolve, StateSnapshot, Terminal};
-use trogonai_proto::gateway::credentials::{state_v1, v1};
+use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, state_v1, v1};
 
-#[repr(transparent)]
 #[derive(Clone, Debug, PartialEq)]
-pub struct CredentialState(state_v1::CredentialStateSnapshot);
+pub struct CredentialState {
+    snapshot: state_v1::CredentialStateSnapshot,
+    phase: CredentialPhase,
+}
+
+/// The identity or version available to commands at each lifecycle phase.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CredentialPhase {
+    Missing,
+    PendingWrite(CredentialIdentity),
+    WriteFailed(CredentialIdentity),
+    Active(CredentialRef),
+    RotationPending(CredentialRef),
+    Revoked(CredentialRef),
+    DestroyRequested(CredentialRef),
+    Destroyed(CredentialRef),
+    CleanupFailed(CredentialRef),
+}
+
+impl CredentialState {
+    pub(crate) fn phase(&self) -> &CredentialPhase {
+        &self.phase
+    }
+}
 
 impl Default for CredentialState {
     fn default() -> Self {
-        Self(state_v1::CredentialStateSnapshot {
-            state: Some(state_v1::CredentialMissingState {}.into()),
-        })
+        Self {
+            snapshot: trogon_credential_aggregate::initial_state(),
+            phase: CredentialPhase::Missing,
+        }
     }
 }
 
@@ -29,10 +56,10 @@ impl Terminal for CredentialState {
 }
 
 impl Evolve<v1::CredentialEvent> for CredentialState {
-    type Error = trogon_credential_aggregate::CredentialEvolveError;
+    type Error = CredentialEvolveError;
 
     fn evolve(self, event: &v1::CredentialEvent) -> Result<Self, Self::Error> {
-        trogon_credential_aggregate::evolve(self.0, event).map(Self)
+        Self::try_from(trogon_credential_aggregate::evolve(self.snapshot, event)?)
     }
 }
 
@@ -44,32 +71,71 @@ impl Deref for CredentialState {
     type Target = state_v1::CredentialStateSnapshot;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.snapshot
     }
 }
 
 impl AsRef<state_v1::CredentialStateSnapshot> for CredentialState {
     fn as_ref(&self) -> &state_v1::CredentialStateSnapshot {
-        &self.0
+        &self.snapshot
     }
 }
 
-impl From<state_v1::CredentialStateSnapshot> for CredentialState {
-    fn from(value: state_v1::CredentialStateSnapshot) -> Self {
-        Self(value)
+impl TryFrom<state_v1::CredentialStateSnapshot> for CredentialState {
+    type Error = CredentialEvolveError;
+
+    fn try_from(snapshot: state_v1::CredentialStateSnapshot) -> Result<Self, Self::Error> {
+        let phase = match snapshot.state.as_ref().ok_or(CredentialEvolveError::MissingState)? {
+            CredentialStateSnapshotCase::Missing(_) => CredentialPhase::Missing,
+            CredentialStateSnapshotCase::PendingWrite(pending) => {
+                CredentialPhase::PendingWrite(decode_pending_write_state(pending)?)
+            }
+            CredentialStateSnapshotCase::WriteFailed(failed) => {
+                CredentialPhase::WriteFailed(decode_write_failed_state(failed)?.0)
+            }
+            CredentialStateSnapshotCase::Active(active) => CredentialPhase::Active(active_reference("active", active)?),
+            CredentialStateSnapshotCase::RotationPending(pending) => {
+                let active = decode_message_field("rotation_pending.active", &pending.active)?;
+                CredentialPhase::RotationPending(active_reference("rotation_pending.active", active)?)
+            }
+            CredentialStateSnapshotCase::Revoked(revoked) => CredentialPhase::Revoked(decode_revoked_state(revoked)?),
+            CredentialStateSnapshotCase::DestroyRequested(requested) => {
+                CredentialPhase::DestroyRequested(decode_destroy_requested_state(requested)?.0)
+            }
+            CredentialStateSnapshotCase::Destroyed(destroyed) => {
+                CredentialPhase::Destroyed(decode_destroyed_state(destroyed)?)
+            }
+            CredentialStateSnapshotCase::CleanupFailed(failed) => {
+                CredentialPhase::CleanupFailed(decode_cleanup_failed_state(failed)?.0)
+            }
+        };
+        Ok(Self { snapshot, phase })
     }
+}
+
+fn active_reference(
+    field: &'static str,
+    active: &state_v1::ActiveCredentialState,
+) -> Result<CredentialRef, CredentialEvolveError> {
+    let (metadata, previous) = decode_active_state(field, active)?;
+    if !previous
+        .iter()
+        .chain([metadata.reference()])
+        .is_sorted_by(|left, right| left.version() < right.version())
+    {
+        return Err(CredentialEvolveError::RotationVersionNotNewer);
+    }
+    Ok(metadata.reference().clone())
 }
 
 impl From<CredentialState> for state_v1::CredentialStateSnapshot {
     fn from(value: CredentialState) -> Self {
-        value.0
+        value.snapshot
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CredentialDecideError {
-    #[error("credential state snapshot carried no state")]
-    MissingState,
     #[error("credential '{credential_id}' already exists")]
     AlreadyExists { credential_id: CredentialId },
     #[error("credential '{credential_id}' was revoked")]
@@ -107,8 +173,6 @@ pub enum CredentialDecideError {
     MetadataNotActive { status: CredentialStatus },
     #[error("rotated credential version must be newer than current version")]
     RotationVersionNotNewer,
-    #[error("persisted credential state is invalid: {0}")]
-    InvalidProto(#[from] CredentialProtoDecodeError),
 }
 
 pub(crate) fn ensure_active_metadata(metadata: &CredentialMetadata) -> Result<(), CredentialDecideError> {

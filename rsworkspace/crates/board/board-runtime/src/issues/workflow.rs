@@ -305,13 +305,13 @@ impl Store {
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
         match Box::pin(execution.execute()).await {
             Ok(result) => Ok(result.into_state().workflow),
-            Err(CommandError::Decision(DecisionError::Decide(WorkflowMutationError::Workflow(error)))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(WorkflowMutationError::Workflow(error)))) => {
                 Err(error.into())
             }
-            Err(CommandError::Decision(DecisionError::Decide(WorkflowMutationError::Access(error)))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(WorkflowMutationError::Access(error)))) => {
                 Err(error.into())
             }
-            Err(CommandError::Decision(DecisionError::Decide(WorkflowMutationError::Issue(error)))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(WorkflowMutationError::Issue(error)))) => {
                 Err(error.into())
             }
             Err(error) => Err(error.into()),

@@ -1,4 +1,4 @@
-use super::{evolve_error::EvolveError, heartbeat_error::HeartbeatError};
+use super::heartbeat_error::HeartbeatError;
 use trogonai_proto::peers::v1alpha1 as proto;
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum MessageError {
@@ -28,8 +28,10 @@ pub enum MessageError {
     AlreadyDisposed(Box<proto::RecipientReceipt>),
     #[error("invalid message transition")]
     InvalidTransition,
-    #[error("invalid state: {0}")]
-    InvalidState(#[from] EvolveError),
+    #[error("peer identity is not enrolled")]
+    MissingEnrollment,
+    #[error("timestamp '{field}' is outside the supported range")]
+    TimestampRange { field: &'static str },
     #[error("attachment guard: {0}")]
     Guard(#[from] HeartbeatError),
     #[error("invalid value: {0}")]

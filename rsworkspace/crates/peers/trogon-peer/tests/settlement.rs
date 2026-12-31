@@ -77,7 +77,7 @@ fn authoritative_settlement_retains_metadata_and_releases_sender_only_once() {
         for i in 0..16 {
             let sec = if i < 10 { 1 } else { 61 };
             if i == 10 {
-                sender.attachment = enrolled("sender", 61).attachment.clone();
+                sender = renew_attachment(sender, "sender", 61);
             }
             sender = run(sender, &send(i, sec, 2048));
         }
@@ -225,12 +225,9 @@ fn malformed_ack_and_settlement_events_or_internal_proofs_are_refused() {
                 }
             }
             settled.receipt = buffa::MessageField::some(proof.clone());
-            let mut invalid_history = before.clone();
+            let mut invalid_history = before.as_ref().clone();
             invalid_history.dispositions[0] = proof;
-            assert!(
-                AuthoritativeReceipt::from_recipient_history(&invalid_history, &MessageId::new("message_0").unwrap())
-                    .is_err()
-            );
+            assert!(PeerState::try_from(invalid_history).is_err());
         }
         assert!(trogon_peer::commands::state::evolve(sender.clone(), &event).is_err());
     }
@@ -289,27 +286,26 @@ fn core761_routed_ack_and_authoritative_settlement_replay_preserve_message() {
 #[test]
 fn core761_authority_rejects_missing_batch_membership_or_changed_preparation_clock() {
     let prepared = run(inbox(&[0], 1), &prepare(&[0], 20, 3));
-    let id = MessageId::new("message_0").unwrap();
-    let mut missing_member = prepared.clone();
+    let mut missing_member = prepared.as_ref().clone();
     missing_member.batches[0].message_ids.clear();
     assert!(matches!(
-        AuthoritativeReceipt::from_recipient_history(&missing_member, &id),
-        Err(MessageError::InvalidTransition)
+        PeerState::try_from(missing_member),
+        Err(EvolveError::InvalidMessageTransition)
     ));
-    let mut malformed_batch_id = prepared.clone();
+    let mut malformed_batch_id = prepared.as_ref().clone();
     malformed_batch_id.dispositions[0].batch_id = Some("invalid.batch".into());
     assert!(matches!(
-        AuthoritativeReceipt::from_recipient_history(&malformed_batch_id, &id),
-        Err(MessageError::InvalidState(EvolveError::InvalidValue {
+        PeerState::try_from(malformed_batch_id),
+        Err(EvolveError::InvalidValue {
             field: "receipt.batch_id",
             source: PeerValueError::InvalidCharacter
-        }))
+        })
     ));
-    let mut changed_clock = prepared;
+    let mut changed_clock = prepared.as_ref().clone();
     changed_clock.batches[0].prepared_at = trogonai_proto::convert::timestamp_from_datetime(&time(4)).into();
     assert!(matches!(
-        AuthoritativeReceipt::from_recipient_history(&changed_clock, &id),
-        Err(MessageError::InvalidTransition)
+        PeerState::try_from(changed_clock),
+        Err(EvolveError::InvalidMessageTransition)
     ));
 }
 
@@ -417,12 +413,9 @@ fn core761_ack_and_settlement_replay_reject_duplicate_or_fenced_effects() {
         trogon_peer::commands::state::evolve(settled, event),
         Err(EvolveError::InvalidMessageTransition)
     );
-    let mut different_owner = sender;
+    let mut different_owner = sender.as_ref().clone();
     different_owner.enrollment = enrolled("different_sender", 0).enrollment.clone();
-    assert_eq!(
-        trogon_peer::commands::state::evolve(different_owner, event),
-        Err(EvolveError::InvalidMessageTransition)
-    );
+    assert_eq!(PeerState::try_from(different_owner), Err(EvolveError::IdentityMismatch));
 }
 
 #[test]
@@ -449,7 +442,7 @@ fn settlement_binding_rejects_another_sender_or_foreign_tenant_receipt() {
     TestCase::<SettleMessage>::new()
         .given_no_history()
         .when(command)
-        .then_error(MessageError::InvalidState(EvolveError::MissingEnrollment));
+        .then_error(MessageError::MissingEnrollment);
     assert_eq!(
         error(enrolled("other_sender", 0), &settle(&recipient, 0)),
         MessageError::RecipientMismatch
@@ -503,7 +496,7 @@ fn settlement_binding_rejects_another_sender_or_foreign_tenant_receipt() {
 fn prepared_receipt_evidence_requires_matching_batch_membership_time_and_inbox() {
     let state = run(inbox(&[0], 1), &prepare(&[0], 20, 3));
     for mutation in 0..3 {
-        let mut corrupt = state.clone();
+        let mut corrupt = state.as_ref().clone();
         match mutation {
             0 => corrupt.batches[0].message_ids.clear(),
             1 => {
@@ -513,8 +506,8 @@ fn prepared_receipt_evidence_requires_matching_batch_membership_time_and_inbox()
             _ => corrupt.inbox.clear(),
         }
         assert!(matches!(
-            AuthoritativeReceipt::from_recipient_history(&corrupt, &MessageId::new("message_0").unwrap()),
-            Err(MessageError::InvalidTransition)
+            PeerState::try_from(corrupt),
+            Err(EvolveError::InvalidMessageTransition)
         ));
     }
 }
@@ -600,9 +593,9 @@ fn acknowledgment_rejects_a_leap_clock_before_serializing_receipt_time() {
     );
     assert_eq!(
         error(prepared.clone(), &command),
-        MessageError::InvalidState(EvolveError::TimestampRange {
+        MessageError::TimestampRange {
             field: "acknowledged_at"
-        })
+        }
     );
     let ordinary = run(prepared, &acknowledge("batch", 0));
     assert_eq!(ordinary.batches[0].acknowledged_at.seconds, time(0).timestamp());
@@ -741,7 +734,7 @@ fn legacy_terminal_receipts_replay_without_granting_unproven_sender_authority() 
 
 #[test]
 fn legacy_settlement_replay_and_bound_retry_preserve_the_original_saved_receipt() {
-    let mut recipient = run(inbox(&[0], 1), &prepare(&[0], 20, 3));
+    let recipient = run(inbox(&[0], 1), &prepare(&[0], 20, 3));
     let sender = run(enrolled("sender", 0), &send(0, 1, 1));
     let (_, events) = evaluate_decision(sender.clone(), &settle(&recipient, 0)).unwrap();
     let mut event = events.iter().next().unwrap().clone();
@@ -755,8 +748,10 @@ fn legacy_settlement_replay_and_bound_retry_preserve_the_original_saved_receipt(
         error(settled.clone(), &settle(&recipient, 0)),
         MessageError::AlreadySettled(Box::new(old.clone()))
     );
+    let mut recipient = recipient.as_ref().clone();
     recipient.dispositions[0].sender_peer_id = None;
     recipient.inbox[0].disposition.as_option_mut().unwrap().sender_peer_id = None;
+    let recipient = PeerState::try_from(recipient).unwrap();
     assert_eq!(
         error(settled, &settle(&recipient, 0)),
         MessageError::AlreadySettled(Box::new(old))
@@ -796,11 +791,9 @@ fn settlement_replay_rejects_present_malformed_or_foreign_sender_binding() {
 fn authoritative_receipt_rejects_sender_binding_that_disagrees_with_intake() {
     let prepared = run(inbox(&[0], 1), &prepare(&[0], 20, 3));
     for sender in [String::new(), identity("other_sender").peer_id().to_string()] {
-        let mut recipient = prepared.clone();
+        let mut recipient = prepared.as_ref().clone();
         recipient.dispositions[0].sender_peer_id = Some(sender.clone());
         recipient.inbox[0].disposition.as_option_mut().unwrap().sender_peer_id = Some(sender);
-        assert!(
-            AuthoritativeReceipt::from_recipient_history(&recipient, &MessageId::new("message_0").unwrap()).is_err()
-        );
+        assert!(PeerState::try_from(recipient).is_err());
     }
 }

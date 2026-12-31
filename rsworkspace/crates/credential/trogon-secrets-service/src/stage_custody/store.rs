@@ -37,7 +37,7 @@ macro_rules! execute_stage {
             Err(CommandError::Decision(DecisionError::Terminal(_))) => {
                 Err(StageStoreError::Command(StageCommandError::NotStaged))
             }
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(StageStoreError::Command(error)),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(StageStoreError::Command(error)),
             Err(CommandError::Store(StoreError::Append(error))) => {
                 Err(match $self.history.inner().classify_append_failure(&error) {
                     AppendFailure::WriteConflict => StageStoreError::Conflict,
@@ -58,7 +58,7 @@ macro_rules! execute_live {
             .await;
         match result {
             Ok(result) => Ok(result.stream_position().as_u64()),
-            Err(CommandError::Decision(DecisionError::Decide(error))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => {
                 Err(StageStoreError::LiveHistory(error.to_string()))
             }
             Err(CommandError::Store(StoreError::Append(error))) => {

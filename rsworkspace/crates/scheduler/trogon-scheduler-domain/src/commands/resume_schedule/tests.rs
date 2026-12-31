@@ -161,53 +161,6 @@ fn errors_display_user_facing_messages() {
         ResumeScheduleError::AlreadyCompleted { id }.to_string(),
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' has already completed its recurrence"
     );
-    assert_eq!(
-        ResumeScheduleError::Lifecycle(LifecycleError::Missing).to_string(),
-        "state value is missing"
-    );
-    assert_eq!(
-        ResumeScheduleError::Lifecycle(LifecycleError::Unknown(42)).to_string(),
-        "unknown state value: 42"
-    );
-}
-
-#[test]
-fn decide_rejects_invalid_state_values() {
-    TestCase::<ResumeSchedule>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: None,
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(ResumeScheduleError::Lifecycle(LifecycleError::Missing));
-
-    TestCase::<ResumeSchedule>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: Some(EnumValue::from(123)),
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(ResumeScheduleError::Lifecycle(LifecycleError::Unknown(123)));
-
-    TestCase::<ResumeSchedule>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_UNSPECIFIED)),
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(ResumeScheduleError::Lifecycle(LifecycleError::Unknown(0)));
 }
 
 #[test]
@@ -223,11 +176,14 @@ fn deleted_schedule_stays_deleted_across_replayed_creation_pause_and_resume() {
 fn paused_schedule_with_explicit_false_completion_emits_matching_resume() {
     let id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
     TestCase::<ResumeSchedule>::new()
-        .given_state(state_v1::State {
-            state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED)),
-            completed: Some(false),
-            ..Default::default()
-        })
+        .given_state(
+            crate::ScheduleState::try_from(state_v1::State {
+                state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED)),
+                completed: Some(false),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
         .when(resume_job_command(id))
         .then([resumed(id)]);
 }

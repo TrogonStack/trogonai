@@ -1554,7 +1554,7 @@ impl ConnectionGrantWriter {
                     CommandError::Decision(DecisionError::Terminal(_)) => {
                         ConnectionGrantWriteError::Command(ConnectionGrantCommandError::LifecycleConflict)
                     }
-                    CommandError::Decision(DecisionError::Decide(error)) => ConnectionGrantWriteError::Command(error),
+                    CommandError::Decision(DecisionError::Rejected(error)) => ConnectionGrantWriteError::Command(error),
                     CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_)))
                     | CommandError::Admission(AdmissionError::PreconditionConflict(_)) => {
                         ConnectionGrantWriteError::RevisionConflict

@@ -7,7 +7,7 @@ use board_domain::attachment_upload::{
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::{fs::File, io::AsyncSeekExt};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, ReplayError};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_proto::board::uploads::v1;
 
 use super::{
@@ -93,10 +93,7 @@ impl Store {
                 }
                 UploadAction::Finish { .. } => UploadError::OtherObject,
             })),
-            Err(
-                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
-                | CommandError::Replay(ReplayError::Evolve(error)),
-            ) => Ok(Err(error)),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
     }

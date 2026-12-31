@@ -34,9 +34,6 @@ impl Decider for StageTokenBundleCommand {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if state.0.is_some() {
-            return Err(StageCommandError::AlreadyExists);
-        }
         let event = CredentialBundleStaged {
             secret_ref: command.command.secret_ref.clone(),
             attempt_ref: command.command.attempt_ref.clone(),
@@ -195,8 +192,7 @@ impl Decider for RecordStageCleanupDebtCommand {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state
-            .0
-            .as_ref()
+            .present()
             .is_some_and(|staged| staged.cleanup_debt.iter().any(|existing| existing == &command.kind))
         {
             return Err(StageCommandError::AlreadyApplied);

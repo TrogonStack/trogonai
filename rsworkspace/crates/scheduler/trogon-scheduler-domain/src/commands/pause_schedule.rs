@@ -1,6 +1,6 @@
 use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
 
-use super::domain::{Lifecycle, LifecycleError, ScheduleId, SchedulePaused};
+use super::domain::{Lifecycle, ScheduleId, SchedulePaused};
 use super::{PauseSchedule, ScheduleEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -9,8 +9,6 @@ pub enum PauseScheduleError {
     ScheduleNotFound { id: ScheduleId },
     #[error("schedule '{id}' is already paused")]
     AlreadyPaused { id: ScheduleId },
-    #[error(transparent)]
-    Lifecycle(#[from] LifecycleError),
 }
 
 impl Decider for PauseSchedule {
@@ -26,7 +24,7 @@ impl Decider for PauseSchedule {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle()? {
+        match state.lifecycle() {
             Lifecycle::Missing | Lifecycle::Deleted => {
                 Err(PauseScheduleError::ScheduleNotFound { id: command.id.clone() })
             }

@@ -67,11 +67,9 @@ where
                 ));
             }
             if now.timestamp_subsec_nanos() >= 1_000_000_000 {
-                return Err(PeerApplicationError::Evidence(MessageError::InvalidState(
-                    trogon_peer::EvolveError::TimestampRange {
-                        field: "batch.prepared_at",
-                    },
-                )));
+                return Err(PeerApplicationError::Evidence(MessageError::TimestampRange {
+                    field: "batch.prepared_at",
+                }));
             }
             let batch_id = self.ids.batch_id()?;
             let mut batch = proto::PeerBatch {
@@ -130,7 +128,7 @@ where
                         .ok_or(PeerApplicationError::Scope)?;
                     self.replay(owner, reference.peer_id(), &winner, batch).await
                 }
-                Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+                Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
                     MessageError::AlreadyPrepared(prepared),
                 )))) => {
                     let winning_key = PresentationKey::new(
@@ -155,7 +153,7 @@ where
                         if self.store.classify_append_failure(source) == trogon_decider_runtime::AppendFailure::WriteConflict)
                         || matches!(
                             &error,
-                            PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+                            PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
                                 MessageError::Guard(trogon_peer::HeartbeatError::ClockRegression)
                             )))
                         ) =>
@@ -163,7 +161,7 @@ where
                     let (winner, current_position) = self.load_with_position(owner, reference.peer_id()).await?;
                     if matches!(
                         &error,
-                        PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(_)))
+                        PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(_)))
                     ) && current_position <= candidate_position
                     {
                         self.cache.orphan(&key).await?;
@@ -186,7 +184,7 @@ where
                         Err(error)
                     }
                 }
-                Err(error @ PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(_)))) => {
+                Err(error @ PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(_)))) => {
                     self.cache.orphan(&key).await?;
                     Err(error)
                 }

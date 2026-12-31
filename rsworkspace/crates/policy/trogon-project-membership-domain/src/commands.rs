@@ -156,9 +156,7 @@ impl Decider for GrantProjectRole {
                 principal: command.principal.clone(),
             });
         }
-        let demotes_last = held.is_some_and(ProjectRole::is_administrator)
-            && !command.role.is_administrator()
-            && state.administrator_count() == 1;
+        let demotes_last = !command.role.is_administrator() && held.is_some_and(|role| state.last_administrator(role));
         if demotes_last {
             return Err(GrantProjectRoleError::LastAdministrator { project_id });
         }
@@ -237,7 +235,7 @@ impl Decider for RevokeProjectRole {
                 principal: command.principal.clone(),
             });
         };
-        if held.is_administrator() && state.administrator_count() == 1 {
+        if state.last_administrator(held) {
             return Err(RevokeProjectRoleError::LastAdministrator { project_id });
         }
         Ok(Decision::event(membership_event(v1alpha1::ProjectRoleRevoked {

@@ -706,8 +706,8 @@ fn command_errors_preserve_display_and_sources() {
     let read_after_overflow_message = read_after_overflow.to_string();
     let cases: Vec<(TestExecutionError, String)> = vec![
         (
-            CommandError::Decision(DecisionError::Decide(TestDecisionError::Missing)),
-            "decide failed: Missing".to_string(),
+            CommandError::Decision(DecisionError::Rejected(TestDecisionError::Missing)),
+            "command rejected: Missing".to_string(),
         ),
         (
             CommandError::Decision(DecisionError::Evolve(TestCommandError::Missing)),
@@ -1460,7 +1460,7 @@ fn propagates_act_decide_failures_without_append() {
 
     assert!(matches!(
         error,
-        CommandError::Decision(DecisionError::Decide(TestDecisionError::AlreadyDisabled))
+        CommandError::Decision(DecisionError::Rejected(TestDecisionError::AlreadyDisabled))
     ));
     assert!(runtime.stream_write_preconditions.lock().unwrap().is_empty());
     assert!(runtime.appended_events.lock().unwrap().is_empty());
@@ -1502,7 +1502,7 @@ fn propagates_decision_failures() {
 
     assert!(matches!(
         error,
-        CommandError::Decision(DecisionError::Decide(TestDecisionError::AlreadyRegistered))
+        CommandError::Decision(DecisionError::Rejected(TestDecisionError::AlreadyRegistered))
     ));
 }
 
@@ -1523,7 +1523,7 @@ fn reports_the_observed_position_with_a_decision_failure() {
 
     assert!(matches!(
         observed.result,
-        Err(CommandError::Decision(DecisionError::Decide(
+        Err(CommandError::Decision(DecisionError::Rejected(
             TestDecisionError::AlreadyRegistered
         )))
     ));
@@ -1543,7 +1543,7 @@ fn propagates_missing_decision_failures() {
 
     assert!(matches!(
         error,
-        CommandError::Decision(DecisionError::Decide(TestDecisionError::Missing))
+        CommandError::Decision(DecisionError::Rejected(TestDecisionError::Missing))
     ));
 }
 
@@ -1565,7 +1565,7 @@ fn propagates_already_disabled_decision_failures() {
 
     assert!(matches!(
         error,
-        CommandError::Decision(DecisionError::Decide(TestDecisionError::AlreadyDisabled))
+        CommandError::Decision(DecisionError::Rejected(TestDecisionError::AlreadyDisabled))
     ));
 }
 
@@ -1994,7 +1994,7 @@ fn required_register_decision_rejects_present_state() {
     let error = trogon_decider::evaluate_decision(TestState::Present { enabled: true }, &command).unwrap_err();
     assert_eq!(
         error,
-        trogon_decider::DecisionError::Decide(TestDecisionError::AlreadyRegistered)
+        trogon_decider::DecisionError::Rejected(TestDecisionError::AlreadyRegistered)
     );
 }
 
@@ -3021,7 +3021,7 @@ fn a_retry_decides_again_from_what_the_other_writer_left() {
     assert!(
         matches!(
             error,
-            CommandError::Decision(DecisionError::Decide(TestDecisionError::AlreadyRegistered))
+            CommandError::Decision(DecisionError::Rejected(TestDecisionError::AlreadyRegistered))
         ),
         "unexpected error: {error:?}"
     );

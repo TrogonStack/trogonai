@@ -497,21 +497,15 @@ where
         }
     }
 
-    /// Starts from an explicit prebuilt state instead of replayed events.
-    ///
-    /// Reserved for decide guards that defend against states no event history
-    /// can produce, such as corrupted persisted protobuf or a degenerate
-    /// sequence value. Prefer [`given`](Self::given) or
-    /// [`given_no_history`](Self::given_no_history) for any behavior reachable
-    /// through real events.
-    pub fn given_state<State>(mut self, state: State) -> TestCase<C, GivenState<C::State>>
-    where
-        State: Into<C::State>,
-    {
+    /// Starts from valid state, such as a restored snapshot or an exhausted counter.
+    /// Test malformed payloads at the state's [`TryFrom`] boundary and malformed
+    /// events at [`Evolve::evolve`]. Prefer [`given`](Self::given) when a short
+    /// event history can produce the state.
+    pub fn given_state(mut self, state: C::State) -> TestCase<C, GivenState<C::State>> {
         self.completed = true;
         TestCase {
             marker: PhantomData,
-            stage: Some(GivenState { state: state.into() }),
+            stage: Some(GivenState { state }),
             completed: false,
         }
     }
@@ -697,7 +691,7 @@ where
             Err(DecisionError::Terminal(outcome)) => {
                 panic!("then_error(...) expected a domain error, but the stream already ended with {outcome:?}")
             }
-            Err(DecisionError::Decide(error)) => assert_eq!(
+            Err(DecisionError::Rejected(error)) => assert_eq!(
                 error, expected_error,
                 "then_error(...) expected an exact domain error, but the error did not match"
             ),
@@ -837,7 +831,7 @@ where
         Err(DecisionError::Terminal(outcome)) => {
             panic!("then(...) expected events, but the stream already ended with {outcome:?}")
         }
-        Err(DecisionError::Decide(error)) => panic!(
+        Err(DecisionError::Rejected(error)) => panic!(
             "then(...) expected events, but decide(...) returned an error:\nexpected events = {:?}\nactual error = {:?}",
             expected, error,
         ),

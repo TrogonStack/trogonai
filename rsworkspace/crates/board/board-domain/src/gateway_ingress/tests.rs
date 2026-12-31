@@ -394,11 +394,11 @@ fn recording_prunes_expired_records_and_can_record_an_expired_delivery_again() {
 
 #[test]
 fn records_without_an_expiry_are_kept() {
-    let mut state = GatewayIngressState::default();
-    state.0.poison_records.push(state_v1::GatewayPoisonRecord {
-        delivery_id: "Ev01".into(),
-        ..Default::default()
-    });
+    let mut snapshot = state_v1::GatewayIngressStateSnapshot::from(
+        GatewayIngressState::default().evolve(&recorded("Ev01", 1_000)).unwrap(),
+    );
+    snapshot.poison_records[0].expires_at_ms = 0;
+    let state = GatewayIngressState::try_from(snapshot).unwrap();
 
     assert_eq!(state.retained_records(u64::MAX).count(), 1);
     assert!(
@@ -571,4 +571,43 @@ fn an_action_event_for_another_record_does_not_apply() {
     // Events written before actions named their record still apply.
     let resolved = state.evolve(&dismissed("Ev01", 0, 2_000)).unwrap();
     assert!(poison_record_resolved(resolved.record("Ev01").unwrap()));
+}
+
+#[test]
+fn gateway_snapshot_and_replay_preserve_released_location_identity() {
+    let location = slack_location();
+    let released = GatewayBindingState::default()
+        .evolve(&bound(&location, "one"))
+        .unwrap()
+        .evolve(&unbound(&location, "one"))
+        .unwrap();
+    let bytes = released.encode().unwrap();
+    let restored = GatewayBindingState::decode(SnapshotPayloadData::new(&bytes)).unwrap();
+    assert_eq!(restored, released);
+    assert_eq!(
+        restored.evolve(&bound(&github_location(), "two")),
+        Err(GatewayIngressError::StreamMismatch)
+    );
+}
+
+#[test]
+fn incomplete_gateway_snapshots_fail_during_decode() {
+    let binding = state_v1::GatewayBindingStateSnapshot {
+        board_id: "board".into(),
+        ..Default::default()
+    };
+    let bytes = SnapshotPayloadEncode::encode(&binding).unwrap();
+    assert!(matches!(
+        GatewayBindingState::decode(SnapshotPayloadData::new(&bytes)),
+        Err(GatewaySnapshotDecodeError::Domain(GatewayIngressError::InvalidEvent))
+    ));
+    let mut ingress = state_v1::GatewayIngressStateSnapshot::from(
+        GatewayIngressState::default().evolve(&recorded("Ev01", 1_000)).unwrap(),
+    );
+    ingress.integration = Default::default();
+    let bytes = SnapshotPayloadEncode::encode(&ingress).unwrap();
+    assert!(matches!(
+        GatewayIngressState::decode(SnapshotPayloadData::new(&bytes)),
+        Err(GatewaySnapshotDecodeError::Domain(GatewayIngressError::InvalidEvent))
+    ));
 }

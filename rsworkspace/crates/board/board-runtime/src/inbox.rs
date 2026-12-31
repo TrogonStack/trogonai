@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, ReplayError};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_proto::board::inbox::v1;
 
 use crate::constants::PERMISSION_REVIEW_SOURCE_PREFIX;
@@ -350,10 +350,7 @@ impl Store {
         .await;
         match result {
             Ok(_) => Ok(Ok(())),
-            Err(
-                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
-                | CommandError::Replay(ReplayError::Evolve(error)),
-            ) => Ok(Err(error)),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
     }
@@ -412,7 +409,7 @@ impl Store {
         let mut conflicts = 0;
         loop {
             let state = self.inbox_state(board, &recipient).await?;
-            let mut after = state.cursor.map(Cursor);
+            let mut after = state.into_cursor().map(Cursor);
             let mut lookups = InboxSyncLookups::default();
             let mut stale = false;
             loop {
@@ -782,7 +779,7 @@ impl Store {
                 id
             };
             if state
-                .items
+                .items()
                 .get(&source)
                 .is_some_and(|item| item.review_revisions.contains_key(&source_id))
                 || self
@@ -825,7 +822,7 @@ impl Store {
     // new request in the meantime, and only the observed review revision may retire.
     async fn retract_stale_permissions(&self, board: &str, recipient: &InboxOwner, state: &InboxState) -> Result<bool> {
         let mut changed = false;
-        for item in state.items.values() {
+        for item in state.items().values() {
             if !item.reasons.values().any(permission_reason) {
                 continue;
             }
@@ -863,7 +860,7 @@ impl Store {
         let recipient = owner(caller);
         let state = self.inbox_state(board, &recipient).await?;
         let now = current_time();
-        for item in state.items.values() {
+        for item in state.items().values() {
             let Some(reminder) = &item.reminder else {
                 continue;
             };
@@ -930,7 +927,7 @@ impl Store {
         let recipient = owner(caller);
         let state = self.inbox_state(board, &recipient).await?;
         let mut items = Vec::new();
-        for item in state.items.values() {
+        for item in state.items().values() {
             if let Some(view) = self.visible_inbox_item(board, caller, item, &options, now_ms).await? {
                 items.push(view);
             }

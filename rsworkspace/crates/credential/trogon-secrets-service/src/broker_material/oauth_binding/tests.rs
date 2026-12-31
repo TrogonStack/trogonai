@@ -24,7 +24,7 @@ use trogonai_proto::secrets::broker::v1alpha1::{
     AcquisitionEvidence, AcquisitionId, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef,
     ClientCredentialsAcquisition, ReplaceRejectedAccess, StoredOAuthGrant, acquisition_method, acquisition_purpose,
 };
-use trogonai_proto::secrets::credentials::state::v1alpha1::{Credential, State, UnsettledRefresh, state};
+use trogonai_proto::secrets::credentials::state::v1alpha1::{Credential, UnsettledRefresh};
 use trogonai_proto::secrets::credentials::v1alpha1::{
     CredentialConnectionSubject, CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialSubject,
     RefreshTrigger, TokenBundle, credential_subject,
@@ -513,9 +513,7 @@ fn the_credential_history_adapter_preserves_the_immutable_version_and_single_fli
     };
     let history = CredentialHistoryOAuthState::new(FakeHistory {
         snapshot: CredentialHistorySnapshot {
-            state: CredentialHistoryState(State {
-                state: Some(state::State::Present(Box::new(credential))),
-            }),
+            state: CredentialHistoryState::from_query_fixture(credential),
             revision: None,
             stream_id: "credential-stream".to_owned(),
         },

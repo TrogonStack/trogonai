@@ -14,9 +14,37 @@ impl StateSnapshot for TeamState {
     type Payload = TeamStateSnapshot;
 }
 
-impl From<TeamStateSnapshot> for TeamState {
-    fn from(value: TeamStateSnapshot) -> Self {
-        Self(value)
+/// The payload cannot be produced by the team's membership transitions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TeamSnapshotError {
+    #[error("invalid or missing team scope")]
+    Scope,
+    #[error("team revision is missing or inconsistent with the member count")]
+    Revision,
+    #[error("team member identifiers must be nonempty, sorted and unique")]
+    Members,
+}
+
+impl TryFrom<TeamStateSnapshot> for TeamState {
+    type Error = TeamSnapshotError;
+
+    fn try_from(value: TeamStateSnapshot) -> Result<Self, Self::Error> {
+        if value == TeamStateSnapshot::default() {
+            return Ok(Self(value));
+        }
+        let scope = value.scope.as_option().ok_or(TeamSnapshotError::Scope)?;
+        TeamStreamId::parts(scope).map_err(|_| TeamSnapshotError::Scope)?;
+        let revision = value.revision.ok_or(TeamSnapshotError::Revision)?;
+        let ids = &value.member_ids;
+        let count = ids.len() as u64;
+        // Each change after creation adds or removes exactly one member.
+        if count >= revision || (revision - count).is_multiple_of(2) {
+            return Err(TeamSnapshotError::Revision);
+        }
+        if ids.iter().any(|id| id.value.is_empty()) || !ids.is_sorted_by(|a, b| a.value < b.value) {
+            return Err(TeamSnapshotError::Members);
+        }
+        Ok(Self(value))
     }
 }
 
@@ -48,19 +76,7 @@ impl TeamState {
         if self.0.scope.as_option().ok_or(TeamError::MissingTeam)? != scope {
             return Err(TeamError::WrongStream);
         }
-        TeamStreamId::parts(scope)?;
-        let revision = self.0.revision.ok_or(TeamError::InvalidSnapshot)?;
-        let ids = &self.0.member_ids;
-        let count = ids.len() as u64;
-        // Each change after creation adds or removes exactly one member.
-        if count >= revision
-            || (revision - count).is_multiple_of(2)
-            || ids.iter().any(|id| id.value.is_empty())
-            || !ids.is_sorted_by(|a, b| a.value < b.value)
-        {
-            return Err(TeamError::InvalidSnapshot);
-        }
-        Ok(revision)
+        self.0.revision.ok_or(TeamError::MissingTeam)
     }
 
     pub(super) fn next_revision(&self, stream: &TeamStreamId, expected: NonZeroU64) -> Result<u64, TeamError> {

@@ -1,14 +1,12 @@
 use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
 
-use super::domain::{Lifecycle, LifecycleError, ScheduleId, ScheduleRemoved};
+use super::domain::{Lifecycle, ScheduleId, ScheduleRemoved};
 use super::{RemoveSchedule, ScheduleEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RemoveScheduleError {
     #[error("schedule '{id}' does not exist")]
     ScheduleNotFound { id: ScheduleId },
-    #[error(transparent)]
-    Lifecycle(#[from] LifecycleError),
 }
 
 impl Decider for RemoveSchedule {
@@ -24,7 +22,7 @@ impl Decider for RemoveSchedule {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle()? {
+        match state.lifecycle() {
             Lifecycle::Missing | Lifecycle::Deleted => {
                 Err(RemoveScheduleError::ScheduleNotFound { id: command.id.clone() })
             }

@@ -183,12 +183,13 @@ fn disabling_opt_in_atomically_clears_only_matching_sources_and_replay_retains_t
         bind(&mut board, source.clone());
     }
     let encoded = board.snapshot_state().encode().unwrap();
-    let restored = Board::from(
+    let restored = Board::try_from(
         <trogonai_proto::board::state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(
             SnapshotPayloadData::new(&encoded),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let mut restored = restored;
     assert_eq!(restored, board);
     opt_in(&mut restored, "support/a", "worker", "slack", false);
@@ -232,12 +233,13 @@ fn generated_state_and_events_round_trip_without_legacy_json() {
     bind(&mut board, binding("support/a", "worker", "slack:C123"));
 
     let encoded = board.snapshot_state().encode().unwrap();
-    let restored = Board::from(
+    let restored = Board::try_from(
         <trogonai_proto::board::state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(
             SnapshotPayloadData::new(&encoded),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     assert_eq!(restored, board);
 
     let event = board
@@ -292,7 +294,7 @@ fn connector_source_snapshot_requires_matching_channel_key_and_workload_opt_in()
     opt_in(&mut board, "support/a", "worker", "slack", true);
     bind(&mut board, binding("support/a", "worker", "slack:C123"));
     let good = board.snapshot_state().clone();
-    assert!(Board::from(good.clone()).validate().is_ok());
+    assert!(Board::try_from(good.clone()).is_ok());
 
     let mut missing = good.clone();
     missing.connector_sync.clear();
@@ -308,6 +310,24 @@ fn connector_source_snapshot_requires_matching_channel_key_and_workload_opt_in()
         .value = "other".into();
 
     for snapshot in [missing, wrong_channel, wrong_key, wrong_workload] {
-        assert!(Board::from(snapshot).validate().is_err());
+        assert!(Board::try_from(snapshot).is_err());
     }
+}
+
+#[test]
+fn replay_rejects_connector_bindings_without_opt_in_before_mutating_the_board() {
+    let mut source = board();
+    opt_in(&mut source, "support/a", "worker", "slack", true);
+    let bind = source
+        .decide(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(binding(
+            "support/a",
+            "worker",
+            "slack:C123",
+        ))))
+        .unwrap();
+    let mut target = board();
+    let before = target.snapshot_state().clone();
+    assert!(target.apply(&bind).is_err());
+    assert_eq!(target.snapshot_state(), &before);
+    assert_eq!(target.connector_sources().count(), 0);
 }

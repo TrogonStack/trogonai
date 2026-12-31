@@ -358,6 +358,27 @@ fn registration_rejects_unknown_fields_in_retained_configuration_bytes() {
 }
 
 #[test]
+fn restore_rejects_an_absent_state_or_a_pending_connection_without_its_binding() {
+    assert_eq!(
+        ProviderConnectionState::try_from(state_v1::State::default()),
+        Err(ProviderConnectionValidationError::MissingState)
+    );
+    let mut wire = evolve(
+        ProviderConnectionState::default().into(),
+        &registered_event(&registration()),
+    )
+    .expect("registration event replays");
+    let Some(state_v1::state::State::Present(connection)) = wire.state.as_mut() else {
+        panic!("registration must create a connection");
+    };
+    connection.bindings.clear();
+    assert_eq!(
+        ProviderConnectionState::try_from(wire),
+        Err(ProviderConnectionValidationError::MissingBindings)
+    );
+}
+
+#[test]
 fn replay_rejects_invalid_events_and_unknown_variants() {
     let registration = registration();
     let registered = registered_event(&registration);

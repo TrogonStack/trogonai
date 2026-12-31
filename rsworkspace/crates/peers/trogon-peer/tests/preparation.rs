@@ -65,7 +65,7 @@ fn rejects_skipped_foreign_duplicate_and_reordered_selection() {
 fn oldest_unacknowledged_batch_replays_original_identity_and_time_after_expiry() {
     let mut state = run(inbox(&[0, 1], 1), &prepare(&[0], 50, 3));
     let original = state.batches[0].clone();
-    state.attachment = enrolled("recipient", 4000).attachment.clone();
+    state = renew_attachment(state, "recipient", 4000);
     assert_eq!(
         error(state.clone(), &prepare(&[1], 60, 4001)),
         MessageError::AlreadyPrepared(Box::new(original))
@@ -88,11 +88,11 @@ fn expiry_and_unavailable_first_outcomes_exclude_preparation() {
             inbox(&[0, 1], 1),
             &DisposeMessage::new(evidence(0, 1), disposition, time(seconds)),
         );
-        state.attachment = enrolled("recipient", seconds).attachment.clone();
+        state = renew_attachment(state, "recipient", seconds);
         assert_eq!(error(state, &prepare(&[0], 20, seconds)), MessageError::InvalidPlan);
     }
     let mut state = inbox(&[0], 1);
-    state.attachment = enrolled("recipient", 3601).attachment.clone();
+    state = renew_attachment(state, "recipient", 3601);
     assert_eq!(error(state, &prepare(&[0], 20, 3601)), MessageError::InvalidPlan);
 }
 #[test]
@@ -239,19 +239,16 @@ fn core760_replay_requires_live_attachment_valid_ordinals_and_batch_identity() {
         Err(EvolveError::InvalidMessageTransition)
     );
     for ordinals in [[Some(0), Some(2)], [Some(1), Some(1)]] {
-        let mut history = before.clone();
+        let mut history = before.as_ref().clone();
         for (entry, ordinal) in history.inbox.iter_mut().zip(ordinals) {
             entry.intake_ordinal = ordinal;
         }
-        assert_eq!(
-            trogon_peer::commands::state::evolve(history, &original),
-            Err(EvolveError::InvalidMessageTransition)
-        );
+        assert_eq!(PeerState::try_from(history), Err(EvolveError::InvalidMessageTransition));
     }
-    let mut damaged = before;
+    let mut damaged = before.as_ref().clone();
     damaged.inbox[0].message.as_option_mut().unwrap().content_size_bytes = Some(0);
     assert!(matches!(
-        trogon_peer::commands::state::evolve(damaged, &original),
+        PeerState::try_from(damaged),
         Err(EvolveError::InvalidValue { field: "content", .. })
     ));
 }
@@ -312,10 +309,10 @@ fn preparation_replay_rejects_missing_selection_bad_batch_identity_and_expired_l
         trogon_peer::commands::state::evolve(prepared, events.iter().next().unwrap()),
         Err(EvolveError::InvalidMessageTransition)
     );
-    let mut inconsistent = before;
+    let mut inconsistent = before.as_ref().clone();
     inconsistent.inbox[0].disposition = buffa::MessageField::some(proto::RecipientReceipt::default());
     assert_eq!(
-        trogon_peer::commands::state::evolve(inconsistent, events.iter().next().unwrap()),
+        PeerState::try_from(inconsistent),
         Err(EvolveError::InvalidMessageTransition)
     );
 }
@@ -363,7 +360,7 @@ fn prepared_outcome_cannot_arrive_through_a_terminal_disposal_event() {
 #[test]
 fn preparation_rejects_corrupted_inbox_metadata_and_ambiguous_order() {
     for mutation in 0..3 {
-        let mut state = inbox(&[0, 1], 1);
+        let mut state = inbox(&[0, 1], 1).as_ref().clone();
         match mutation {
             0 => {
                 let mut metadata = state.inbox[0].message.as_option().unwrap().clone();
@@ -373,10 +370,7 @@ fn preparation_rejects_corrupted_inbox_metadata_and_ambiguous_order() {
             1 => state.inbox[0].intake_ordinal = Some(0),
             _ => state.inbox[1].intake_ordinal = state.inbox[0].intake_ordinal,
         }
-        assert!(matches!(
-            error(state, &prepare(&[0, 1], 20, 3)),
-            MessageError::InvalidState(_)
-        ));
+        assert!(PeerState::try_from(state).is_err());
     }
 }
 
@@ -389,8 +383,7 @@ fn preparation_replay_cannot_create_receipts_for_messages_absent_from_intake() {
         trogon_peer::commands::state::evolve(before.clone(), original).unwrap(),
         prepared
     );
-    let mut absent = before.clone();
-    absent.inbox.clear();
+    let absent = enrolled("recipient", 0);
     assert_eq!(
         trogon_peer::commands::state::evolve(absent, original),
         Err(EvolveError::InvalidMessageTransition)
@@ -409,8 +402,8 @@ fn preparation_replay_cannot_create_receipts_for_messages_absent_from_intake() {
 
 #[test]
 fn preparation_cannot_reuse_a_retired_batch_id() {
-    let mut before = run(inbox(&[0], 1), &prepare(&[0], 20, 3));
-    before.batches[0].acknowledged_at = trogonai_proto::convert::timestamp_from_datetime(&time(3)).into();
+    let before = run(inbox(&[0], 1), &prepare(&[0], 20, 3));
+    let before = run(before, &acknowledge("batch", 3));
     assert_eq!(error(before, &prepare(&[0], 20, 3)), MessageError::Conflict);
 }
 
@@ -464,8 +457,8 @@ fn preparation_cannot_emit_a_receipt_with_non_protobuf_leap_nanoseconds() {
         .unwrap();
     assert_eq!(
         error(state, &make(leap)),
-        MessageError::InvalidState(EvolveError::TimestampRange {
+        MessageError::TimestampRange {
             field: "receipt.decided_at"
-        })
+        }
     );
 }

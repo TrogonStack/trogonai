@@ -1,5 +1,5 @@
 use super::domain::{AttachmentRef, PeerId, TrustedPeerOwner};
-use super::state::{self, EvolveError, PeerState};
+use super::state::{self, PeerState};
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
@@ -20,8 +20,6 @@ pub enum DetachError {
     ClockRegression,
     #[error("detach timestamp is outside the supported range")]
     TimestampRange,
-    #[error("invalid peer state: {0}")]
-    InvalidState(#[from] EvolveError),
 }
 
 #[derive(Debug, Clone)]
@@ -54,13 +52,12 @@ impl Decider for Detach {
         self.attachment.peer_id()
     }
     fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, DetachError> {
-        let enrollment = state.enrollment.as_option().ok_or(DetachError::MissingEnrollment)?;
-        let identity = state::parse_enrollment(enrollment)?;
+        let identity = state.facts.as_ref().ok_or(DetachError::MissingEnrollment)?.identity();
         if identity.owner() != &command.owner {
             return Err(DetachError::OwnerMismatch);
         }
-        let previous = state.attachment.as_option().ok_or(EvolveError::InvalidAttachment)?;
-        state::validate_attachment(enrollment, previous)?;
+        let previous = state.attachment.as_option().ok_or(DetachError::Fenced)?;
+
         if command.attachment.peer_id() != identity.peer_id()
             || previous.attachment_ref.connector_id.as_deref() != Some(command.attachment.connector_id().as_str())
             || previous.attachment_ref.generation != Some(command.attachment.generation())
@@ -72,8 +69,8 @@ impl Decider for Detach {
         {
             return Err(DetachError::AlreadyDetached);
         }
-        let observed = state::read_time(previous.observed_at.as_option(), "attachment.observed_at")?;
-        if command.now < observed {
+
+        if state::compare_time(&previous.observed_at, command.now).is_gt() {
             return Err(DetachError::ClockRegression);
         }
         if !(-62_135_596_800..=253_402_300_799).contains(&command.now.timestamp())

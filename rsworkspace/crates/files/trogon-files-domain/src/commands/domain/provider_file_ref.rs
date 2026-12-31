@@ -142,11 +142,24 @@ impl ProviderFileRef {
     /// a GitHub repository's owner and name are left out, so a renamed
     /// repository still names the same import (ADR#0108, section 2).
     pub fn same_identity(&self, other: &Self) -> bool {
-        let mut mine = Vec::new();
-        let mut theirs = Vec::new();
-        self.write_identity(&mut mine);
-        other.write_identity(&mut theirs);
-        mine == theirs
+        self.matches_identity(&other.to_proto())
+    }
+
+    pub(crate) fn matches_identity(&self, recorded: &types::ProviderFileRef) -> bool {
+        match (self, recorded.kind.as_ref()) {
+            (Self::SlackFile(slack), Some(Kind::SlackFile(other))) => {
+                slack.team_id == other.team_id
+                    && slack.file_id == other.file_id
+                    && slack.provider_revision == other.provider_revision
+            }
+            (Self::GitHubReleaseAsset(asset), Some(Kind::GithubReleaseAsset(other))) => {
+                asset.installation_id.get() == other.installation_id
+                    && asset.repository_id.get() == other.repository_id
+                    && asset.asset_id.get() == other.asset_id
+                    && asset.provider_revision == other.provider_revision
+            }
+            _ => false,
+        }
     }
 
     pub fn to_proto(&self) -> types::ProviderFileRef {

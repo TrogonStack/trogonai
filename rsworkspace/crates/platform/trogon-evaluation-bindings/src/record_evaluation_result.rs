@@ -86,10 +86,10 @@ impl Decider for RecordEvaluationResult {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if !matches!(state.status, BindingStatus::Bound(_)) {
+        if !matches!(state.status(), BindingStatus::Bound(_)) {
             return Err(EvaluationBindingDecideError::NotFound);
         }
-        if state.recorded_results.contains(command.result_id()) {
+        if state.recorded_results().contains(command.result_id()) {
             return Err(EvaluationBindingDecideError::ResultAlreadyRecorded);
         }
         // Surface first, then vocabulary: neither refusal says which finding or term tripped it.

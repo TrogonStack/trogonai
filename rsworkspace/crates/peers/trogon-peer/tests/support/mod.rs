@@ -35,6 +35,11 @@ pub fn enrolled(session: &str, seconds: i64) -> PeerState {
         ),
     )
 }
+pub fn renew_attachment(state: PeerState, session: &str, seconds: i64) -> PeerState {
+    let mut payload: trogonai_proto::peers::state_v1alpha1::PeerState = state.into();
+    payload.attachment = enrolled(session, seconds).attachment.clone();
+    PeerState::try_from(payload).unwrap()
+}
 pub fn run<C: Decider<State = PeerState, Event = proto::PeerEvent>>(state: PeerState, command: &C) -> PeerState
 where
     C::DecideError: std::fmt::Debug,
@@ -50,7 +55,7 @@ where
     trogon_decider::EvolveError<C>: std::fmt::Debug,
 {
     match evaluate_decision(state, command).unwrap_err() {
-        DecisionError::Decide(e) => Ok(e),
+        DecisionError::Rejected(e) => Ok(e),
         other => Err(other),
     }
     .unwrap()

@@ -78,7 +78,7 @@ fn only_a_task_completion_carries_outputs() {
     };
     assert!(matches!(
         evaluate_decision(claimed(), &release),
-        Err(DecisionError::Decide(ThreadError::Invalid(_)))
+        Err(DecisionError::Rejected(ThreadError::Invalid(_)))
     ));
 }
 
@@ -93,7 +93,7 @@ fn a_stale_epoch_is_rejected_by_the_thread() {
     };
     assert!(matches!(
         evaluate_decision(claimed(), &stale),
-        Err(DecisionError::Decide(ThreadError::Task(_)))
+        Err(DecisionError::Rejected(ThreadError::Task(_)))
     ));
 }
 

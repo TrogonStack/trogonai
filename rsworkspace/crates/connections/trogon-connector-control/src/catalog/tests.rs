@@ -130,7 +130,7 @@ fn rejects_a_digest_over_different_bytes() {
     command.0.definition_digest = digest(b"other").into();
     assert!(matches!(
         evaluate_decision(ReleaseState::default(), &command),
-        Err(DecisionError::Decide(ConnectorReleaseDecideError::DigestMismatch))
+        Err(DecisionError::Rejected(ConnectorReleaseDecideError::DigestMismatch))
     ));
 }
 
@@ -199,7 +199,7 @@ fn refuses_standing_changes_for_a_different_release_identity() {
         block.0.release_id = id;
         assert!(matches!(
             evaluate_decision(state.clone(), &block),
-            Err(DecisionError::Decide(ConnectorReleaseDecideError::IdentityMismatch))
+            Err(DecisionError::Rejected(ConnectorReleaseDecideError::IdentityMismatch))
         ));
         blocked.resource_parent = block.0.resource_parent.clone();
         blocked.release_id = block.0.release_id.clone();

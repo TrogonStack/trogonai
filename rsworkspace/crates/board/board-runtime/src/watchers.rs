@@ -481,7 +481,8 @@ impl Watchers {
         let execution = CommandExecution::new(&self.dead_letters, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(DEAD_LETTER_RETRIES)?);
         match Box::pin(execution.execute()).await {
-            Ok(_) | Err(CommandError::Decision(DecisionError::Decide(DeadLetterDecideError::AlreadyDeadLettered))) => {
+            Ok(_)
+            | Err(CommandError::Decision(DecisionError::Rejected(DeadLetterDecideError::AlreadyDeadLettered))) => {
                 Ok(())
             }
             Err(error) => Err(error.into()),

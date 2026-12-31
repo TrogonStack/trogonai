@@ -255,7 +255,7 @@ impl BoardSchemas {
             Err(CommandError::Decision(DecisionError::Terminal(registrations))) => registrations
                 .registration_error(&command.schema)
                 .ok_or(BoardSchemaError::TooMany)?,
-            Err(CommandError::Decision(DecisionError::Decide(error))) => error,
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => error,
             Err(
                 CommandError::Store(StoreError::Append(JournalError::Conflict))
                 | CommandError::Admission(AdmissionError::PreconditionConflict(_)),

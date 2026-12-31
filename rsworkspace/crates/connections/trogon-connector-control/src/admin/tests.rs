@@ -18,7 +18,7 @@ impl Clock for FixedClock {
 #[derive(Default)]
 struct MemoryStore {
     releases: Mutex<HashMap<String, (ConnectorRelease, u64)>>,
-    apps: Mutex<HashMap<(String, String), (ProviderApp, u64)>>,
+    apps: Mutex<HashMap<(String, String), (ProviderAppState, u64)>>,
     release_commands: Mutex<HashMap<(String, String, String), u64>>,
     app_commands: Mutex<HashMap<(String, String, String), u64>>,
     command_count: AtomicUsize,
@@ -96,10 +96,10 @@ fn release_state(command: &PublishRelease) -> ConnectorRelease {
     state.present().cloned().expect("present")
 }
 
-fn app_state(command: &ReserveApp) -> ProviderApp {
+fn app_state(command: &ReserveApp) -> ProviderAppState {
     let (state, events) = evaluate_decision(ProviderAppState::default(), command).expect("decide");
     assert_eq!(events.len(), 1);
-    state.present().cloned().expect("present")
+    state
 }
 
 impl AdminStore for MemoryStore {
@@ -295,19 +295,14 @@ impl AdminStore for MemoryStore {
         let key = (format!("{parent:?}"), id);
         let mut apps = self.apps.lock().expect("lock");
         let (app, revision) = apps.get_mut(&key).expect("app");
-        let state = ProviderAppState(trogonai_proto::connections::provider_apps::state::v1alpha1::State {
-            state: Some(
-                trogonai_proto::connections::provider_apps::state::v1alpha1::state::State::Present(Box::new(
-                    app.clone(),
-                )),
-            ),
-        });
-        let (state, events) = evaluate_decision(state, &command).expect("decide");
+        let (state, events) = evaluate_decision(app.clone(), &command).expect("decide");
         assert_eq!(events.len(), 1);
-        *app = state.present().cloned().expect("present");
+        *app = state;
         *revision += 1;
         let parent_key = format!("{parent:?}");
         let app_id = app
+            .present()
+            .expect("present")
             .provider_app_id
             .as_option()
             .map(|id| id.value.clone())
@@ -343,7 +338,7 @@ impl AdminStore for MemoryStore {
             .lock()
             .expect("lock")
             .get(&(format!("{parent:?}"), app_id.to_owned()))
-            .cloned())
+            .map(|(state, revision)| (state.present().cloned().expect("present"), *revision)))
     }
 
     async fn list_apps(
@@ -359,7 +354,8 @@ impl AdminStore for MemoryStore {
             .expect("lock")
             .iter()
             .filter(|((parent, _), _)| parent == &key)
-            .map(|(_, (app, revision))| resources_v1::ProviderAppResource {
+            .map(|(_, (state, revision))| (state.present().expect("present"), revision))
+            .map(|(app, revision)| resources_v1::ProviderAppResource {
                 resource: resources_v1::ProviderAppResourceName {
                     resource_parent: app.resource_parent.clone(),
                     provider_app_id: app.provider_app_id.clone(),

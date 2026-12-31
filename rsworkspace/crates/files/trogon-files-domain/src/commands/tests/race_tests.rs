@@ -109,7 +109,7 @@ async fn sweeper_deciding_on_the_workers_read_position_conflicts() {
     assert!(
         matches!(
             error,
-            CommandError::Decision(DecisionError::Decide(
+            CommandError::Decision(DecisionError::Rejected(
                 AbandonFileImportAttemptError::AttemptClosed { .. }
             ))
         ),

@@ -642,7 +642,7 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
             prepared,
             &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::Orphaned)
         ),
-        Err(DecisionError::Decide(ConnectionGrantCommandError::Invalid(
+        Err(DecisionError::Rejected(ConnectionGrantCommandError::Invalid(
             "revocation reason is invalid"
         )))
     ));

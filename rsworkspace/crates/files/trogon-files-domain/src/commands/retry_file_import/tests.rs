@@ -2,6 +2,7 @@ use trogon_decider::Evolve;
 use trogon_decider::testing::TestCase;
 
 use super::*;
+use crate::commands::StateInvariantError;
 use crate::commands::domain::FetchFailureReason;
 use crate::commands::tests::{
     attempt, connection, connection_changed, failed, file_import_id, requested, requester, retried, shared, started,
@@ -187,7 +188,7 @@ fn only_no_change_counts_as_success() {
 /// `u32::MAX` cannot exist without `u32::MAX - 1` before it. Exhaustion itself
 /// is covered by `AttemptNumber::next`.
 #[test]
-fn retry_over_attempt_numbers_out_of_sequence_is_corrupt_state() {
+fn restoration_rejects_attempt_numbers_out_of_sequence_before_retry() {
     let replayed = [
         requested("board:thread-1", "connection-a"),
         failed(1, FetchFailureReason::ProviderUnavailable),
@@ -197,14 +198,11 @@ fn retry_over_attempt_numbers_out_of_sequence_is_corrupt_state() {
     .unwrap();
     let mut snapshot = replayed.as_ref().clone();
     snapshot.attempts[0].number = u32::MAX;
-    let state = FileImportState::from(snapshot);
-    TestCase::<RetryFileImport>::new()
-        .given_state(state)
-        .when(retry("board:thread-1", u32::MAX, "connection-a"))
-        .then_error(RetryFileImportError::CorruptState(
-            StateInvariantError::AttemptOutOfSequence {
-                attempt: u32::MAX,
-                expected: 1,
-            },
-        ));
+    assert_eq!(
+        FileImportState::try_from(snapshot),
+        Err(StateInvariantError::AttemptOutOfSequence {
+            attempt: u32::MAX,
+            expected: 1
+        })
+    );
 }

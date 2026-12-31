@@ -327,7 +327,10 @@ fn command_rejections_map_to_acknowledgeable_wakeup_outcomes() {
         .unwrap(),
         RRuleWakeupOutcome::DuplicateStale
     );
-    let rejected = wakeup_outcome_from_rejection(RecordScheduleOccurrenceError::MissingStateValue).unwrap_err();
+    let rejected = wakeup_outcome_from_rejection(RecordScheduleOccurrenceError::OccurrenceSequence {
+        source: crate::commands::domain::ScheduleOccurrenceSequenceError::Overflow,
+    })
+    .unwrap_err();
     assert!(matches!(rejected, RRuleWakeupError::CommandRejected { .. }));
     assert!(!rejected.is_transient());
 }
@@ -347,8 +350,8 @@ fn command_storage_errors_are_classified_for_redelivery() {
     assert!(matches!(append, RRuleWakeupError::CommandTransient { .. }));
 
     for error in [
-        CommandError::Replay(ReplayError::Evolve(EvolveError::UnsupportedEvent)),
-        CommandError::Decision(DecisionError::Evolve(EvolveError::UnsupportedEvent)),
+        CommandError::Replay(ReplayError::Evolve(crate::EvolveError::UnsupportedEvent.into())),
+        CommandError::Decision(DecisionError::Evolve(crate::EvolveError::UnsupportedEvent.into())),
     ] {
         let permanent = command_error::<MemoryStoreError, MemoryStoreError>(error);
         assert!(!permanent.is_transient());

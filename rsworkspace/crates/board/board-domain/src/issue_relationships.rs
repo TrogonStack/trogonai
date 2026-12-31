@@ -64,7 +64,8 @@ pub struct IssueRelationships {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[repr(transparent)]
+#[serde(try_from = "state_v1::IssueGraphSnapshot")]
 pub struct IssueGraph(state_v1::IssueGraphSnapshot);
 
 impl Eq for IssueGraph {}
@@ -77,9 +78,19 @@ impl Deref for IssueGraph {
     }
 }
 
-impl From<state_v1::IssueGraphSnapshot> for IssueGraph {
-    fn from(value: state_v1::IssueGraphSnapshot) -> Self {
-        Self(value)
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("issue hierarchy snapshot contains inconsistent parent and child indexes")]
+pub struct InconsistentHierarchyError;
+
+impl TryFrom<state_v1::IssueGraphSnapshot> for IssueGraph {
+    type Error = InconsistentHierarchyError;
+
+    fn try_from(value: state_v1::IssueGraphSnapshot) -> Result<Self, Self::Error> {
+        let graph = Self(value);
+        if !graph.has_consistent_hierarchy() {
+            return Err(InconsistentHierarchyError);
+        }
+        Ok(graph)
     }
 }
 
@@ -425,7 +436,7 @@ impl GraphIndex {
 
 impl IssueGraph {
     /// Check the redundant hierarchy indexes before trusting a persisted replay position.
-    pub fn has_consistent_hierarchy(&self) -> bool {
+    fn has_consistent_hierarchy(&self) -> bool {
         let parents: BTreeMap<_, _> = self
             .parents
             .iter()
@@ -630,11 +641,20 @@ impl SnapshotPayloadEncode for IssueGraph {
     }
 }
 
+#[derive(Debug, Error)]
+pub enum IssueGraphSnapshotDecodeError {
+    #[error(transparent)]
+    Protobuf(#[from] trogonai_proto::board::relationships::RelationshipStateSnapshotPayloadError),
+    #[error(transparent)]
+    Hierarchy(#[from] InconsistentHierarchyError),
+}
+
 impl SnapshotPayloadDecode for IssueGraph {
-    type Error = <state_v1::IssueGraphSnapshot as SnapshotPayloadDecode>::Error;
+    type Error = IssueGraphSnapshotDecodeError;
 
     fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        <state_v1::IssueGraphSnapshot as SnapshotPayloadDecode>::decode(payload).map(Self)
+        let state = <state_v1::IssueGraphSnapshot as SnapshotPayloadDecode>::decode(payload)?;
+        Ok(Self::try_from(state)?)
     }
 }
 

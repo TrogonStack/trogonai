@@ -32,7 +32,7 @@ ADMISSION_CONTRACTS = (
     (ADMISSION, "deref", "borrow the original checked state",
      "4674edcdd39cdbff4ea6197a7ed21010aa7eecefecacbe50d39a806e2ad242f9"),
     (EVALUATE, "evaluate_decision", "check admission once before deciding and handling the decision",
-     "51e55ca7d4fc809b3eff7c8c67a16b6e3da6c6c71b4c784be1506109c6f1440d"),
+     "52b7d2b3610618c5420b1ade2d2ba5f7c6cfcca34b425100bd906b062bb92ac2"),
 )
 
 
@@ -89,7 +89,7 @@ def extract(tools, workspace, crate, output):
 def mutation(path, control):
     text = path.read_text()
     if control in ("admitDeleted", "acceptDeleted") and path.name == EVOLVE.name:
-        old = "matches!(self.lifecycle(), Ok(Lifecycle::Deleted)).then_some(&ScheduleOutcome::Removed)"
+        old = "matches!(self.lifecycle(), Lifecycle::Deleted).then_some(&ScheduleOutcome::Removed)"
         new = "None"
     elif control == "acceptDeleted":
         old = "Lifecycle::Missing | Lifecycle::Deleted =>"

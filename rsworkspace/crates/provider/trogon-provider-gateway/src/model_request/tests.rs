@@ -31,7 +31,7 @@ fn only_accepts_the_pinned_model_and_a_streaming_request() {
 
 #[test]
 fn derives_the_exact_native_endpoint_from_active_model_configuration() {
-    let state = ProviderConnectionState::from(state_v1::State {
+    let state = state_v1::State {
         state: Some(state_v1::state::State::Present(Box::new(
             state_v1::ProviderConnection {
                 lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
@@ -63,7 +63,7 @@ fn derives_the_exact_native_endpoint_from_active_model_configuration() {
                 ..Default::default()
             },
         ))),
-    });
+    };
     assert_eq!(
         responses_uri(&state, "pinned-model").unwrap(),
         "https://api.openai.com/v1/responses".parse::<Uri>().unwrap()
@@ -93,7 +93,7 @@ fn derives_the_exact_anthropic_messages_endpoint_and_protocol_headers() {
             )),
         ),
     };
-    let state = ProviderConnectionState::from(state_v1::State {
+    let state = state_v1::State {
         state: Some(state_v1::state::State::Present(Box::new(
             state_v1::ProviderConnection {
                 lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
@@ -135,7 +135,7 @@ fn derives_the_exact_anthropic_messages_endpoint_and_protocol_headers() {
                 ..Default::default()
             },
         ))),
-    });
+    };
     let model = "claude-sonnet-4-5-20250929";
     assert_eq!(
         configured_uri(&state, model, true).unwrap(),
@@ -178,7 +178,7 @@ fn derives_the_exact_google_gemini_stream_endpoint_and_protocol_headers() {
             )),
         ),
     };
-    let state = ProviderConnectionState::from(state_v1::State {
+    let state = state_v1::State {
         state: Some(state_v1::state::State::Present(Box::new(
             state_v1::ProviderConnection {
                 lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
@@ -220,7 +220,7 @@ fn derives_the_exact_google_gemini_stream_endpoint_and_protocol_headers() {
                 ..Default::default()
             },
         ))),
-    });
+    };
     let model = "gemini-2.5-flash";
     assert_eq!(
         configured_google_uri(&state, model).unwrap(),
@@ -242,40 +242,38 @@ fn derives_the_exact_google_gemini_stream_endpoint_and_protocol_headers() {
 
 #[test]
 fn managed_drivers_refuse_unreviewed_destinations_and_models() {
-    let state = |provider: &str, protocol: v1alpha1::ProviderProtocol, base_url: &str, model: &str| {
-        ProviderConnectionState::from(state_v1::State {
-            state: Some(state_v1::state::State::Present(Box::new(
-                state_v1::ProviderConnection {
-                    lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
-                    routing_policy: MessageField::some(v1alpha1::ProviderRoutingPolicy {
-                        eligibility: EnumValue::from(v1alpha1::ProviderRoutingEligibility::Enabled),
-                        ..Default::default()
-                    }),
-                    configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
-                        provider: MessageField::some(v1alpha1::ProviderId {
-                            value: provider.to_owned(),
-                        }),
-                        access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
-                        endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
-                            endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
-                                v1alpha1::NetworkEndpoint {
-                                    base_url: base_url.to_owned(),
-                                },
-                            ))),
-                        }),
-                        allowed_models: vec![v1alpha1::ProviderModelOffering {
-                            identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
-                                value: model.to_owned(),
-                            }),
-                            ..Default::default()
-                        }],
-                        supported_protocols: vec![EnumValue::from(protocol)],
-                        ..Default::default()
-                    }),
+    let state = |provider: &str, protocol: v1alpha1::ProviderProtocol, base_url: &str, model: &str| state_v1::State {
+        state: Some(state_v1::state::State::Present(Box::new(
+            state_v1::ProviderConnection {
+                lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+                routing_policy: MessageField::some(v1alpha1::ProviderRoutingPolicy {
+                    eligibility: EnumValue::from(v1alpha1::ProviderRoutingEligibility::Enabled),
                     ..Default::default()
-                },
-            ))),
-        })
+                }),
+                configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
+                    provider: MessageField::some(v1alpha1::ProviderId {
+                        value: provider.to_owned(),
+                    }),
+                    access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
+                    endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
+                        endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+                            v1alpha1::NetworkEndpoint {
+                                base_url: base_url.to_owned(),
+                            },
+                        ))),
+                    }),
+                    allowed_models: vec![v1alpha1::ProviderModelOffering {
+                        identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
+                            value: model.to_owned(),
+                        }),
+                        ..Default::default()
+                    }],
+                    supported_protocols: vec![EnumValue::from(protocol)],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ))),
     };
     let openai = |base_url: &str| {
         configured_uri(
@@ -363,7 +361,7 @@ fn the_operator_stream_command_refuses_both_bedrock_apis() {
             authorization: EnumValue::from(v1alpha1::AuthorizationScheme::BearerToken),
             ..Default::default()
         };
-        ProviderConnectionState::from(state_v1::State {
+        state_v1::State {
             state: Some(state_v1::state::State::Present(Box::new(
                 state_v1::ProviderConnection {
                     lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
@@ -409,7 +407,7 @@ fn the_operator_stream_command_refuses_both_bedrock_apis() {
                     ..Default::default()
                 },
             ))),
-        })
+        }
     };
     // Neither a Bedrock body nor a Responses-shaped one may reach the provider.
     let bedrock_body = br#"{"messages":[{"role":"user","content":[{"text":"hi"}]}]}"#.as_slice();
@@ -433,40 +431,38 @@ fn the_operator_stream_command_refuses_both_bedrock_apis() {
 
 #[test]
 fn google_protocols_cannot_fall_through_to_a_reviewed_gateway_driver() {
-    let state = |provider: &str, protocol: v1alpha1::ProviderProtocol, base_url: &str, model: &str| {
-        ProviderConnectionState::from(state_v1::State {
-            state: Some(state_v1::state::State::Present(Box::new(
-                state_v1::ProviderConnection {
-                    lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
-                    routing_policy: MessageField::some(v1alpha1::ProviderRoutingPolicy {
-                        eligibility: EnumValue::from(v1alpha1::ProviderRoutingEligibility::Enabled),
-                        ..Default::default()
-                    }),
-                    configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
-                        provider: MessageField::some(v1alpha1::ProviderId {
-                            value: provider.to_owned(),
-                        }),
-                        access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
-                        endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
-                            endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
-                                v1alpha1::NetworkEndpoint {
-                                    base_url: base_url.to_owned(),
-                                },
-                            ))),
-                        }),
-                        allowed_models: vec![v1alpha1::ProviderModelOffering {
-                            identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
-                                value: model.to_owned(),
-                            }),
-                            ..Default::default()
-                        }],
-                        supported_protocols: vec![EnumValue::from(protocol)],
-                        ..Default::default()
-                    }),
+    let state = |provider: &str, protocol: v1alpha1::ProviderProtocol, base_url: &str, model: &str| state_v1::State {
+        state: Some(state_v1::state::State::Present(Box::new(
+            state_v1::ProviderConnection {
+                lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+                routing_policy: MessageField::some(v1alpha1::ProviderRoutingPolicy {
+                    eligibility: EnumValue::from(v1alpha1::ProviderRoutingEligibility::Enabled),
                     ..Default::default()
-                },
-            ))),
-        })
+                }),
+                configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
+                    provider: MessageField::some(v1alpha1::ProviderId {
+                        value: provider.to_owned(),
+                    }),
+                    access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
+                    endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
+                        endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+                            v1alpha1::NetworkEndpoint {
+                                base_url: base_url.to_owned(),
+                            },
+                        ))),
+                    }),
+                    allowed_models: vec![v1alpha1::ProviderModelOffering {
+                        identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
+                            value: model.to_owned(),
+                        }),
+                        ..Default::default()
+                    }],
+                    supported_protocols: vec![EnumValue::from(protocol)],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ))),
     };
 
     for protocol in [
@@ -518,7 +514,7 @@ fn openai_fronted_by_cloudflare_ai_gateway_has_no_configured_driver() {
             authorization: EnumValue::from(scheme),
             ..Default::default()
         };
-        ProviderConnectionState::from(state_v1::State {
+        state_v1::State {
             state: Some(state_v1::state::State::Present(Box::new(
                 state_v1::ProviderConnection {
                     lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
@@ -567,7 +563,7 @@ fn openai_fronted_by_cloudflare_ai_gateway_has_no_configured_driver() {
                     ..Default::default()
                 },
             ))),
-        })
+        }
     };
 
     let model = "gpt-4.1-2025-04-14";
@@ -774,7 +770,7 @@ fn google_protocols_refuse_authoring_auth_modes_without_platform_key_fallback() 
                     ..Default::default()
                 }),
             });
-            let state = ProviderConnectionState::from(state_v1::State {
+            let state = state_v1::State {
                 state: Some(state_v1::state::State::Present(Box::new(
                     state_v1::ProviderConnection {
                         lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
@@ -783,7 +779,7 @@ fn google_protocols_refuse_authoring_auth_modes_without_platform_key_fallback() 
                         ..Default::default()
                     },
                 ))),
-            });
+            };
             assert!(matches!(
                 configured_uri(&state, "gemini-2.5-flash", true),
                 Err(ModelRequestError::RouteDenied)

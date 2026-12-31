@@ -25,11 +25,7 @@ fn cached_graph(value: &[u8], head: u64) -> Option<(u64, IssueGraph)> {
     if cursor > head {
         return None;
     }
-    let graph = IssueGraph::from(state);
-    if !graph.has_consistent_hierarchy() {
-        return None;
-    }
-    Some((cursor, graph))
+    Some((cursor, IssueGraph::try_from(state).ok()?))
 }
 
 impl Store {

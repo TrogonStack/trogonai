@@ -56,14 +56,29 @@ of interior mutability so that a shared borrow cannot change them. A worker
 can move a `Send` state between threads without sharing it across threads.
 A concurrent writer to the same stream still requires a storage guard.
 
-A generated protobuf message's `Default` may differ from the state before any events are
-applied. For example, `CredentialStateSnapshot::default()` has `state: None`, while credential
-replay starts with `CredentialMissingState`. A local `#[repr(transparent)]` wrapper can supply
-that semantic `Default` and implement `Evolve` and `Terminal` in the domain crate, as permitted by
-[ADR#0045](../adr/0045-event-sourced-service-module-layout.md). It contains only the generated
-message. `StateSnapshot::Payload` names that message for snapshot storage, with `From` and
-`AsRef` providing the consuming and borrowed conversions. Loading an existing snapshot
-preserves its fields; only replay without a snapshot starts from `Default`.
+### Restoring valid state
+
+A decoded snapshot can still be invalid. For example, an empty credential
+snapshot lacks a lifecycle, while the initial state explicitly represents
+a missing credential.
+
+The domain owns three ways to obtain state.
+
+- `Default` constructs valid state before the first event.
+- `TryFrom<StateSnapshot::Payload>` checks a decoded snapshot, including when
+  its position is already at the stream head. Use an infallible conversion
+  only if every payload represents valid state.
+- `Evolve<Event>` consumes valid state and either returns valid state or
+  reports which transition failed.
+
+Keep state fields private. Route deserialization through the same checked
+constructor. Borrow the original payload with `AsRef` for persistence.
+[ADR#0045](../adr/0045-event-sourced-service-module-layout.md) describes when a
+wrapper may retain parsed values such as a recurrence.
+
+`decide` checks the command against those facts. An invalid recorded deadline
+fails while restoring the snapshot or applying the event that set it.
+A valid deadline that has passed can still be a reason to reject a command.
 
 ### When state is terminal
 
@@ -96,7 +111,7 @@ same admission path as normal execution.
   Native execution returns `CommandError::Decision(DecisionError::Terminal(ScheduleOutcome::Removed))`
   without appending events or writing a snapshot.
 - When an active stream rejects a particular command, the error is
-  `DecisionError::Decide(domain_error)`. Other commands may still succeed.
+  `DecisionError::Rejected(domain_error)`. Other commands may still succeed.
 
 Replay reads the full history or the suffix after a snapshot.
 `EventDecode::decode` returns `Result<Option<Self>, Self::Error>`. The codec
@@ -280,10 +295,9 @@ states are the only implementations. The phases are:
   `WithoutSnapshots` reads the stream from the beginning (`ReadFrom::Beginning`), while
   `Snapshots` reads a snapshot first and then reads only the stream events *after* the
   snapshot's position (`ReadFrom::after(position)`).
-- **Recover.** On a snapshot the configured `SnapshotFailurePolicy` cannot trust, either
-  because reading it failed or because it claims a position ahead of the stream, the policy
-  decides `Fail` or `DiscardAndReplay`; a discarded snapshot falls back to a full replay from
-  the beginning.
+- **Recover.** If the read fails, the payload violates state invariants, or the snapshot
+  is ahead of the stream, `SnapshotFailurePolicy` chooses `Fail` or `DiscardAndReplay`.
+  Discarding starts replay from the beginning.
 - **Decide and append**, guarded by the resolved `StreamWritePrecondition`.
 - **Snapshot.** After decide and append succeed, a snapshot write is scheduled: always, if a
   bad snapshot was just discarded and overwritten with a trustworthy one; otherwise only when
@@ -342,7 +356,7 @@ variant tells you which operation failed and carries its typed cause.
 | --- | --- |
 | `Admission` | The runtime ran out of capacity, refused the principal, or could not satisfy a write precondition. |
 | `Store` | The snapshot read, stream read, or append failed. Each operation keeps the adapter's own error type. |
-| `Replay` | A snapshot position, replay limit, decoding error, or state transition prevented the runtime from rebuilding history. |
+| `Replay` | An invalid snapshot, snapshot position, replay limit, decoding error, or state transition prevented the runtime from rebuilding history. |
 | `Decision` | The pure decider found a terminal state, rejected the command, or failed to apply a proposed event. |
 | `Encode` | The runtime could not obtain the event type or encode the payload for append. |
 
@@ -351,6 +365,8 @@ The stage tells you which input caused the failure.
 
 ```rust
 match error {
+    CommandError::Replay(ReplayError::InvalidSnapshot(cause)) => inspect_snapshot(cause),
+    CommandError::Decision(DecisionError::Rejected(reason)) => report_rejection(reason),
     CommandError::Replay(ReplayError::Evolve(cause)) => {
         // The event is already in the stream. This attempt never reached the decider.
         inspect_history(cause)
@@ -485,7 +501,7 @@ events have been read or appended since the last snapshot). `CommandSnapshotPoli
 lets a decider declare its own default policy via an associated `SNAPSHOT_POLICY` const, so
 callers build a configured `Snapshots` without repeating the policy at every call site.
 
-`SnapshotFailurePolicy<C, ReadSnapshotError>` decides how to react to a snapshot execution
+`SnapshotFailurePolicy<C, ReadSnapshotError, RestoreError>` decides how to react to a snapshot execution
 cannot trust: `FailOnSnapshotFailure` (the default, fails the command) or
 `DiscardAndReplaySnapshotFailure` (discards the bad snapshot and replays from the beginning
 of the stream instead of failing).
@@ -792,7 +808,12 @@ reentered, so attempting it would re-count the same trap.
 one that exceeded its wall-clock epoch deadline (`DeadlineExceeded`), classified by
 downcasting the trap to `wasmtime::Trap::Interrupt`.
 
-### Snapshot failure recovery mirrors the native path
+### Wasm snapshot failure recovery
+
+The guest checks decoded snapshots before opening a session. The WIT constructor
+has no typed restoration error channel, so an invalid payload traps during
+session creation. The host cannot treat that trap as a domain rejection or
+silently use the initial state with a partial history.
 
 `WasmCommandExecution::with_snapshot_failure_policy` mirrors native's
 `SnapshotFailurePolicy`: a snapshot the host cannot trust, either because reading it failed or

@@ -36,7 +36,9 @@ async fn a_delayed_removal_cannot_revoke_a_new_membership() {
     CommandExecution::new(&store, &rejoin).execute().await.unwrap();
     assert!(matches!(
         CommandExecution::new(&store, &remove).execute().await,
-        Err(CommandError::Decision(DecisionError::Decide(TeamError::StaleRevision)))
+        Err(CommandError::Decision(DecisionError::Rejected(
+            TeamError::StaleRevision
+        )))
     ));
 
     let add_peer = AddMember::new(id, NonZeroU64::new(4).unwrap(), agent("ada"));

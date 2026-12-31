@@ -1,5 +1,10 @@
+use crate::connection_permissions_writer::{
+    ConnectionPermissionCommandError, ConnectionPermissionWriteState, InitializeConnectionPermissionCommand,
+};
 use buffa::MessageField;
-use trogon_decider::{EventData, EventDecode as _, EventEncode as _, EventType as _, Evolve as _};
+use trogon_decider::{
+    DecisionError, EventData, EventDecode as _, EventEncode as _, EventType as _, Evolve as _, evaluate_decision,
+};
 use trogonai_proto::connections::types::v1alpha1::ConnectionId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
@@ -7,7 +12,8 @@ use trogonai_proto::policy::connection_permissions::v1alpha1 as v1;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
 
 use super::{
-    ConnectionPermissionEvent, ConnectionPermissionEvolveError, ConnectionPermissionState, ConnectionPermissionStreamId,
+    ConnectionPermissionEvent, ConnectionPermissionEvolveError, ConnectionPermissionInputError,
+    ConnectionPermissionState, ConnectionPermissionStreamId,
 };
 
 fn node(value: &str) -> NodeId {
@@ -125,7 +131,7 @@ fn non_files_workload_subjects_are_rejected_by_stream_and_replay() {
         });
         assert_eq!(
             replay(&[event]).expect_err("non-Files workload subject"),
-            ConnectionPermissionEvolveError::InvalidPermit
+            ConnectionPermissionEvolveError::Invalid(ConnectionPermissionInputError::InvalidPermit)
         );
     }
 }
@@ -151,7 +157,7 @@ fn workload_policy_requires_a_purpose_and_agent_policy_forbids_it() {
     });
     assert_eq!(
         replay(&[without_purpose]).expect_err("workload permit without purpose"),
-        ConnectionPermissionEvolveError::InvalidPermit
+        ConnectionPermissionEvolveError::Invalid(ConnectionPermissionInputError::InvalidPermit)
     );
 
     let mut with_purpose = policy();
@@ -205,7 +211,7 @@ fn workload_policy_requires_a_purpose_and_agent_policy_forbids_it() {
     });
     assert_eq!(
         replay(&[agent_event]).expect_err("agent permit with workload purpose"),
-        ConnectionPermissionEvolveError::InvalidPermit
+        ConnectionPermissionEvolveError::Invalid(ConnectionPermissionInputError::InvalidPermit)
     );
 }
 
@@ -264,7 +270,7 @@ fn empty_policy_and_blank_provisioning_are_rejected() {
     genesis.policy = MessageField::some(v1::ConnectionPermissionPolicy::default());
     assert_eq!(
         replay(&[event]).expect_err("empty policy"),
-        ConnectionPermissionEvolveError::EmptyPolicy
+        ConnectionPermissionEvolveError::Invalid(ConnectionPermissionInputError::EmptyPolicy)
     );
 
     let mut event = initialized("node-1");
@@ -276,7 +282,7 @@ fn empty_policy_and_blank_provisioning_are_rejected() {
     genesis.provisioning_id = Some("  ".to_owned());
     assert_eq!(
         replay(&[event]).expect_err("blank provisioning id"),
-        ConnectionPermissionEvolveError::BlankProvisioningId
+        ConnectionPermissionEvolveError::Invalid(ConnectionPermissionInputError::BlankProvisioningId)
     );
 }
 
@@ -293,4 +299,21 @@ fn codec_round_trips_each_event_and_rejects_unknown_types() {
     }
     let decoded = ConnectionPermissionEvent::decode(EventData::new("example.Unknown", &[])).expect("unknown decodes");
     assert_eq!(decoded, None);
+}
+
+#[test]
+fn empty_policy_is_rejected_before_an_event_is_emitted() {
+    let command = InitializeConnectionPermissionCommand::try_from(v1::InitializeConnectionPermission {
+        subject: subject("node").into(),
+        policy: v1::ConnectionPermissionPolicy::default().into(),
+        resource_parent: parent("node").into(),
+        provisioning_id: None,
+    })
+    .expect("subject");
+    assert!(matches!(
+        evaluate_decision(ConnectionPermissionWriteState::default(), &command),
+        Err(DecisionError::Rejected(ConnectionPermissionCommandError::Invalid(
+            ConnectionPermissionInputError::EmptyPolicy
+        )))
+    ));
 }

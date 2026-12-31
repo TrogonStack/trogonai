@@ -71,9 +71,7 @@ impl Board {
         allow_lockout: bool,
         at: i64,
     ) -> Result<Vec<BoardEvent>, GrantWriteError> {
-        let projected = self
-            .after_pending_changes()
-            .map_err(|_| GrantWriteError::InvalidState)?;
+        let projected = self.after_pending_changes();
         let proposed = projected
             .view
             .decide_grant_change(caller, scope, change, allow_lockout, at)?;
@@ -186,7 +184,7 @@ impl BoardView {
         }
         let mut next = self.clone();
         for event in &events {
-            next.apply(event).map_err(|_| GrantWriteError::InvalidState)?;
+            next.apply(event).map_err(|_| GrantWriteError::Invalid)?;
         }
         let spots: BTreeSet<_> = self
             .grant_patterns()

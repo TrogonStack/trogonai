@@ -35,8 +35,6 @@ impl SnapshotPayloadDecode for Board {
 
     fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
         let state = <state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(payload)?;
-        let board = Self::from(state);
-        board.validate()?;
-        Ok(board)
+        Ok(Self::try_from(state)?)
     }
 }

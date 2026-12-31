@@ -63,7 +63,7 @@ fn artifact_ids_require_a_canonical_prefixed_ulid() {
 
 #[test]
 fn artifact_ids_are_checked_on_replay_and_snapshot_reads() {
-    let (mut state, mut event) = apply(Artifacts::default(), &command(create("Plan")));
+    let (state, mut event) = apply(Artifacts::default(), &command(create("Plan")));
     let Some(ArtifactOutcomeCase::Saved(artifact)) = event.outcome.get_or_insert_default().outcome.as_mut() else {
         panic!("expected saved artifact");
     };
@@ -72,9 +72,13 @@ fn artifact_ids_are_checked_on_replay_and_snapshot_reads() {
         Artifacts::default().evolve(&event),
         Err(ArtifactError::Invalid("artifact id"))
     );
-    state.0.active[0].id = "art_".into();
-    assert_eq!(state.get(1), Err(ArtifactError::Invalid("artifact id")));
-    assert_eq!(state.list(), Err(ArtifactError::Invalid("artifact id")));
+    let mut snapshot = state_v1::ArtifactsStateSnapshot::from(state);
+    snapshot.active[0].id = "art_".into();
+    assert!(serde_json::from_value::<Artifacts>(serde_json::to_value(&snapshot).unwrap()).is_err());
+    assert_eq!(
+        Artifacts::try_from(snapshot),
+        Err(ArtifactError::Invalid("artifact id"))
+    );
 }
 
 #[test]
@@ -300,5 +304,5 @@ fn state_snapshot_payload_round_trips_the_decider_state() {
         <state_v1::ArtifactsStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded))
             .unwrap();
 
-    assert_eq!(Artifacts::from(decoded), state);
+    assert_eq!(Artifacts::try_from(decoded).unwrap(), state);
 }

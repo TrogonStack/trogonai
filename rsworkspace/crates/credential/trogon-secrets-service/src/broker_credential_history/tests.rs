@@ -4,6 +4,7 @@ use buffa_types::google::protobuf::Timestamp;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use trogon_decider::Evolve as _;
 use trogon_decider_runtime::EventDecode as _;
 use trogon_decider_runtime::{Event, EventEncode, EventId, EventType};
 use trogonai_proto::connections::types::v1alpha1::{
@@ -392,7 +393,7 @@ async fn refuses_a_second_dispatch_and_a_non_monotonic_fence() {
         .expect_err("second dispatch must be refused");
     assert!(matches!(
         error,
-        CommandError::Decision(DecisionError::Decide(CredentialHistoryCommandError::RefreshPending))
+        CommandError::Decision(DecisionError::Rejected(CredentialHistoryCommandError::RefreshPending))
     ));
 
     let error = CommandExecution::new(store.inner(), &dispatch_command("refresh-2", 2))
@@ -401,7 +402,7 @@ async fn refuses_a_second_dispatch_and_a_non_monotonic_fence() {
         .expect_err("stale fence must be refused");
     assert!(matches!(
         error,
-        CommandError::Decision(DecisionError::Decide(CredentialHistoryCommandError::StaleFence))
+        CommandError::Decision(DecisionError::Rejected(CredentialHistoryCommandError::StaleFence))
     ));
 }
 
@@ -449,7 +450,7 @@ async fn outcome_unknown_holds_the_family_until_a_matching_commit() {
     ordinary.command.recovery_settlement = false;
     assert!(matches!(
         CommandExecution::new(store.inner(), &ordinary).execute().await,
-        Err(CommandError::Decision(DecisionError::Decide(
+        Err(CommandError::Decision(DecisionError::Rejected(
             CredentialHistoryCommandError::RefreshPending
         )))
     ));
@@ -459,7 +460,7 @@ async fn outcome_unknown_holds_the_family_until_a_matching_commit() {
         assert!(
             matches!(
                 CommandExecution::new(store.inner(), &non_successor).execute().await,
-                Err(CommandError::Decision(DecisionError::Decide(
+                Err(CommandError::Decision(DecisionError::Rejected(
                     CredentialHistoryCommandError::VersionMismatch
                 )))
             ),
@@ -522,7 +523,7 @@ async fn recovery_unknown_requires_the_exact_generation_after_sender_expiry() {
         CommandExecution::new(store.inner(), &command(before_expiry, 1, 2))
             .execute()
             .await,
-        Err(CommandError::Decision(DecisionError::Decide(
+        Err(CommandError::Decision(DecisionError::Rejected(
             CredentialHistoryCommandError::SenderActive
         )))
     ));
@@ -530,7 +531,7 @@ async fn recovery_unknown_requires_the_exact_generation_after_sender_expiry() {
         CommandExecution::new(store.inner(), &command(sender_expiry_timestamp(), 1, 3))
             .execute()
             .await,
-        Err(CommandError::Decision(DecisionError::Decide(
+        Err(CommandError::Decision(DecisionError::Rejected(
             CredentialHistoryCommandError::OperationMismatch
         )))
     ));
@@ -669,7 +670,7 @@ async fn rejects_a_command_from_another_resource_parent() {
         .expect_err("parent mismatch must be refused");
     assert!(matches!(
         error,
-        CommandError::Decision(DecisionError::Decide(CredentialHistoryCommandError::ScopeMismatch))
+        CommandError::Decision(DecisionError::Rejected(CredentialHistoryCommandError::ScopeMismatch))
     ));
 }
 
@@ -816,7 +817,7 @@ async fn recovery_dispatch_supersedes_an_unknown_outcome_on_provider_evidence() 
     assert!(
         matches!(
             CommandExecution::new(store.inner(), &replay).execute().await,
-            Err(CommandError::Decision(DecisionError::Decide(
+            Err(CommandError::Decision(DecisionError::Rejected(
                 CredentialHistoryCommandError::AlreadyApplied
             )))
         ),
@@ -1211,4 +1212,50 @@ fn refresh_rejection_reasons_map_to_wire_values() {
         let encoded = trogon_decider_runtime::EventEncode::encode(&event).expect("encode");
         assert!(!encoded.is_empty());
     }
+}
+
+#[tokio::test]
+async fn replay_rejects_an_invalid_sender_expiry_before_another_decision() {
+    let store = history_store();
+    promote(&store).await;
+    let state = store.load(&secret_ref()).await.expect("load").state;
+    let event = CredentialHistoryEvent::from(CredentialRefreshDispatched {
+        secret_ref: MessageField::some(secret_ref()),
+        operation_id: MessageField::some(operation_id("refresh-1")),
+        expected_bundle_generation: 1,
+        fence: 2,
+        trigger: RefreshTrigger::Proactive.into(),
+        resource_parent: MessageField::some(parent()),
+        sender_expires_at: MessageField::some(Timestamp {
+            nanos: -1,
+            ..sender_expiry_timestamp()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(
+        state.evolve(&event),
+        Err(CredentialHistoryEvolveError::Invalid(
+            "sender expiry is invalid".to_owned()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn replay_rejects_a_commit_that_skips_the_successor_store_version() {
+    let store = history_store();
+    promote(&store).await;
+    dispatch(&store, "refresh-1", 2).await;
+    let state = store.load(&secret_ref()).await.expect("load").state;
+    let event = CredentialHistoryEvent::from(CredentialRefreshCommitted {
+        secret_ref: MessageField::some(secret_ref()),
+        operation_id: MessageField::some(operation_id("refresh-1")),
+        bundle_generation: 2,
+        bundle: MessageField::some(bundle(&secret_ref(), 3, &["read"])),
+        resource_parent: MessageField::some(parent()),
+        recovery_settlement: false,
+    });
+    assert_eq!(
+        state.evolve(&event),
+        Err(CredentialHistoryEvolveError::InvalidTransition)
+    );
 }

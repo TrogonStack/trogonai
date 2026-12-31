@@ -28,7 +28,7 @@ class AdmissionTests(unittest.TestCase):
                 (ADMISSION, "pub(crate) fn try_new", "pub fn try_new", "try_new"),
                 (ADMISSION, "state.terminal_outcome()", "None::<&S::Outcome>", "try_new"),
                 (ADMISSION, "self.state", "unreachable!()", "deref"),
-                (EVALUATE, "DecisionError::Terminal", "DecisionError::Decide", "evaluate_decision"),
+                (EVALUATE, "DecisionError::Terminal", "DecisionError::Rejected", "evaluate_decision"),
             ):
                 with self.subTest(method=method):
                     path = workspace / source

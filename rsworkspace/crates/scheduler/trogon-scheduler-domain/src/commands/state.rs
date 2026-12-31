@@ -5,13 +5,12 @@ use trogonai_proto::scheduler::schedules::{ScheduleEventCase, ScheduleStatusKind
 
 use super::domain::{Lifecycle, LifecycleError};
 
-#[repr(transparent)]
 #[derive(Debug, Clone, PartialEq)]
-pub struct ScheduleState(state_v1::State);
+pub struct ScheduleState(state_v1::State, Lifecycle);
 
 impl ScheduleState {
-    pub(super) fn lifecycle(&self) -> Result<Lifecycle, LifecycleError> {
-        Lifecycle::from_wire(self.0.state)
+    pub fn lifecycle(&self) -> Lifecycle {
+        self.1
     }
 
     pub(super) fn is_completed(&self) -> bool {
@@ -21,14 +20,17 @@ impl ScheduleState {
 
 impl Default for ScheduleState {
     fn default() -> Self {
-        Self(state_v1::State {
-            state: Some(state_v1::StateValue::from(Lifecycle::Missing).into()),
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-            completed: None,
-        })
+        Self(
+            state_v1::State {
+                state: Some(state_v1::StateValue::from(Lifecycle::Missing).into()),
+                last_occurrence_at: MessageField::default(),
+                last_occurrence_sequence: None,
+                schedule: MessageField::default(),
+                pending_occurrence_at: MessageField::default(),
+                completed: None,
+            },
+            Lifecycle::Missing,
+        )
     }
 }
 
@@ -36,7 +38,7 @@ impl Evolve<v1::ScheduleEvent> for ScheduleState {
     type Error = EvolveError;
 
     fn evolve(self, event: &v1::ScheduleEvent) -> Result<Self, Self::Error> {
-        evolve(self.0, event).map(Self)
+        transition(self, event)
     }
 }
 
@@ -49,7 +51,7 @@ impl Terminal for ScheduleState {
     type Outcome = ScheduleOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        matches!(self.lifecycle(), Ok(Lifecycle::Deleted)).then_some(&ScheduleOutcome::Removed)
+        matches!(self.lifecycle(), Lifecycle::Deleted).then_some(&ScheduleOutcome::Removed)
     }
 }
 
@@ -61,9 +63,12 @@ impl Deref for ScheduleState {
     }
 }
 
-impl From<state_v1::State> for ScheduleState {
-    fn from(value: state_v1::State) -> Self {
-        Self(value)
+impl TryFrom<state_v1::State> for ScheduleState {
+    type Error = LifecycleError;
+
+    fn try_from(value: state_v1::State) -> Result<Self, Self::Error> {
+        let lifecycle = Lifecycle::from_wire(value.state)?;
+        Ok(Self(value, lifecycle))
     }
 }
 
@@ -99,8 +104,13 @@ pub enum EvolveError {
     Lifecycle(#[from] LifecycleError),
 }
 
-pub fn evolve(mut state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state_v1::State, EvolveError> {
-    let current_state = Lifecycle::from_wire(state.state)?;
+pub fn evolve(state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state_v1::State, EvolveError> {
+    transition(ScheduleState::try_from(state)?, event).map(Into::into)
+}
+
+fn transition(current: ScheduleState, event: &v1::ScheduleEvent) -> Result<ScheduleState, EvolveError> {
+    let mut state = current.0;
+    let current_state = current.1;
 
     let next_state = match &event.event {
         Some(ScheduleEventCase::ScheduleCreated(inner)) => {
@@ -176,7 +186,7 @@ pub fn evolve(mut state: state_v1::State, event: &v1::ScheduleEvent) -> Result<s
     };
 
     state.state = Some(state_v1::StateValue::from(next_state).into());
-    Ok(state)
+    Ok(ScheduleState(state, next_state))
 }
 
 #[cfg(test)]

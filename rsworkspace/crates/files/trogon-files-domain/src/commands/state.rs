@@ -1,18 +1,26 @@
 use std::ops::Deref;
 
 use buffa::{MessageField, ProtoBox};
-use chrono::{DateTime, Utc};
+use buffa_types::google::protobuf::Timestamp;
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
-use trogonai_proto::convert::datetime_from_timestamp;
 use trogonai_proto::files::imports::{AttemptOutcomeKind, FileImportEventCase, state_v1alpha1 as state, v1alpha1};
 use trogonai_proto::files::types_v1alpha1 as types;
 
-use super::domain::{AttemptNumber, ConnectionResourceName, FetchFailureReason, ProviderFileRef, RequesterRef};
+use super::domain::{AttemptNumber, ConnectionResourceName, FetchFailureReason, RequesterRef};
 
-/// Replayed state of one `FileImport` stream.
+mod validate;
+
+/// Validated state of one `FileImport` stream. Only restoration and evolution
+/// construct a requested import. The protobuf is exposed read-only.
 #[repr(transparent)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FileImportState(state::State);
+
+pub(crate) struct ImportAttempt<'a> {
+    pub(crate) number: u32,
+    pub(crate) status: AttemptStatus<'a>,
+    pub(crate) max_bytes: u64,
+}
 
 /// What the decider sees of one attempt.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,7 +30,7 @@ pub(crate) enum AttemptStatus<'a> {
     /// Open, and a worker started it; the sweeper may abandon it after
     /// `deadline`.
     Started {
-        deadline: DateTime<Utc>,
+        deadline: &'a Timestamp,
     },
     Stored(&'a state::StoredOutcome),
     Failed(&'a state::FailedOutcome),
@@ -34,10 +42,19 @@ impl AttemptStatus<'_> {
     }
 }
 
-/// A loaded state that no history of valid events can produce, such as a
-/// corrupt snapshot. Every variant is a storage fault, never a user error.
+/// A snapshot or event would produce invalid state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum StateInvariantError {
+    #[error("unrequested file import contains recorded data")]
+    PartialImport,
+    #[error("file import has an unreadable {0}")]
+    InvalidField(&'static str),
+    #[error("file import contains a duplicate requester")]
+    DuplicateRequester,
+    #[error("attempt {attempt} has an unreadable {field}")]
+    InvalidAttemptField { attempt: u32, field: &'static str },
+    #[error("stored attempt {attempt} cannot be retried")]
+    StoredBeforeLatest { attempt: u32 },
     #[error("requested file import has no max_bytes")]
     MissingMaxBytes,
     #[error("requested file import has no attempt")]
@@ -81,98 +98,47 @@ impl FileImportState {
             .is_some_and(|known| connection.matches(known))
     }
 
-    /// Checks the invariants every requested import holds, so a corrupt
-    /// snapshot is refused before any decision reads it.
-    pub(crate) fn check_invariants(&self) -> Result<(), StateInvariantError> {
-        if !self.is_requested() {
-            return Ok(());
-        }
-        self.max_bytes()?;
-        if self.0.requesters.is_empty() {
-            return Err(StateInvariantError::NoRequesters);
-        }
-        self.provider_ref()?;
-        if !self.0.connection.is_set() {
-            return Err(StateInvariantError::MissingConnection);
-        }
-        for (attempt, expected) in self.0.attempts.iter().zip(AttemptNumber::FIRST.get()..) {
-            if attempt.number != expected {
-                return Err(StateInvariantError::AttemptOutOfSequence {
-                    attempt: attempt.number,
-                    expected,
-                });
-            }
-        }
-        let (latest, earlier) = self.0.attempts.split_last().ok_or(StateInvariantError::NoAttempts)?;
-        for attempt in earlier {
-            if attempt_status(attempt)?.is_open() {
-                return Err(StateInvariantError::OpenBeforeLatest {
-                    attempt: attempt.number,
-                });
-            }
-        }
-        attempt_status(latest).map(|_| ())
+    pub(crate) fn latest_attempt(&self) -> Option<ImportAttempt<'_>> {
+        self.view(self.0.attempts.last()?)
     }
 
-    /// The size cap recorded when the import was requested.
-    pub(crate) fn max_bytes(&self) -> Result<u64, StateInvariantError> {
-        self.0.max_bytes.ok_or(StateInvariantError::MissingMaxBytes)
+    pub(crate) fn attempt(&self, number: AttemptNumber) -> Option<ImportAttempt<'_>> {
+        // Restoration and retries enforce a contiguous sequence starting at one.
+        self.view(self.0.attempts.get((number.get() - 1) as usize)?)
     }
 
-    /// The provider file recorded when the import was requested.
-    pub(crate) fn provider_ref(&self) -> Result<ProviderFileRef, StateInvariantError> {
-        let recorded = self
-            .0
-            .provider_ref
-            .as_option()
-            .ok_or(StateInvariantError::MissingProviderRef)?;
-        ProviderFileRef::try_from(recorded).map_err(|_| StateInvariantError::UnreadableProviderRef)
-    }
-
-    pub(crate) fn latest_attempt(&self) -> Result<&state::Attempt, StateInvariantError> {
-        self.0.attempts.last().ok_or(StateInvariantError::NoAttempts)
-    }
-
-    pub(crate) fn attempt(&self, number: AttemptNumber) -> Option<&state::Attempt> {
-        self.0.attempts.iter().find(|attempt| attempt.number == number.get())
+    fn view<'a>(&self, attempt: &'a state::Attempt) -> Option<ImportAttempt<'a>> {
+        Some(ImportAttempt {
+            number: attempt.number,
+            status: attempt_status(attempt),
+            max_bytes: self.0.max_bytes?,
+        })
     }
 
     /// Whether the latest attempt failed with `CONNECTION_UNAVAILABLE`, the one
     /// recorded state in which a command may replace the import's connection
     /// (ADR#0108, section 5).
-    pub(crate) fn latest_failed_for_connection(&self) -> Result<bool, StateInvariantError> {
-        failed_for_connection(self.latest_attempt()?)
+    pub(crate) fn latest_failed_for_connection(&self) -> bool {
+        self.0.attempts.last().is_some_and(failed_for_connection)
     }
 }
 
-/// Whether `attempt` failed with `CONNECTION_UNAVAILABLE`.
-fn failed_for_connection(attempt: &state::Attempt) -> Result<bool, StateInvariantError> {
-    Ok(matches!(
-        attempt_status(attempt)?,
-        AttemptStatus::Failed(failed)
-            if FetchFailureReason::try_from(&failed.reason) == Ok(FetchFailureReason::ConnectionUnavailable)
-    ))
+fn failed_for_connection(attempt: &state::Attempt) -> bool {
+    matches!(
+        attempt_status(attempt),
+        AttemptStatus::Failed(failed) if failed.reason == FetchFailureReason::ConnectionUnavailable.to_proto()
+    )
 }
 
-/// The typed phase of one recorded attempt. An outcome without a kind, or a
-/// start without a readable deadline, is a corrupt state rather than an open
-/// attempt.
-pub(crate) fn attempt_status(attempt: &state::Attempt) -> Result<AttemptStatus<'_>, StateInvariantError> {
-    let number = attempt.number;
-    if let Some(outcome) = attempt.outcome.as_option() {
-        return match outcome.kind.as_ref() {
-            Some(AttemptOutcomeKind::Stored(stored)) => Ok(AttemptStatus::Stored(stored)),
-            Some(AttemptOutcomeKind::Failed(failed)) => Ok(AttemptStatus::Failed(failed)),
-            None => Err(StateInvariantError::EmptyOutcome { attempt: number }),
-        };
-    }
-    match (attempt.started_at.as_option(), attempt.attempt_deadline.as_option()) {
-        (None, None) => Ok(AttemptStatus::Unstarted),
-        (Some(_), Some(deadline)) => datetime_from_timestamp(deadline)
-            .map(|deadline| AttemptStatus::Started { deadline })
-            .map_err(|_| StateInvariantError::UnreadableDeadline { attempt: number }),
-        (Some(_), None) => Err(StateInvariantError::StartedWithoutDeadline { attempt: number }),
-        (None, Some(_)) => Err(StateInvariantError::DeadlineWithoutStart { attempt: number }),
+/// Only called on attempts admitted by restoration or evolution.
+fn attempt_status(attempt: &state::Attempt) -> AttemptStatus<'_> {
+    match attempt.outcome.as_option().and_then(|outcome| outcome.kind.as_ref()) {
+        Some(AttemptOutcomeKind::Stored(stored)) => AttemptStatus::Stored(stored),
+        Some(AttemptOutcomeKind::Failed(failed)) => AttemptStatus::Failed(failed),
+        None => match attempt.attempt_deadline.as_option() {
+            Some(deadline) => AttemptStatus::Started { deadline },
+            None => AttemptStatus::Unstarted,
+        },
     }
 }
 
@@ -188,7 +154,7 @@ impl Evolve<v1alpha1::FileImportEvent> for FileImportState {
     type Error = EvolveError;
 
     fn evolve(self, event: &v1alpha1::FileImportEvent) -> Result<Self, Self::Error> {
-        evolve(self.0, event).map(Self)
+        apply(self.0, event)
     }
 }
 
@@ -200,9 +166,12 @@ impl Deref for FileImportState {
     }
 }
 
-impl From<state::State> for FileImportState {
-    fn from(value: state::State) -> Self {
-        Self(value)
+impl TryFrom<state::State> for FileImportState {
+    type Error = StateInvariantError;
+
+    fn try_from(value: state::State) -> Result<Self, Self::Error> {
+        validate::snapshot(&value)?;
+        Ok(Self(value))
     }
 }
 
@@ -254,7 +223,11 @@ pub enum EvolveError {
     Invariant(#[from] StateInvariantError),
 }
 
-pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Result<state::State, EvolveError> {
+pub fn evolve(state: state::State, event: &v1alpha1::FileImportEvent) -> Result<state::State, EvolveError> {
+    FileImportState::try_from(state)?.evolve(event).map(Into::into)
+}
+
+fn apply(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Result<FileImportState, EvolveError> {
     let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
 
     if let FileImportEventCase::FileImportRequested(requested) = case {
@@ -276,7 +249,7 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
             number: AttemptNumber::FIRST.get(),
             ..Default::default()
         }];
-        return Ok(state);
+        return FileImportState::try_from(state).map_err(Into::into);
     }
 
     let Some(current_id) = state.file_import_id.as_option() else {
@@ -302,15 +275,19 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
             if state.requesters.iter().any(|known| known.value == requester.value) {
                 return Err(EvolveError::DuplicateRequester);
             }
+            validate::requester(requester)?;
             state.requesters.push(requester.clone());
         }
         FileImportEventCase::FileImportConnectionChanged(changed) => {
             require_known_requester(&state, required(&changed.requester_ref, "requester_ref")?)?;
             let latest = state.attempts.last().ok_or(StateInvariantError::NoAttempts)?;
-            if !failed_for_connection(latest)? {
+            if !failed_for_connection(latest) {
                 return Err(EvolveError::ConnectionChangeWithoutConnectionFailure);
             }
-            state.connection = MessageField::some(required(&changed.connection, "connection")?.clone());
+            let connection = required(&changed.connection, "connection")?;
+            ConnectionResourceName::try_from(connection)
+                .map_err(|_| StateInvariantError::InvalidField("connection"))?;
+            state.connection = MessageField::some(connection.clone());
         }
         FileImportEventCase::FileImportAttemptStarted(started) => {
             let attempt = open_attempt(&mut state, started.attempt)?;
@@ -322,6 +299,7 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
             attempt.started_at = MessageField::some(required(&started.started_at, "started_at")?.clone());
             attempt.attempt_deadline =
                 MessageField::some(required(&started.attempt_deadline, "attempt_deadline")?.clone());
+            validate::timing(attempt)?;
         }
         FileImportEventCase::FileStored(stored) => {
             let outcome = state::StoredOutcome {
@@ -330,6 +308,7 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
                 media_type: stored.media_type.clone(),
                 stored_at: MessageField::some(required(&stored.stored_at, "stored_at")?.clone()),
             };
+            validate::stored(stored.attempt, &outcome)?;
             open_attempt(&mut state, stored.attempt)?.outcome = MessageField::some(state::AttemptOutcome {
                 kind: Some(AttemptOutcomeKind::Stored(Box::new(outcome))),
             });
@@ -346,6 +325,7 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
                     .map_or_else(MessageField::none, MessageField::some),
                 abandonment_cause: failed.abandonment_cause,
             };
+            validate::failed(failed.attempt, &outcome)?;
             open_attempt(&mut state, failed.attempt)?.outcome = MessageField::some(state::AttemptOutcome {
                 kind: Some(AttemptOutcomeKind::Failed(Box::new(outcome))),
             });
@@ -353,7 +333,7 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
         FileImportEventCase::FileImportRetried(retried) => {
             require_known_requester(&state, required(&retried.requester_ref, "requester_ref")?)?;
             let latest = state.attempts.last().ok_or(EvolveError::RetryWithoutFailure)?;
-            if !matches!(attempt_status(latest)?, AttemptStatus::Failed(_)) {
+            if !matches!(attempt_status(latest), AttemptStatus::Failed(_)) {
                 return Err(EvolveError::RetryWithoutFailure);
             }
             let expected = latest.number.checked_add(1).ok_or(EvolveError::RetryOutOfOrder {
@@ -372,7 +352,7 @@ pub fn evolve(mut state: state::State, event: &v1alpha1::FileImportEvent) -> Res
             });
         }
     }
-    Ok(state)
+    Ok(FileImportState(state))
 }
 
 fn require_known_requester(state: &state::State, requester: &types::RequesterRef) -> Result<(), EvolveError> {
@@ -399,7 +379,7 @@ fn open_attempt(state: &mut state::State, number: u32) -> Result<&mut state::Att
         .last_mut()
         .filter(|attempt| attempt.number == number)
         .ok_or(EvolveError::AttemptNotOpen { attempt: number })?;
-    if !attempt_status(attempt)?.is_open() {
+    if !attempt_status(attempt).is_open() {
         return Err(EvolveError::AttemptNotOpen { attempt: number });
     }
     Ok(attempt)

@@ -105,11 +105,11 @@ where
     for stored in &response.events {
         if let Some(event) = stored
             .decode::<K::Event>()
-            .map_err(|error| ServiceError::Internal(error.to_string()))?
+            .map_err(|error| ServiceError::Storage(error.to_string()))?
         {
             state = state
                 .evolve(&event)
-                .map_err(|error| ServiceError::Internal(error.to_string()))?;
+                .map_err(|error| ServiceError::Storage(error.to_string()))?;
         }
     }
     Ok(state)

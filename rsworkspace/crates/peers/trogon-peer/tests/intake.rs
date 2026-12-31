@@ -45,16 +45,19 @@ fn recipient_collaboration_and_tenant_must_match_accepted_evidence() {
         error(enrolled("foreign", 0), &intake(0, 1)),
         MessageError::RecipientMismatch
     );
-    let mut state = enrolled("recipient", 0);
+    let mut state = enrolled("recipient", 0).as_ref().clone();
     let mut enrollment = state.enrollment.as_option().unwrap().clone();
     enrollment.collaboration_ref = Some("foreign".into());
     state.enrollment = buffa::MessageField::some(enrollment);
-    assert_eq!(error(state, &intake(0, 1)), MessageError::CollaborationMismatch);
-    let mut sender = run(enrolled("sender", 0), &send(0, 1, 1));
+    assert_eq!(
+        error(state.try_into().unwrap(), &intake(0, 1)),
+        MessageError::CollaborationMismatch
+    );
+    let mut sender = run(enrolled("sender", 0), &send(0, 1, 1)).as_ref().clone();
     let mut entry = sender.outbox[0].clone();
     entry.semantic_digest = Some(vec![0; 32]);
     sender.outbox[0] = entry;
-    assert!(AcceptedMessage::from_sender_history(&sender, &MessageId::new("message_0").unwrap()).is_err());
+    assert_eq!(PeerState::try_from(sender), Err(EvolveError::InvalidMessageTransition));
 }
 #[test]
 fn expiry_cutoff_tombstones_before_intake_and_never_rewrites_outcome() {
@@ -194,23 +197,19 @@ fn core759_accepted_metadata_routes_intake_and_disposal_replay_to_recipient() {
 #[test]
 fn core759_history_origin_and_disposal_content_conflicts_are_rejected() {
     let sender = run(enrolled("sender", 0), &send(0, 1, 1));
-    let message = MessageId::new("message_0").unwrap();
-    let mut wrong_sender = sender.clone();
+    let mut wrong_sender = sender.as_ref().clone();
     wrong_sender.enrollment = enrolled("different_sender", 0).enrollment.clone();
-    assert!(matches!(
-        AcceptedMessage::from_sender_history(&wrong_sender, &message),
-        Err(MessageError::InvalidTransition)
-    ));
-    let mut wrong_collaboration = sender;
+    assert_eq!(PeerState::try_from(wrong_sender), Err(EvolveError::IdentityMismatch));
+    let mut wrong_collaboration = sender.as_ref().clone();
     wrong_collaboration
         .enrollment
         .as_option_mut()
         .unwrap()
         .collaboration_ref = Some("different".into());
-    assert!(matches!(
-        AcceptedMessage::from_sender_history(&wrong_collaboration, &message),
-        Err(MessageError::InvalidTransition)
-    ));
+    assert_eq!(
+        PeerState::try_from(wrong_collaboration),
+        Err(EvolveError::InvalidMessageTransition)
+    );
     assert_eq!(
         error(
             run(enrolled("recipient", 0), &intake(0, 1)),
@@ -290,11 +289,11 @@ fn core759_intake_clock_and_replayed_capacity_do_not_bypass_guards() {
         Err(EvolveError::InvalidMessageTransition)
     );
     assert_eq!(error(full, &intake(64, 1)), MessageError::DeferIntake);
-    let mut damaged = run(enrolled("recipient", 0), &intake(0, 1));
+    let mut damaged = run(enrolled("recipient", 0), &intake(0, 1)).as_ref().clone();
     damaged.inbox[0].message.as_option_mut().unwrap().content_size_bytes = Some(0);
     assert!(matches!(
-        error(damaged, &intake(1, 1)),
-        MessageError::InvalidState(EvolveError::InvalidValue { field: "content", .. })
+        PeerState::try_from(damaged),
+        Err(EvolveError::InvalidValue { field: "content", .. })
     ));
 }
 
@@ -327,10 +326,10 @@ fn core759_disposal_replay_cannot_forge_preparation_or_rewrite_existing_disposit
         trogon_peer::commands::state::evolve(before.clone(), &too_early),
         Err(EvolveError::InvalidMessageTransition)
     );
-    let mut missing_from_log = disposed;
+    let mut missing_from_log = disposed.as_ref().clone();
     missing_from_log.dispositions.clear();
     assert_eq!(
-        trogon_peer::commands::state::evolve(missing_from_log, &original),
+        PeerState::try_from(missing_from_log),
         Err(EvolveError::InvalidMessageTransition)
     );
     for value in ["invalid.message", ""] {
@@ -371,7 +370,7 @@ fn intake_binding_uses_the_recipient_from_trusted_sender_history() {
     TestCase::<IntakeMessage>::new()
         .given_no_history()
         .when(command)
-        .then_error(MessageError::InvalidState(EvolveError::MissingEnrollment));
+        .then_error(MessageError::MissingEnrollment);
 }
 
 #[test]
@@ -423,12 +422,12 @@ fn intake_requires_valid_service_time_after_acceptance_and_consistent_sender_his
             MessageError::InvalidTransition
         );
     }
-    let mut forged_history = enrolled("foreign_sender", 0);
+    let mut forged_history = enrolled("foreign_sender", 0).as_ref().clone();
     forged_history.outbox = run(enrolled("sender", 0), &send(0, 1, 1)).outbox.clone();
-    assert!(matches!(
-        AcceptedMessage::from_sender_history(&forged_history, &MessageId::new("message_0").unwrap()),
-        Err(MessageError::InvalidTransition)
-    ));
+    assert_eq!(
+        PeerState::try_from(forged_history),
+        Err(EvolveError::InvalidMessageTransition)
+    );
 }
 
 #[test]
@@ -441,7 +440,7 @@ fn disposal_binding_cannot_override_different_metadata_already_in_the_inbox() {
     TestCase::<DisposeMessage>::new()
         .given_no_history()
         .when(command)
-        .then_error(MessageError::InvalidState(EvolveError::MissingEnrollment));
+        .then_error(MessageError::MissingEnrollment);
 }
 
 #[test]
@@ -506,13 +505,13 @@ fn intake_replay_cannot_duplicate_or_import_a_foreign_entry() {
             Err(EvolveError::InvalidMessageTransition)
         );
     }
-    let mut corrupt = inbox(&[0], 1);
+    let mut corrupt = inbox(&[0], 1).as_ref().clone();
     let mut metadata = corrupt.inbox[0].message.as_option().unwrap().clone();
     metadata.message_id = Some("invalid id".to_owned());
     corrupt.inbox[0].message = buffa::MessageField::some(metadata);
     assert!(matches!(
-        error(corrupt, &intake(1, 1)),
-        MessageError::InvalidState(EvolveError::InvalidValue {
+        PeerState::try_from(corrupt),
+        Err(EvolveError::InvalidValue {
             field: "message_id",
             ..
         })
@@ -523,7 +522,7 @@ fn intake_replay_cannot_duplicate_or_import_a_foreign_entry() {
 fn replay_defends_recipient_capacity_without_trusting_a_command_side_check() {
     let indices: Vec<_> = (0..64).collect();
     let before = inbox(&indices, 2048);
-    let mut entry = run(enrolled("recipient", 0), &intake(64, 1)).inbox.remove(0);
+    let mut entry = run(enrolled("recipient", 0), &intake(64, 1)).inbox[0].clone();
     entry.intake_ordinal = Some(65);
     let event = proto::PeerEvent {
         event: Some(
@@ -562,10 +561,10 @@ fn receipt_replay_detects_missing_recipient_and_an_unindexed_inbox_disposition()
             field: "receipt.recipient_peer_id"
         })
     );
-    let mut inconsistent = before;
+    let mut inconsistent = before.as_ref().clone();
     inconsistent.inbox[0].disposition = disposed.inbox[0].disposition.clone();
     assert_eq!(
-        trogon_peer::commands::state::evolve(inconsistent, &event(disposed.dispositions[0].clone())),
+        PeerState::try_from(inconsistent),
         Err(EvolveError::InvalidMessageTransition)
     );
 }
@@ -642,8 +641,8 @@ fn disposal_cannot_emit_a_receipt_with_a_non_protobuf_leap_timestamp() {
     let command = DisposeMessage::new(evidence(0, 1), TerminalDisposition::Unavailable, at);
     assert_eq!(
         error(enrolled("recipient", 55), &command),
-        MessageError::InvalidState(EvolveError::TimestampRange {
+        MessageError::TimestampRange {
             field: "receipt.decided_at"
-        })
+        }
     );
 }

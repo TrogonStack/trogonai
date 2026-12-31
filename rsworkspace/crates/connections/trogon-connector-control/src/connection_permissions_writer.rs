@@ -33,9 +33,10 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use super::admin::AdminContext;
 use super::connection_control::ConnectionAuthority;
 use super::connection_permissions::{
-    ConnectionPermissionEvent, ConnectionPermissionEvolveError, ConnectionPermissionRead,
+    ConnectionPermissionEvent, ConnectionPermissionEvolveError, ConnectionPermissionInputError,
     ConnectionPermissionReadError, ConnectionPermissionReader, ConnectionPermissionState, ConnectionPermissionStreamId,
-    ConnectionPermissionSubjectError, ConnectionPermissionSubjects,
+    ConnectionPermissionSubjectError, ConnectionPermissionSubjects, require_parent_subject, require_policy,
+    require_provisioning_id,
 };
 
 type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
@@ -68,7 +69,7 @@ pub struct ConnectionPermissionWriteEvent(pub ConnectionPermissionEvent);
 
 /// Writer-owned fold wrapper so the existing reader state stays untouched.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ConnectionPermissionWriteState(pub ConnectionPermissionState);
+pub struct ConnectionPermissionWriteState(ConnectionPermissionState);
 
 impl Terminal for ConnectionPermissionWriteState {
     type Outcome = Infallible;
@@ -189,7 +190,7 @@ pub enum ConnectionPermissionCommandError {
     #[error("connection-permission command names another subject")]
     SubjectMismatch,
     #[error(transparent)]
-    Invalid(#[from] ConnectionPermissionEvolveError),
+    Invalid(#[from] ConnectionPermissionInputError),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -252,6 +253,8 @@ pub enum ConnectionPermissionWriteError {
     Decode(#[source] BoxError),
     #[error("connection-permission history contains an unknown event")]
     UnknownEvent,
+    #[error("decided connection-permission event is invalid: {0}")]
+    Evolve(#[source] ConnectionPermissionEvolveError),
     #[error("connection-permission history replay failed: {0}")]
     Replay(#[source] ConnectionPermissionEvolveError),
     #[error("failed to append connection-permission history: {0}")]
@@ -312,6 +315,14 @@ impl Decider for InitializeConnectionPermissionCommand {
         if state.0.initialized().is_some() {
             return Err(ConnectionPermissionCommandError::AlreadyInitialized);
         }
+        if command.command.provisioning_id.is_some()
+            && !matches!(command.subject.subject, Some(policy_subject::Subject::AgentId(_)))
+        {
+            return Err(ConnectionPermissionCommandError::ProvisioningIdRequiresAgent);
+        }
+        require_parent_subject(command.command.resource_parent.as_option(), &command.subject)?;
+        require_policy(&command.subject, &command.command.policy)?;
+        require_provisioning_id(&command.command.provisioning_id)?;
         let event = ConnectionPermissionWriteEvent(ConnectionPermissionEvent(v1::ConnectionPermissionEvent {
             event: Some(v1::connection_permission_event::Event::ConnectionPermissionInitialized(
                 Box::new(v1::ConnectionPermissionInitialized {
@@ -322,14 +333,6 @@ impl Decider for InitializeConnectionPermissionCommand {
                 }),
             )),
         }));
-        if command.command.provisioning_id.is_some()
-            && !matches!(command.subject.subject, Some(policy_subject::Subject::AgentId(_)))
-        {
-            return Err(ConnectionPermissionCommandError::ProvisioningIdRequiresAgent);
-        }
-        ConnectionPermissionWriteState::default()
-            .evolve(&event)
-            .map_err(ConnectionPermissionCommandError::from)?;
         Ok(Decision::event(event))
     }
 }
@@ -385,9 +388,8 @@ impl Decider for SetConnectionPermissionCommand {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if state.0.initialized().is_none() {
-            return Err(ConnectionPermissionCommandError::NotInitialized);
-        }
+        state.require_subject(&command.subject, command.command.resource_parent.as_option())?;
+        require_policy(&command.subject, &command.command.policy)?;
         let event = ConnectionPermissionWriteEvent(ConnectionPermissionEvent(v1::ConnectionPermissionEvent {
             event: Some(v1::connection_permission_event::Event::ConnectionPermissionSet(
                 Box::new(v1::ConnectionPermissionSet {
@@ -397,7 +399,6 @@ impl Decider for SetConnectionPermissionCommand {
                 }),
             )),
         }));
-        state.clone().evolve(&event).map_err(map_evolve_error)?;
         Ok(Decision::event(event))
     }
 }
@@ -446,9 +447,7 @@ impl Decider for ClearConnectionPermissionCommand {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if state.0.initialized().is_none() {
-            return Err(ConnectionPermissionCommandError::NotInitialized);
-        }
+        state.require_subject(&command.subject, command.command.resource_parent.as_option())?;
         let event = ConnectionPermissionWriteEvent(ConnectionPermissionEvent(v1::ConnectionPermissionEvent {
             event: Some(v1::connection_permission_event::Event::ConnectionPermissionCleared(
                 Box::new(v1::ConnectionPermissionCleared {
@@ -457,17 +456,25 @@ impl Decider for ClearConnectionPermissionCommand {
                 }),
             )),
         }));
-        state.clone().evolve(&event).map_err(map_evolve_error)?;
         Ok(Decision::event(event))
     }
 }
 
-fn map_evolve_error(error: ConnectionPermissionEvolveError) -> ConnectionPermissionCommandError {
-    match error {
-        ConnectionPermissionEvolveError::AlreadyInitialized => ConnectionPermissionCommandError::AlreadyInitialized,
-        ConnectionPermissionEvolveError::MissingGenesis => ConnectionPermissionCommandError::NotInitialized,
-        ConnectionPermissionEvolveError::SubjectMismatch => ConnectionPermissionCommandError::SubjectMismatch,
-        other => ConnectionPermissionCommandError::Invalid(other),
+impl ConnectionPermissionWriteState {
+    fn require_subject(
+        &self,
+        subject: &PolicySubject,
+        parent: Option<&v1::ConnectionPermissionParent>,
+    ) -> Result<(), ConnectionPermissionCommandError> {
+        let current = self
+            .0
+            .initialized()
+            .ok_or(ConnectionPermissionCommandError::NotInitialized)?;
+        let parent = require_parent_subject(parent, subject)?;
+        if current.subject.as_option() != Some(subject) || current.resource_parent.as_option() != Some(parent) {
+            return Err(ConnectionPermissionCommandError::SubjectMismatch);
+        }
+        Ok(())
     }
 }
 
@@ -637,8 +644,14 @@ where
                     return Ok(revision);
                 }
                 Err(match error {
-                    CommandError::Decision(DecisionError::Decide(error)) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ConnectionPermissionWriteError::Command(error)
+                    }
+                    CommandError::Decision(DecisionError::Evolve(error)) => {
+                        ConnectionPermissionWriteError::Evolve(error)
+                    }
+                    CommandError::Replay(trogon_decider_runtime::ReplayError::Evolve(error)) => {
+                        ConnectionPermissionWriteError::Replay(error)
                     }
                     CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
                         ConnectionPermissionWriteError::AlreadyInitialized
@@ -667,16 +680,13 @@ where
         {
             return Ok(revision);
         }
-        let read = self.load(&subject).await?;
-        if read.initialized().is_none() {
-            return Err(ConnectionPermissionCommandError::NotInitialized.into());
-        }
-        decide_event(ConnectionPermissionWriteState(read.state.clone()), &command)?;
-        let previous_policy = read.policy();
+        let (state, revision) = self.reader.load_state(&subject).await?;
+        decide_event(ConnectionPermissionWriteState(state.clone()), &command)?;
+        let previous_policy = state.initialized().and_then(|current| current.policy.as_option());
         let next_policy = command.policy()?;
         self.authorize_policy_changes(actor, &subject, previous_policy, Some(next_policy), Change::Update)
             .await?;
-        if read.stream_revision != expected_revision {
+        if revision != expected_revision {
             return Err(ConnectionPermissionWriteError::RevisionConflict);
         }
         if previous_policy.is_some_and(|previous| policies_equivalent(previous, next_policy)) {
@@ -698,8 +708,14 @@ where
                     return Ok(revision);
                 }
                 Err(match error {
-                    CommandError::Decision(DecisionError::Decide(error)) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ConnectionPermissionWriteError::Command(error)
+                    }
+                    CommandError::Decision(DecisionError::Evolve(error)) => {
+                        ConnectionPermissionWriteError::Evolve(error)
+                    }
+                    CommandError::Replay(trogon_decider_runtime::ReplayError::Evolve(error)) => {
+                        ConnectionPermissionWriteError::Replay(error)
                     }
                     CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
                         ConnectionPermissionWriteError::RevisionConflict
@@ -728,15 +744,12 @@ where
         {
             return Ok(revision);
         }
-        let read = self.load(&subject).await?;
-        if read.initialized().is_none() {
-            return Err(ConnectionPermissionCommandError::NotInitialized.into());
-        }
-        decide_event(ConnectionPermissionWriteState(read.state.clone()), &command)?;
-        let previous_policy = read.policy();
+        let (state, revision) = self.reader.load_state(&subject).await?;
+        decide_event(ConnectionPermissionWriteState(state.clone()), &command)?;
+        let previous_policy = state.initialized().and_then(|current| current.policy.as_option());
         self.authorize_policy_changes(actor, &subject, previous_policy, None, Change::Update)
             .await?;
-        if read.stream_revision != expected_revision {
+        if revision != expected_revision {
             return Err(ConnectionPermissionWriteError::RevisionConflict);
         }
         if previous_policy.is_none() {
@@ -758,8 +771,14 @@ where
                     return Ok(revision);
                 }
                 Err(match error {
-                    CommandError::Decision(DecisionError::Decide(error)) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ConnectionPermissionWriteError::Command(error)
+                    }
+                    CommandError::Decision(DecisionError::Evolve(error)) => {
+                        ConnectionPermissionWriteError::Evolve(error)
+                    }
+                    CommandError::Replay(trogon_decider_runtime::ReplayError::Evolve(error)) => {
+                        ConnectionPermissionWriteError::Replay(error)
                     }
                     CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
                         ConnectionPermissionWriteError::RevisionConflict
@@ -768,13 +787,6 @@ where
                 })
             }
         }
-    }
-
-    async fn load(&self, subject: &PolicySubject) -> Result<ConnectionPermissionRead, ConnectionPermissionWriteError> {
-        self.reader
-            .load(subject)
-            .await
-            .map_err(ConnectionPermissionWriteError::from)
     }
 
     async fn authorize_subject(
@@ -1128,8 +1140,8 @@ where
 {
     let (_, events) = evaluate_decision(state, command).map_err(|error| match error {
         DecisionError::Terminal(outcome) => match outcome {},
-        DecisionError::Decide(error) => ConnectionPermissionWriteError::Command(error),
-        DecisionError::Evolve(error) => ConnectionPermissionWriteError::Replay(error),
+        DecisionError::Rejected(error) => ConnectionPermissionWriteError::Command(error),
+        DecisionError::Evolve(error) => ConnectionPermissionWriteError::Evolve(error),
     })?;
     let [event]: [_; 1] = events
         .into_vec()

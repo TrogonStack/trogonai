@@ -12,7 +12,7 @@ use std::future::Future;
 
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
-use trogon_connector_control::authorization_attempts::{AttemptStore, AuthorizationAttemptState};
+use trogon_connector_control::authorization_attempts::AttemptStore;
 use trogon_connector_control::consent_redirect::{AuthorizationMetadata, AuthorizationMetadataSource};
 use trogon_connector_control::runtime::ConnectorRuntime;
 use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
@@ -56,18 +56,19 @@ pub trait ConnectorAttemptReader: Send + Sync {
         &self,
         parent: &ProjectResourceParent,
         attempt_id: &str,
-    ) -> impl Future<Output = Result<(AuthorizationAttemptState, Option<u64>), Self::Error>> + Send;
+    ) -> impl Future<Output = Result<(Option<AuthorizationAttempt>, Option<u64>), Self::Error>> + Send;
 }
 
 impl<S: AttemptStore + Send + Sync> ConnectorAttemptReader for S {
     type Error = S::Error;
 
-    fn read_attempt(
+    async fn read_attempt(
         &self,
         parent: &ProjectResourceParent,
         attempt_id: &str,
-    ) -> impl Future<Output = Result<(AuthorizationAttemptState, Option<u64>), Self::Error>> + Send {
-        self.load_attempt(parent, attempt_id)
+    ) -> Result<(Option<AuthorizationAttempt>, Option<u64>), Self::Error> {
+        let (state, revision) = self.load_attempt(parent, attempt_id).await?;
+        Ok((state.into_present(), revision))
     }
 }
 
@@ -134,7 +135,7 @@ where
             .read_attempt(parent, &attempt_id.value)
             .await
             .map_err(|_| AttemptSourceError::Unavailable)?;
-        let Some(attempt) = state.present().cloned() else {
+        let Some(attempt) = state else {
             return Ok(None);
         };
         if revision.unwrap_or_default() == 0

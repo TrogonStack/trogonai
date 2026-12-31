@@ -80,6 +80,23 @@ fn project_ids_require_a_canonical_prefixed_ulid() {
 }
 
 #[test]
+fn replay_rejects_memberships_indexed_by_another_issue() {
+    let mut event = created_event();
+    let member = ProjectMembership {
+        board_id: event.project.home_board_id.clone(),
+        issue_id: "iss_00000000000000000000000002".into(),
+        planned_start_date: None,
+        planned_target_date: None,
+        linked_at_ms: 2,
+    };
+    event.project.memberships.insert("wrong-key".into(), member);
+    assert_eq!(
+        ProjectState::default().evolve(&event),
+        Err(ProjectError::Invalid("project membership")),
+    );
+}
+
+#[test]
 fn project_memberships_require_a_canonical_issue_id() {
     let mut project = project();
     let member = ProjectMembership {

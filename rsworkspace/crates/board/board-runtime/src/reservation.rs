@@ -245,13 +245,13 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decision(DecisionError::Decide(ReservationError::AlreadyHeld))) => {
+            Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(ReservationError::AlreadyHeld))) => {
                 Ok(Some(Claimed::Held))
             }
-            Err(CommandError::Decision(DecisionError::Decide(ReservationError::AlreadyReserved { .. }))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(ReservationError::AlreadyReserved { .. }))) => {
                 Ok(Some(Claimed::Taken))
             }
-            Err(CommandError::Decision(DecisionError::Decide(ReservationError::NotHeld))) => Ok(None),
+            Err(CommandError::Decision(DecisionError::Rejected(ReservationError::NotHeld))) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }

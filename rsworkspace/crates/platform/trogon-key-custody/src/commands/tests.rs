@@ -18,11 +18,8 @@ where
         .map(|(state, _events)| state)
         .map_err(|error| match error {
             DecisionError::Terminal(outcome) => panic!("unexpected terminal outcome: {outcome:?}"),
-            DecisionError::Decide(error) => error,
-            DecisionError::Evolve(error) => match error {
-                crate::state::EvolveError::MissingEvent => KeyCustodyDecideError::Invalid("event"),
-                _ => KeyCustodyDecideError::Invalid("evolve"),
-            },
+            DecisionError::Rejected(error) => error,
+            DecisionError::Evolve(error) => panic!("unexpected evolve failure: {error}"),
         })
 }
 
@@ -63,6 +60,15 @@ fn connected_validation_activates() {
     assert_eq!(
         state.registration().expect("registered").lifecycle,
         pb::KeyBackendLifecycle::Active
+    );
+}
+
+#[test]
+fn validating_an_active_backend_is_a_command_rejection() {
+    let command = ValidateKeyBackendCommand::new("backend-1", connected_validation(1)).expect("valid validation");
+    assert_eq!(
+        evaluate_decision(active(), &command),
+        Err(DecisionError::Rejected(KeyCustodyDecideError::NotPending))
     );
 }
 

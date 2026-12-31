@@ -55,7 +55,7 @@ pub enum ConnectorReleaseDecideError {
 
 /// Folded state of one ConnectorRelease stream.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ReleaseState(pub state_v1::State);
+pub struct ReleaseState(state_v1::State);
 
 impl ReleaseState {
     pub fn present(&self) -> Option<&ConnectorRelease> {

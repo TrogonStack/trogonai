@@ -442,7 +442,7 @@ mod tests {
         };
         assert!(matches!(
             evaluate_decision(State::Missing, &mismatch),
-            Err(DecisionError::Decide(InvalidError::Agent))
+            Err(DecisionError::Rejected(InvalidError::Agent))
         ));
     }
 

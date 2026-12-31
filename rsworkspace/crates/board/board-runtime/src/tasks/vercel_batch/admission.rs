@@ -510,8 +510,8 @@ impl Store {
                     }
                 }
             }
-            Err(CommandError::Decision(DecisionError::Decide(BatchAdmissionError::AlreadyRecorded))) => Ok(()),
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(BatchAdmissionError::AlreadyRecorded))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

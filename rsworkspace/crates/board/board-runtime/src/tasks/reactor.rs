@@ -145,7 +145,7 @@ impl TaskQueue<'_> {
                     .await?;
                 continue;
             }
-            if let Some(plan) = state.0.pending.as_option() {
+            if let Some(plan) = state.as_ref().pending.as_option() {
                 for target in &plan.targets {
                     Box::pin(self.run_target(board, position, plan, target)).await?;
                 }
@@ -163,7 +163,12 @@ impl TaskQueue<'_> {
                 )
                 .await?;
             } else if let Some(plan) = self
-                .next_reaction(board, state.0.settled, high, state.0.resume_after.as_option())
+                .next_reaction(
+                    board,
+                    state.as_ref().settled,
+                    high,
+                    state.as_ref().resume_after.as_option(),
+                )
                 .await?
             {
                 #[cfg(feature = "test-support")]

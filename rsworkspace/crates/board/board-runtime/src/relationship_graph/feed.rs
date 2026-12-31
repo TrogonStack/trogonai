@@ -11,7 +11,7 @@ use async_nats::jetstream::{
     message::PublishMessage,
     stream::{RawMessageError, RawMessageErrorKind},
 };
-use board_domain::issue_relationships::{IssueGraph, RelationshipEvent};
+use board_domain::issue_relationships::RelationshipEvent;
 use trogon_decider::{EventData, EventDecode, EventEncode};
 use trogon_decider_nats::{StreamStoreError, TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE, record_stream_message};
 use trogon_decider_runtime::{
@@ -268,9 +268,6 @@ impl SnapshotRead<IssueGraphSnapshot, str> for Feed {
         let Ok(snapshot) = decode_snapshot::<IssueGraphSnapshot>(encoded) else {
             return Ok(ReadSnapshotResponse { snapshot: None });
         };
-        if !IssueGraph::from(snapshot.payload.clone()).has_consistent_hierarchy() {
-            return Ok(ReadSnapshotResponse { snapshot: None });
-        }
         Ok(ReadSnapshotResponse {
             snapshot: Some(Snapshot::new(snapshot.position, snapshot.payload)),
         })

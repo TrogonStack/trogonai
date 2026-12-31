@@ -6,10 +6,13 @@ use trogonai_proto::agent_vault::{
     VaultItemEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
 
+use crate::StateInvariantError;
 use crate::domain::{
     CaptureRef, CardEffect, DispatchId, ItemId, ItemKind, LastFour, ProcessorTokenRef, ProjectId,
     ReplacementFailureReason, SecretVersion, VaultId,
 };
+
+mod validate;
 
 /// Where an item is in its life (ADR#0119 and the event model's section 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -89,6 +92,7 @@ impl CardStage {
 /// text only; no secret material is ever in it.
 #[repr(transparent)]
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "state::VaultItemState")]
 pub struct ItemState(state::VaultItemState);
 
 impl ItemState {
@@ -266,9 +270,15 @@ impl Deref for ItemState {
     }
 }
 
-impl From<state::VaultItemState> for ItemState {
-    fn from(value: state::VaultItemState) -> Self {
-        Self(value)
+impl TryFrom<state::VaultItemState> for ItemState {
+    type Error = StateInvariantError;
+
+    fn try_from(value: state::VaultItemState) -> Result<Self, Self::Error> {
+        let state = Self(value);
+        if state.0 != state::VaultItemState::default() {
+            state.validate()?;
+        }
+        Ok(state)
     }
 }
 
@@ -291,6 +301,8 @@ impl StateSnapshot for ItemState {
 /// A history no valid command could have produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum EvolveError {
+    #[error(transparent)]
+    InvalidState(#[from] StateInvariantError),
     #[error("vault item event carries no event case")]
     MissingEvent,
     #[error("vault item event is missing {0}")]
@@ -338,7 +350,7 @@ impl Evolve<v1alpha1::VaultItemEvent> for ItemState {
     type Error = EvolveError;
 
     fn evolve(self, event: &v1alpha1::VaultItemEvent) -> Result<Self, Self::Error> {
-        evolve(self.0, event).map(Self)
+        apply(self, event)
     }
 }
 
@@ -375,14 +387,19 @@ fn clear_claim(state: &mut state::VaultItemState) {
 }
 
 pub fn evolve(
-    mut state: state::VaultItemState,
+    state: state::VaultItemState,
     event: &v1alpha1::VaultItemEvent,
 ) -> Result<state::VaultItemState, EvolveError> {
+    ItemState::try_from(state)?.evolve(event).map(Into::into)
+}
+
+fn apply(mut current: ItemState, event: &v1alpha1::VaultItemEvent) -> Result<ItemState, EvolveError> {
+    let state = &mut current.0;
     let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
     match case {
         Case::LoginReserved(e) => {
             reserve(
-                &mut state,
+                state,
                 req!(e.item_id, "item_id"),
                 req!(e.vault_id, "vault_id"),
                 req!(e.project_id, "project_id"),
@@ -391,11 +408,12 @@ pub fn evolve(
             state.profile_id = MessageField::some(req!(e.profile_id, "profile_id").clone());
             state.websites = e.websites.clone();
             state.usage_hint = e.usage_hint.clone();
-            return Ok(state);
+            current.validate()?;
+            return Ok(current);
         }
         Case::PaymentCardReserved(e) => {
             reserve(
-                &mut state,
+                state,
                 req!(e.item_id, "item_id"),
                 req!(e.vault_id, "vault_id"),
                 req!(e.project_id, "project_id"),
@@ -404,11 +422,12 @@ pub fn evolve(
             state.profile_id = MessageField::some(req!(e.profile_id, "profile_id").clone());
             state.usage_hint = e.usage_hint.clone();
             state.capture_ref = e.capture_ref.clone();
-            return Ok(state);
+            current.validate()?;
+            return Ok(current);
         }
         Case::ContactReserved(e) => {
             reserve(
-                &mut state,
+                state,
                 req!(e.item_id, "item_id"),
                 req!(e.vault_id, "vault_id"),
                 req!(e.project_id, "project_id"),
@@ -416,11 +435,12 @@ pub fn evolve(
             )?;
             state.profile_id = MessageField::some(req!(e.profile_id, "profile_id").clone());
             state.usage_hint = e.usage_hint.clone();
-            return Ok(state);
+            current.validate()?;
+            return Ok(current);
         }
         Case::EnvironmentSecretReserved(e) => {
             reserve(
-                &mut state,
+                state,
                 req!(e.item_id, "item_id"),
                 req!(e.vault_id, "vault_id"),
                 req!(e.project_id, "project_id"),
@@ -429,12 +449,12 @@ pub fn evolve(
             state.variable_name = Some(e.variable_name.clone());
             state.label = e.label.clone();
             state.usage_hint = e.usage_hint.clone();
-            return Ok(state);
+            current.validate()?;
+            return Ok(current);
         }
         _ => {}
     }
 
-    let current = ItemState(state.clone());
     let lifecycle = current.lifecycle().ok_or(EvolveError::NotReserved)?;
     let kind = current.kind().ok_or(EvolveError::NotReserved)?;
     let named = match case {
@@ -462,7 +482,7 @@ pub fn evolve(
         | Case::EnvironmentSecretReserved(_) => return Err(EvolveError::AlreadyReserved),
     };
     let named = req!(named, "item_id");
-    let stored = req!(state.item_id, "item_id");
+    let stored = req!(current.0.item_id, "item_id");
     if !ItemId::try_from(named).is_ok_and(|item_id| item_id.matches(stored)) {
         return Err(EvolveError::ForeignItem);
     }
@@ -487,9 +507,12 @@ pub fn evolve(
             if current.secret_stored() {
                 return Err(EvolveError::SecretAlreadyStored);
             }
-            state.secret_stored = Some(true);
-            state.secret_ref = Some(e.secret_ref.clone());
-            state.secret_version = Some(e.secret_version);
+            if e.secret_version != SecretVersion::FIRST.get() {
+                return Err(EvolveError::SecretVersionOutOfOrder);
+            }
+            current.0.secret_stored = Some(true);
+            current.0.secret_ref = Some(e.secret_ref.clone());
+            current.0.secret_version = Some(e.secret_version);
         }
         Case::VaultItemSecretReplaced(e) => {
             require(ItemLifecycle::Active)?;
@@ -502,8 +525,8 @@ pub fn evolve(
             if !follows {
                 return Err(EvolveError::SecretVersionOutOfOrder);
             }
-            state.secret_ref = Some(e.secret_ref.clone());
-            state.secret_version = Some(e.secret_version);
+            current.0.secret_ref = Some(e.secret_ref.clone());
+            current.0.secret_version = Some(e.secret_version);
         }
         Case::PaymentCardTokenized(e) => {
             require(ItemLifecycle::Reserved)?;
@@ -513,53 +536,55 @@ pub fn evolve(
             if current.card_stage().is_some() {
                 return Err(EvolveError::CardOutOfOrder);
             }
-            state.card_stage = Some(EnumValue::from(CardStage::Tokenized.to_proto_enum()));
-            state.processor_token_ref = Some(e.processor_token_ref.clone());
-            state.capture_ref = None;
-            state.last_four = Some(e.last_four.clone());
-            state.expiry = MessageField::some(req!(e.expiry, "expiry").clone());
+            current.0.card_stage = Some(EnumValue::from(CardStage::Tokenized.to_proto_enum()));
+            current.0.processor_token_ref = Some(e.processor_token_ref.clone());
+            current.0.capture_ref = None;
+            current.0.last_four = Some(e.last_four.clone());
+            current.0.expiry = MessageField::some(req!(e.expiry, "expiry").clone());
         }
         Case::PaymentCardVerified(e) => {
             require(ItemLifecycle::Reserved)?;
             if current.card_stage() != Some(CardStage::Tokenized) {
                 return Err(EvolveError::CardOutOfOrder);
             }
-            if state.processor_token_ref.as_deref() != Some(e.processor_token_ref.as_str()) {
+            if current.0.processor_token_ref.as_deref() != Some(e.processor_token_ref.as_str()) {
                 return Err(EvolveError::ForeignToken);
             }
-            state.card_stage = Some(EnumValue::from(CardStage::Verified.to_proto_enum()));
+            current.0.card_stage = Some(EnumValue::from(CardStage::Verified.to_proto_enum()));
         }
         Case::PaymentCardRejected(_) => {
             require(ItemLifecycle::Reserved)?;
             if current.card_stage() != Some(CardStage::Tokenized) {
                 return Err(EvolveError::CardOutOfOrder);
             }
-            state.card_stage = Some(EnumValue::from(CardStage::Rejected.to_proto_enum()));
+            current.0.card_stage = Some(EnumValue::from(CardStage::Rejected.to_proto_enum()));
         }
         Case::PaymentCardEffectDispatched(e) => {
             let effect = CardEffect::try_from(&e.effect).map_err(|_| EvolveError::MissingField("effect"))?;
             if DispatchId::parse(e.dispatch_id.as_str()).is_err() {
                 return Err(EvolveError::MissingField("dispatch_id"));
             }
-            if !current.effect_due(effect) || e.claim_number != current.claims_of(effect).wrapping_add(1) {
+            if !current.effect_due(effect) || current.claims_of(effect).checked_add(1) != Some(e.claim_number) {
                 return Err(EvolveError::ClaimOutOfOrder);
             }
-            state.claim_effect = Some(effect.to_proto());
-            state.claim_number = Some(e.claim_number);
-            state.claim_dispatch_id = Some(e.dispatch_id.clone());
+            current.0.claim_effect = Some(effect.to_proto());
+            current.0.claim_number = Some(e.claim_number);
+            current.0.claim_dispatch_id = Some(e.dispatch_id.clone());
         }
         Case::PaymentCardReplacementRequested(e) => {
             require(ItemLifecycle::Active)?;
             if kind != ItemKind::PaymentCard {
                 return Err(wrong_kind());
             }
-            if current.replacement_pending() || e.replacement_number != current.replacement_number().wrapping_add(1) {
+            if current.replacement_pending()
+                || current.replacement_number().checked_add(1) != Some(e.replacement_number)
+            {
                 return Err(EvolveError::ReplacementOutOfOrder);
             }
-            state.replacement_number = Some(e.replacement_number);
-            state.replacement_capture_ref = Some(e.capture_ref.clone());
-            state.last_replacement_failure = None;
-            clear_claim(&mut state);
+            current.0.replacement_number = Some(e.replacement_number);
+            current.0.replacement_capture_ref = Some(e.capture_ref.clone());
+            current.0.last_replacement_failure = None;
+            clear_claim(&mut current.0);
         }
         Case::PaymentCardReplacementTokenized(e) => {
             if !matches!(lifecycle, ItemLifecycle::Active | ItemLifecycle::Disabled) {
@@ -570,11 +595,11 @@ pub fn evolve(
             }
             // The new token is held, not used: the card in use stays as it was
             // until the processor approves the new one.
-            state.replacement_capture_ref = None;
-            state.replacement_token_ref = Some(e.processor_token_ref.clone());
-            state.replacement_last_four = Some(e.last_four.clone());
-            state.replacement_expiry = MessageField::some(req!(e.expiry, "expiry").clone());
-            clear_claim(&mut state);
+            current.0.replacement_capture_ref = None;
+            current.0.replacement_token_ref = Some(e.processor_token_ref.clone());
+            current.0.replacement_last_four = Some(e.last_four.clone());
+            current.0.replacement_expiry = MessageField::some(req!(e.expiry, "expiry").clone());
+            clear_claim(&mut current.0);
         }
         Case::PaymentCardReplacementVerified(e) => {
             if !matches!(lifecycle, ItemLifecycle::Active | ItemLifecycle::Disabled) {
@@ -586,17 +611,18 @@ pub fn evolve(
                 return Err(EvolveError::ReplacementOutOfOrder);
             }
             // A capture of the card already held displaces nothing.
-            let displaced = state
+            let displaced = current
+                .0
                 .processor_token_ref
                 .take()
                 .filter(|token| *token != e.processor_token_ref);
-            state.replaced_token_ref = displaced;
-            state.processor_token_ref = Some(e.processor_token_ref.clone());
-            state.last_four = state.replacement_last_four.take();
-            state.expiry = std::mem::take(&mut state.replacement_expiry);
-            state.replacement_token_ref = None;
-            state.last_replacement_failure = None;
-            clear_claim(&mut state);
+            current.0.replaced_token_ref = displaced;
+            current.0.processor_token_ref = Some(e.processor_token_ref.clone());
+            current.0.last_four = current.0.replacement_last_four.take();
+            current.0.expiry = std::mem::take(&mut current.0.replacement_expiry);
+            current.0.replacement_token_ref = None;
+            current.0.last_replacement_failure = None;
+            clear_claim(&mut current.0);
         }
         Case::PaymentCardReplacementFailed(e) => {
             if !matches!(lifecycle, ItemLifecycle::Active | ItemLifecycle::Disabled) {
@@ -607,18 +633,18 @@ pub fn evolve(
             if !(capture_pending || token_pending) || e.replacement_number != current.replacement_number() {
                 return Err(EvolveError::ReplacementOutOfOrder);
             }
-            state.replacement_capture_ref = None;
+            current.0.replacement_capture_ref = None;
             // A token the processor declined is forgotten like a displaced one,
             // unless it is the token already in use.
-            if let Some(declined) = state.replacement_token_ref.take() {
-                if state.processor_token_ref.as_deref() != Some(declined.as_str()) {
-                    state.replaced_token_ref = Some(declined);
+            if let Some(declined) = current.0.replacement_token_ref.take() {
+                if current.0.processor_token_ref.as_deref() != Some(declined.as_str()) {
+                    current.0.replaced_token_ref = Some(declined);
                 }
-                state.replacement_last_four = None;
-                state.replacement_expiry = MessageField::none();
+                current.0.replacement_last_four = None;
+                current.0.replacement_expiry = MessageField::none();
             }
-            state.last_replacement_failure = Some(e.reason);
-            clear_claim(&mut state);
+            current.0.last_replacement_failure = Some(e.reason);
+            clear_claim(&mut current.0);
         }
         Case::PaymentCardReplacementCompleted(e) => {
             if !matches!(lifecycle, ItemLifecycle::Active | ItemLifecycle::Disabled) {
@@ -627,30 +653,30 @@ pub fn evolve(
             if current.0.replaced_token_ref.is_none() || e.replacement_number != current.replacement_number() {
                 return Err(EvolveError::ReplacementOutOfOrder);
             }
-            state.replaced_token_ref = None;
-            clear_claim(&mut state);
+            current.0.replaced_token_ref = None;
+            clear_claim(&mut current.0);
         }
         Case::VaultItemActivated(_) => {
             require(ItemLifecycle::Reserved)?;
-            state.lifecycle = Some(EnumValue::from(ItemLifecycle::Active.to_proto_enum()));
+            current.0.lifecycle = Some(EnumValue::from(ItemLifecycle::Active.to_proto_enum()));
         }
         Case::VaultItemHintRevised(e) => {
             if !matches!(lifecycle, ItemLifecycle::Active | ItemLifecycle::Disabled) {
                 return Err(wrong_lifecycle());
             }
-            state.usage_hint = e.usage_hint.clone();
+            current.0.usage_hint = e.usage_hint.clone();
         }
         Case::VaultItemDisabled(_) => {
             require(ItemLifecycle::Active)?;
-            state.lifecycle = Some(EnumValue::from(ItemLifecycle::Disabled.to_proto_enum()));
+            current.0.lifecycle = Some(EnumValue::from(ItemLifecycle::Disabled.to_proto_enum()));
         }
         Case::VaultItemEnabled(_) => {
             require(ItemLifecycle::Disabled)?;
-            state.lifecycle = Some(EnumValue::from(ItemLifecycle::Active.to_proto_enum()));
+            current.0.lifecycle = Some(EnumValue::from(ItemLifecycle::Active.to_proto_enum()));
         }
         Case::VaultItemWriteAborted(_) => {
             require(ItemLifecycle::Reserved)?;
-            state.lifecycle = Some(EnumValue::from(ItemLifecycle::WriteAborted.to_proto_enum()));
+            current.0.lifecycle = Some(EnumValue::from(ItemLifecycle::WriteAborted.to_proto_enum()));
         }
         Case::VaultItemDestructionScheduled(_) => {
             if !matches!(lifecycle, ItemLifecycle::Disabled | ItemLifecycle::WriteAborted) {
@@ -659,21 +685,22 @@ pub fn evolve(
             if current.replacement_pending() {
                 return Err(EvolveError::ReplacementOutOfOrder);
             }
-            state.lifecycle = Some(EnumValue::from(ItemLifecycle::DestructionScheduled.to_proto_enum()));
+            current.0.lifecycle = Some(EnumValue::from(ItemLifecycle::DestructionScheduled.to_proto_enum()));
         }
         Case::VaultItemDestroyed(_) => {
             require(ItemLifecycle::DestructionScheduled)?;
-            state.lifecycle = Some(EnumValue::from(ItemLifecycle::Destroyed.to_proto_enum()));
-            state.secret_stored = Some(false);
-            state.secret_ref = None;
-            state.processor_token_ref = None;
+            current.0.lifecycle = Some(EnumValue::from(ItemLifecycle::Destroyed.to_proto_enum()));
+            current.0.secret_stored = Some(false);
+            current.0.secret_ref = None;
+            current.0.processor_token_ref = None;
         }
         Case::LoginReserved(_)
         | Case::PaymentCardReserved(_)
         | Case::ContactReserved(_)
         | Case::EnvironmentSecretReserved(_) => return Err(EvolveError::AlreadyReserved),
     }
-    Ok(state)
+    current.validate_changes(kind)?;
+    Ok(current)
 }
 
 /// The item an event belongs to, for routing events of many items into rows.

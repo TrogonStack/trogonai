@@ -1,17 +1,31 @@
 use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
 use trogonai_proto::board::tasks::{
     state_v1::TaskReactorStateSnapshot,
-    v1::{__buffa::oneof::task_reactor_event::Event, TaskReactorEvent},
+    v1::{__buffa::oneof::task_reactor_event::Event, ReactionPlanned, TaskReactorEvent},
 };
 
 #[derive(Default, Clone, Debug)]
-pub struct TaskReactor(pub TaskReactorStateSnapshot);
+pub struct TaskReactor(TaskReactorStateSnapshot);
 impl StateSnapshot for TaskReactor {
     type Payload = TaskReactorStateSnapshot;
 }
-impl From<TaskReactorStateSnapshot> for TaskReactor {
-    fn from(value: TaskReactorStateSnapshot) -> Self {
-        Self(value)
+fn can_plan(settled: u64, plan: &ReactionPlanned) -> bool {
+    plan.timer == Some(true)
+        || (plan.source_sequence > settled && (plan.has_more_targets != Some(true) || !plan.targets.is_empty()))
+}
+
+impl TryFrom<TaskReactorStateSnapshot> for TaskReactor {
+    type Error = StaleReactionError;
+
+    fn try_from(value: TaskReactorStateSnapshot) -> Result<Self, Self::Error> {
+        if value
+            .pending
+            .as_option()
+            .is_some_and(|plan| !can_plan(value.settled, plan))
+        {
+            return Err(StaleReactionError);
+        }
+        Ok(Self(value))
     }
 }
 impl AsRef<TaskReactorStateSnapshot> for TaskReactor {
@@ -38,9 +52,7 @@ impl Evolve<TaskReactorEvent> for TaskReactor {
                 self.0.settled = cursor.source_sequence;
                 self.0.resume_after = Default::default();
             }
-            Some(Event::Planned(plan))
-                if !self.0.pending.is_set() && (plan.timer == Some(true) || plan.source_sequence > self.0.settled) =>
-            {
+            Some(Event::Planned(plan)) if !self.0.pending.is_set() && can_plan(self.0.settled, plan) => {
                 self.0.pending = plan.as_ref().clone().into();
             }
             Some(Event::Settled(done))
@@ -98,3 +110,6 @@ impl Decider for React {
         Ok(Decision::event(event))
     }
 }
+
+#[cfg(test)]
+mod tests;

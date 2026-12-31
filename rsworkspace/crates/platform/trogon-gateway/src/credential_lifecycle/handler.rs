@@ -7,17 +7,14 @@ use std::sync::OnceLock;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
 use trogon_credential_aggregate::CredentialProtoDecodeError;
-use trogon_credential_aggregate::proto::{
-    active_credential_ref, decode_destroy_requested_state, decode_destroyed_state, decode_message_field,
-    decode_pending_write_state, decode_revoked_state,
-};
+use trogon_credential_aggregate::proto::{active_credential_ref, decode_message_field, decode_pending_write_state};
 use trogon_credential_domain::{
     CredentialDestroyReason, CredentialDestroyReasonError, CredentialFailureReason, CredentialId, CredentialIdentity,
     CredentialKey, CredentialRef, CredentialVersion, SourceKind,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandSuccess, DecisionError, ReadFrom, ReadStreamRequest, SnapshotRead,
-    SnapshotWrite, StreamAppend, StreamPosition, StreamRead, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, CommandSuccess, DecisionError, ReadFrom, ReadStreamRequest, ReplayError,
+    SnapshotRead, SnapshotWrite, StreamAppend, StreamPosition, StreamRead, TokioSnapshotTaskScheduler,
 };
 use trogon_secret_store::{
     SecretDestroyReason, SecretStoreDestroy, SecretStoreError, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke,
@@ -29,7 +26,7 @@ use trogonai_proto::gateway::credentials::{CredentialEventPayloadError, Credenti
 
 use super::constants::CREDENTIAL_LOCK_STRIPES;
 use crate::constants::METER_NAME;
-use crate::credential::commands::state::CredentialState;
+use crate::credential::commands::state::{CredentialPhase, CredentialState};
 use crate::credential::{
     ActivateCredentialRotation, ActivateCredentialWrite, CompleteCredentialDestroy, CredentialDecideError,
     CredentialEvolveError, RecordCredentialDestroyFailure, RecordCredentialRotationFailure,
@@ -47,6 +44,8 @@ type ExecutionError<SnapshotReadError, ReadError, AppendError> = CommandError<
     CredentialEventPayloadError,
     CredentialEventPayloadError,
     CredentialEventPayloadError,
+    std::convert::Infallible,
+    CredentialEvolveError,
 >;
 type SnapshotReadError<EventStore> =
     <EventStore as SnapshotRead<state_v1::CredentialStateSnapshot, CredentialKey>>::Error;
@@ -673,14 +672,12 @@ where
             .await
         {
             Ok(_) => Ok(()),
+            Err(source @ CommandError::Replay(ReplayError::InvalidSnapshot(_))) => {
+                Err(CredentialHandlerError::RequestWrite { source })
+            }
             Err(source) => {
                 let (state, _stream_position) = load_state(&self.event_store, command.stream_id()).await?;
-                let matches = match state.state.as_ref() {
-                    Some(CredentialStateSnapshotCase::PendingWrite(pending)) => pending_matches(pending, command)
-                        .map_err(|source| CredentialHandlerError::InvalidState { source })?,
-                    _ => false,
-                };
-                if matches {
+                if matches!(state.phase(), CredentialPhase::PendingWrite(identity) if identity == command.identity()) {
                     Ok(())
                 } else {
                     Err(CredentialHandlerError::RequestWrite { source })
@@ -786,20 +783,14 @@ where
             .await
         {
             Ok(_) => Ok(false),
+            Err(source @ CommandError::Replay(ReplayError::InvalidSnapshot(_))) => {
+                Err(CredentialHandlerError::RequestRotation { source })
+            }
             Err(source) => {
                 let (state, _stream_position) =
                     load_state(&self.event_store, &CredentialKey::from(command.credential_ref())).await?;
-                let matches = match state.state.as_ref() {
-                    Some(CredentialStateSnapshotCase::RotationPending(rotation)) => {
-                        let active = decode_message_field("rotation_pending.active", &rotation.active)
-                            .map_err(|source| CredentialHandlerError::InvalidState { source })?;
-                        let current_ref = active_credential_ref(active)
-                            .map_err(|source| CredentialHandlerError::InvalidState { source })?;
-                        current_ref == *command.credential_ref()
-                    }
-                    _ => false,
-                };
-                if matches {
+                if matches!(state.phase(), CredentialPhase::RotationPending(current) if current == command.credential_ref())
+                {
                     Ok(true)
                 } else {
                     Err(CredentialHandlerError::RequestRotation { source })
@@ -852,15 +843,14 @@ where
         let revoke = RevokeCredential::new(command.credential_ref.clone());
         let (state, stream_position) =
             load_state(&self.event_store, &CredentialKey::from(&command.credential_ref)).await?;
-        let already_revoked = is_revoked_as(&state, &command.credential_ref)?;
-        if already_revoked {
+        if matches!(state.phase(), CredentialPhase::Revoked(current) if current == &command.credential_ref) {
             let stream_position = stream_position.ok_or(CredentialHandlerError::MissingRevokedStreamPosition)?;
             return Ok(CredentialHandlerOutcome::new(state, stream_position));
         }
         revoke
             .ensure_revocable(&state)
             .map_err(|source| CredentialHandlerError::Revoke {
-                source: CommandError::Decision(DecisionError::Decide(source)),
+                source: CommandError::Decision(DecisionError::Rejected(source)),
             })?;
 
         self.secrets.revoke(&command.credential_ref).await.map_err(|source| {
@@ -878,10 +868,14 @@ where
                 .await
             {
                 Ok(result) => return Ok(result.into()),
+                Err(source @ CommandError::Replay(ReplayError::InvalidSnapshot(_))) => {
+                    return Err(CredentialHandlerError::Revoke { source });
+                }
                 Err(source) => {
                     let (state, fresh_position) =
                         load_state(&self.event_store, &CredentialKey::from(&command.credential_ref)).await?;
-                    if is_revoked_as(&state, &command.credential_ref)? {
+                    if matches!(state.phase(), CredentialPhase::Revoked(current) if current == &command.credential_ref)
+                    {
                         let fresh_position =
                             fresh_position.ok_or(CredentialHandlerError::MissingRevokedStreamPosition)?;
                         return Ok(CredentialHandlerOutcome::new(state, fresh_position));
@@ -966,31 +960,19 @@ where
             .await
         {
             Ok(_) => Ok(DestroyRequestOutcome::Proceed),
+            Err(source @ CommandError::Replay(ReplayError::InvalidSnapshot(_))) => {
+                Err(CredentialHandlerError::RequestDestroy { source })
+            }
             Err(source) => {
                 let (state, stream_position) =
                     load_state(&self.event_store, &CredentialKey::from(command.credential_ref())).await?;
 
-                let pending_matches = match state.state.as_ref() {
-                    Some(CredentialStateSnapshotCase::DestroyRequested(pending)) => {
-                        let (current_ref, _) = decode_destroy_requested_state(pending)
-                            .map_err(|source| CredentialHandlerError::InvalidState { source })?;
-                        current_ref == *command.credential_ref()
-                    }
-                    _ => false,
-                };
-                if pending_matches {
+                if matches!(state.phase(), CredentialPhase::DestroyRequested(current) if current == command.credential_ref())
+                {
                     return Ok(DestroyRequestOutcome::Proceed);
                 }
 
-                let already_destroyed = match state.state.as_ref() {
-                    Some(CredentialStateSnapshotCase::Destroyed(destroyed)) => {
-                        let current_ref = decode_destroyed_state(destroyed)
-                            .map_err(|source| CredentialHandlerError::InvalidState { source })?;
-                        current_ref == *command.credential_ref()
-                    }
-                    _ => false,
-                };
-                if already_destroyed {
+                if matches!(state.phase(), CredentialPhase::Destroyed(current) if current == command.credential_ref()) {
                     let stream_position =
                         stream_position.ok_or(CredentialHandlerError::MissingDestroyedStreamPosition)?;
                     return Ok(DestroyRequestOutcome::AlreadyDestroyed(CredentialHandlerOutcome::new(
@@ -1052,11 +1034,6 @@ where
     DecodeState {
         #[source]
         source: CredentialEventPayloadError,
-    },
-    #[error("persisted credential state is invalid: {source}")]
-    InvalidState {
-        #[source]
-        source: CredentialProtoDecodeError,
     },
     #[error("credential state replay failed: {source}")]
     ReplayState {
@@ -1154,36 +1131,11 @@ where
     MissingDestroyedStreamPosition,
 }
 
-fn is_revoked_as<SecretError, SnapshotReadError, ReadError, AppendError>(
-    state: &state_v1::CredentialStateSnapshot,
-    credential_ref: &CredentialRef,
-) -> Result<bool, CredentialHandlerError<SecretError, SnapshotReadError, ReadError, AppendError>>
-where
-    SecretError: Error + Send + Sync + 'static,
-    SnapshotReadError: Error + Send + Sync + 'static,
-    ReadError: Error + Send + Sync + 'static,
-    AppendError: Error + Send + Sync + 'static,
-{
-    match state.state.as_ref() {
-        Some(CredentialStateSnapshotCase::Revoked(revoked)) => decode_revoked_state(revoked)
-            .map(|current_ref| current_ref == *credential_ref)
-            .map_err(|source| CredentialHandlerError::InvalidState { source }),
-        _ => Ok(false),
-    }
-}
-
-fn pending_matches(
-    pending: &state_v1::PendingCredentialWriteState,
-    command: &RequestCredentialWrite,
-) -> Result<bool, CredentialProtoDecodeError> {
-    Ok(decode_pending_write_state(pending)? == *command.identity())
-}
-
 async fn load_state<EventStore, SecretError>(
     event_store: &EventStore,
     stream_id: &CredentialKey,
 ) -> Result<
-    (state_v1::CredentialStateSnapshot, Option<StreamPosition>),
+    (CredentialState, Option<StreamPosition>),
     CredentialHandlerError<SecretError, SnapshotReadError<EventStore>, ReadError<EventStore>, AppendError<EventStore>>,
 >
 where
@@ -1214,6 +1166,7 @@ where
         state =
             evolve_stream(stream_id, state, &event).map_err(|source| CredentialHandlerError::ReplayState { source })?;
     }
+    let state = CredentialState::try_from(state).map_err(|source| CredentialHandlerError::ReplayState { source })?;
     Ok((state, current_position))
 }
 

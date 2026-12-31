@@ -241,7 +241,7 @@ async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_i
         >(encoded)
         .unwrap();
         let position = snapshot.position.as_u64();
-        let state = ThreadState::from(snapshot.payload);
+        let state = ThreadState::try_from(snapshot.payload).unwrap();
         assert_eq!(position, last[index]);
         assert!(position - first[index] > 63);
         assert_eq!(state.channel, Some(format!("team-{index}")));
@@ -285,7 +285,7 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
     )
     .unwrap();
     let position = snapshot.position.as_u64();
-    let state = board_domain::board::Board::from(snapshot.payload);
+    let state = board_domain::board::Board::try_from(snapshot.payload).unwrap();
     assert_eq!(position, state.channels().len() as u64 + 1);
     assert!(position >= 64);
     bucket.delete(&key).await.unwrap();
@@ -295,7 +295,7 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
     )
     .unwrap();
     let position = snapshot.position.as_u64();
-    let state = board_domain::board::Board::from(snapshot.payload);
+    let state = board_domain::board::Board::try_from(snapshot.payload).unwrap();
     assert_eq!((position, state.channels().len()), (65, 64));
     js.get_stream("BOARD_EVENTS")
         .await

@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
+use trogon_decider::Evolve;
 
 use trogonai_proto::agent_vault::v1alpha1;
 
 use super::ReadModelError;
 use crate::domain::{GrantId, ItemId, UseKind};
-use crate::grant::{GrantState, event_grant_id, evolve as evolve_grant};
+use crate::grant::{GrantState, event_grant_id};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrantRow {
@@ -33,8 +34,8 @@ impl VaultUseGrantList {
         if current.is_none() {
             self.order.push(id.clone());
         }
-        let next = evolve_grant(current.map(Into::into).unwrap_or_default(), event)?;
-        self.states.insert(id, GrantState::from(next));
+        let next = current.unwrap_or_default().evolve(event)?;
+        self.states.insert(id, next);
         Ok(())
     }
 

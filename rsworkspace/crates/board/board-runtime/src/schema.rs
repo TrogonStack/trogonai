@@ -107,8 +107,10 @@ impl Schemas {
         let execution =
             CommandExecution::new(&self.journal, &command).with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?);
         match Box::pin(execution.execute()).await {
-            Ok(_) | Err(CommandError::Decision(DecisionError::Decide(SchemaDecideError::AlreadyRegistered))) => Ok(()),
-            Err(CommandError::Decision(DecisionError::Decide(SchemaDecideError::DefinitionConflict))) => {
+            Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(SchemaDecideError::AlreadyRegistered))) => {
+                Ok(())
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(SchemaDecideError::DefinitionConflict))) => {
                 Err(SchemaError::DefinitionConflict.into())
             }
             Err(

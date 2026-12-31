@@ -6,6 +6,14 @@ use super::*;
 use __trogon_decider_bindings::{CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy, WritePrecondition};
 
 #[test]
+#[should_panic(expected = "invalid decider snapshot state")]
+fn session_refuses_a_decodable_snapshot_without_a_lifecycle() {
+    let wire = trogonai_proto::scheduler::schedules::state_v1::State::default();
+    let snapshot = trogon_decider_guest_sdk::encode_snapshot(&wire, SCHEDULES_STATE_SCHEMA_VERSION);
+    Session::new(Some(snapshot));
+}
+
+#[test]
 fn descriptor_exports_the_native_commands_and_snapshot_policies() {
     let descriptor = Component::descriptor();
     assert_eq!(descriptor.name, "scheduler.schedules");

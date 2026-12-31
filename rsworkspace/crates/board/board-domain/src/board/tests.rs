@@ -250,6 +250,11 @@ fn board_snapshot_decode_rejects_domain_invalid_state() {
     );
     let mut state = board.snapshot_state().clone();
     state.channels.push(state.channels[0].clone());
+    assert!(matches!(
+        Board::try_from(state.clone()),
+        Err(BoardStateError::Duplicate("channel"))
+    ));
+    assert!(serde_json::from_value::<Board>(serde_json::to_value(&state).unwrap()).is_err());
     let encoded = <state_v1::BoardStateSnapshot as SnapshotPayloadEncode>::encode(&state).unwrap();
     assert!(matches!(
         <Board as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)),
@@ -316,4 +321,41 @@ fn discussion_ids_round_trip_without_accepting_other_resource_kinds() {
     }
     assert_eq!(task_thread_id(&issue), None);
     assert_eq!(issue_thread_id(&task), None);
+}
+
+#[test]
+fn malformed_permits_and_queued_grants_fail_before_the_next_command() {
+    let mut board = board();
+    let original = board.snapshot_state().clone();
+    let permit = v1::TransferPermit::default();
+    let mut snapshot = original.clone();
+    snapshot.transfer_permits.push(permit.clone());
+    assert!(matches!(
+        Board::try_from(snapshot),
+        Err(BoardStateError::MissingField("permit caller"))
+    ));
+    assert!(matches!(
+        board.apply(&board_event(v1::TransferPermitAcquired { permit: permit.into() })),
+        Err(BoardStateError::MissingField("permit caller"))
+    ));
+
+    let pending = v1::AuthorizationChangePending {
+        change_id: 1,
+        changes: vec![board_event(v1::Granted::default())],
+        ..Default::default()
+    };
+    let mut snapshot = original.clone();
+    snapshot.last_change_id = 1;
+    snapshot.pending_changes.push(pending.clone());
+    assert!(matches!(
+        Board::try_from(snapshot),
+        Err(BoardStateError::MissingField("granted.grant"))
+    ));
+    assert!(matches!(
+        board.apply(&board_event(pending)),
+        Err(BoardStateError::MissingField("granted.grant"))
+    ));
+    assert_eq!(board.snapshot_state(), &original);
+    assert_eq!(board.pending_changes().count(), 0);
+    assert_eq!(board.outstanding_transfer_permits().count(), 0);
 }

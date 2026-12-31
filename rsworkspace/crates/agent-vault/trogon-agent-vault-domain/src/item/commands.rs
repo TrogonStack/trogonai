@@ -35,8 +35,6 @@ pub enum AddItemError {
         admitted: &'static str,
         requested: &'static str,
     },
-    #[error("item '{item_id}' was admitted without the variable name an environment secret needs")]
-    MissingVariableName { item_id: ItemId },
 }
 
 impl AddItemError {
@@ -44,17 +42,21 @@ impl AddItemError {
         match self {
             Self::AlreadyReserved { .. } => "ITEM_ALREADY_EXISTS",
             Self::KindMismatch { .. } => "ITEM_KIND_MISMATCH",
-            Self::MissingVariableName { .. } => "VARIABLE_NAME_MISSING",
         }
     }
 }
 
-fn check_add(state: &ItemState, evidence: &AdmissionEvidence, requested: ItemKind) -> Result<(), AddItemError> {
+fn check_new(state: &ItemState, evidence: &AdmissionEvidence) -> Result<(), AddItemError> {
     if state.exists() {
         return Err(AddItemError::AlreadyReserved {
             item_id: evidence.item_id().clone(),
         });
     }
+    Ok(())
+}
+
+fn check_add(state: &ItemState, evidence: &AdmissionEvidence, requested: ItemKind) -> Result<(), AddItemError> {
+    check_new(state, evidence)?;
     if evidence.kind() != requested {
         return Err(AddItemError::KindMismatch {
             item_id: evidence.item_id().clone(),
@@ -175,12 +177,14 @@ pub struct AddEnvironmentSecret {
 
 impl AddEnvironmentSecret {
     fn decide_add(&self, state: &ItemState) -> Result<Decision<Self>, AddItemError> {
-        check_add(state, &self.evidence, ItemKind::EnvironmentSecret)?;
+        check_new(state, &self.evidence)?;
         let variable_name = self
             .evidence
             .variable_name()
-            .ok_or_else(|| AddItemError::MissingVariableName {
+            .ok_or_else(|| AddItemError::KindMismatch {
                 item_id: self.evidence.item_id().clone(),
+                admitted: self.evidence.kind().as_str(),
+                requested: ItemKind::EnvironmentSecret.as_str(),
             })?;
         Ok(Decision::event(item_event(v1alpha1::EnvironmentSecretReserved {
             item_id: self.evidence.item_id().to_proto().into(),
@@ -213,6 +217,12 @@ pub enum ItemCommandError {
     CardOutOfOrder { item_id: ItemId },
     #[error("item '{item_id}' card holds another processor token")]
     ForeignToken { item_id: ItemId },
+    #[error("item '{item_id}' has exhausted its secret versions")]
+    SecretVersionsExhausted { item_id: ItemId },
+    #[error("item '{item_id}' has exhausted its card effect claims")]
+    EffectClaimsExhausted { item_id: ItemId },
+    #[error("item '{item_id}' has exhausted its card replacement numbers")]
+    ReplacementsExhausted { item_id: ItemId },
     #[error("item '{item_id}' secret version must be {expected}")]
     SecretVersionOutOfOrder { item_id: ItemId, expected: u32 },
     #[error("item '{item_id}' has no {effect} call due")]
@@ -242,6 +252,9 @@ impl ItemCommandError {
             Self::CardOutOfOrder { .. } => "CARD_OUT_OF_ORDER",
             Self::ForeignToken { .. } => "CARD_FOREIGN_TOKEN",
             Self::SecretVersionOutOfOrder { .. } => "SECRET_VERSION_OUT_OF_ORDER",
+            Self::SecretVersionsExhausted { .. } => "SECRET_VERSIONS_EXHAUSTED",
+            Self::EffectClaimsExhausted { .. } => "CARD_EFFECT_CLAIMS_EXHAUSTED",
+            Self::ReplacementsExhausted { .. } => "CARD_REPLACEMENTS_EXHAUSTED",
             Self::ReplacementPending { .. } => "CARD_REPLACEMENT_PENDING",
             Self::NoReplacementDue { .. } => "CARD_REPLACEMENT_NOT_DUE",
             Self::EffectNotDue { .. } => "CARD_EFFECT_NOT_DUE",
@@ -391,7 +404,11 @@ impl ClaimPaymentCardEffect {
             item_id: self.item_id.to_proto().into(),
             effect: self.effect.to_proto(),
             dispatch_id: self.dispatch_id.as_str().to_string(),
-            claim_number: self.claims_seen + 1,
+            claim_number: actual
+                .checked_add(1)
+                .ok_or_else(|| ItemCommandError::EffectClaimsExhausted {
+                    item_id: self.item_id.clone(),
+                })?,
         })))
     }
 }
@@ -537,7 +554,9 @@ impl ReplaceVaultItemSecret {
         let expected = state
             .secret_version()
             .and_then(|version| version.next().ok())
-            .unwrap_or(SecretVersion::FIRST);
+            .ok_or_else(|| ItemCommandError::SecretVersionsExhausted {
+                item_id: self.item_id.clone(),
+            })?;
         if self.version != expected {
             return Err(ItemCommandError::SecretVersionOutOfOrder {
                 item_id: self.item_id.clone(),
@@ -588,7 +607,11 @@ impl ReplacePaymentCard {
         Ok(Decision::event(item_event(v1alpha1::PaymentCardReplacementRequested {
             item_id: self.item_id.to_proto().into(),
             capture_ref: self.capture_ref.as_str().to_string(),
-            replacement_number: state.replacement_number() + 1,
+            replacement_number: state.replacement_number().checked_add(1).ok_or_else(|| {
+                ItemCommandError::ReplacementsExhausted {
+                    item_id: self.item_id.clone(),
+                }
+            })?,
         })))
     }
 }

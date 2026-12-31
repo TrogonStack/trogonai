@@ -272,7 +272,7 @@ async fn send_render_admission_keeps_existing_key_semantic_conflicts_owned_by_co
     assert!(matches!(
         f.app().send(&f.alice, f.send("accepted", &"<".repeat(2048))).await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            CommandError::Decision(DecisionError::Decide(trogon_peer::MessageError::Conflict))
+            CommandError::Decision(DecisionError::Rejected(trogon_peer::MessageError::Conflict))
         ))
     ));
     assert_eq!(f.content.calls.load(Ordering::SeqCst), seals + 1);
@@ -2223,7 +2223,7 @@ async fn preparation_fenced_during_content_open_orphans_only_its_rejected_candid
     assert!(matches!(
         app.prepare_batch(&f.bob, f.prepare()).await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            CommandError::Decision(DecisionError::Decide(trogon_peer::MessageError::Guard(
+            CommandError::Decision(DecisionError::Rejected(trogon_peer::MessageError::Guard(
                 trogon_peer::HeartbeatError::Fenced
             )))
         ))
@@ -2329,7 +2329,7 @@ async fn acknowledging_an_unknown_batch_cannot_release_capacity_or_append_a_rece
             )
             .await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            CommandError::Decision(DecisionError::Decide(trogon_peer::MessageError::BatchNotFound))
+            CommandError::Decision(DecisionError::Rejected(trogon_peer::MessageError::BatchNotFound))
         ))
     ));
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
@@ -3959,7 +3959,9 @@ async fn a_full_recipient_defers_only_its_obligation_and_retries_after_capacity_
             .with_replay_limit(ReplayLimit::try_new(4096)?)
             .execute()
             .await,
-        Err(CommandError::Decision(DecisionError::Decide(MessageError::DeferIntake)))
+        Err(CommandError::Decision(DecisionError::Rejected(
+            MessageError::DeferIntake
+        )))
     ));
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
     let content_calls = f.content.calls.load(Ordering::SeqCst);
@@ -4184,10 +4186,10 @@ async fn public_preparation_rejects_a_leap_clock_before_allocating_or_opening_co
         .with_replay_limit(ReplayLimit::try_new(4096)?)
         .execute()
         .await,
-        Err(CommandError::Decision(DecisionError::Decide(
-            MessageError::InvalidState(EvolveError::TimestampRange {
+        Err(CommandError::Decision(DecisionError::Rejected(
+            MessageError::TimestampRange {
                 field: "receipt.decided_at"
-            })
+            }
         )))
     ));
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
@@ -4205,11 +4207,9 @@ async fn public_preparation_rejects_a_leap_clock_before_allocating_or_opening_co
     );
     assert!(matches!(
         joined?,
-        Err(PeerApplicationError::Evidence(MessageError::InvalidState(
-            EvolveError::TimestampRange {
-                field: "batch.prepared_at"
-            }
-        )))
+        Err(PeerApplicationError::Evidence(MessageError::TimestampRange {
+            field: "batch.prepared_at"
+        }))
     ));
     assert_eq!(f.ids.0.load(Ordering::SeqCst), ids);
     assert_eq!(f.content.calls.load(Ordering::SeqCst), content_calls);
@@ -4331,11 +4331,9 @@ async fn service_status_rejects_unrepresentable_observation(seconds: Option<i64>
     );
     assert!(matches!(
         joined?,
-        Err(PeerApplicationError::Evidence(MessageError::InvalidState(
-            EvolveError::TimestampRange {
-                field: "status.observed_at"
-            }
-        )))
+        Err(PeerApplicationError::Evidence(MessageError::TimestampRange {
+            field: "status.observed_at"
+        }))
     ));
     assert_eq!(clock.reads.load(Ordering::SeqCst), 2);
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
@@ -4409,11 +4407,9 @@ async fn public_roster_rejects_a_leap_clock_without_emitting_invalid_presence() 
     );
     assert!(matches!(
         joined?,
-        Err(PeerApplicationError::Evidence(MessageError::InvalidState(
-            EvolveError::TimestampRange {
-                field: "presence.observed_at"
-            }
-        )))
+        Err(PeerApplicationError::Evidence(MessageError::TimestampRange {
+            field: "presence.observed_at"
+        }))
     ));
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
     assert_eq!(f.content.calls.load(Ordering::SeqCst), content_calls);
@@ -4507,11 +4503,9 @@ async fn public_roster_validates_only_emitted_observations_after_a_clock_change(
         if seconds < -62_135_596_800 {
             assert!(matches!(
                 result,
-                Err(PeerApplicationError::Evidence(MessageError::InvalidState(
-                    EvolveError::TimestampRange {
-                        field: "presence.observed_at"
-                    }
-                )))
+                Err(PeerApplicationError::Evidence(MessageError::TimestampRange {
+                    field: "presence.observed_at"
+                }))
             ));
         } else {
             let roster = result?;
@@ -4909,9 +4903,9 @@ async fn public_send_rejects_a_leap_admission_clock_before_sealing_and_keeps_exa
     );
     assert!(matches!(
         joined?,
-        Err(PeerApplicationError::Evidence(MessageError::InvalidState(
-            EvolveError::TimestampRange { field: "accepted_at" }
-        )))
+        Err(PeerApplicationError::Evidence(MessageError::TimestampRange {
+            field: "accepted_at"
+        }))
     ));
     assert_eq!(clock.reads.load(Ordering::SeqCst), 2);
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);

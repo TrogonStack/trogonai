@@ -75,6 +75,12 @@ pub struct InboxReminder {
     pub surfaced: bool,
 }
 
+impl InboxReminder {
+    fn is_pending(&self, id: &str) -> bool {
+        self.id == id && !self.surfaced
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InboxItem {
     pub issue_id: String,
@@ -102,11 +108,27 @@ impl InboxItem {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InboxState {
-    pub cursor: Option<String>,
-    pub items: BTreeMap<String, InboxItem>,
+    cursor: Option<String>,
+    items: BTreeMap<String, InboxItem>,
 }
 
 impl InboxState {
+    pub fn cursor(&self) -> Option<&str> {
+        self.cursor.as_deref()
+    }
+
+    pub fn into_cursor(self) -> Option<String> {
+        self.cursor
+    }
+
+    pub fn items(&self) -> &BTreeMap<String, InboxItem> {
+        &self.items
+    }
+
+    pub fn into_items(self) -> BTreeMap<String, InboxItem> {
+        self.items
+    }
+
     pub fn unread_count_at(&self, now_ms: u64) -> u64 {
         self.items.values().filter(|item| item.active_unread_at(now_ms)).count() as u64
     }
@@ -226,9 +248,30 @@ pub enum InboxError {
     Invalid(&'static str),
 }
 
-fn reason_from_proto(value: &v1::InboxReason) -> Option<InboxReason> {
-    Some(InboxReason {
-        kind: InboxReasonKind::parse(&value.kind)?,
+fn validate_observation(issue_id: &str, source_key: &str) -> Result<(), InboxError> {
+    if issue_id.is_empty() || source_key.is_empty() {
+        return Err(InboxError::Invalid("inbox observation"));
+    }
+    Ok(())
+}
+
+fn validate_scan_cursor(cursor: &str) -> Result<(), InboxError> {
+    if cursor.is_empty() {
+        return Err(InboxError::Invalid("inbox scan cursor"));
+    }
+    Ok(())
+}
+
+fn validate_reminder(id: &str, remind_at_ms: u64) -> Result<(), InboxError> {
+    if id.trim().is_empty() || remind_at_ms == 0 {
+        return Err(InboxError::Invalid("inbox reminder"));
+    }
+    Ok(())
+}
+
+fn reason_from_proto(value: &v1::InboxReason) -> Result<InboxReason, InboxError> {
+    Ok(InboxReason {
+        kind: InboxReasonKind::parse(&value.kind).ok_or(InboxError::Invalid("inbox reason"))?,
         key: value.key.clone(),
         source_id: value.source_id.clone(),
         actor: value.actor.clone(),
@@ -264,6 +307,7 @@ impl Evolve<v1::InboxEvent> for InboxState {
     fn evolve(mut self, event: &v1::InboxEvent) -> Result<Self, Self::Error> {
         match event.event.as_ref().ok_or(InboxError::Invalid("inbox event"))? {
             InboxEventCase::AttentionObserved(observed) => {
+                validate_observation(&observed.issue_id, &observed.source_key)?;
                 let item = self
                     .items
                     .entry(observed.issue_id.clone())
@@ -306,12 +350,14 @@ impl Evolve<v1::InboxEvent> for InboxState {
                     if observed.wake {
                         item.snooze_until_ms = None;
                     }
-                    for reason in observed.reasons.iter().filter_map(reason_from_proto) {
+                    for value in &observed.reasons {
+                        let reason = reason_from_proto(value)?;
                         item.reasons.insert(reason.key.clone(), reason);
                     }
                 }
             }
             InboxEventCase::ScanAdvanced(scan) => {
+                validate_scan_cursor(&scan.cursor)?;
                 self.cursor = Some(scan.cursor.clone());
             }
             InboxEventCase::Read(read) => {
@@ -341,6 +387,7 @@ impl Evolve<v1::InboxEvent> for InboxState {
                 }
             }
             InboxEventCase::ReminderScheduled(scheduled) => {
+                validate_reminder(&scheduled.reminder_id, scheduled.remind_at_ms)?;
                 let item = self
                     .items
                     .entry(scheduled.issue_id.clone())
@@ -355,18 +402,20 @@ impl Evolve<v1::InboxEvent> for InboxState {
                 });
             }
             InboxEventCase::ReminderSurfaced(surfaced) => {
-                if let Some(item) = self.items.get_mut(&surfaced.issue_id) {
-                    item.revision = surfaced.revision;
-                    item.unread = true;
-                    item.dismissed = false;
-                    item.snooze_until_ms = None;
-                    if let Some(reason) = surfaced.reason.as_option().and_then(reason_from_proto) {
-                        item.reasons.insert(reason.key.clone(), reason);
-                    }
-                    if let Some(reminder) = &mut item.reminder {
-                        reminder.surfaced = true;
-                    }
-                }
+                let reason =
+                    reason_from_proto(surfaced.reason.as_option().ok_or(InboxError::Invalid("inbox reason"))?)?;
+                let item = self.items.get_mut(&surfaced.issue_id).ok_or(InboxError::Missing)?;
+                let reminder = item
+                    .reminder
+                    .as_mut()
+                    .filter(|reminder| reminder.is_pending(&surfaced.reminder_id))
+                    .ok_or(InboxError::ReminderMissing)?;
+                reminder.surfaced = true;
+                item.revision = surfaced.revision;
+                item.unread = true;
+                item.dismissed = false;
+                item.snooze_until_ms = None;
+                item.reasons.insert(reason.key.clone(), reason);
             }
             InboxEventCase::ReminderSuppressed(suppressed) => {
                 if let Some(item) = self.items.get_mut(&suppressed.issue_id)
@@ -442,9 +491,7 @@ impl Decider for ObserveInbox {
     }
 
     fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.issue_id.is_empty() || command.source_key.is_empty() {
-            return Err(InboxError::Invalid("inbox observation"));
-        }
+        validate_observation(&command.issue_id, &command.source_key)?;
         let item = state.items.get(&command.issue_id);
         if item.is_some_and(|item| item.seen_sources.contains(&command.source_key)) {
             return Err(InboxError::AlreadyObserved);
@@ -631,9 +678,7 @@ impl Decider for ScheduleInboxReminder {
     }
 
     fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.reminder_id.trim().is_empty() || command.remind_at_ms == 0 {
-            return Err(InboxError::Invalid("inbox reminder"));
-        }
+        validate_reminder(&command.reminder_id, command.remind_at_ms)?;
         if let Some(reminder) = state
             .items
             .get(&command.issue_id)
@@ -669,7 +714,7 @@ impl Decider for SurfaceInboxReminder {
         let reminder = item
             .reminder
             .as_ref()
-            .filter(|reminder| reminder.id == command.reminder_id && !reminder.surfaced)
+            .filter(|reminder| reminder.is_pending(&command.reminder_id))
             .ok_or(InboxError::ReminderMissing)?;
         if reminder.remind_at_ms > command.now_ms {
             return Err(InboxError::ReminderNotDue);
@@ -770,9 +815,7 @@ impl Decider for AdvanceInboxScan {
     }
 
     fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.cursor.is_empty() {
-            return Err(InboxError::Invalid("inbox scan cursor"));
-        }
+        validate_scan_cursor(&command.cursor)?;
         if state.cursor != command.expected_cursor {
             return Err(InboxError::ScanConflict);
         }

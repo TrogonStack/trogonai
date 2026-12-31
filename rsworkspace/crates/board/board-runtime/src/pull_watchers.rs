@@ -209,7 +209,7 @@ impl PullWatchers {
                 self.cache.put(&command.subject, position.as_u64(), state.clone());
                 Ok(Outcome::Applied(state))
             }
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Ok(Outcome::Rejected(error)),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Outcome::Rejected(error)),
             Err(
                 CommandError::Store(StoreError::Append(JournalError::Conflict))
                 | CommandError::Admission(AdmissionError::PreconditionConflict(_)),

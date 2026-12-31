@@ -85,7 +85,7 @@ fn fresh_enrollment_records_trusted_owner_and_a_ten_second_attachment() {
                 ),
             },
         ])
-        .then_state(expected_payload.clone().into());
+        .then_state(expected_payload.clone().try_into().unwrap());
     assert_eq!(result.stream_id(), peer_id);
     assert!(!result.resulting_state().active_at.is_set());
     type DomainState = <Enroll as Decider>::State;
@@ -114,7 +114,7 @@ fn fresh_enrollment_records_trusted_owner_and_a_ten_second_attachment() {
     let bytes = buffa::Message::encode_to_vec(&payload);
     assert_eq!(bytes, buffa::Message::encode_to_vec(&expected_payload));
     let decoded = <Payload as buffa::Message>::decode_from_slice(&bytes).unwrap();
-    let restored = DomainState::from(decoded);
+    let restored = DomainState::try_from(decoded).unwrap();
     assert_eq!(restored, replayed);
     assert_eq!(buffa::Message::encode_to_vec(restored.as_ref()), bytes);
     assert!(matches!(

@@ -53,8 +53,8 @@ impl Decider for DisposeMessage {
         {
             return Err(MessageError::AlreadyDisposed(Box::new(receipt.clone())));
         }
-        let expires = state::read_time(command.evidence.message.expires_at.as_option(), "expires_at")?;
-        if command.disposition == TerminalDisposition::Expired && command.now < expires {
+        let expired = !state::compare_time(&command.evidence.message.expires_at, command.now).is_gt();
+        if command.disposition == TerminalDisposition::Expired && !expired {
             return Err(MessageError::InvalidTransition);
         }
         let outcome = match command.disposition {

@@ -50,7 +50,7 @@ pub enum ProviderAccountClaimCommandError {
 
 /// Folded state of one ProviderAccountClaim stream.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ProviderAccountClaimState(pub state_v1::State);
+pub struct ProviderAccountClaimState(state_v1::State);
 
 impl Default for ProviderAccountClaimState {
     fn default() -> Self {
@@ -76,7 +76,14 @@ impl ProviderAccountClaimState {
         self.present()?.lifecycle.as_known()
     }
 
-    fn into_present(claim: state_v1::ProviderAccountClaim) -> Self {
+    pub fn into_present(self) -> Option<state_v1::ProviderAccountClaim> {
+        match self.0.state {
+            Some(state_v1::state::State::Present(claim)) => Some(*claim),
+            _ => None,
+        }
+    }
+
+    fn from_present(claim: state_v1::ProviderAccountClaim) -> Self {
         Self(state_v1::State {
             state: Some(state_v1::state::State::Present(Box::new(claim))),
         })
@@ -353,7 +360,7 @@ impl ProviderAccountClaimState {
                 claim
             }
         };
-        Ok(Self::into_present(claim))
+        Ok(Self::from_present(claim))
     }
 
     fn provisioned_held(self, held: &v1::ProvisionedAccountHeld) -> Result<Self, ProviderAccountClaimEvolveError> {
@@ -371,7 +378,7 @@ impl ProviderAccountClaimState {
             .as_option()
             .ok_or_else(|| invalid("missing provisioning reference"))?;
         let connection = validate_provisioning(provisioning)?;
-        Ok(Self::into_present(state_v1::ProviderAccountClaim {
+        Ok(Self::from_present(state_v1::ProviderAccountClaim {
             claim_id: held.claim_id.clone(),
             fingerprint: held.fingerprint.clone(),
             lifecycle: v1::ProviderAccountClaimLifecycle::Held.into(),
@@ -404,7 +411,7 @@ impl ProviderAccountClaimState {
         claim.lifecycle = v1::ProviderAccountClaimLifecycle::Bound.into();
         claim.holding_attempt_id = Default::default();
         claim.provisioning = Default::default();
-        self = Self::into_present(claim);
+        self = Self::from_present(claim);
         Ok(self)
     }
 
@@ -444,7 +451,7 @@ impl ProviderAccountClaimState {
         claim.holder = Default::default();
         claim.holding_attempt_id = Default::default();
         claim.provisioning = Default::default();
-        self = Self::into_present(claim);
+        self = Self::from_present(claim);
         Ok(self)
     }
 }

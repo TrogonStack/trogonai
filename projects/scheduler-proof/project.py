@@ -84,7 +84,8 @@ def project(domain_path, proto_path):
     decide = domain.method(decider + "::decide", command_type)
     domain.require_variants(COMMANDS + "::state::ScheduleOutcome", {"Removed"})
     terminal = domain.method(COMMANDS + "::state::terminal_outcome", COMMANDS + "::state::ScheduleState")
-    evolve = domain.method(COMMANDS + "::state::evolve")
+    restore = domain.method(COMMANDS + "::state::try_from", COMMANDS + "::state::ScheduleState")
+    evolve = domain.method(COMMANDS + "::state::transition")
     command = record(domain, command_type, id=IDENTIFIER)
     if domain.evaluate(domain.method(decider + "::stream_id", command_type), command) is not IDENTIFIER:
         raise ValueError("Resume must target the command schedule")
@@ -94,13 +95,19 @@ def project(domain_path, proto_path):
         for flag, completed in FLAGS.items():
             state = record(domain, STATE + "::State",
                            state=some(Value(tag)), completed=completed)
-            wrapped = Value("ScheduleState", (state,))
+            match domain.evaluate(restore, state):
+                case Value("Ok", (wrapped,)):
+                    pass
+                case other:
+                    raise ValueError(f"Unexpected snapshot restoration {other}")
             result = admit_and_decide(domain, proto, terminal, decide, wrapped, command)
             resume.append(f"  | .{status}, {flag} => {result}")
             for change, payload in events(domain):
                 event = record(domain, PROTO + "::ScheduleEvent", event=some(Value(payload.tag, (payload,))))
-                match domain.evaluate(evolve, state, event):
-                    case Value("Ok", (Value("State", result_fields),)):
+                match domain.evaluate(evolve, wrapped, event):
+                    case Value("Ok", (Value("ScheduleState", (Value("State", result_fields) as wire, _)),)) as evolved:
+                        if domain.evaluate(restore, wire) != evolved:
+                            raise ValueError("Restored lifecycle differs from the evolved lifecycle")
                         result = dict(zip(fields, result_fields, strict=True))
                         (next_state,) = (k for k, v in STATES.items() if result["state"] == some(Value(v)))
                         (next_flag,) = (k for k, v in FLAGS.items() if result["completed"] == v)

@@ -6,6 +6,8 @@ use trogon_decider::testing::TestCase;
 
 use super::*;
 use crate::commands::domain::{Schedule as DomainSchedule, ScheduleEventSchedule};
+use crate::commands::{OccurrenceState, OccurrenceStateError};
+use trogonai_proto::scheduler::schedules::state_v1;
 
 fn schedule_id(id: &str) -> ScheduleId {
     ScheduleId::from_recorded(id).unwrap()
@@ -213,11 +215,14 @@ fn rejects_occurrence_sequence_overflow() {
     let now = Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap();
 
     TestCase::<ScheduleNextOccurrence>::new()
-        .given_state(enabled_state(
-            Some(u64::MAX),
-            None,
-            MessageField::some(rrule_schedule(3)),
-        ))
+        .given_state(
+            OccurrenceState::try_from(enabled_state(
+                Some(u64::MAX),
+                None,
+                MessageField::some(rrule_schedule(3)),
+            ))
+            .unwrap(),
+        )
         .when(command(id, now))
         .then_error(ScheduleNextOccurrenceError::OccurrenceSequence {
             source: ScheduleOccurrenceSequenceError::Overflow,
@@ -272,19 +277,21 @@ fn rejects_paused_deleted_and_missing_schedules() {
 }
 
 #[test]
-fn rejects_when_schedule_definition_is_missing() {
-    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
-    let now = Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap();
-
-    TestCase::<ScheduleNextOccurrence>::new()
-        .given_state(enabled_state(None, None, MessageField::default()))
-        .when(command(id, now))
-        .then_error(ScheduleNextOccurrenceError::MissingSchedule { id: schedule_id(id) });
+fn restore_rejects_missing_or_unparseable_recurrence() {
+    let state = enabled_state(None, None, MessageField::default());
+    assert_eq!(
+        OccurrenceState::try_from(state).unwrap_err(),
+        OccurrenceStateError::MissingSchedule
+    );
+    let event = created("0198fa2f6d0a7b1a8cf9f762e73a1c15", true, v1::Schedule::default());
+    assert_eq!(
+        trogon_decider::Evolve::evolve(OccurrenceState::default(), &event).unwrap_err(),
+        OccurrenceStateError::Recurrence(RecurrenceError::MissingKind)
+    );
 }
 
 #[test]
-fn rejects_invalid_last_recorded_timestamp() {
-    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
+fn restore_rejects_invalid_occurrence_timestamps() {
     let invalid = buffa_types::google::protobuf::Timestamp {
         seconds: i64::MAX,
         nanos: 0,
@@ -299,54 +306,16 @@ fn rejects_invalid_last_recorded_timestamp() {
         schedule: MessageField::some(rrule_schedule(3)),
         pending_occurrence_at: MessageField::default(),
     };
-    let now = Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap();
-
-    TestCase::<ScheduleNextOccurrence>::new()
-        .given_state(state)
-        .when(command(id, now))
-        .then_error(ScheduleNextOccurrenceError::LastRecordedAt { source });
-}
-
-#[test]
-fn rejects_malformed_state_values() {
-    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
-    let now = Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap();
-
-    TestCase::<ScheduleNextOccurrence>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: None,
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(command(id, now))
-        .then_error(ScheduleNextOccurrenceError::MissingStateValue);
-
-    TestCase::<ScheduleNextOccurrence>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: Some(EnumValue::from(123)),
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(command(id, now))
-        .then_error(ScheduleNextOccurrenceError::UnknownStateValue { value: 123 });
-
-    TestCase::<ScheduleNextOccurrence>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_UNSPECIFIED)),
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(command(id, now))
-        .then_error(ScheduleNextOccurrenceError::UnknownStateValue { value: 0 });
+    assert_eq!(
+        OccurrenceState::try_from(state.clone()).unwrap_err(),
+        OccurrenceStateError::LastRecordedAt(source.clone())
+    );
+    let mut pending = state;
+    pending.pending_occurrence_at = std::mem::take(&mut pending.last_occurrence_at);
+    assert_eq!(
+        OccurrenceState::try_from(pending).unwrap_err(),
+        OccurrenceStateError::PendingOccurrenceAt(source)
+    );
 }
 
 #[test]

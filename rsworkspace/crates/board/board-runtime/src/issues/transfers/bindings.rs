@@ -168,7 +168,7 @@ impl Store {
             .await
         {
             Ok(_)
-            | Err(CommandError::Decision(DecisionError::Decide(BindingError::AlreadyBound | BindingError::Stale))) => {
+            | Err(CommandError::Decision(DecisionError::Rejected(BindingError::AlreadyBound | BindingError::Stale))) => {
                 Ok(())
             }
             Err(CommandError::Decision(DecisionError::Terminal(home))) => {
@@ -178,7 +178,7 @@ impl Store {
                     Err(BindingError::Conflict.into())
                 }
             }
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

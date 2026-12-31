@@ -1,9 +1,7 @@
 use buffa::{EnumValue, Message, MessageField};
-use trogon_decider::TestCase;
 use trogonai_proto::scheduler::schedules::v1;
 
 use super::*;
-use crate::{PauseSchedule, PauseScheduleError, domain::ScheduleId};
 
 fn state(value: state_v1::StateValue) -> state_v1::State {
     state_v1::State {
@@ -118,21 +116,20 @@ fn occurrence_at() -> chrono::DateTime<chrono::Utc> {
 }
 
 #[test]
-fn an_unknown_snapshot_lifecycle_preserves_its_number_in_decisions_and_replay() {
-    let snapshot = state_v1::State {
-        state: Some(EnumValue::from(-7)),
-        ..Default::default()
-    };
-    let restored = state_v1::State::decode_from_slice(&snapshot.encode_to_vec()).unwrap();
-    let id = ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap();
-    TestCase::<PauseSchedule>::new()
-        .given_state(restored.clone())
-        .when(PauseSchedule::new(id))
-        .then_error(PauseScheduleError::Lifecycle(LifecycleError::Unknown(-7)));
-    assert_eq!(
-        evolve(restored, &paused()),
-        Err(EvolveError::Lifecycle(LifecycleError::Unknown(-7)))
-    );
+fn invalid_lifecycles_fail_during_restore_and_raw_replay() {
+    for (value, expected) in [
+        (None, LifecycleError::Missing),
+        (Some(0), LifecycleError::Unknown(0)),
+        (Some(-7), LifecycleError::Unknown(-7)),
+    ] {
+        let snapshot = state_v1::State {
+            state: value.map(EnumValue::from),
+            ..Default::default()
+        };
+        let restored = state_v1::State::decode_from_slice(&snapshot.encode_to_vec()).unwrap();
+        assert_eq!(ScheduleState::try_from(restored.clone()), Err(expected));
+        assert_eq!(evolve(restored, &paused()), Err(EvolveError::Lifecycle(expected)));
+    }
 }
 
 #[test]

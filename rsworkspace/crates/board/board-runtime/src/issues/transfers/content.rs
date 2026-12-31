@@ -403,8 +403,8 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decision(DecisionError::Decide(ArtifactError::AlreadyFenced))) => Ok(()),
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
+            Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(ArtifactError::AlreadyFenced))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

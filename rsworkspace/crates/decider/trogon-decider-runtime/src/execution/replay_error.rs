@@ -3,7 +3,10 @@ use crate::ReadAfterOverflowError;
 
 /// Why recorded history could not be replayed.
 #[derive(Debug, thiserror::Error)]
-pub enum ReplayError<EvolveError, DecodeError> {
+pub enum ReplayError<EvolveError, DecodeError, RestoreError = std::convert::Infallible> {
+    /// The snapshot decoded, but could not represent a valid state.
+    #[error("invalid command snapshot: {0}")]
+    InvalidSnapshot(#[source] RestoreError),
     /// A stored event could not be decoded.
     #[error("command event decoding failed: {0}")]
     Decode(#[source] DecodeError),

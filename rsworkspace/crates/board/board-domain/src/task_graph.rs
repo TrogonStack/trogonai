@@ -16,30 +16,36 @@ pub struct TaskGraph {
 impl StateSnapshot for TaskGraph {
     type Payload = TaskGraphStateSnapshot;
 }
-impl From<TaskGraphStateSnapshot> for TaskGraph {
-    fn from(mut value: TaskGraphStateSnapshot) -> Self {
-        value.committed = Vec::new();
-        value.abandoned = Vec::new();
-        Self {
-            rows: value
-                .tasks
-                .iter()
-                .enumerate()
-                .map(|(i, r)| (r.task.clone(), i))
-                .collect(),
-            pending_ids: value
-                .pending
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (p.proposal.clone(), i))
-                .collect(),
-            pending_tasks: value
-                .pending
-                .iter()
-                .map(|p| (p.task.clone(), p.proposal.clone()))
-                .collect(),
-            snapshot: value,
+impl TryFrom<TaskGraphStateSnapshot> for TaskGraph {
+    type Error = GraphError;
+
+    fn try_from(mut value: TaskGraphStateSnapshot) -> Result<Self, Self::Error> {
+        value.committed.clear();
+        value.abandoned.clear();
+        let mut rows = BTreeMap::new();
+        for (i, row) in value.tasks.iter().enumerate() {
+            if rows.insert(row.task.clone(), i).is_some() {
+                return Err(GraphError::Invalid);
+            }
         }
+        let mut pending_ids = BTreeMap::new();
+        let mut pending_tasks = BTreeMap::new();
+        for (i, proposal) in value.pending.iter().enumerate() {
+            if !rows.contains_key(&proposal.task)
+                || pending_ids.insert(proposal.proposal.clone(), i).is_some()
+                || pending_tasks
+                    .insert(proposal.task.clone(), proposal.proposal.clone())
+                    .is_some()
+            {
+                return Err(GraphError::Invalid);
+            }
+        }
+        Ok(Self {
+            snapshot: value,
+            rows,
+            pending_ids,
+            pending_tasks,
+        })
     }
 }
 impl AsRef<TaskGraphStateSnapshot> for TaskGraph {

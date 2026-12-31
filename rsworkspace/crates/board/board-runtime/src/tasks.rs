@@ -240,7 +240,8 @@ impl<'a> TaskQueue<'a> {
                 && event.receipt().is_some_and(|receipt| receipt.key == receipt_key)
             {
                 let current = self.store.thread_state(board, thread).await?;
-                for entry in &mut state.messages {
+                let mut snapshot = board_domain::thread::state_v1::ThreadStateSnapshot::from(state);
+                for entry in &mut snapshot.messages {
                     let Some(old) = entry.message.as_option_mut() else {
                         continue;
                     };
@@ -248,10 +249,10 @@ impl<'a> TaskQueue<'a> {
                         old.clone_from(tombstone);
                     }
                 }
-                if state.root().is_some_and(|m| m.is_deleted()) {
-                    state.set_task(None);
+                if current.root().is_some_and(|m| m.is_deleted()) {
+                    snapshot.task = Default::default();
                 }
-                return Ok(state);
+                return Ok(ThreadState::try_from(snapshot)?);
             }
             sequence = raw.sequence.checked_add(1).context("exhausted sequence space")?;
         }

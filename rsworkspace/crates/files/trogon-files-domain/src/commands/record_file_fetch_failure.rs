@@ -1,8 +1,8 @@
 use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
 use trogonai_proto::files::imports::v1alpha1;
 
-use super::domain::{AttemptNumber, FetchFailureReason, FileImportId, RecordableFailureReason};
-use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_status};
+use super::domain::{AttemptNumber, FileImportId, RecordableFailureReason};
+use super::state::{AttemptStatus, FileImportState};
 
 /// Records a terminal fetch failure for an attempt. Whether a user retry can
 /// plausibly succeed follows from the reason; it never retries on its own.
@@ -33,8 +33,6 @@ pub enum RecordFileFetchFailureError {
         file_import_id: FileImportId,
         attempt: AttemptNumber,
     },
-    #[error(transparent)]
-    CorruptState(#[from] StateInvariantError),
 }
 
 impl RecordFileFetchFailureError {
@@ -49,7 +47,6 @@ impl RecordFileFetchFailureError {
             Self::NoChange { .. } => "NO_CHANGE",
             Self::UnknownAttempt { .. } => "UNKNOWN_ATTEMPT",
             Self::AttemptClosed { .. } => "ATTEMPT_CLOSED",
-            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
         }
     }
 }
@@ -67,7 +64,6 @@ impl Decider for RecordFileFetchFailure {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        state.check_invariants()?;
         let Some(attempt) = state.attempt(command.attempt) else {
             return Err(RecordFileFetchFailureError::UnknownAttempt {
                 file_import_id: command.file_import_id.clone(),
@@ -75,7 +71,7 @@ impl Decider for RecordFileFetchFailure {
             });
         };
         let reason = command.reason.reason();
-        match attempt_status(attempt)? {
+        match attempt.status {
             AttemptStatus::Unstarted | AttemptStatus::Started { .. } => {
                 Ok(Decision::event(v1alpha1::FileImportEvent {
                     event: v1alpha1::FileFetchFailed {
@@ -90,7 +86,7 @@ impl Decider for RecordFileFetchFailure {
                     .into(),
                 }))
             }
-            AttemptStatus::Failed(failed) if FetchFailureReason::try_from(&failed.reason) == Ok(reason) => {
+            AttemptStatus::Failed(failed) if failed.reason == reason.to_proto() => {
                 Err(RecordFileFetchFailureError::NoChange {
                     file_import_id: command.file_import_id.clone(),
                     attempt: command.attempt,

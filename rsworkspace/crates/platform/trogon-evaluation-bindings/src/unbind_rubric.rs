@@ -38,7 +38,7 @@ impl Decider for UnbindRubric {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if !matches!(state.status, BindingStatus::Bound(_)) {
+        if !matches!(state.status(), BindingStatus::Bound(_)) {
             return Err(EvaluationBindingDecideError::NotFound);
         }
 

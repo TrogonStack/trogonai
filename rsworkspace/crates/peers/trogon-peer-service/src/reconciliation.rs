@@ -95,7 +95,7 @@ where
                         .await
                     {
                         Ok(_)
-                        | Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+                        | Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
                             MessageError::AlreadyDisposed(_),
                         )))) => {}
                         Err(error) => return Err(error),
@@ -106,10 +106,10 @@ where
                         .await
                     {
                         Ok(_)
-                        | Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+                        | Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
                             MessageError::AlreadyIntaken(_) | MessageError::AlreadyDisposed(_),
                         )))) => {}
-                        Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+                        Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
                             MessageError::DeferIntake,
                         )))) => continue,
                         Err(error) => return Err(error),
@@ -128,7 +128,7 @@ where
                     .await
                 {
                     Ok(_)
-                    | Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+                    | Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
                         MessageError::AlreadySettled(_),
                     )))) => {}
                     Err(error) => return Err(error),

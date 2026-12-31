@@ -1,7 +1,7 @@
 use super::constants::ATTACHMENT_LEASE;
 use super::domain::{AttachmentRef, PeerId, PeerObservation, TrustedPeerOwner};
 pub use super::heartbeat_error::HeartbeatError;
-use super::state::{self, EvolveError, PeerState};
+use super::state::{self, PeerState};
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
@@ -54,16 +54,11 @@ impl Decider for Heartbeat {
     fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, HeartbeatError> {
         let state = state.into_state();
         let previous = guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
-        let previous_activity = state
-            .active_at
-            .as_option()
-            .map(|at| state::read_time(Some(at), "active_at"))
-            .transpose()?;
-        if command
-            .observation
-            .active_at()
-            .is_some_and(|active| active > command.now || previous_activity.is_some_and(|previous| active < previous))
-        {
+        let previous_activity = state.active_at.as_option();
+        if command.observation.active_at().is_some_and(|active| {
+            active > command.now
+                || previous_activity.is_some_and(|previous| state::compare_time(previous, active).is_gt())
+        }) {
             return Err(HeartbeatError::InvalidActivity);
         }
         let deadline = command
@@ -72,9 +67,9 @@ impl Decider for Heartbeat {
             .filter(|at| (-62_135_596_800..=253_402_300_799).contains(&at.timestamp()))
             .ok_or(HeartbeatError::LeaseDeadlineOverflow)?;
         if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
-            return Err(HeartbeatError::InvalidState(EvolveError::TimestampRange {
+            return Err(HeartbeatError::TimestampRange {
                 field: "attachment.observed_at",
-            }));
+            });
         }
         let attachment = proto::PeerAttachment {
             attachment_ref: previous.attachment_ref.clone(),
@@ -85,9 +80,8 @@ impl Decider for Heartbeat {
         let active_at = command
             .observation
             .active_at()
-            .or(previous_activity)
             .map(|at| MessageField::some(timestamp_from_datetime(&at)))
-            .unwrap_or_default();
+            .unwrap_or_else(|| state.active_at.clone());
         Ok(Decision::event(PeerEvent {
             event: Some(
                 proto::PeerHeartbeatRecorded {
@@ -109,13 +103,16 @@ pub fn guard_live_attachment<'a>(
     reference: &AttachmentRef,
     now: DateTime<Utc>,
 ) -> Result<&'a proto::PeerAttachment, HeartbeatError> {
-    let enrollment = state.enrollment.as_option().ok_or(HeartbeatError::MissingEnrollment)?;
-    let identity = state::parse_enrollment(enrollment)?;
+    let identity = state
+        .facts
+        .as_ref()
+        .ok_or(HeartbeatError::MissingEnrollment)?
+        .identity();
     if identity.owner() != owner {
         return Err(HeartbeatError::OwnerMismatch);
     }
     let previous = state.attachment.as_option().ok_or(HeartbeatError::Inactive)?;
-    state::validate_attachment(enrollment, previous)?;
+
     if reference.peer_id() != identity.peer_id()
         || previous.attachment_ref.connector_id.as_deref() != Some(reference.connector_id().as_str())
         || previous.attachment_ref.generation != Some(reference.generation())
@@ -125,12 +122,11 @@ pub fn guard_live_attachment<'a>(
     if previous.status.and_then(|value| value.as_known()) != Some(proto::AttachmentStatus::ATTACHMENT_STATUS_ATTACHED) {
         return Err(HeartbeatError::Inactive);
     }
-    let observed = state::read_time(previous.observed_at.as_option(), "attachment.observed_at")?;
-    let expires = state::read_time(previous.expires_at.as_option(), "attachment.expires_at")?;
-    if now < observed {
+
+    if state::compare_time(&previous.observed_at, now).is_gt() {
         return Err(HeartbeatError::ClockRegression);
     }
-    if now >= expires {
+    if !state::compare_time(&previous.expires_at, now).is_gt() {
         return Err(HeartbeatError::Expired);
     }
     Ok(previous)

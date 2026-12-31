@@ -117,8 +117,8 @@ impl Store {
                 Some(prior) => Err(refusal(prior.reason).into()),
                 None => Ok(()),
             },
-            Err(CommandError::Decision(DecisionError::Decide(ThreadError::NoChange))) => Ok(()),
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(ThreadError::NoChange))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

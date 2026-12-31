@@ -188,7 +188,7 @@ impl InitializeEgressHistory {
             .await
         {
             Ok(result) => Ok(result.stream_position()),
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(EgressPermissionDispatchError::Execution(Box::new(error))),
         }
     }
@@ -262,7 +262,7 @@ impl ChangeEgressHistory {
             .await
         {
             Ok(result) => Ok(result.stream_position()),
-            Err(CommandError::Decision(DecisionError::Decide(EgressPermissionError::Unchanged))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(EgressPermissionError::Unchanged))) => {
                 // An unchanged decision has no append on which to enforce the original revision.
                 let read = store
                     .read_stream_bounded(
@@ -280,7 +280,7 @@ impl ChangeEgressHistory {
                     Err(EgressPermissionDispatchError::RevisionConflict)
                 }
             }
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(CommandError::Admission(AdmissionError::PreconditionConflict(_))) => {
                 Err(EgressPermissionDispatchError::RevisionConflict)
             }

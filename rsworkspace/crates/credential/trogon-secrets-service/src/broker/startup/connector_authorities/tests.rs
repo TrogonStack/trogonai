@@ -800,7 +800,7 @@ subject_prefix = "authorization-attempts"
 
     let reader = startup.open_authorization_attempts(&parent).await.unwrap();
     let (state, position) = reader.read_attempt(&parent, "unknown").await.unwrap();
-    assert!(state.present().is_none());
+    assert!(state.is_none());
     assert_eq!(position, None);
     let other = ProjectResourceParent {
         project_id: ProjectId {

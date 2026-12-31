@@ -114,3 +114,15 @@ fn a_second_recorded_event_is_not_a_valid_history() {
         PlanError::Invalid
     );
 }
+
+#[test]
+fn malformed_receipt_cannot_become_a_terminal_outcome() {
+    let snapshot = TaskPlanStateSnapshot {
+        recorded: receipt(FIRST, &[]).into(),
+    };
+    assert_eq!(TaskPlanState::try_from(snapshot), Err(PlanError::Invalid));
+    assert_eq!(
+        TaskPlanState::default().evolve(&recorded(FIRST, &[])),
+        Err(PlanError::Invalid)
+    );
+}

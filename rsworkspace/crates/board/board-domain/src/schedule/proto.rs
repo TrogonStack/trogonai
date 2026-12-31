@@ -568,15 +568,15 @@ pub(super) fn from_proto_event(value: &v1::ScheduleEvent) -> Result<ScheduleEven
 pub(super) fn to_proto_state(value: &ScheduleState) -> state_v1::ScheduleStateSnapshot {
     state_v1::ScheduleStateSnapshot {
         view: value
-            .0
-            .as_ref()
+            .view()
             .map(|view| MessageField::some(view_to_proto(view)))
             .unwrap_or_default(),
     }
 }
 
 pub(super) fn from_proto_state(value: &state_v1::ScheduleStateSnapshot) -> Result<ScheduleState, ScheduleProtoError> {
-    Ok(ScheduleState(value.view.as_option().map(view_from_proto).transpose()?))
+    ScheduleState::try_from(value.view.as_option().map(view_from_proto).transpose()?)
+        .map_err(|_| ScheduleProtoError::Invalid("schedule timing"))
 }
 
 impl EventEncode for ScheduleEvent {

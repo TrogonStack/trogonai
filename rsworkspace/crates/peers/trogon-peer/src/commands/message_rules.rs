@@ -1,21 +1,21 @@
 use super::peer_state::PeerState;
 use super::{
-    AcceptedMessage, IntakenMessage, accepted_outbox::AcceptedOutbox, domain::*, evolve_error::EvolveError,
-    inbox_replacement::InboxReplacement, state_values,
+    AcceptedMessage, IntakenMessage, MessageError, accepted_outbox::AcceptedOutbox, domain::*,
+    evolve_error::EvolveError, inbox_replacement::InboxReplacement, state_values,
 };
 use trogonai_proto::peers::v1alpha1 as proto;
 
-use super::message_values::value;
 pub(super) use super::message_values::{
     metadata, outbox_entry, receipt_matches_message, semantic_digest, validate_receipt,
 };
+use super::message_values::{pending_inbox, value};
 
 pub(super) fn fold_accepted(
     state: &mut PeerState,
     event: &proto::PeerMessageAccepted,
 ) -> Result<AcceptedOutbox, EvolveError> {
     let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-    let facts = state_values::parse_enrollment_facts(enrollment)?;
+    let facts = state.facts.as_ref().ok_or(EvolveError::MissingEnrollment)?;
     let entry = event
         .entry
         .as_option()
@@ -45,7 +45,6 @@ pub(super) fn fold_accepted(
     let mut bytes = 0u64;
     let mut recent = 0;
     for old in &state.outbox {
-        outbox_entry(old)?;
         if !old.settlement.is_set() {
             count += 1;
             bytes += u64::from(old.message.content_size_bytes.unwrap_or(0));
@@ -67,61 +66,29 @@ pub(super) fn fold_accepted(
         message: parsed.metadata.message.clone(),
         content: parsed.metadata.content,
     };
-    state.outbox.push(entry.clone());
+    state.payload.outbox.push(entry.clone());
     Ok(AcceptedOutbox {
         key: parsed.key,
         evidence,
     })
 }
 
-pub(super) fn pending_inbox(state: &PeerState) -> Result<(usize, u64), EvolveError> {
-    let mut count = 0;
-    let mut bytes = 0;
-    for entry in &state.inbox {
-        metadata(
-            entry
-                .message
-                .as_option()
-                .ok_or(EvolveError::MissingField { field: "inbox.message" })?,
-        )?;
-        let pending = if let Some(receipt) = entry.disposition.as_option() {
-            match validate_receipt(receipt)? {
-                proto::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED => {
-                    let batch = state
-                        .batches
-                        .iter()
-                        .find(|b| b.batch_id == receipt.batch_id)
-                        .ok_or(EvolveError::InvalidMessageTransition)?;
-                    !batch.acknowledged_at.is_set()
-                }
-                _ => false,
-            }
-        } else {
-            true
-        };
-        if pending {
-            count += 1;
-            bytes += u64::from(entry.message.content_size_bytes.unwrap_or(0));
-        }
-    }
-    Ok((count, bytes))
-}
 pub(super) fn make_receipt(
     state: &PeerState,
     message: &proto::MessageMetadata,
     outcome: proto::PreparationOutcome,
     batch_id: Option<String>,
     now: chrono::DateTime<chrono::Utc>,
-) -> Result<proto::RecipientReceipt, EvolveError> {
+) -> Result<proto::RecipientReceipt, MessageError> {
     if !state_values::timestamp_seconds_supported(now.timestamp()) || now.timestamp_subsec_nanos() >= 1_000_000_000 {
-        return Err(EvolveError::TimestampRange {
+        return Err(MessageError::TimestampRange {
             field: "receipt.decided_at",
         });
     }
     let revision = u64::try_from(state.dispositions.len())
         .ok()
         .and_then(|n| n.checked_add(1))
-        .ok_or(EvolveError::InvalidMessageTransition)?;
+        .ok_or(MessageError::InvalidTransition)?;
     let receipt = proto::RecipientReceipt {
         message_id: message.message_id.clone(),
         recipient_peer_id: message.recipient_peer_id.clone(),
@@ -131,7 +98,6 @@ pub(super) fn make_receipt(
         decided_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&now)),
         sender_peer_id: message.sender_peer_id.clone(),
     };
-    validate_receipt(&receipt)?;
     Ok(receipt)
 }
 
@@ -140,7 +106,6 @@ pub(super) fn fold_intake(
     event: &proto::PeerMessageIntakeRecorded,
 ) -> Result<IntakenMessage, EvolveError> {
     let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-    state_values::parse_enrollment(enrollment)?;
     let entry = event
         .entry
         .as_option()
@@ -160,7 +125,7 @@ pub(super) fn fold_intake(
     {
         return Err(EvolveError::InvalidMessageTransition);
     }
-    let (count, bytes) = pending_inbox(state)?;
+    let (count, bytes) = pending_inbox(state);
     if count >= 64 || bytes + u64::from(message.content_size_bytes.unwrap_or(0)) > 131072 {
         return Err(EvolveError::InvalidMessageTransition);
     }
@@ -176,17 +141,16 @@ pub(super) fn fold_intake(
         accepted_at: parsed.accepted_at,
         expires_at: parsed.expires_at,
     };
-    state.inbox.push(entry.clone());
-    state.next_intake_ordinal = Some(next);
+    state.payload.inbox.push(entry.clone());
+    state.payload.next_intake_ordinal = Some(next);
     Ok(intaken)
 }
 pub(super) fn fold_receipt(
     state: &mut PeerState,
     receipt: &proto::RecipientReceipt,
 ) -> Result<Vec<InboxReplacement>, EvolveError> {
-    let outcome = validate_receipt(receipt)?;
+    validate_receipt(receipt)?;
     let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-    state_values::parse_enrollment(enrollment)?;
     let next = u64::try_from(state.dispositions.len())
         .ok()
         .and_then(|n| n.checked_add(1));
@@ -198,6 +162,7 @@ pub(super) fn fold_receipt(
     }
     let mut replacements = Vec::new();
     if let Some((slot, entry)) = state
+        .payload
         .inbox
         .iter_mut()
         .enumerate()
@@ -206,17 +171,7 @@ pub(super) fn fold_receipt(
         if entry.disposition.is_set() {
             return Err(EvolveError::InvalidMessageTransition);
         }
-        let at = state_values::read_time(receipt.decided_at.as_option(), "receipt.decided_at")?;
-        let accepted = state_values::read_time(entry.message.accepted_at.as_option(), "accepted_at")?;
-        let expires = state_values::read_time(entry.message.expires_at.as_option(), "expires_at")?;
-        if receipt
-            .sender_peer_id
-            .as_ref()
-            .is_some_and(|sender| Some(sender) != entry.message.sender_peer_id.as_ref())
-            || at < accepted
-            || (outcome == proto::PreparationOutcome::PREPARATION_OUTCOME_EXPIRED && at < expires)
-            || (outcome == proto::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED && at >= expires)
-        {
+        if !receipt_matches_message(receipt, &entry.message) {
             return Err(EvolveError::InvalidMessageTransition);
         }
         entry.disposition = buffa::MessageField::some(receipt.clone());
@@ -225,7 +180,7 @@ pub(super) fn fold_receipt(
             entry: entry.clone(),
         });
     }
-    state.dispositions.push(receipt.clone());
+    state.payload.dispositions.push(receipt.clone());
     Ok(replacements)
 }
 pub(super) fn fold_disposed(
@@ -242,36 +197,18 @@ pub(super) fn fold_disposed(
     fold_receipt(state, receipt)
 }
 
-pub(super) fn eligible_inbox(
-    state: &PeerState,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<Vec<&proto::InboxEntry>, EvolveError> {
-    let mut eligible = Vec::new();
-    for entry in &state.inbox {
-        metadata(
-            entry
-                .message
-                .as_option()
-                .ok_or(EvolveError::MissingField { field: "inbox.message" })?,
-        )?;
-        if entry.intake_ordinal.unwrap_or(0) == 0 {
-            return Err(EvolveError::InvalidMessageTransition);
-        }
-        let accepted = state_values::read_time(entry.message.accepted_at.as_option(), "accepted_at")?;
-        let expires = state_values::read_time(entry.message.expires_at.as_option(), "expires_at")?;
-        if !entry.disposition.is_set() && now >= accepted && now < expires {
-            eligible.push(entry);
-        }
-    }
-    eligible.sort_by_key(|e| e.intake_ordinal);
-    if eligible
-        .windows(2)
-        .any(|pair| pair[0].intake_ordinal == pair[1].intake_ordinal)
-    {
-        return Err(EvolveError::InvalidMessageTransition);
-    }
-    Ok(eligible)
+pub(super) fn eligible_inbox(state: &PeerState, now: chrono::DateTime<chrono::Utc>) -> Vec<&proto::InboxEntry> {
+    state
+        .inbox
+        .iter()
+        .filter(|entry| {
+            !entry.disposition.is_set()
+                && !state_values::compare_time(&entry.message.accepted_at, now).is_gt()
+                && state_values::compare_time(&entry.message.expires_at, now).is_gt()
+        })
+        .collect()
 }
+
 pub(super) fn valid_selection(eligible: &[&proto::InboxEntry], ids: &[String]) -> bool {
     !ids.is_empty()
         && ids.len() <= 4
@@ -304,7 +241,6 @@ pub(super) fn fold_prepared(
         return Err(EvolveError::InvalidMessageTransition);
     }
     let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-    state_values::parse_enrollment(enrollment)?;
     let attachment = state.attachment.as_option().ok_or(EvolveError::InvalidAttachment)?;
     state_values::validate_attachment(enrollment, attachment)?;
     if attachment.status.and_then(|s| s.as_known()) != Some(proto::AttachmentStatus::ATTACHMENT_STATUS_ATTACHED)
@@ -313,7 +249,7 @@ pub(super) fn fold_prepared(
     {
         return Err(EvolveError::InvalidMessageTransition);
     }
-    if !valid_selection(&eligible_inbox(state, now)?, &batch.message_ids) {
+    if !valid_selection(&eligible_inbox(state, now), &batch.message_ids) {
         return Err(EvolveError::InvalidMessageTransition);
     }
     let mut replacements = Vec::new();
@@ -327,7 +263,7 @@ pub(super) fn fold_prepared(
         }
         replacements.extend(fold_receipt(state, receipt)?);
     }
-    state.batches.push(batch.clone());
+    state.payload.batches.push(batch.clone());
     Ok(replacements)
 }
 
@@ -341,7 +277,6 @@ pub(super) fn fold_acknowledged(
     )?;
     let now = state_values::read_time(event.acknowledged_at.as_option(), "acknowledged_at")?;
     let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-    state_values::parse_enrollment(enrollment)?;
     let attachment = state.attachment.as_option().ok_or(EvolveError::InvalidAttachment)?;
     state_values::validate_attachment(enrollment, attachment)?;
     if attachment.status.and_then(|s| s.as_known()) != Some(proto::AttachmentStatus::ATTACHMENT_STATUS_ATTACHED)
@@ -351,6 +286,7 @@ pub(super) fn fold_acknowledged(
         return Err(EvolveError::InvalidMessageTransition);
     }
     let batch = state
+        .payload
         .batches
         .iter_mut()
         .find(|b| b.batch_id == event.batch_id)
@@ -367,19 +303,20 @@ pub(super) fn fold_settled(state: &mut PeerState, event: &proto::PeerMessageSett
         .as_option()
         .ok_or(EvolveError::MissingEnrollment)?
         .clone();
-    state_values::parse_enrollment(&enrollment)?;
     let receipt = event
         .receipt
         .as_option()
         .ok_or(EvolveError::MissingField { field: "receipt" })?;
     validate_receipt(receipt)?;
     let entry = state
+        .payload
         .outbox
         .iter_mut()
         .find(|e| e.message.message_id == receipt.message_id)
         .ok_or(EvolveError::InvalidMessageTransition)?;
-    outbox_entry(entry)?;
-    receipt_matches_message(receipt, &entry.message)?;
+    if !receipt_matches_message(receipt, &entry.message) {
+        return Err(EvolveError::InvalidMessageTransition);
+    }
     if entry.settlement.is_set() || entry.message.sender_peer_id != enrollment.peer_id {
         return Err(EvolveError::InvalidMessageTransition);
     }

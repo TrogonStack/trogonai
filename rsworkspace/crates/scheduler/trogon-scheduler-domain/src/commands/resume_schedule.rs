@@ -1,6 +1,6 @@
 use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
 
-use super::domain::{Lifecycle, LifecycleError, ScheduleId, ScheduleResumed};
+use super::domain::{Lifecycle, ScheduleId, ScheduleResumed};
 use super::{ResumeSchedule, ScheduleEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -11,8 +11,6 @@ pub enum ResumeScheduleError {
     AlreadyActive { id: ScheduleId },
     #[error("schedule '{id}' has already completed its recurrence")]
     AlreadyCompleted { id: ScheduleId },
-    #[error(transparent)]
-    Lifecycle(#[from] LifecycleError),
 }
 
 impl Decider for ResumeSchedule {
@@ -28,7 +26,7 @@ impl Decider for ResumeSchedule {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle()? {
+        match state.lifecycle() {
             Lifecycle::Missing | Lifecycle::Deleted => {
                 Err(ResumeScheduleError::ScheduleNotFound { id: command.id.clone() })
             }

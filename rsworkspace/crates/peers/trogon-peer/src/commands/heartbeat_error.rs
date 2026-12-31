@@ -1,5 +1,3 @@
-use super::evolve_error::EvolveError;
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum HeartbeatError {
     #[error("peer identity is not enrolled")]
@@ -18,6 +16,6 @@ pub enum HeartbeatError {
     InvalidActivity,
     #[error("attachment deadline is outside the supported range")]
     LeaseDeadlineOverflow,
-    #[error("invalid peer state: {0}")]
-    InvalidState(#[from] EvolveError),
+    #[error("timestamp '{field}' is outside the supported range")]
+    TimestampRange { field: &'static str },
 }

@@ -119,7 +119,7 @@ fn decide(
     trogon_decider::evaluate_decision(state, command)
         .map(|result| result.0)
         .map_err(|error| match error {
-            trogon_decider::DecisionError::Decide(error) => error,
+            trogon_decider::DecisionError::Rejected(error) => error,
             other => panic!("unexpected decision error: {other}"),
         })
 }

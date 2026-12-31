@@ -122,7 +122,7 @@ where
                     .await
                 {
                     Ok(result) => result.into_state(),
-                    Err(CommandError::Decision(DecisionError::Decide(AttachError::AlreadyAttached))) => {
+                    Err(CommandError::Decision(DecisionError::Rejected(AttachError::AlreadyAttached))) => {
                         let current = crate::history::load(&self.store, command.identity().peer_id())
                             .await
                             .map_err(EnrollServiceError::History)?;

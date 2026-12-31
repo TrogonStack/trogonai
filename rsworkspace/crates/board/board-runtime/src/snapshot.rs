@@ -5,7 +5,7 @@ use std::sync::{
 };
 
 use async_nats::jetstream::kv;
-use trogon_decider::{Decider, StateSnapshot};
+use trogon_decider::{Decider, SnapshotRestoreError, StateSnapshot};
 use trogon_decider_runtime::{
     CommandExecution, DiscardAndReplaySnapshotFailure, FrequencySnapshot, ReadFrom, ReadSnapshotRequest,
     ReadSnapshotResponse, ReplayChunkSize, Snapshot, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotRead,
@@ -78,14 +78,19 @@ impl AggregateSnapshot {
     pub(super) async fn load<S>(&self, id: &str) -> io::Result<Option<Snapshot<S>>>
     where
         S: StateSnapshot,
+        SnapshotRestoreError<S>: std::error::Error + Send + Sync + 'static,
         S::Payload: SnapshotPayloadDecode + SnapshotType,
         <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
         <S::Payload as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
     {
-        Ok(self
-            .load_payload::<S::Payload>(id)
+        self.load_payload::<S::Payload>(id)
             .await?
-            .map(|snapshot| Snapshot::new(snapshot.position, S::from(snapshot.payload))))
+            .map(|snapshot| {
+                S::try_from(snapshot.payload)
+                    .map(|state| Snapshot::new(snapshot.position, state))
+                    .map_err(io::Error::other)
+            })
+            .transpose()
     }
 
     async fn write_payload<P>(&self, id: &str, position: StreamPosition, payload: &P) -> io::Result<()>

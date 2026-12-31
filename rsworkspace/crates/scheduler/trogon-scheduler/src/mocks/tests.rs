@@ -175,7 +175,9 @@ async fn mock_scheduler_store_rejects_invalid_specs_and_state_errors() {
     .unwrap_err();
     assert!(matches!(
         same_state_error,
-        CommandError::Decision(DecisionError::Decide(crate::ResumeScheduleError::AlreadyActive { .. }))
+        CommandError::Decision(DecisionError::Rejected(
+            crate::ResumeScheduleError::AlreadyActive { .. }
+        ))
     ));
 
     let missing_error = CommandExecution::new(
@@ -189,7 +191,7 @@ async fn mock_scheduler_store_rejects_invalid_specs_and_state_errors() {
     .unwrap_err();
     assert!(matches!(
         missing_error,
-        CommandError::Decision(DecisionError::Decide(
+        CommandError::Decision(DecisionError::Rejected(
             crate::PauseScheduleError::ScheduleNotFound { .. }
         ))
     ));

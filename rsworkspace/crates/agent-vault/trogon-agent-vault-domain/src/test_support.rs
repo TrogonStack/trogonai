@@ -432,13 +432,15 @@ pub fn admission(item_id: &ItemId, kind: ItemKind, variable: Option<&str>) -> Ad
 
 /// Grant evidence for an item that went through `item_events`.
 pub fn grant_evidence(item_id: &ItemId, kind: ItemKind, item_events: Vec<v1alpha1::VaultItemEvent>) -> GrantEvidence {
-    let vault = vault_with([opened(), admitted(item_id, kind, None)]);
+    let variable = (kind == ItemKind::EnvironmentSecret).then_some("OPENAI_API_KEY");
+    let vault = vault_with([opened(), admitted(item_id, kind, variable)]);
     GrantEvidence::from_streams(&vault, &item_with(item_events), &owner()).unwrap()
 }
 
 /// Use evidence for a live grant on an active item.
 pub fn use_evidence(item_id: &ItemId, kind: ItemKind, item_events: Vec<v1alpha1::VaultItemEvent>) -> UseEvidence {
-    let vault = vault_with([opened(), admitted(item_id, kind, None)]);
+    let variable = (kind == ItemKind::EnvironmentSecret).then_some("OPENAI_API_KEY");
+    let vault = vault_with([opened(), admitted(item_id, kind, variable)]);
     let grant = grant_with([granted(item_id, kind.use_kind())]);
     UseEvidence::from_streams(&vault, &grant, &item_with(item_events), &agent(), kind.use_kind()).unwrap()
 }

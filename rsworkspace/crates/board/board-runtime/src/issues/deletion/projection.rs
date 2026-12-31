@@ -168,7 +168,7 @@ impl DeletionProjection {
             Ok(_) => Ok(()),
             // A resumed or concurrent run already recorded this step.
             Err(CommandError::Decision(
-                DecisionError::Decide(DeletionProcessError::AlreadyRecorded)
+                DecisionError::Rejected(DeletionProcessError::AlreadyRecorded)
                 | DecisionError::Terminal(IssueDeletionOutcome::Completed),
             )) => Ok(()),
             Err(error @ CommandError::Replay(ReplayError::Decode(_))) => {

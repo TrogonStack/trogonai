@@ -52,9 +52,9 @@ where
             let batch_id = BatchId::new("b".repeat(MAX_BATCH_ID_BYTES))?;
             let admission_time = self.clock.now();
             if admission_time.timestamp_subsec_nanos() >= 1_000_000_000 {
-                return Err(PeerApplicationError::Evidence(trogon_peer::MessageError::InvalidState(
-                    trogon_peer::EvolveError::TimestampRange { field: "accepted_at" },
-                )));
+                return Err(PeerApplicationError::Evidence(
+                    trogon_peer::MessageError::TimestampRange { field: "accepted_at" },
+                ));
             }
             let mut admission_at = timestamp_from_datetime(&admission_time);
             admission_at.nanos = MAX_TIMESTAMP_NANOS;
@@ -107,7 +107,7 @@ where
                 .and_then(|e| e.message.as_option())
                 .cloned()
                 .ok_or(PeerApplicationError::Scope)?,
-            Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+            Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
                 MessageError::AlreadyAccepted(entry),
             )))) => entry.message.as_option().cloned().ok_or(PeerApplicationError::Scope)?,
             Err(error) => return Err(error),
@@ -168,11 +168,11 @@ where
         if !(-62_135_596_800..=253_402_300_799).contains(&observed_at.timestamp())
             || observed_at.timestamp_subsec_nanos() >= 1_000_000_000
         {
-            return Err(PeerApplicationError::Evidence(trogon_peer::MessageError::InvalidState(
-                trogon_peer::EvolveError::TimestampRange {
+            return Err(PeerApplicationError::Evidence(
+                trogon_peer::MessageError::TimestampRange {
                     field: "status.observed_at",
                 },
-            )));
+            ));
         }
         Ok(proto::StatusResponse {
             message: MessageField::some(evidence.metadata().clone()),

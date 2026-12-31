@@ -5,14 +5,29 @@ use buffa::MessageField;
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_proto::agent_vault::{VaultUseGrantEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
 
+use crate::StateInvariantError;
 use crate::domain::{AgentId, GrantId, ItemId, ProjectId, UseKind, VaultId};
 
 /// Replayed state of one `VaultUseGrant` stream.
 #[repr(transparent)]
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "state::VaultUseGrantState")]
 pub struct GrantState(state::VaultUseGrantState);
 
 impl GrantState {
+    fn validate(&self) -> Result<(), StateInvariantError> {
+        self.vault_id().ok_or(StateInvariantError("vault_id"))?;
+        self.project_id().ok_or(StateInvariantError("project_id"))?;
+        self.0.live.ok_or(StateInvariantError("live"))?;
+        let item = self.item_id().ok_or(StateInvariantError("item_id"))?;
+        let agent = self.agent_id().ok_or(StateInvariantError("agent_id"))?;
+        let kind = self.use_kind().ok_or(StateInvariantError("use_kind"))?;
+        if self.grant_id() != Some(GrantId::for_use(&item, &agent, kind)) {
+            return Err(StateInvariantError("grant_id"));
+        }
+        Ok(())
+    }
+
     pub fn exists(&self) -> bool {
         self.0.grant_id.is_set()
     }
@@ -57,9 +72,15 @@ impl Deref for GrantState {
     }
 }
 
-impl From<state::VaultUseGrantState> for GrantState {
-    fn from(value: state::VaultUseGrantState) -> Self {
-        Self(value)
+impl TryFrom<state::VaultUseGrantState> for GrantState {
+    type Error = StateInvariantError;
+
+    fn try_from(value: state::VaultUseGrantState) -> Result<Self, Self::Error> {
+        let state = Self(value);
+        if state.0 != state::VaultUseGrantState::default() {
+            state.validate()?;
+        }
+        Ok(state)
     }
 }
 
@@ -81,6 +102,8 @@ impl StateSnapshot for GrantState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum EvolveError {
+    #[error(transparent)]
+    InvalidState(#[from] StateInvariantError),
     #[error("vault use grant event carries no event case")]
     MissingEvent,
     #[error("vault use grant event is missing {0}")]
@@ -106,11 +129,18 @@ impl Evolve<v1alpha1::VaultUseGrantEvent> for GrantState {
     type Error = EvolveError;
 
     fn evolve(self, event: &v1alpha1::VaultUseGrantEvent) -> Result<Self, Self::Error> {
-        evolve(self.0, event).map(Self)
+        apply(self.0, event).map(Self)
     }
 }
 
 pub fn evolve(
+    state: state::VaultUseGrantState,
+    event: &v1alpha1::VaultUseGrantEvent,
+) -> Result<state::VaultUseGrantState, EvolveError> {
+    GrantState::try_from(state)?.evolve(event).map(Into::into)
+}
+
+fn apply(
     mut state: state::VaultUseGrantState,
     event: &v1alpha1::VaultUseGrantEvent,
 ) -> Result<state::VaultUseGrantState, EvolveError> {
@@ -140,6 +170,7 @@ pub fn evolve(
             state.agent_id = granted.agent_id.clone();
             state.use_kind = Some(granted.use_kind);
             state.live = Some(true);
+            return Ok(GrantState::try_from(state)?.into());
         }
         VaultUseGrantEventCase::VaultUseGrantRevoked(revoked) => {
             let grant_id = revoked

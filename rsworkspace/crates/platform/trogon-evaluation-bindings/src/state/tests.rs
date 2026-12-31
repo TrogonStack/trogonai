@@ -56,6 +56,42 @@ fn rejects_a_bound_event_without_a_binding() {
 }
 
 #[test]
+fn rejects_malformed_binding_history() {
+    let invalid = binding_with("", agent_subject(SUBJECT), JUDGE);
+    let event = EvaluationBindingEvent {
+        event: Some(
+            v1::RubricBound {
+                binding: invalid.into(),
+            }
+            .into(),
+        ),
+    };
+    assert_eq!(
+        fold(&[event]).unwrap_err(),
+        EvaluationBindingEvolveError::InvalidField {
+            field: "binding.binding_id"
+        }
+    );
+}
+
+#[test]
+fn results_must_identify_the_bound_rubric_and_the_result() {
+    let mut proto = record_proto("result-1", vec![]);
+    proto.binding_id = v1::EvaluationBindingId { value: "other".into() }.into();
+    assert_eq!(
+        fold(&[bound(), recorded_from(&proto)]).unwrap_err(),
+        EvaluationBindingEvolveError::WrongBinding
+    );
+    let empty_id = recorded_from(&record_proto("", vec![]));
+    assert_eq!(
+        fold(&[bound(), empty_id]).unwrap_err(),
+        EvaluationBindingEvolveError::InvalidField {
+            field: "evaluation_result_id"
+        }
+    );
+}
+
+#[test]
 fn rejects_a_second_bound_event() {
     assert_eq!(
         fold(&[bound(), bound()]).unwrap_err(),

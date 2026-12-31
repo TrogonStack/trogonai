@@ -146,7 +146,7 @@ fn revokes_and_records_cleanup_once() {
     assert_eq!(app.cleanup.len(), 1);
     assert!(matches!(
         evaluate_decision(state, &cleanup),
-        Err(DecisionError::Decide(ProviderAppDecideError::CleanupAlreadyRecorded))
+        Err(DecisionError::Rejected(ProviderAppDecideError::CleanupAlreadyRecorded))
     ));
 }
 
@@ -158,4 +158,21 @@ fn codec_round_trips_reservation() {
     let decoded =
         ProviderAppEvent::decode(EventData::new(event.event_type().expect("type"), &encoded)).expect("decode");
     assert_eq!(decoded, Some(event));
+}
+
+#[test]
+fn missing_registration_kind_is_rejected_on_command_and_invalid_on_replay() {
+    let (pending, _) = evaluate_decision(ProviderAppState::default(), &reserve()).expect("reserved");
+    let command = UpdateApp::Activate(v1::ActivateProviderApp::default());
+    assert!(matches!(
+        evaluate_decision(pending.clone(), &command),
+        Err(DecisionError::Rejected(ProviderAppDecideError::MissingKind))
+    ));
+    let event = ProviderAppEvent(v1::ProviderAppEvent {
+        event: Some(v1::provider_app_event::Event::Activated(Box::default())),
+    });
+    assert!(matches!(
+        pending.evolve(&event),
+        Err(ProviderAppEvolveError::Invalid(_))
+    ));
 }

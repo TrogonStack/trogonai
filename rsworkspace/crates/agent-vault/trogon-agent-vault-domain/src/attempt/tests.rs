@@ -830,3 +830,48 @@ fn evolve_refuses_a_claim_out_of_order_or_after_an_outcome() {
         EvolveError::AlreadyCompleted
     );
 }
+
+#[test]
+fn restoration_rejects_missing_status_instead_of_readmitting_a_completed_attempt() {
+    let a = attempt(1);
+    let id = item(1);
+    let completed: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)]);
+    let mut snapshot = completed.as_ref().clone();
+    assert_eq!(AttemptState::try_from(snapshot.clone()), Ok(completed));
+    snapshot.status = None;
+    assert_eq!(
+        AttemptState::try_from(snapshot),
+        Err(crate::StateInvariantError("status"))
+    );
+}
+
+#[test]
+fn replay_rejects_a_dispatch_for_another_item() {
+    let a = attempt(1);
+    let state: AttemptState = fold([started(&a, &item(1), UseKind::LoginSignIn)]);
+    assert_eq!(
+        state.evolve(&dispatched(&a, &item(2), "worker", 1)),
+        Err(EvolveError::InvalidState(crate::StateInvariantError("item_id")))
+    );
+}
+
+#[test]
+fn exhausted_claims_cannot_wrap_to_zero() {
+    let a = attempt(1);
+    let id = item(1);
+    let state: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), dispatched(&a, &id, "worker", 1)]);
+    let mut snapshot = state.as_ref().clone();
+    snapshot.claim_number = Some(u32::MAX);
+    let restored = AttemptState::try_from(snapshot).unwrap();
+    assert_eq!(
+        restored.clone().evolve(&dispatched(&a, &id, "worker", 0)),
+        Err(EvolveError::ClaimOutOfOrder {
+            current: u32::MAX,
+            got: 0
+        })
+    );
+    TestCase::<ClaimVaultUseAttempt>::new()
+        .given_state(restored)
+        .when(claim(&a, "worker", u32::MAX))
+        .then_error(ClaimVaultUseAttemptError::ClaimsExhausted { attempt_id: a });
+}

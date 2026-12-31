@@ -55,13 +55,12 @@ A stream module contains:
 - `commands/`: the write side. One file per command decider, named after the
   command; each file holds the command struct and its `Decider` implementation.
   The decider's `Event` is the generated proto type. Its `State` uses the
-  generated state directly or the transparent wrapper described below. Neither
+  generated state directly or the checked wrapper described below. Neither
   introduces a parallel domain schema. The write-side submodules nest inside
   `commands/`:
   - `commands/state`: the state's no-history `Default`, its `Evolve<Event>` replay
-    and `Terminal` lifetime rules, and the decide-time and evolve-time validators, operating
-    on the proto state payload. Shared replay helpers used by the read side
-    also belong here.
+    and `Terminal` lifetime rules, and the checked restoration of the proto
+    state payload. Shared replay helpers used by the read side also belong here.
   - `commands/snapshot`: the snapshot policy only, for example the snapshot
     frequency. It does not contain the snapshot codec.
   - `commands/domain`: the aggregate's value objects used as command inputs,
@@ -121,9 +120,7 @@ uses the generated message directly. Its `State` may also use the generated
 message directly when its `Default` represents no history and Rust's trait
 ownership rules permit the replay implementation.
 
-A consuming crate may instead define a local, single-field
-`#[repr(transparent)]` state wrapper in `commands/state`, such as
-`CredentialState(state_v1::CredentialStateSnapshot)`, to own the domain's
+A consuming crate may define a local state wrapper in `commands/state` to own the domain's
 `Default`, `Evolve<Event>`, and `Terminal` implementations. Together these
 satisfy `DeciderState<Event>`. `Terminal::terminal_outcome` borrows the
 outcome when no future command can change the instance. An open-ended
@@ -136,13 +133,19 @@ implementation. The orphan rule also prevents the consuming crate from
 implementing a foreign `Evolve` trait for a foreign generated state and event;
 the wrapper supplies a local state type while replay stays with the commands.
 
-The wrapper contains only the generated message, without additional state
-fields or a parallel hand-written enum. Its `From` implementations only wrap
-and unwrap the message, and `AsRef` borrows it, without allocation, cloning, or
-serialization. `StateSnapshot::Payload` names that generated message, and
-`SnapshotRead` and `SnapshotWrite` keep using the generated payload type. The
-wrapper does not change the snapshot type name or persisted bytes. Manual
-proto-to-domain schema conversion remains prohibited.
+The wrapper keeps the generated message private. Use a single-field
+`#[repr(transparent)]` wrapper when the payload alone supplies everything
+the command needs. A wrapper may also retain immutable values parsed from
+that payload, such as a schedule's recurrence, to avoid fallible parsing in
+`decide`. Only restoration and event application may construct those values.
+They must agree for the same history and have no independent persisted form.
+
+`TryFrom` checks the payload on restoration. Use `From` only when conversion
+is infallible. `AsRef` borrows the generated message without cloning or
+serialization. `StateSnapshot::Payload` names that message, and
+`SnapshotRead` and `SnapshotWrite` keep using the generated payload type.
+The wrapper does not change the snapshot type name or persisted bytes.
+Manual proto-to-domain schema conversion remains prohibited.
 
 The event and snapshot codecs, the `EventEncode`, `EventDecode`, `EventType`,
 `SnapshotType`, and `SnapshotPayload*` implementations, live in `trogonai-proto`
@@ -179,7 +182,7 @@ under that processor.
 
 - One command decider per file.
 - The decider's `Event` and persisted state payload are generated proto types.
-  `State` may use the transparent wrapper described above to own `Default`,
+  `State` may use the checked wrapper described above to own `Default`,
   `Evolve<Event>`, and `Terminal`. Do not add parallel domain enums or hand-written schema
   conversion ([ADR#0009](./0009-protocol-buffers-wire-contracts.md)).
 - The event and snapshot codec implementations live in `trogonai-proto` on the
@@ -216,7 +219,7 @@ under that processor.
   feature (which gains `trogon-decider-runtime`), so the deciders use the proto
   `CredentialEvent` and `CredentialStateSnapshot` payloads and the hand-written
   domain-enum conversion is removed. Domain-owned state initialization and
-  replay can use the transparent wrapper defined above. Done before the
+  replay can use the checked wrapper defined above. Done before the
   contract ships.
 
 ## References

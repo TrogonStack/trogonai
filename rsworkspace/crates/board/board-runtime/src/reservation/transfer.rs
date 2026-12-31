@@ -27,10 +27,10 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decision(DecisionError::Decide(ReservationError::AlreadyHeld))) => {
+            Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(ReservationError::AlreadyHeld))) => {
                 Ok(Reserved::Held)
             }
-            Err(CommandError::Decision(DecisionError::Decide(ReservationError::AlreadyReserved { owner }))) => {
+            Err(CommandError::Decision(DecisionError::Rejected(ReservationError::AlreadyReserved { owner }))) => {
                 Ok(Reserved::Taken { owner })
             }
             Err(error) => Err(error.into()),

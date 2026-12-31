@@ -43,6 +43,37 @@ where
 }
 
 #[test]
+fn replay_rejects_unread_attention_without_a_decodable_reason() {
+    let observed = event(InboxEventCase::AttentionObserved(Box::new(
+        v1::InboxAttentionObserved {
+            issue_id: "iss_1".into(),
+            source_key: "event-1".into(),
+            revision: 1,
+            reasons: vec![v1::InboxReason {
+                kind: "unknown".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    )));
+    assert_eq!(
+        InboxState::default().evolve(&observed),
+        Err(InboxError::Invalid("inbox reason"))
+    );
+
+    let state = InboxState::default()
+        .evolve(&reminder_scheduled_event("iss_1", "r", 1))
+        .unwrap();
+    let surfaced = event(InboxEventCase::ReminderSurfaced(Box::new(v1::InboxReminderSurfaced {
+        issue_id: "iss_1".into(),
+        reminder_id: "r".into(),
+        revision: 1,
+        reason: Default::default(),
+    })));
+    assert_eq!(state.evolve(&surfaced), Err(InboxError::Invalid("inbox reason")));
+}
+
+#[test]
 fn scan_advance_requires_the_matching_predecessor_without_ordering_opaque_tokens() {
     let state = apply(
         InboxState::default(),
@@ -70,7 +101,7 @@ fn scan_advance_requires_the_matching_predecessor_without_ordering_opaque_tokens
     };
     assert!(matches!(
         evaluate_decision(state, &stale),
-        Err(DecisionError::Decide(InboxError::ScanConflict))
+        Err(DecisionError::Rejected(InboxError::ScanConflict))
     ));
 }
 
@@ -106,7 +137,7 @@ fn stale_scan_observations_cannot_replay_old_attention() {
     };
     assert!(matches!(
         evaluate_decision(state, &stale),
-        Err(DecisionError::Decide(InboxError::ScanConflict))
+        Err(DecisionError::Rejected(InboxError::ScanConflict))
     ));
 }
 
@@ -128,7 +159,7 @@ fn repeated_source_delivery_is_deduplicated() {
     let command = observe("event-1", "cursor-1");
     assert!(matches!(
         evaluate_decision(first, &command),
-        Err(DecisionError::Decide(InboxError::AlreadyObserved))
+        Err(DecisionError::Rejected(InboxError::AlreadyObserved))
     ));
 }
 
@@ -245,19 +276,19 @@ fn retracted_review_revision_cannot_be_resurrected_by_a_stale_observation() {
     };
     assert!(matches!(
         evaluate_decision(state.clone(), &retry),
-        Err(DecisionError::Decide(InboxError::NoAttention))
+        Err(DecisionError::Rejected(InboxError::NoAttention))
     ));
 
     let stale = observation("review-4-replay", 4);
     assert!(matches!(
         evaluate_decision(state.clone(), &stale),
-        Err(DecisionError::Decide(InboxError::NoAttention))
+        Err(DecisionError::Rejected(InboxError::NoAttention))
     ));
 
     state = apply(state, &observation("review-5", 5));
     assert!(matches!(
         evaluate_decision(state.clone(), &retry),
-        Err(DecisionError::Decide(InboxError::NoAttention))
+        Err(DecisionError::Rejected(InboxError::NoAttention))
     ));
     assert!(state.items["iss_1"].reasons.contains_key("review:triage:tre_1"));
     assert_eq!(state.items["iss_1"].review_revisions.get("triage:tre_1"), Some(&5));
@@ -295,6 +326,6 @@ fn reminder_surfaces_once_after_its_due_time() {
     };
     assert!(matches!(
         evaluate_decision(state, &retry),
-        Err(DecisionError::Decide(InboxError::ReminderMissing))
+        Err(DecisionError::Rejected(InboxError::ReminderMissing))
     ));
 }

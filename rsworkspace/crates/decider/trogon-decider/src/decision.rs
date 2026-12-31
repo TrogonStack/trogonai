@@ -19,13 +19,13 @@ where
 
 /// Failure to admit a command, decide it, or apply its events.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum DecisionError<DecideError, EvolveError, Outcome = std::convert::Infallible> {
+pub enum DecisionError<Rejection, EvolveError, Outcome = std::convert::Infallible> {
     /// The stream had already ended before this command.
     #[error("stream already terminal")]
     Terminal(Outcome),
     /// The domain rejected the admitted command.
-    #[error("decide failed: {0}")]
-    Decide(#[source] DecideError),
+    #[error("command rejected: {0}")]
+    Rejected(#[source] Rejection),
     /// An event could not be applied to the provisional state.
     #[error("evolve failed: {0}")]
     Evolve(#[source] EvolveError),
@@ -51,7 +51,7 @@ where
 {
     let active = Active::try_new(&state).map_err(DecisionError::Terminal)?;
     C::decide(active, command)
-        .map_err(DecisionError::Decide)?
+        .map_err(DecisionError::Rejected)?
         .handle(state, command)
 }
 

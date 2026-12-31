@@ -78,7 +78,7 @@ impl History {
                 None
             }
             Err(DecisionError::Evolve(error)) => panic!("unexpected evolve error: {error:?}"),
-            Err(DecisionError::Decide(error)) => {
+            Err(DecisionError::Rejected(error)) => {
                 reject(error);
                 None
             }

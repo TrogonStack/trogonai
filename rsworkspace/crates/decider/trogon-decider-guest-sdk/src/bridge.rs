@@ -220,7 +220,7 @@ where
 {
     match failure {
         DecisionError::Terminal(_) => BridgeError::Terminal,
-        DecisionError::Decide(source) => BridgeError::Rejected {
+        DecisionError::Rejected(source) => BridgeError::Rejected {
             source: Box::new(source),
         },
         DecisionError::Evolve(source) => BridgeError::Evolve(Box::new(source)),

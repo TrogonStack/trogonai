@@ -57,7 +57,15 @@ impl ConnectionResourceName {
 
     /// Whether `proto` names this same connection.
     pub fn matches(&self, proto: &resources::ConnectionResourceName) -> bool {
-        Self::try_from(proto).is_ok_and(|other| other == *self)
+        proto
+            .resource_parent
+            .as_option()
+            .and_then(|parent| parent.project_id.as_option())
+            .is_some_and(|project| project.value == self.project_id)
+            && proto
+                .connection_id
+                .as_option()
+                .is_some_and(|connection| connection.value == self.connection_id)
     }
 }
 

@@ -6,7 +6,7 @@ use trogonai_proto::peers::v1alpha1::{self as proto, PeerEvent};
 
 use super::constants::ATTACHMENT_LEASE;
 use super::domain::{CollaborationRef, ConnectorId, EnrollmentIdentity, PeerId};
-use super::state::{self, EvolveError, PeerState};
+use super::state::{self, PeerState};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AttachError {
@@ -26,8 +26,8 @@ pub enum AttachError {
     GenerationOverflow,
     #[error("attachment deadline is outside the supported timestamp range")]
     LeaseDeadlineOverflow,
-    #[error("peer attachment state is invalid: {0}")]
-    InvalidState(#[from] EvolveError),
+    #[error("the initial attachment has not been recorded")]
+    MissingAttachment,
 }
 
 #[derive(Debug, Clone)]
@@ -77,28 +77,21 @@ impl Decider for Attach {
         self.identity.peer_id()
     }
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let enrollment = state.enrollment.as_option().ok_or(AttachError::MissingEnrollment)?;
-        if state::parse_enrollment(enrollment)? != command.identity {
+        let enrollment = state.facts.as_ref().ok_or(AttachError::MissingEnrollment)?;
+        if enrollment.identity() != &command.identity {
             return Err(AttachError::IdentityMismatch);
         }
-        if state::required(&enrollment.collaboration_ref, "enrollment.collaboration_ref")?
-            != command.collaboration.as_str()
-        {
+        if enrollment.collaboration() != &command.collaboration {
             return Err(AttachError::CollaborationMismatch);
         }
-        let previous = state
-            .attachment
-            .as_option()
-            .ok_or(EvolveError::MissingField { field: "attachment" })?;
-        state::validate_attachment(enrollment, previous)?;
-        let observed = state::read_time(previous.observed_at.as_option(), "attachment.observed_at")?;
-        let expires = state::read_time(previous.expires_at.as_option(), "attachment.expires_at")?;
-        if command.now < observed {
+        let previous = state.attachment.as_option().ok_or(AttachError::MissingAttachment)?;
+
+        if state::compare_time(&previous.observed_at, command.now).is_gt() {
             return Err(AttachError::ClockRegression);
         }
         if previous.status.and_then(|status| status.as_known())
             == Some(proto::AttachmentStatus::ATTACHMENT_STATUS_ATTACHED)
-            && command.now < expires
+            && state::compare_time(&previous.expires_at, command.now).is_gt()
         {
             return Err(
                 if previous.attachment_ref.connector_id.as_deref() == Some(command.connector_id.as_str()) {

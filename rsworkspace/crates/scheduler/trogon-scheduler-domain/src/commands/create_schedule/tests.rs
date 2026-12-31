@@ -1,8 +1,8 @@
 use std::error::Error;
 
-use buffa::{EnumValue, MessageField};
+use buffa::MessageField;
 use trogon_decider::testing::TestCase;
-use trogonai_proto::scheduler::schedules::{state_v1, v1};
+use trogonai_proto::scheduler::schedules::v1;
 
 use super::*;
 use crate::commands::domain::{
@@ -141,14 +141,6 @@ fn decide_errors_display_user_facing_messages() {
         CreateScheduleDecideError::AlreadyExists { id: id.clone() }.to_string(),
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' already exists"
     );
-    assert_eq!(
-        CreateScheduleDecideError::Lifecycle(LifecycleError::Missing).to_string(),
-        "state value is missing"
-    );
-    assert_eq!(
-        CreateScheduleDecideError::Lifecycle(LifecycleError::Unknown(123)).to_string(),
-        "unknown state value: 123"
-    );
     let err = CreateScheduleDecideError::DurationConversion { source: duration_error };
     assert_eq!(
         err.to_string(),
@@ -156,53 +148,4 @@ fn decide_errors_display_user_facing_messages() {
     );
     assert!(err.source().is_some());
     assert!(CreateScheduleDecideError::AlreadyExists { id }.source().is_none());
-    assert!(
-        CreateScheduleDecideError::Lifecycle(LifecycleError::Missing)
-            .source()
-            .is_none()
-    );
-    assert!(
-        CreateScheduleDecideError::Lifecycle(LifecycleError::Unknown(123))
-            .source()
-            .is_none()
-    );
-}
-
-#[test]
-fn decide_rejects_invalid_state_values() {
-    TestCase::<CreateSchedule>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: None,
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(create_schedule("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(CreateScheduleDecideError::Lifecycle(LifecycleError::Missing));
-
-    TestCase::<CreateSchedule>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: Some(EnumValue::from(123)),
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(create_schedule("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(CreateScheduleDecideError::Lifecycle(LifecycleError::Unknown(123)));
-
-    TestCase::<CreateSchedule>::new()
-        .given_state(state_v1::State {
-            completed: None,
-            state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_UNSPECIFIED)),
-            last_occurrence_at: MessageField::default(),
-            last_occurrence_sequence: None,
-            schedule: MessageField::default(),
-            pending_occurrence_at: MessageField::default(),
-        })
-        .when(create_schedule("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(CreateScheduleDecideError::Lifecycle(LifecycleError::Unknown(0)));
 }

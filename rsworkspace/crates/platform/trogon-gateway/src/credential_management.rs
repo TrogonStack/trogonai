@@ -2231,7 +2231,7 @@ impl CredentialManagementHttpError {
             CredentialRuntimeHandlerError::Command {
                 source:
                     CredentialHandlerError::RequestDestroy {
-                        source: CommandError::Decision(DecisionError::Decide(decide_error)),
+                        source: CommandError::Decision(DecisionError::Rejected(decide_error)),
                     },
             } => {
                 warn!(error = %decide_error, "credential destroy request rejected");

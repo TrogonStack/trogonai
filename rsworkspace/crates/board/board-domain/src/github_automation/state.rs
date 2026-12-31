@@ -77,21 +77,65 @@ impl EventDecode for GitHubAutomationEvent {
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct GitHubAutomationState {
-    pub rule: Option<AutomationRule>,
-    pub links: BTreeMap<String, IssueLink>,
-    pub pull_requests: BTreeMap<String, PullRequestFacts>,
-    pub reviews: BTreeMap<String, BTreeMap<String, ReviewFact>>,
-    pub pending_verifications: BTreeMap<String, PendingVerification>,
-    pub operations: BTreeMap<String, TransitionOperation>,
-    pub audits: Vec<AuditEntry>,
-    pub audit_keys: BTreeSet<String>,
-    pub notifications: BTreeMap<String, NotificationRecord>,
-    pub sequence: u64,
+    rule: Option<AutomationRule>,
+    links: BTreeMap<String, IssueLink>,
+    pull_requests: BTreeMap<String, PullRequestFacts>,
+    reviews: BTreeMap<String, BTreeMap<String, ReviewFact>>,
+    pending_verifications: BTreeMap<String, PendingVerification>,
+    operations: BTreeMap<String, TransitionOperation>,
+    audits: Vec<AuditEntry>,
+    audit_keys: BTreeSet<String>,
+    notifications: BTreeMap<String, NotificationRecord>,
+    sequence: u64,
 }
 
 impl GitHubAutomationState {
+    pub fn rule(&self) -> Option<&AutomationRule> {
+        self.rule.as_ref()
+    }
+
+    pub fn into_rule(self) -> Option<AutomationRule> {
+        self.rule
+    }
+
+    pub fn links(&self) -> &BTreeMap<String, IssueLink> {
+        &self.links
+    }
+
+    pub fn pull_requests(&self) -> &BTreeMap<String, PullRequestFacts> {
+        &self.pull_requests
+    }
+
+    pub fn pending_verifications(&self) -> &BTreeMap<String, PendingVerification> {
+        &self.pending_verifications
+    }
+
+    pub fn operations(&self) -> &BTreeMap<String, TransitionOperation> {
+        &self.operations
+    }
+
+    pub fn audits(&self) -> &[AuditEntry] {
+        &self.audits
+    }
+
+    pub fn notifications(&self) -> &BTreeMap<String, NotificationRecord> {
+        &self.notifications
+    }
+
+    pub(super) fn review(&self, pull: &str, reviewer: &str) -> Option<&ReviewFact> {
+        self.reviews.get(pull)?.get(reviewer)
+    }
+
+    pub(super) fn has_audit(&self, key: &str) -> bool {
+        self.audit_keys.contains(key)
+    }
+
+    pub(super) fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
     pub fn links_for_pull(&self, pull: &str) -> impl Iterator<Item = &IssueLink> {
         self.links.values().filter(move |link| link.pull_key() == pull)
     }
@@ -127,7 +171,10 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
             .checked_add(1)
             .ok_or(GitHubAutomationError::Invalid("automation sequence"))?;
         match event {
-            GitHubAutomationEvent::RuleSaved(rule) => self.rule = Some(rule.clone()),
+            GitHubAutomationEvent::RuleSaved(rule) => {
+                rule.validate()?;
+                self.rule = Some(rule.clone());
+            }
             GitHubAutomationEvent::LinkSaved(link) => {
                 self.links.insert(link.key(), link.clone());
             }

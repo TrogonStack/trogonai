@@ -1,10 +1,11 @@
+use trogon_decider::Evolve;
 use trogon_decider::testing::TestCase;
 
 use super::*;
 use trogonai_proto::files::imports::FileImportEventCase;
 
-use crate::commands::StateInvariantError;
 use crate::commands::tests::{abandoned, at, attempt, failed, file_import_id, requested, started, stored};
+use crate::commands::{EvolveError, StateInvariantError};
 
 fn abandon(number: u32, cause: AbandonmentCause, observed: i64) -> AbandonFileImportAttempt {
     AbandonFileImportAttempt {
@@ -117,15 +118,18 @@ fn unknown_attempt_is_refused() {
 }
 
 #[test]
-fn unreadable_recorded_deadline_is_a_corrupt_state() {
+fn replay_rejects_an_unreadable_deadline_when_the_attempt_starts() {
     let mut start = started(1);
     if let Some(FileImportEventCase::FileImportAttemptStarted(started)) = &mut start.event {
         started.attempt_deadline.get_or_insert_default().seconds = i64::MAX;
     }
-    TestCase::<AbandonFileImportAttempt>::new()
-        .given([requested("board:thread-1", "connection-a"), start])
-        .when(abandon(1, AbandonmentCause::DeadlinePassed, 601))
-        .then_error(AbandonFileImportAttemptError::CorruptState(
-            StateInvariantError::UnreadableDeadline { attempt: 1 },
-        ));
+    let state = FileImportState::default()
+        .evolve(&requested("board:thread-1", "connection-a"))
+        .unwrap();
+    assert_eq!(
+        state.evolve(&start),
+        Err(EvolveError::Invariant(StateInvariantError::UnreadableDeadline {
+            attempt: 1
+        }))
+    );
 }

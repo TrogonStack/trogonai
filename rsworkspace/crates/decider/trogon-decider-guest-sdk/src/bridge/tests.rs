@@ -295,7 +295,7 @@ fn act_rejection_matches_native_evaluation() {
     let native_failure =
         evaluate_decision::<OpenAndFund>(state, &command).expect_err("first step should reject natively");
     match native_failure {
-        trogon_decider::DecisionError::Decide(error) => {
+        trogon_decider::DecisionError::Rejected(error) => {
             assert_eq!(error, FixtureDecideError::AlreadyOpen);
         }
         trogon_decider::DecisionError::Terminal(_) => panic!("unexpected terminal state"),

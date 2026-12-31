@@ -79,7 +79,7 @@ fn ten_new_accepts_per_rolling_minute_with_exact_cutoff() {
         error(state.clone(), &send(0, 2, 1)),
         MessageError::AlreadyAccepted(_)
     ));
-    state.attachment = enrolled("sender", 61).attachment.clone();
+    state = renew_attachment(state, "sender", 61);
     assert_eq!(run(state, &send(10, 61, 1)).outbox.len(), 11);
 }
 #[test]
@@ -88,7 +88,7 @@ fn sixteen_unsettled_messages_and_thirty_two_kib_boundary() {
     for i in 0..16 {
         let seconds = if i < 10 { 1 } else { 61 };
         if i == 10 {
-            state.attachment = enrolled("sender", 61).attachment.clone();
+            state = renew_attachment(state, "sender", 61);
         }
         state = run(state, &send(i, seconds, 2048));
     }
@@ -490,7 +490,7 @@ fn acceptance(entry: proto::OutboxEntry) -> proto::PeerEvent {
 
 #[test]
 fn acceptance_replay_validates_each_identifier_before_semantic_digest() {
-    let entry = run(enrolled("sender", 0), &send(0, 1, 1)).outbox.remove(0);
+    let entry = run(enrolled("sender", 0), &send(0, 1, 1)).outbox[0].clone();
     for field in [
         "message_id",
         "sender_peer_id",
@@ -525,7 +525,7 @@ fn acceptance_replay_validates_each_identifier_before_semantic_digest() {
 
 #[test]
 fn intact_accepted_metadata_cannot_be_replayed_to_a_different_sender_or_lease() {
-    let entry = run(enrolled("sender", 0), &send(0, 1, 1)).outbox.remove(0);
+    let entry = run(enrolled("sender", 0), &send(0, 1, 1)).outbox[0].clone();
     assert_eq!(
         trogon_peer::commands::state::evolve(enrolled("other_sender", 0), &acceptance(entry.clone())),
         Err(EvolveError::InvalidMessageTransition)
@@ -552,13 +552,13 @@ fn intact_accepted_metadata_cannot_be_replayed_to_a_different_sender_or_lease() 
 #[test]
 fn replay_enforces_acceptance_order_and_rate_even_for_otherwise_valid_facts() {
     let first = run(enrolled("sender", 0), &send(0, 2, 1));
-    let earlier = run(enrolled("sender", 0), &send(1, 1, 1)).outbox.remove(0);
+    let earlier = run(enrolled("sender", 0), &send(1, 1, 1)).outbox[0].clone();
     assert_eq!(
         trogon_peer::commands::state::evolve(first, &acceptance(earlier)),
         Err(EvolveError::InvalidMessageTransition)
     );
     let state = (0..10).fold(enrolled("sender", 0), |state, i| run(state, &send(i, 1, 1)));
-    let eleventh = run(enrolled("sender", 0), &send(10, 2, 1)).outbox.remove(0);
+    let eleventh = run(enrolled("sender", 0), &send(10, 2, 1)).outbox[0].clone();
     assert_eq!(
         trogon_peer::commands::state::evolve(state, &acceptance(eleventh)),
         Err(EvolveError::InvalidMessageTransition)
@@ -585,7 +585,7 @@ fn acceptance_rejects_a_leap_clock_before_serializing_message_time() {
     );
     assert_eq!(
         error(state.clone(), &command),
-        MessageError::InvalidState(EvolveError::TimestampRange { field: "accepted_at" })
+        MessageError::TimestampRange { field: "accepted_at" }
     );
     let ordinary = run(state, &send(0, 59, 1));
     assert_eq!(ordinary.outbox[0].message.accepted_at.seconds, time(59).timestamp());

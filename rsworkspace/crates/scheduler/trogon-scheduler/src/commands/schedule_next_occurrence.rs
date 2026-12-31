@@ -1,12 +1,11 @@
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::convert::{TimestampConversionError, timestamp_from_datetime};
-use trogonai_proto::scheduler::schedules::{state_v1, v1};
+use trogonai_proto::convert::timestamp_from_datetime;
+use trogonai_proto::scheduler::schedules::v1;
 
 use super::domain::{
-    Recurrence, RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence,
-    ScheduleOccurrenceSequenceError,
+    RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence, ScheduleOccurrenceSequenceError,
 };
 
 /// Arms the next occurrence for an enabled schedule of any kind.
@@ -32,13 +31,6 @@ pub enum ScheduleNextOccurrenceError {
     AlreadyArmed { id: ScheduleId },
     #[error("schedule '{id}' has already completed its recurrence")]
     AlreadyCompleted { id: ScheduleId },
-    #[error("schedule '{id}' is missing its recurrence definition")]
-    MissingSchedule { id: ScheduleId },
-    #[error("last recorded occurrence timestamp is invalid: {source}")]
-    LastRecordedAt {
-        #[from]
-        source: TimestampConversionError,
-    },
     #[error("next recurrence occurrence could not be calculated: {source}")]
     NextOccurrence {
         #[from]
@@ -49,10 +41,6 @@ pub enum ScheduleNextOccurrenceError {
         #[from]
         source: ScheduleOccurrenceSequenceError,
     },
-    #[error("state value is missing")]
-    MissingStateValue,
-    #[error("unknown state value: {value}")]
-    UnknownStateValue { value: i32 },
 }
 
 impl ScheduleNextOccurrence {
@@ -72,7 +60,7 @@ impl ScheduleNextOccurrence {
 
 impl Decider for ScheduleNextOccurrence {
     type StreamId = ScheduleId;
-    type State = trogon_scheduler_domain::ScheduleState;
+    type State = super::OccurrenceState;
     type Event = v1::ScheduleEvent;
     type DecideError = ScheduleNextOccurrenceError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
@@ -82,49 +70,27 @@ impl Decider for ScheduleNextOccurrence {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let Some(value) = state.state.as_ref() else {
-            return Err(ScheduleNextOccurrenceError::MissingStateValue);
-        };
-        match value.as_known() {
-            Some(state_v1::StateValue::STATE_VALUE_MISSING) => {
-                Err(ScheduleNextOccurrenceError::ScheduleNotFound { id: command.id.clone() })
-            }
-            Some(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED) => {
-                Err(ScheduleNextOccurrenceError::SchedulePaused { id: command.id.clone() })
-            }
-            Some(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED) => {
-                if state.completed == Some(true) {
-                    return Err(ScheduleNextOccurrenceError::AlreadyCompleted { id: command.id.clone() });
-                }
-                if state.pending_occurrence_at.is_set() {
-                    return Err(ScheduleNextOccurrenceError::AlreadyArmed { id: command.id.clone() });
-                }
-
-                let schedule = state
-                    .schedule
-                    .as_option()
-                    .ok_or_else(|| ScheduleNextOccurrenceError::MissingSchedule { id: command.id.clone() })?;
-
-                let last_sequence = state.last_occurrence_sequence.unwrap_or(0);
-                let last_occurrence_at = match state.last_occurrence_at.as_option() {
-                    Some(last) => Some(trogonai_proto::convert::datetime_from_timestamp(last)?),
-                    None => None,
-                };
-
-                let recurrence = Recurrence::try_from(schedule)?;
-                let step = recurrence.plan_activation(
-                    last_occurrence_at,
-                    command.activated_at,
-                    command.now,
-                    schedule.catchup_window.is_set(),
-                )?;
-
-                let event = recurrence_event(&command.id.to_string(), step, last_sequence, command.now)?;
-
-                Ok(Decision::event(event))
-            }
-            _ => Err(ScheduleNextOccurrenceError::UnknownStateValue { value: value.to_i32() }),
+        let definition = state
+            .definition()
+            .ok_or_else(|| ScheduleNextOccurrenceError::ScheduleNotFound { id: command.id.clone() })?;
+        if state.paused() {
+            return Err(ScheduleNextOccurrenceError::SchedulePaused { id: command.id.clone() });
         }
+        if state.completed() {
+            return Err(ScheduleNextOccurrenceError::AlreadyCompleted { id: command.id.clone() });
+        }
+        if state.pending().is_some() {
+            return Err(ScheduleNextOccurrenceError::AlreadyArmed { id: command.id.clone() });
+        }
+
+        let step = definition.recurrence.plan_activation(
+            state.last(),
+            command.activated_at,
+            command.now,
+            definition.catchup_window.is_some(),
+        )?;
+        let event = recurrence_event(&command.id.to_string(), step, state.last_sequence(), command.now)?;
+        Ok(Decision::event(event))
     }
 }
 

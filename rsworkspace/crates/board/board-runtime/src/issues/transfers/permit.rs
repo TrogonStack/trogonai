@@ -42,10 +42,10 @@ impl Store {
             .await
         {
             Ok(_)
-            | Err(CommandError::Decision(DecisionError::Decide(
+            | Err(CommandError::Decision(DecisionError::Rejected(
                 PermitError::AlreadyReleased | PermitError::AlreadyHeld,
             ))) => Ok(()),
-            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

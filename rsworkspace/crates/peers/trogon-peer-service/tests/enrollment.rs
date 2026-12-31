@@ -821,7 +821,7 @@ async fn a_future_generation_cannot_detach_the_current_attachment() {
             .detach(&owner(), proto::DetachRequest { attachment_ref: future })
             .await,
         Err(trogon_peer_service::PeerApplicationError::Detach(
-            CommandError::Decision(DecisionError::Decide(_))
+            CommandError::Decision(DecisionError::Rejected(_))
         ))
     ));
     assert_eq!(store.appends.load(Ordering::SeqCst), appends);
@@ -852,7 +852,7 @@ async fn second_live_connector_is_refused_and_different_native_identity_gets_a_n
     assert!(matches!(
         service.enroll(&owner(), competing).await,
         Err(EnrollServiceError::Attach(CommandError::Decision(
-            DecisionError::Decide(trogon_peer::AttachError::InUse)
+            DecisionError::Rejected(trogon_peer::AttachError::InUse)
         )))
     ));
     let mut other_session = request("collaboration_alpha");
@@ -1780,7 +1780,7 @@ async fn unchanged_history_preserves_true_lifetime_clock_regression_without_appe
             assert!(matches!(
                 result,
                 Err(PeerApplicationError::Detach(CommandError::Decision(
-                    DecisionError::Decide(trogon_peer::DetachError::ClockRegression)
+                    DecisionError::Rejected(trogon_peer::DetachError::ClockRegression)
                 )))
             ));
         } else {
@@ -1797,7 +1797,7 @@ async fn unchanged_history_preserves_true_lifetime_clock_regression_without_appe
             assert!(matches!(
                 result,
                 Err(PeerApplicationError::Heartbeat(CommandError::Decision(
-                    DecisionError::Decide(trogon_peer::HeartbeatError::ClockRegression)
+                    DecisionError::Rejected(trogon_peer::HeartbeatError::ClockRegression)
                 )))
             ));
         }

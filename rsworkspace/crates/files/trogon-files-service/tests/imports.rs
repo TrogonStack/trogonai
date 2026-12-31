@@ -1541,7 +1541,7 @@ async fn a_delivery_whose_import_fields_this_version_cannot_read_is_naked() {
 }
 
 /// Opens `file_import_id` with a copy of the opening of `source` whose
-/// declared file has no name, which folds but no fetch request can carry.
+/// declared file has no name, so replay rejects the opening event.
 async fn publish_unreadable_request(harness: &Harness, source: &FileImportId, file_import_id: &FileImportId) {
     let opening = harness.opening(source).await;
     let mut requested = v1alpha1::FileImportRequested::decode_from_slice(&opening.payload).unwrap();

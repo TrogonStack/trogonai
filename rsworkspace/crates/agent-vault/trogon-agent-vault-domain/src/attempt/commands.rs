@@ -153,6 +153,8 @@ pub struct ClaimVaultUseAttempt {
 pub enum ClaimVaultUseAttemptError {
     #[error("attempt '{attempt_id}' has no stream")]
     NotFound { attempt_id: AttemptId },
+    #[error("attempt '{attempt_id}' has exhausted its claim numbers")]
+    ClaimsExhausted { attempt_id: AttemptId },
     #[error("attempt '{attempt_id}' is at claim {actual}, not {expected}")]
     ClaimMoved {
         attempt_id: AttemptId,
@@ -166,6 +168,7 @@ impl ClaimVaultUseAttemptError {
         match self {
             Self::NotFound { .. } => "ATTEMPT_NOT_FOUND",
             Self::ClaimMoved { .. } => "ATTEMPT_CLAIM_MOVED",
+            Self::ClaimsExhausted { .. } => "ATTEMPT_CLAIMS_EXHAUSTED",
         }
     }
 }
@@ -183,7 +186,7 @@ impl Decider for ClaimVaultUseAttempt {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let (Some(_), Some(item_id)) = (state.status(), state.item_id()) else {
+        let Some(item_id) = state.item_id() else {
             return Err(ClaimVaultUseAttemptError::NotFound {
                 attempt_id: command.attempt_id.clone(),
             });
@@ -199,7 +202,11 @@ impl Decider for ClaimVaultUseAttempt {
             attempt_id: command.attempt_id.to_proto().into(),
             item_id: item_id.to_proto().into(),
             dispatch_id: command.dispatch_id.as_str().to_string(),
-            claim_number: command.claims_seen + 1,
+            claim_number: command.claims_seen.checked_add(1).ok_or_else(|| {
+                ClaimVaultUseAttemptError::ClaimsExhausted {
+                    attempt_id: command.attempt_id.clone(),
+                }
+            })?,
         })))
     }
 }
@@ -245,7 +252,7 @@ fn check_completion(
     expected: UseKind,
     failure: Option<UseFailureReason>,
 ) -> Result<crate::domain::ItemId, CompleteUseError> {
-    let (Some(_), Some(actual), Some(item_id)) = (state.status(), state.use_kind(), state.item_id()) else {
+    let (Some(actual), Some(item_id)) = (state.use_kind(), state.item_id()) else {
         return Err(CompleteUseError::NotFound {
             attempt_id: attempt_id.clone(),
         });

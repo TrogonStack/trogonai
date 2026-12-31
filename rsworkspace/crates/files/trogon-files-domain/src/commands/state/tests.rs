@@ -23,7 +23,7 @@ fn request_opens_the_first_attempt() {
     assert!(state.has_connection(&connection("connection-a")));
     let latest = state.latest_attempt().unwrap();
     assert_eq!(latest.number, 1);
-    assert!(matches!(attempt_status(latest), Ok(AttemptStatus::Unstarted)));
+    assert!(matches!(latest.status, AttemptStatus::Unstarted));
 }
 
 #[test]
@@ -49,8 +49,8 @@ fn outcomes_close_the_attempt() {
     let stored_state = replay(&[requested("board:thread-1", "connection-a"), started(1), stored(1)]).unwrap();
     assert!(stored_state.terminal_outcome().is_none());
     assert!(matches!(
-        attempt_status(stored_state.latest_attempt().unwrap()),
-        Ok(AttemptStatus::Stored(_))
+        stored_state.latest_attempt().unwrap().status,
+        AttemptStatus::Stored(_)
     ));
 
     let failed_state = replay(&[
@@ -61,8 +61,8 @@ fn outcomes_close_the_attempt() {
     .unwrap();
     assert!(failed_state.terminal_outcome().is_none());
     assert!(matches!(
-        attempt_status(failed_state.latest_attempt().unwrap()),
-        Ok(AttemptStatus::Failed(_))
+        failed_state.latest_attempt().unwrap().status,
+        AttemptStatus::Failed(_)
     ));
 }
 
@@ -73,7 +73,7 @@ fn latest_failure_for_connection_tracks_only_the_latest_attempt() {
         failed(1, FetchFailureReason::ConnectionUnavailable),
     ])
     .unwrap();
-    assert!(failed_state.latest_failed_for_connection().unwrap());
+    assert!(failed_state.latest_failed_for_connection());
 
     let retried_state = replay(&[
         requested("board:thread-1", "connection-a"),
@@ -81,14 +81,14 @@ fn latest_failure_for_connection_tracks_only_the_latest_attempt() {
         retried("board:thread-1", 2),
     ])
     .unwrap();
-    assert!(!retried_state.latest_failed_for_connection().unwrap());
+    assert!(!retried_state.latest_failed_for_connection());
 
     let other = replay(&[
         requested("board:thread-1", "connection-a"),
         abandoned(1, AbandonmentCause::DeliveriesExhausted, 5),
     ])
     .unwrap();
-    assert!(!other.latest_failed_for_connection().unwrap());
+    assert!(!other.latest_failed_for_connection());
 }
 
 #[test]
@@ -101,8 +101,8 @@ fn retry_opens_the_next_attempt_and_keeps_the_earlier_one() {
     .unwrap();
     assert_eq!(state.latest_attempt().unwrap().number, 2);
     assert!(matches!(
-        attempt_status(state.attempt(attempt(1)).unwrap()),
-        Ok(AttemptStatus::Failed(_))
+        state.attempt(attempt(1)).unwrap().status,
+        AttemptStatus::Failed(_)
     ));
     assert!(state.attempt(attempt(3)).is_none());
 }
@@ -220,7 +220,7 @@ fn snapshot(events: &[v1alpha1::FileImportEvent]) -> state::State {
 }
 
 fn invariant(snapshot: state::State) -> Result<(), StateInvariantError> {
-    FileImportState::from(snapshot).check_invariants()
+    FileImportState::try_from(snapshot).map(|_| ())
 }
 
 #[test]
@@ -288,8 +288,8 @@ fn outcome_without_a_kind_does_not_reopen_the_attempt() {
     let mut empty_outcome = snapshot(&[requested("board:thread-1", "connection-a"), started(1)]);
     empty_outcome.attempts[0].outcome.get_or_insert_default().kind = None;
     assert_eq!(
-        FileImportState::from(empty_outcome).evolve(&stored(1)).err(),
-        Some(EvolveError::Invariant(StateInvariantError::EmptyOutcome { attempt: 1 }))
+        FileImportState::try_from(empty_outcome),
+        Err(StateInvariantError::EmptyOutcome { attempt: 1 })
     );
 }
 
@@ -382,5 +382,53 @@ fn attempts_run_contiguously_from_one() {
             attempt: 3,
             expected: 2
         })
+    );
+}
+
+#[test]
+fn only_empty_snapshots_can_represent_unrequested_imports() {
+    let mut partial = snapshot(&[requested("board:thread-1", "connection-a")]);
+    partial.file_import_id = MessageField::none();
+    assert_eq!(
+        FileImportState::try_from(partial),
+        Err(StateInvariantError::PartialImport)
+    );
+}
+
+#[test]
+fn a_closed_attempt_cannot_hide_a_corrupt_deadline() {
+    let mut closed = snapshot(&[requested("board:thread-1", "connection-a"), started(1), stored(1)]);
+    closed.attempts[0].attempt_deadline.get_or_insert_default().seconds = i64::MAX;
+    assert_eq!(
+        FileImportState::try_from(closed),
+        Err(StateInvariantError::UnreadableDeadline { attempt: 1 })
+    );
+}
+
+#[test]
+fn restored_attempts_must_follow_the_same_retry_rule_as_replayed_attempts() {
+    let mut import = snapshot(&[requested("board:thread-1", "connection-a"), stored(1)]);
+    import.attempts.push(state::Attempt {
+        number: 2,
+        ..Default::default()
+    });
+    assert_eq!(
+        FileImportState::try_from(import),
+        Err(StateInvariantError::StoredBeforeLatest { attempt: 1 })
+    );
+}
+
+#[test]
+fn replay_rejects_an_unknown_fetch_failure_reason_at_the_event() {
+    let mut failure = failed(1, FetchFailureReason::NotFound);
+    if let Some(FileImportEventCase::FileFetchFailed(event)) = &mut failure.event {
+        event.reason = Default::default();
+    }
+    assert_eq!(
+        replay(&[requested("board:thread-1", "connection-a"), failure]),
+        Err(EvolveError::Invariant(StateInvariantError::InvalidAttemptField {
+            attempt: 1,
+            field: "reason"
+        }))
     );
 }

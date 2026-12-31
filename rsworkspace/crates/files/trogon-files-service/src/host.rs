@@ -197,15 +197,12 @@ impl FilesHost {
         let execution = execution.execute_observed().await;
         match execution.result {
             Ok(result) => decided(input.command_id, result.stream_position(), result.events().iter()),
-            Err(CommandError::Decision(DecisionError::Decide(refusal))) if refusal.is_no_change() => decided(
+            Err(CommandError::Decision(DecisionError::Rejected(refusal))) if refusal.is_no_change() => decided(
                 input.command_id,
                 execution.observed.map_or(0, StreamPosition::as_u64),
                 std::iter::empty(),
             ),
-            Err(CommandError::Decision(DecisionError::Decide(refusal))) if refusal.is_corrupt_state() => {
-                FilesReply::faulted(FaultClass::Storage, &refusal)
-            }
-            Err(CommandError::Decision(DecisionError::Decide(refusal))) => FilesReply::refused(&refusal),
+            Err(CommandError::Decision(DecisionError::Rejected(refusal))) => FilesReply::refused(&refusal),
             Err(CommandError::Admission(AdmissionError::Unauthorized(error))) => FilesReply::denied(&error),
             Err(CommandError::Admission(AdmissionError::Overloaded(error))) => FilesReply::shed(error),
             Err(error @ CommandError::Admission(AdmissionError::PreconditionConflict(_))) => {
@@ -214,9 +211,12 @@ impl FilesHost {
             Err(CommandError::Store(StoreError::Append(ref append))) if carries_write_conflict(append) => {
                 FilesReply::faulted(FaultClass::Conflict, append)
             }
-            Err(error @ (CommandError::Store(_) | CommandError::Replay(ReplayError::Decode(_)))) => {
-                FilesReply::faulted(FaultClass::Storage, &error)
-            }
+            Err(
+                error @ (CommandError::Store(_)
+                | CommandError::Replay(
+                    ReplayError::Decode(_) | ReplayError::InvalidSnapshot(_) | ReplayError::Evolve(_),
+                )),
+            ) => FilesReply::faulted(FaultClass::Storage, &error),
             Err(error) => FilesReply::faulted(FaultClass::Internal, &error),
         }
     }
@@ -245,7 +245,6 @@ impl QueryHandler for FilesHost {
             match query.answer(&loaded.state) {
                 Ok(response) => QueryReply::response(&response),
                 Err(error @ GetFileImportError::NotFound { .. }) => QueryReply::from_status(not_found(&error)),
-                Err(error @ GetFileImportError::CorruptState(_)) => QueryReply::faulted(FaultClass::Storage, &error),
             }
         })
     }

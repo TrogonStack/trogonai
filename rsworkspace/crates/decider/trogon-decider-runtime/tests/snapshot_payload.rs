@@ -6,12 +6,12 @@ use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
 use trogon_decider_runtime::{
-    AppendStreamRequest, CommandExecution, Decider, Decision, Event, EventData, EventDecode, EventEncode, EventId,
-    EventIdentity, EventType, Evolve, FrequencySnapshot, Headers, ImmediateSnapshotTaskScheduler, InMemoryStore,
-    InvalidSnapshotTypeNameError, ReadSnapshotRequest, ReadSnapshotResponse, ReplayLimit, Snapshot,
-    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotRead, SnapshotType, SnapshotTypeName,
-    SnapshotWrite, Snapshots, StateSnapshot, StreamAppend, StreamPosition, StreamWritePrecondition, WritePrecondition,
-    WriteSnapshotRequest,
+    AppendStreamRequest, CommandError, CommandExecution, Decider, Decision, DiscardAndReplaySnapshotFailure, Event,
+    EventData, EventDecode, EventEncode, EventId, EventIdentity, EventType, Evolve, FrequencySnapshot, Headers,
+    ImmediateSnapshotTaskScheduler, InMemoryStore, InvalidSnapshotTypeNameError, ReadSnapshotRequest,
+    ReadSnapshotResponse, ReplayError, ReplayLimit, Snapshot, SnapshotPayloadData, SnapshotPayloadDecode,
+    SnapshotPayloadEncode, SnapshotRead, SnapshotType, SnapshotTypeName, SnapshotWrite, Snapshots, StateSnapshot,
+    StreamAppend, StreamPosition, StreamWritePrecondition, WritePrecondition, WriteSnapshotRequest,
 };
 use uuid::Uuid;
 
@@ -50,13 +50,22 @@ struct CounterState(CounterPayload, std::marker::PhantomData<std::cell::Cell<()>
 
 impl Default for CounterState {
     fn default() -> Self {
-        Self::from(CounterPayload { total: 10 })
+        Self(CounterPayload { total: 10 }, std::marker::PhantomData)
     }
 }
 
-impl From<CounterPayload> for CounterState {
-    fn from(payload: CounterPayload) -> Self {
-        Self(payload, std::marker::PhantomData)
+#[derive(Debug, thiserror::Error)]
+#[error("counter total {0} is below the initial value")]
+struct InvalidTotalError(u64);
+
+impl TryFrom<CounterPayload> for CounterState {
+    type Error = InvalidTotalError;
+
+    fn try_from(payload: CounterPayload) -> Result<Self, Self::Error> {
+        if payload.total < 10 {
+            return Err(InvalidTotalError(payload.total));
+        }
+        Ok(Self(payload, std::marker::PhantomData))
     }
 }
 
@@ -204,4 +213,53 @@ async fn restores_payload_and_replays_suffix_before_persisting_the_next_payload(
         let returned_payload: CounterPayload = result.into_state().into();
         assert_eq!(returned_payload.total, expected_total);
     }
+}
+
+#[tokio::test]
+async fn invalid_snapshot_at_stream_head_fails_before_append_and_can_be_rebuilt() {
+    let store = InMemoryStore::new();
+    store
+        .append_stream(AppendStreamRequest {
+            stream_id: "counter-1",
+            stream_write_precondition: StreamWritePrecondition::NoStream,
+            events: vec![stored_event(1, 20)],
+        })
+        .await
+        .unwrap();
+    store
+        .write_snapshot(WriteSnapshotRequest {
+            snapshot_id: "counter-1",
+            snapshot: Snapshot::new(StreamPosition::try_new(1).unwrap(), CounterPayload { total: 3 }),
+        })
+        .await
+        .unwrap();
+
+    let command = Add { amount: 5 };
+    let execution = || {
+        CommandExecution::new(&store, &command)
+            .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(NonZeroU64::MAX)))
+            .with_task_runtime(ImmediateSnapshotTaskScheduler)
+    };
+    assert!(matches!(
+        execution().execute().await,
+        Err(CommandError::Replay(ReplayError::InvalidSnapshot(InvalidTotalError(3))))
+    ));
+
+    let recovered = execution()
+        .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
+        .execute()
+        .await
+        .unwrap();
+    assert_eq!(recovered.stream_position().as_u64(), 2);
+    assert_eq!(recovered.state().as_ref().total, 35);
+
+    let response: ReadSnapshotResponse<CounterPayload> = store
+        .read_snapshot(ReadSnapshotRequest {
+            snapshot_id: "counter-1",
+        })
+        .await
+        .unwrap();
+    let repaired = response.snapshot.unwrap();
+    assert_eq!(repaired.position, recovered.stream_position());
+    assert_eq!(&repaired.payload, recovered.state().as_ref());
 }

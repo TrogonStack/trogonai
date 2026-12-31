@@ -101,7 +101,7 @@ fn a_rejected_command_does_not_imply_a_terminal_state() {
     assert_eq!(state.terminal_outcome(), None);
     assert_eq!(
         evaluate_decision(state, &PublishCommand),
-        Err(DecisionError::Decide(TestError::Decide))
+        Err(DecisionError::Rejected(TestError::Decide))
     );
 }
 
@@ -172,7 +172,7 @@ fn act_propagates_decide_errors() {
 
     assert_eq!(
         decision.unwrap().handle(TestState::default(), &TestCommand),
-        Err(DecisionError::Decide(TestError::Decide))
+        Err(DecisionError::Rejected(TestError::Decide))
     );
 }
 
@@ -259,10 +259,10 @@ fn decision_events_direct_path_propagates_evolve_errors() {
 
 #[test]
 fn decision_failure_exposes_display_and_source() {
-    let decide = DecisionError::<TestError, TestError>::Decide(TestError::Decide);
+    let decide = DecisionError::<TestError, TestError>::Rejected(TestError::Decide);
     let evolve = DecisionError::<TestError, TestError>::Evolve(TestError::Evolve);
 
-    assert_eq!(decide.to_string(), "decide failed: test decide error");
+    assert_eq!(decide.to_string(), "command rejected: test decide error");
     assert_eq!(evolve.to_string(), "evolve failed: test evolve error");
     assert!(std::error::Error::source(&decide).is_some());
     assert!(std::error::Error::source(&evolve).is_some());

@@ -1,7 +1,8 @@
+use trogon_decider::Evolve;
 use trogonai_proto::agent_vault::{VaultUseAttemptEventCase as Case, v1alpha1};
 
 use super::ReadModelError;
-use crate::attempt::{AttemptState, AttemptStatus, evolve as evolve_attempt};
+use crate::attempt::{AttemptState, AttemptStatus};
 use crate::domain::{AttemptId, UseFailureReason, UseKind};
 
 /// The non-secret detail of a successful use.
@@ -40,8 +41,7 @@ pub struct VaultUseAttemptView {
 
 impl VaultUseAttemptView {
     pub fn apply(&mut self, event: &v1alpha1::VaultUseAttemptEvent) -> Result<(), ReadModelError> {
-        let next = evolve_attempt(std::mem::take(&mut self.state).into(), event)?;
-        self.state = next.into();
+        self.state = std::mem::take(&mut self.state).evolve(event)?;
         let failed = |reason: &buffa::EnumValue<_>| {
             UseFailureReason::try_from(reason)
                 .map(Some)

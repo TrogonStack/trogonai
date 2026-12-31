@@ -412,7 +412,7 @@ async fn send_does_not_retry_a_backward_clock_without_a_new_history_revision() -
     assert!(matches!(
         app.send(&f.alice, f.send("backward-clock", "must not append")).await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            CommandError::Decision(DecisionError::Decide(trogon_peer::MessageError::Guard(
+            CommandError::Decision(DecisionError::Rejected(trogon_peer::MessageError::Guard(
                 trogon_peer::HeartbeatError::ClockRegression
             )))
         ))
@@ -465,7 +465,7 @@ async fn preparation_does_not_retry_a_backward_clock_without_a_new_history_revis
         )
         .await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            CommandError::Decision(DecisionError::Decide(trogon_peer::MessageError::Guard(
+            CommandError::Decision(DecisionError::Rejected(trogon_peer::MessageError::Guard(
                 trogon_peer::HeartbeatError::ClockRegression
             )))
         ))

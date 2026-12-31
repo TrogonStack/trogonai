@@ -32,7 +32,7 @@ fn decide(state: DefaultKeyState, command: &SetDefaultKeyCommand) -> Result<Defa
     evaluate_decision(state, command)
         .map(|(state, _events)| state)
         .map_err(|error| match error {
-            trogon_decider::DecisionError::Decide(error) => error,
+            trogon_decider::DecisionError::Rejected(error) => error,
             trogon_decider::DecisionError::Evolve(error) => {
                 panic!("unexpected evolve failure: {error}")
             }

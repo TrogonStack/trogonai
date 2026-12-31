@@ -27,7 +27,6 @@ use super::*;
 use crate::provider_connection::commands::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest};
 use crate::provider_connection::commands::{
     ActivateProviderConnection, ProviderConnectionState, RegisterProviderConnection, RevokeProviderConnection,
-    validate_state,
 };
 use crate::provider_connection::constants::{CUSTODY_STREAM, CUSTODY_SUBJECTS};
 use crate::provider_connection::credential_release::{
@@ -64,7 +63,6 @@ async fn custody_inventory_resolves_only_a_reviewed_live_route_with_provisioned_
     let inventory = ProviderCustodyInventory::open(&js).await.unwrap();
     let resolve = async |tenant: &TenantAccount, registration: &v1alpha1::ProviderConnectionRegistration| {
         let state = pending_state(registration);
-        validate_state(state.as_ref()).unwrap();
         inventory.resolve(&pinned_to(tenant, registration), &state).await
     };
 
