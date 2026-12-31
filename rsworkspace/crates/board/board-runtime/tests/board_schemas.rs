@@ -257,7 +257,7 @@ async fn registry_cap_applies_to_each_board_under_concurrent_writes() -> anyhow:
         Some(BoardSchemaError::ImmutableDescription)
     ));
     let mut changed = schema("fixture", 1);
-    changed.schema = json!({ "type": "string" });
+    changed.schema["properties"]["id"]["type"] = json!("integer");
     let error = registry.register(STUDIO, "carol", changed).await.unwrap_err();
     assert!(matches!(
         error.downcast_ref(),
