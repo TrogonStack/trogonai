@@ -338,6 +338,23 @@ fn a_snapshot_read_failure_is_a_storage_fault() {
 }
 
 #[test]
+fn an_invalid_snapshot_preserves_the_guest_cause_on_the_fault_channel() {
+    let error = TestCommandError::InvalidSnapshot(GuestDomainError {
+        code: "invalid-snapshot-state".to_owned(),
+        message: "invalid snapshot state".to_owned(),
+        details: vec![("cause.0".to_owned(), "state value is missing".to_owned())],
+    });
+    let reply = CommandReply::from_command_error(&module(), &error);
+    assert_eq!(fault_reason(&reply), FaultClass::Guest.reason());
+    let status = faulted(&reply);
+    assert_eq!(status.code, Code::INTERNAL as i32);
+    let info = find_detail::<ErrorInfo>(status).expect("the reply carries the guest error code");
+    assert_eq!(info.metadata["guestCode"], "invalid-snapshot-state");
+    let debug = find_detail::<DebugInfo>(status).unwrap();
+    assert!(debug.stack_entries[0].contains("state value is missing"));
+}
+
+#[test]
 fn a_decision_with_no_events_is_a_guest_fault() {
     let reply = CommandReply::from_command_error(&module(), &TestCommandError::EmptyDecision);
 

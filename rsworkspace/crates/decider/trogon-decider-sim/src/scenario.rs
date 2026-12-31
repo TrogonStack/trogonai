@@ -60,6 +60,12 @@ pub enum ScenarioError {
         #[source]
         source: wasmtime::Error,
     },
+    /// The guest refused to construct a session.
+    #[error("session creation failed: {error}")]
+    SessionCreation {
+        /// The guest's constructor error.
+        error: GuestDomainError,
+    },
     /// Replaying `given` or an accepted step's events via `evolve` failed at the host-call level.
     #[error("failed to call evolve")]
     EvolveCall {
@@ -458,7 +464,8 @@ pub(crate) fn replay_session<'i, 'e, T>(
 ) -> Result<crate::SimSession<'i, T>, ScenarioError> {
     let mut session = instance
         .open_session(None)
-        .map_err(|source| ScenarioError::OpenSession { source })?;
+        .map_err(|source| ScenarioError::OpenSession { source })?
+        .map_err(|error| ScenarioError::SessionCreation { error: error.into() })?;
     for events in history {
         if !events.is_empty() {
             session

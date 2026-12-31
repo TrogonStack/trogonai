@@ -1,6 +1,5 @@
-// 0.4.0 moves provisional evolution into the guest decision. Both sides must
-// agree on who applies the new events, so 0.3.0 components must be rebuilt.
-package trogon:decider@0.4.0;
+// 0.5.0 makes session construction fallible. Rebuild the host and guest together.
+package trogon:decider@0.5.0;
 
 /// Contract every compiled Trogon decider component exports.
 interface handler {
@@ -22,7 +21,7 @@ interface handler {
 
   /// A structured guest-side error surfaced to the host.
   record domain-error {
-    /// Stable, machine-readable rejection code (see `Decider::decide-error-code` on the guest).
+    /// Stable, machine-readable code for the operation that failed.
     code: string,
     /// Human-readable description of the failure.
     message: string,
@@ -98,8 +97,10 @@ interface handler {
 
   /// One command's execution lifecycle: replay prior events, decide, then snapshot.
   resource session {
-    /// Creates a session, optionally resuming from a previously taken snapshot.
-    constructor(snapshot: option<list<u8>>);
+    /// Passing none starts from the initial state. An unreadable snapshot returns
+    /// `snapshot-decode-failed`. A decoded snapshot that violates state invariants
+    /// returns `invalid-snapshot-state`. Neither failure creates a session.
+    constructor(snapshot: option<list<u8>>) -> result<session, domain-error>;
 
     /// Applies a batch of stored events in order. Discard the session on failure.
     evolve: func(events: list<any-envelope>) -> result<_, domain-error>;

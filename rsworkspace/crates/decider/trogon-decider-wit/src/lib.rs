@@ -95,7 +95,7 @@ pub mod host {
             bindings: &Decider,
             store: &mut wasmtime::Store<T>,
             snapshot: Option<&[u8]>,
-        ) -> wasmtime::Result<Session> {
+        ) -> wasmtime::Result<Result<Session, DomainError>> {
             bindings.interface0.session().call_constructor(store, snapshot)
         }
 

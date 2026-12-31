@@ -91,11 +91,11 @@ impl StreamAppend<str> for InMemoryEventStore {
 }
 
 fn act_chain_wasm() -> Vec<u8> {
-    let relative = "../../../target/wasm32-unknown-unknown/release/trogon_act_chain_decider.wasm";
+    let relative = "../../../target/components/decider/trogon_act_chain_decider.wasm";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
     fs::read(&path).unwrap_or_else(|error| {
         panic!(
-            "build trogon_act_chain_decider.wasm for wasm32-unknown-unknown first (expected {}): {error}",
+            "run `mise run artifacts:wasm-components` to build trogon_act_chain_decider.wasm (expected {}): {error}",
             path.display()
         )
     })

@@ -123,10 +123,11 @@ impl CommandReply {
                 Self::faulted(FaultClass::Conflict, error)
             }
             WasmCommandError::Faulted(domain)
+            | WasmCommandError::InvalidSnapshot(domain)
             | WasmCommandError::Evolve(domain)
             | WasmCommandError::StreamId(domain) => Self::service_error(
                 DecisionOutcome::Faulted,
-                status::guest_faulted(error.to_string(), &domain.details),
+                status::guest_faulted(error.to_string(), &domain.code, &domain.details),
             ),
             WasmCommandError::Trap(_) | WasmCommandError::EmptyDecision | WasmCommandError::Instantiate(_) => {
                 Self::faulted(FaultClass::Guest, error)

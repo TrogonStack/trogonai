@@ -6,11 +6,13 @@ use super::*;
 use __trogon_decider_bindings::{CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy, WritePrecondition};
 
 #[test]
-#[should_panic(expected = "invalid decider snapshot state")]
 fn session_refuses_a_decodable_snapshot_without_a_lifecycle() {
     let wire = trogonai_scheduler_proto::state_v1::State::default();
     let snapshot = trogon_decider_guest_sdk::encode_snapshot(&wire, SCHEDULES_STATE_SCHEMA_VERSION);
-    Session::new(Some(snapshot));
+    assert!(matches!(
+        Session::new(Some(snapshot)),
+        Err(error) if error.code == "invalid-snapshot-state" && !error.details.is_empty()
+    ));
 }
 
 #[test]
@@ -95,14 +97,14 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
         Component::stream_id(create_envelope(stream_id)).is_err(),
         "a stream id is not a schedule id"
     );
-    let session = Session::new(None);
-    let replay = Session::new(None);
+    let session = Session::new(None).map_err(DecideError::Faulted)?;
+    let replay = Session::new(None).map_err(DecideError::Faulted)?;
     let created = session.decide(create_envelope(id))?;
     assert_eq!(created.len(), 1);
     assert_eq!(created[0].type_, v1::ScheduleCreated::FULL_NAME);
     replay.evolve(created).map_err(DecideError::Faulted)?;
     assert_eq!(session.snapshot(), replay.snapshot());
-    let session = Session::new(session.snapshot());
+    let session = Session::new(session.snapshot()).map_err(DecideError::Faulted)?;
     for (type_url, payload, event_type) in [
         (
             PAUSE_SCHEDULE_TYPE_URL,
@@ -146,7 +148,7 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
         replay.evolve(events).map_err(DecideError::Faulted)?;
         assert_eq!(session.snapshot(), replay.snapshot());
     }
-    let removed = Session::new(session.snapshot());
+    let removed = Session::new(session.snapshot()).map_err(DecideError::Faulted)?;
     assert!(matches!(
         removed.decide(create_envelope(id)),
         Err(DecideError::Rejected(error)) if error.code == "already-terminal"
@@ -156,8 +158,8 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
 }
 
 #[test]
-fn exported_admission_failures_leave_the_session_unchanged() {
-    let session = Session::new(None);
+fn exported_admission_failures_leave_the_session_unchanged() -> Result<(), DecideError> {
+    let session = Session::new(None).map_err(DecideError::Faulted)?;
     let initial = session.snapshot();
     for (type_url, payload) in [
         ("future.scheduler.Command", Vec::new()),
@@ -186,4 +188,5 @@ fn exported_admission_failures_leave_the_session_unchanged() {
         ));
     }
     assert_eq!(session.snapshot(), initial);
+    Ok(())
 }

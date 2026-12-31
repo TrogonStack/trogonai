@@ -56,12 +56,6 @@ fn engine() -> WasmDeciderEngine {
     WasmDeciderEngine::new(WasmEngineConfig::default()).expect("the default engine config builds")
 }
 
-fn routing_module() -> WasmDeciderModule {
-    // Keep library tests independent of release artifacts under the ignored target directory.
-    let bytes = include_bytes!("fixtures/act_chain_decider.wasm");
-    WasmDeciderModule::load(engine(), bytes).expect("the routing fixture loads")
-}
-
 /// A store whose every fetch fails, so the startup path that reports an
 /// unreachable module can be exercised without one.
 struct UnreachableModules;
@@ -118,23 +112,23 @@ fn fault_reason(reply: &CommandReply) -> String {
         .reason
 }
 
-/// The checked-in schedules decider, built by `mise run artifacts:wasm-components`.
-fn schedules_module() -> WasmDeciderModule {
+fn load_component(name: &str) -> WasmDeciderModule {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm");
+        .join("../../../target/components/decider")
+        .join(name);
     let bytes = std::fs::read(&path).unwrap_or_else(|error| {
         panic!(
-            "build trogon_schedules_decider.wasm for wasm32-unknown-unknown first (expected {}): {error}",
+            "run `mise run artifacts:wasm-components` to build {}: {error}",
             path.display()
         )
     });
-    WasmDeciderModule::load(engine(), &bytes).expect("the schedules fixture loads")
+    WasmDeciderModule::load(engine(), &bytes).expect("the decider fixture loads")
 }
 
 #[test]
 fn a_routed_command_runs_for_the_principal_its_subject_named() {
     let registry = DeciderRegistry::builder()
-        .register(schedules_module())
+        .register(load_component("trogon_schedules_decider.wasm"))
         .expect("the schedules fixture registers")
         .build_handle();
     let router = CommandRouter::new(endpoint(), Arc::new(registry));
@@ -227,7 +221,7 @@ fn the_router_reads_principals_where_the_host_subscribes() {
 #[test]
 fn a_routed_command_keeps_the_principal_derived_from_its_subject() {
     let registry = DeciderRegistry::builder()
-        .register(routing_module())
+        .register(load_component("trogon_act_chain_decider.wasm"))
         .expect("the routing fixture registers")
         .build_handle();
     let router = CommandRouter::new(endpoint(), Arc::new(registry));

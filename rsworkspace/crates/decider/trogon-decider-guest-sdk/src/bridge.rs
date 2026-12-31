@@ -72,6 +72,12 @@ pub enum BridgeError {
     /// command.
     #[error("failed to convert command: {0}")]
     CommandConvert(#[source] Box<dyn std::error::Error>),
+    /// The persisted frame, schema, or encoded payload could not be read.
+    #[error("failed to decode snapshot: {0}")]
+    SnapshotDecode(#[source] crate::SnapshotDecodeError),
+    /// The decoded snapshot violates a state invariant.
+    #[error("invalid snapshot state: {0}")]
+    InvalidSnapshot(#[source] Box<dyn std::error::Error>),
     /// A stored event envelope's payload failed to decode during replay.
     #[error("failed to decode event: {0}")]
     EventDecode(#[source] Box<dyn std::error::Error>),
@@ -101,6 +107,8 @@ impl BridgeError {
         match self {
             Self::UnknownCommandType { .. } | Self::CommandDecode(_) | Self::CommandConvert(_) => "invalid-command",
             Self::EventDecode(_) => "decode-failed",
+            Self::SnapshotDecode(_) => "snapshot-decode-failed",
+            Self::InvalidSnapshot(_) => "invalid-snapshot-state",
             Self::Evolve(_) => "evolve-failed",
             Self::Terminal => "already-terminal",
             Self::Rejected { .. } => "rejected",
@@ -150,6 +158,21 @@ fn into_decide_error<D: DecideErrorView>(error: BridgeError) -> D {
     } else {
         D::faulted(error.into())
     }
+}
+
+/// Restore a checked state. Only an absent snapshot permits starting from the initial state.
+pub fn load_or_initial<S>(snapshot: Option<&[u8]>, schema_version: &str) -> Result<S, BridgeError>
+where
+    S: Default + trogon_decider::StateSnapshot,
+    S::Payload: buffa::Message,
+    trogon_decider::SnapshotRestoreError<S>: std::error::Error + 'static,
+{
+    let Some(bytes) = snapshot else {
+        return Ok(S::default());
+    };
+    let payload =
+        crate::snapshot::decode_snapshot::<S::Payload>(bytes, schema_version).map_err(BridgeError::SnapshotDecode)?;
+    S::try_from(payload).map_err(|error| BridgeError::InvalidSnapshot(Box::new(error)))
 }
 
 /// Wire-agnostic bag of an event's type name and encoded payload bytes, the encoded-event

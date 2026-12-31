@@ -223,38 +223,41 @@ fn assert_failed_session(session: &Session) {
 
 #[test]
 fn a_failed_replay_discards_the_entire_attempt() -> Result<(), DecideError> {
-    let mut batch = Session::new(None).decide(pause("accepted"))?;
+    let mut batch = Session::new(None)
+        .map_err(DecideError::Faulted)?
+        .decide(pause("accepted"))?;
     batch.push(__trogon_decider_bindings::AnyEnvelope {
         type_: batch[0].type_.clone(),
         payload: vec![0xff],
     });
-    let session = Session::new(None);
+    let session = Session::new(None).map_err(DecideError::Faulted)?;
     assert!(matches!(session.evolve(batch), Err(error) if error.code == "decode-failed"));
     assert_failed_session(&session);
     Ok(())
 }
 
 #[test]
-fn a_failed_decision_act_or_encoding_leaves_no_reusable_state() {
+fn a_failed_decision_act_or_encoding_leaves_no_reusable_state() -> Result<(), __trogon_decider_bindings::DomainError> {
     for id in ["reject", "reject-second-step"] {
-        let session = Session::new(None);
+        let session = Session::new(None)?;
         assert!(matches!(session.decide(pause(id)), Err(DecideError::Rejected(_))));
         assert_failed_session(&session);
     }
-    let session = Session::new(None);
+    let session = Session::new(None)?;
     assert!(matches!(
         session.decide(pause("fail-encoding")),
         Err(DecideError::Faulted(error)) if error.code == "encode-failed"
     ));
     assert_failed_session(&session);
+    Ok(())
 }
 
 #[test]
-fn exported_session_restores_and_encodes_state_payload() {
-    let initial = Session::new(None);
+fn exported_session_restores_and_encodes_state_payload() -> Result<(), __trogon_decider_bindings::DomainError> {
+    let initial = Session::new(None)?;
     let snapshot = trogon_decider_guest_sdk::encode_current_state(&DeclaredState::default(), "fixture-state/v1");
     assert_eq!(initial.snapshot(), Some(snapshot.clone()));
-    let restored = Session::new(Some(snapshot.clone()));
+    let restored = Session::new(Some(snapshot.clone()))?;
     assert_eq!(restored.snapshot(), Some(snapshot));
 
     let empty_payload_frame = b"\x0a\x10fixture-state/v1\x12\x00".to_vec();
@@ -262,7 +265,7 @@ fn exported_session_restores_and_encodes_state_payload() {
         trogon_decider_guest_sdk::encode_current(&v1::SchedulePaused::default(), "fixture-state/v1");
     assert_ne!(initial.snapshot(), Some(empty_state_snapshot.clone()));
     assert_eq!(
-        Session::new(Some(empty_payload_frame)).snapshot(),
+        Session::new(Some(empty_payload_frame))?.snapshot(),
         Some(empty_state_snapshot)
     );
 
@@ -270,7 +273,8 @@ fn exported_session_restores_and_encodes_state_payload() {
         schedule_id: "restored".to_string(),
     });
     let snapshot = trogon_decider_guest_sdk::encode_current_state(&state, "fixture-state/v1");
-    assert_eq!(Session::new(Some(snapshot.clone())).snapshot(), Some(snapshot));
+    assert_eq!(Session::new(Some(snapshot.clone()))?.snapshot(), Some(snapshot));
+    Ok(())
 }
 
 #[test]

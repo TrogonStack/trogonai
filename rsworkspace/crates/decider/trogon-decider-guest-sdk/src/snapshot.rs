@@ -40,31 +40,6 @@ pub enum SnapshotDecodeError {
     UnsupportedWireType,
 }
 
-/// Load guest state from an optional snapshot frame or its [`Default`] value.
-///
-/// When `snapshot` is `None` the state starts from its default value. When a snapshot
-/// frame is supplied it must decode and match `schema_version`: a corrupt frame, invalid state,
-/// or schema mismatch traps rather than silently degrading to empty state, because the WIT session
-/// constructor has no error channel and a host applying only a post-snapshot event suffix
-/// would otherwise `decide` on incomplete state while believing the snapshot loaded.
-#[allow(
-    clippy::panic,
-    reason = "guest session constructor cannot return an error; trap so the host observes a failed snapshot load instead of silently running on empty state"
-)]
-pub fn load_or_initial<S>(snapshot: Option<Vec<u8>>, schema_version: &str) -> S
-where
-    S: Default + trogon_decider::StateSnapshot,
-    S::Payload: buffa::Message,
-{
-    match snapshot {
-        Some(bytes) => match decode_snapshot::<S::Payload>(&bytes, schema_version) {
-            Ok(payload) => S::try_from(payload).unwrap_or_else(|_| panic!("invalid decider snapshot state")),
-            Err(error) => panic!("failed to load decider snapshot: {error}"),
-        },
-        None => S::default(),
-    }
-}
-
 /// Encode a decider state through its snapshot payload without changing the persisted format.
 pub fn encode_current_state<S>(state: &S, schema_version: &str) -> Vec<u8>
 where

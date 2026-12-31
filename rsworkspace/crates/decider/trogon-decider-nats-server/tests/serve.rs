@@ -52,11 +52,11 @@ const FORGED_PRINCIPAL_HEADER: &str = "X-A2a-Caller-Id";
 const UNDECODABLE_PAYLOAD: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
 fn module_path() -> PathBuf {
-    let relative = "../../../target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm";
+    let relative = "../../../target/components/decider/trogon_schedules_decider.wasm";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
     assert!(
         path.exists(),
-        "build trogon_schedules_decider.wasm for wasm32-unknown-unknown first (expected {})",
+        "run `mise run artifacts:wasm-components` to build trogon_schedules_decider.wasm (expected {})",
         path.display()
     );
     path

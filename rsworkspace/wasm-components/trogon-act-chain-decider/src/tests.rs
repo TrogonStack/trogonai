@@ -34,7 +34,7 @@ fn exported_session_applies_the_whole_act_once_and_restores_its_snapshot() -> Re
         Component::stream_id(plan_envelope()).map_err(DecideError::Faulted)?,
         "plan-7"
     );
-    let session = Session::new(None);
+    let session = Session::new(None).map_err(DecideError::Faulted)?;
     let initial = session.snapshot();
     let events = session.decide(plan_envelope())?;
     assert_eq!(events.len(), 2);
@@ -44,10 +44,10 @@ fn exported_session_applies_the_whole_act_once_and_restores_its_snapshot() -> Re
     let persisted = session.snapshot();
     assert!(persisted.is_some());
     assert_ne!(persisted, initial);
-    let replay = Session::new(None);
+    let replay = Session::new(None).map_err(DecideError::Faulted)?;
     replay.evolve(events).map_err(DecideError::Faulted)?;
     assert_eq!(replay.snapshot(), persisted);
-    let restored = Session::new(persisted);
+    let restored = Session::new(persisted).map_err(DecideError::Faulted)?;
     assert_eq!(restored.snapshot(), session.snapshot());
     for completed in [session, restored] {
         assert!(matches!(
@@ -60,8 +60,8 @@ fn exported_session_applies_the_whole_act_once_and_restores_its_snapshot() -> Re
 }
 
 #[test]
-fn exported_command_admission_rejects_unknown_types_and_malformed_payloads() {
-    let session = Session::new(None);
+fn exported_command_admission_rejects_unknown_types_and_malformed_payloads() -> Result<(), DecideError> {
+    let session = Session::new(None).map_err(DecideError::Faulted)?;
     let initial = session.snapshot();
     for (type_url, payload) in [
         ("future.plan.Command", Vec::new()),
@@ -83,6 +83,7 @@ fn exported_command_admission_rejects_unknown_types_and_malformed_payloads() {
         ));
     }
     assert_eq!(session.snapshot(), initial);
+    Ok(())
 }
 
 #[test]

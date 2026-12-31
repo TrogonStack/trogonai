@@ -30,11 +30,11 @@ const SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181be9";
 const MISSING_SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181bea";
 
 fn schedules_wasm() -> Vec<u8> {
-    let relative = "../../../target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm";
+    let relative = "../../../target/components/decider/trogon_schedules_decider.wasm";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
     fs::read(&path).unwrap_or_else(|error| {
         panic!(
-            "build trogon_schedules_decider.wasm for wasm32-unknown-unknown first (expected {}): {error}",
+            "run `mise run artifacts:wasm-components` to build trogon_schedules_decider.wasm (expected {}): {error}",
             path.display()
         )
     })
@@ -327,6 +327,115 @@ async fn snapshot_round_trip_matches_full_replay() {
     assert_eq!(result.stream_position(), position(2));
     let expected_resume = ReadFrom::after(position(1)).expect("resume position advances");
     assert_eq!(event_store.reads_from(), vec![expected_resume]);
+}
+
+#[tokio::test]
+async fn invalid_snapshot_at_the_stream_head_is_a_typed_failure_before_append() {
+    let module = schedules_module();
+    let events = InMemoryEventStore::default();
+    let snapshots = InMemorySnapshotStore::default();
+    let id = WasmSnapshotId::new(module.name(), module.version(), SCHEDULE_ID);
+    WasmCommandExecution::new(&module, &events, &create_command(SCHEDULE_ID))
+        .execute()
+        .await
+        .unwrap();
+    snapshots.insert(
+        id.as_str(),
+        trogon_decider_runtime::Snapshot::new(position(1), OpaqueSnapshotPayload::new(Vec::new())),
+    );
+
+    let result = WasmCommandExecution::new(&module, &events, &pause_command(SCHEDULE_ID))
+        .with_snapshot_store(&snapshots, &ImmediateSnapshotTaskScheduler)
+        .execute()
+        .await;
+    let Err(WasmCommandError::InvalidSnapshot(error)) = result else {
+        panic!("expected the guest's snapshot error, got {result:?}");
+    };
+    assert_eq!(error.code, "snapshot-decode-failed");
+    assert_eq!(
+        error.details,
+        [("cause.0".to_string(), "missing schema_version".to_string())]
+    );
+    assert_eq!(events.stored_events(SCHEDULE_ID).len(), 1);
+    assert_eq!(snapshots.get(id.as_str()).unwrap().position, position(1));
+}
+
+#[tokio::test]
+async fn invalid_snapshot_recovery_replays_the_whole_stream_and_repairs_after_append() {
+    let module = schedules_module();
+    let events = InMemoryEventStore::default();
+    let snapshots = InMemorySnapshotStore::default();
+    let id = WasmSnapshotId::new(module.name(), module.version(), SCHEDULE_ID);
+    WasmCommandExecution::new(&module, &events, &create_command(SCHEDULE_ID))
+        .execute()
+        .await
+        .unwrap();
+    WasmCommandExecution::new(&module, &events, &pause_command(SCHEDULE_ID))
+        .execute()
+        .await
+        .unwrap();
+    snapshots.insert(
+        id.as_str(),
+        trogon_decider_runtime::Snapshot::new(position(1), OpaqueSnapshotPayload::new(Vec::new())),
+    );
+
+    let recovered = WasmCommandExecution::new(&module, &events, &resume_command(SCHEDULE_ID))
+        .with_snapshot_store(&snapshots, &ImmediateSnapshotTaskScheduler)
+        .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
+        .with_snapshot_cadence(SnapshotCadence::every_events(100))
+        .with_replay_chunk_size(chunk_size(1))
+        .execute()
+        .await
+        .unwrap();
+    assert_eq!(recovered.stream_position(), position(3));
+    assert_eq!(snapshots.read_snapshot_calls(), 1);
+    assert_eq!(
+        events.reads_from(),
+        vec![
+            ReadFrom::Beginning,
+            ReadFrom::after(position(1)).unwrap(),
+            ReadFrom::Beginning,
+            ReadFrom::after(position(1)).unwrap()
+        ]
+    );
+    assert_eq!(snapshots.get(id.as_str()).unwrap().position, position(3));
+
+    WasmCommandExecution::new(&module, &events, &pause_command(SCHEDULE_ID))
+        .with_snapshot_store(&snapshots, &ImmediateSnapshotTaskScheduler)
+        .execute()
+        .await
+        .expect("the repaired snapshot restores without recovery");
+    assert_eq!(events.reads_from().last(), Some(&ReadFrom::after(position(3)).unwrap()));
+}
+
+#[tokio::test]
+async fn invalid_snapshot_recovery_still_obeys_the_replay_limit() {
+    let module = schedules_module();
+    let events = InMemoryEventStore::default();
+    let snapshots = InMemorySnapshotStore::default();
+    let id = WasmSnapshotId::new(module.name(), module.version(), SCHEDULE_ID);
+    WasmCommandExecution::new(&module, &events, &create_command(SCHEDULE_ID))
+        .execute()
+        .await
+        .unwrap();
+    WasmCommandExecution::new(&module, &events, &pause_command(SCHEDULE_ID))
+        .execute()
+        .await
+        .unwrap();
+    snapshots.insert(
+        id.as_str(),
+        trogon_decider_runtime::Snapshot::new(position(2), OpaqueSnapshotPayload::new(Vec::new())),
+    );
+
+    let result = WasmCommandExecution::new(&module, &events, &resume_command(SCHEDULE_ID))
+        .with_snapshot_store(&snapshots, &ImmediateSnapshotTaskScheduler)
+        .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
+        .with_replay_limit(replay_limit(1))
+        .execute()
+        .await;
+    assert!(matches!(result, Err(WasmCommandError::ReplayLimitExceeded(_))));
+    assert_eq!(events.stored_events(SCHEDULE_ID).len(), 2);
+    assert!(snapshots.get(id.as_str()).unwrap().payload.as_bytes().is_empty());
 }
 
 #[tokio::test]

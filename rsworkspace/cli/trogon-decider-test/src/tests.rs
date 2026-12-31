@@ -10,11 +10,11 @@ fn args(format: OutputFormat, no_strict: bool, wasm: PathBuf, suite: PathBuf) ->
 }
 
 fn schedules_wasm_path() -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/components/decider/trogon_schedules_decider.wasm");
     assert!(
         path.exists(),
-        "build trogon_schedules_decider.wasm for wasm32-unknown-unknown first (expected {})",
+        "run `mise run artifacts:wasm-components` to build trogon_schedules_decider.wasm (expected {})",
         path.display()
     );
     path

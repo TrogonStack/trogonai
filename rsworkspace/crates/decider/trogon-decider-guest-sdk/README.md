@@ -121,8 +121,11 @@ The contract lives in `trogon-decider-wit`'s `wit/world.wit` (package `trogon:de
   causes that `message`'s single `Display` line would otherwise erase remain available in
   structured form.
 - `decide-error` is a variant of `rejected(domain-error)` or `faulted(domain-error)`.
-- `resource session { constructor(snapshot), evolve(events), decide(command), snapshot() }`: one
-  session per execution attempt. Use `evolve` to replay stored events. On success, `decide`
+- The `session` resource has a fallible `constructor(snapshot) -> result<session, domain-error>`.
+  Only `none` starts from the initial state. Invalid bytes or a schema mismatch return
+  `snapshot-decode-failed`. A failed `State::try_from` returns `invalid-snapshot-state`.
+  The conversion error must implement `std::error::Error + 'static`.
+  Use `evolve` to replay stored events. On success, `decide`
   has already applied its entire batch to session state. A snapshot taken now includes those
   events. Replaying them again would apply them twice.
 
@@ -158,14 +161,11 @@ Place the crate under `rsworkspace/wasm-components/<name>/` and build it with:
 mise run artifacts:wasm-components
 ```
 
-which builds every crate under `wasm-components/*` with `cargo component build --target
-wasm32-unknown-unknown --release` and copies each `.wasm` (and its `.binpb` FileDescriptorSet, if
-one was generated) to `dist/decider/<alias>.wasm`, where `<alias>` is the crate name with the
-`trogon-` prefix and `-decider` suffix stripped. You can also build a single component directly:
-
-```sh
-cargo component build -p <crate-name> --target wasm32-unknown-unknown --release
-```
+The task builds each core module with Cargo and packages the fallible constructor
+with `wasm-tools component new`. Tests load the validated component from
+`target/components/decider/<crate>.wasm`. The release copy and its optional
+`.binpb` descriptor go to `dist/decider/` with the `trogon-` prefix and
+`-decider` suffix stripped from the crate name.
 
 ## Testing
 

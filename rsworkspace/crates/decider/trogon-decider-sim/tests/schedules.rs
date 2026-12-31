@@ -701,7 +701,7 @@ fn snapshot_round_trips_into_a_restored_session() {
 
     // A successful decision must already be reflected in the snapshot.
     let snapshot = {
-        let mut session = instance.open_session(None).unwrap();
+        let mut session = instance.open_session(None).unwrap().unwrap();
         session.decide(&create_command(BACKUP_SCHEDULE_ID)).unwrap().unwrap();
         session.snapshot().unwrap()
     };
@@ -709,7 +709,27 @@ fn snapshot_round_trips_into_a_restored_session() {
 
     // A fresh session restored from that snapshot must already see the schedule as present,
     // so re-creating it is rejected without replaying any events.
-    let mut restored = instance.open_session(snapshot.as_deref()).unwrap();
+    let mut restored = instance.open_session(snapshot.as_deref()).unwrap().unwrap();
     let outcome = restored.decide(&create_command(BACKUP_SCHEDULE_ID)).unwrap();
     assert!(matches!(outcome, Err(host::DecideError::Rejected(_))), "{outcome:?}");
+}
+
+#[test]
+fn invalid_snapshot_returns_a_guest_error_and_the_instance_can_open_a_fresh_session() {
+    let host = schedules_host();
+    let mut instance = host.instantiate(()).unwrap();
+    assert!(matches!(
+        instance.open_session(Some(&[])),
+        Ok(Err(error)) if error.code == "snapshot-decode-failed" && !error.details.is_empty()
+    ));
+    let invalid = trogon_decider_guest_sdk::encode_snapshot(
+        &trogonai_scheduler_proto::state_v1::State::default(),
+        trogonai_scheduler_proto::SCHEDULES_STATE_SCHEMA_VERSION,
+    );
+    assert!(matches!(
+        instance.open_session(Some(&invalid)),
+        Ok(Err(error)) if error.code == "invalid-snapshot-state" && error.details[0].1 == "state value is missing"
+    ));
+    let mut session = instance.open_session(None).unwrap().unwrap();
+    session.decide(&create_command(BACKUP_SCHEDULE_ID)).unwrap().unwrap();
 }

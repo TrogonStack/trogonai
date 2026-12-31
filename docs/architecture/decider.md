@@ -692,11 +692,12 @@ into `trogon-decider-wit` at that crate's own compile time, so a component crate
 any directory depth relative to it.
 
 The contract itself lives in `trogon-decider-wit`'s `wit/world.wit` (package
-`trogon:decider@0.4.0`, world `decider`, interface `handler`): `descriptor()` returns a
+`trogon:decider@0.5.0`, world `decider`, interface `handler`): `descriptor()` returns a
 `module-descriptor { name, version, commands }`, where each `command-spec` carries the
 command's `write-precondition` and its `snapshot-policy`, both total variants with no
 `option<>` wrapper so a module states each policy rather than leaving the host to infer one;
-`stream-id(command)` resolves a `command-envelope` to its target stream; the `session` resource exposes
+`stream-id(command)` resolves a `command-envelope` to its target stream.
+`constructor(snapshot)` returns `result<session, domain-error>`. The `session` resource exposes
 `evolve(events)`, `decide(command) -> result<list<any-envelope>, decide-error>`, and
 `snapshot() -> option<list<u8>>`. A successful `decide` must return a non-empty event list;
 WIT cannot express that constraint, so the guest SDK preserves it by construction (`Events`
@@ -792,9 +793,10 @@ On the host, `execute().await?` yields a `WasmCommandSuccess` with the appended
 events and stream position. The domain state stays in the guest.
 
 Rebuild guests and hosts together with `mise run artifacts:wasm-components`
-and the host build. The 0.3.0 host replayed new events before snapshotting.
-Mixing that behavior with a 0.4.0 guest would apply the events twice. The
-WIT package version keeps these contracts separate.
+and the host build. Version 0.4.0 moved provisional evolution into the
+guest. Version 0.5.0 adds a fallible session constructor. The WIT package
+version prevents a host from loading a guest with an incompatible contract.
+The persisted snapshot format is unchanged.
 
 Once the command's outcome is determined, whether it decided events, rejected, or faulted,
 the session is dropped, which runs the guest's `session` resource destructor, real guest
@@ -810,31 +812,26 @@ downcasting the trap to `wasmtime::Trap::Interrupt`.
 
 ### Wasm snapshot failure recovery
 
-The guest checks decoded snapshots before opening a session. The WIT constructor
-has no typed restoration error channel, so an invalid payload traps during
-session creation. The host cannot treat that trap as a domain rejection or
-silently use the initial state with a partial history.
+The WIT constructor returns `result<session, domain-error>`. With no snapshot,
+the guest creates the initial state. With a snapshot, the guest checks its
+frame, schema, payload and domain invariants before returning a session.
+A failed constructor creates no session and runs no command.
 
-`WasmCommandExecution::with_snapshot_failure_policy` mirrors native's
-`SnapshotFailurePolicy`: a snapshot the host cannot trust, either because reading it failed or
-because it claims a position ahead of the stream, is routed through a
-`WasmSnapshotFailurePolicy<ReadSnapshotError>` before either failure is allowed to fail the
-command. `FailOnSnapshotFailure` (the default) keeps today's behavior;
-`DiscardAndReplaySnapshotFailure` discards the untrusted snapshot and replays the stream from
-the beginning instead, exactly as `CommandExecution` does natively. Both policy types are
-reused directly from `trogon-decider-runtime`, since neither carries any decider-specific
-state.
+The default policy, `FailOnSnapshotFailure`, returns
+`WasmCommandError::InvalidSnapshot` with the guest's code and cause chain.
+`snapshot-decode-failed` identifies an unreadable frame, incompatible schema
+or undecodable payload. `invalid-snapshot-state` identifies a decoded payload
+that violates domain invariants. A failed store read returns `ReadSnapshot`.
+Wasmtime traps and deadlines bypass the snapshot policy.
 
-The WASM boundary has no typed `Decider`, so the policy's input is a `WasmSnapshotFailureContext`
-carrying whatever identity the execution actually has in hand at that point instead of a
-command reference: the module's name and version, the command's wire type URL, the resolved
-stream id, and the failure itself (reused as native's `SnapshotFailure`).
-
-Native forces the post-append snapshot write unconditionally when a bad snapshot was just
-discarded, so a `SnapshotPolicy` that would otherwise skip cannot let the bad snapshot linger.
-The WASM path needs no equivalent branch: it has no host-side `SnapshotPolicy` to skip with in
-the first place, since a snapshot is written whenever the guest's `snapshot()` export returns
-one at all.
+Use `WasmCommandExecution::with_snapshot_failure_policy` to select
+`DiscardAndReplaySnapshotFailure` or supply a custom policy. The policy sees
+the module, version, command type, stream ID and `SnapshotFailure`. It can
+recover from a read failure, a snapshot ahead of the stream, or a guest
+restoration error. Recovery discards the suffix, reads from the beginning
+and applies the same replay limits. The new read determines the append
+precondition. When snapshotting is enabled, the host requests a replacement
+even below the normal frequency and persists it only after a successful append.
 
 ### Registry rollout: swapping modules without a restart
 

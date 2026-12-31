@@ -365,13 +365,14 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
         }
 
         impl __trogon_decider_bindings::GuestSession for Session #bundle_bounds {
-            fn new(snapshot: Option<Vec<u8>>) -> Self {
+            fn new(snapshot: Option<Vec<u8>>) -> Result<Self, __trogon_decider_bindings::DomainError> {
                 let state = ::trogon_decider_guest_sdk::load_or_initial::<
                     <#canonical_ty as ::trogon_decider::Decider>::State,
-                >(snapshot, #state_schema_version);
-                Self {
+                >(snapshot.as_deref(), #state_schema_version)
+                .map_err(::trogon_decider_guest_sdk::DomainErrorParts::from)?;
+                Ok(Self {
                     state: ::core::cell::RefCell::new(Some(state)),
-                }
+                })
             }
 
             fn evolve(

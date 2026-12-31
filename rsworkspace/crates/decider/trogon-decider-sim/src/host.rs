@@ -170,15 +170,15 @@ impl<T: 'static> SimInstance<T> {
     pub fn open_session(
         &mut self,
         snapshot: Option<&[u8]>,
-    ) -> Result<super::session::SimSession<'_, T>, wasmtime::Error> {
+    ) -> wasmtime::Result<Result<super::session::SimSession<'_, T>, host::DomainError>> {
         arm_guest_call(&mut self.store, &self.config)?;
         let session = host::create_session(&self.bindings, &mut self.store, snapshot)?;
-        Ok(super::session::SimSession {
+        Ok(session.map(|session| super::session::SimSession {
             bindings: &self.bindings,
             store: &mut self.store,
             config: self.config,
             session,
-        })
+        }))
     }
 }
 

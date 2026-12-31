@@ -1,7 +1,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Production host runtime for compiled WASM Trogon decider components.
 //!
-//! This crate loads a compiled `trogon:decider@0.4.0` component, structurally
+//! This crate loads a compiled `trogon:decider@0.5.0` component, structurally
 //! enforces that it declares zero imports, and executes commands against it
 //! end to end: replaying stream history into a fresh guest session, deciding
 //! the command, appending the resulting events, and best-effort snapshotting
@@ -44,15 +44,12 @@
 //!
 //! # Snapshot failure recovery
 //!
-//! A snapshot the host cannot trust, either because reading it failed or
-//! because it claims a position past the stream's own history, is by default
-//! a hard error, mirroring [`trogon_decider_runtime::execution::CommandExecution`].
-//! Callers that would rather discard the untrusted snapshot and replay from
-//! the beginning can opt in with
-//! [`WasmCommandExecution::with_snapshot_failure_policy`], passing
-//! [`trogon_decider_runtime::DiscardAndReplaySnapshotFailure`] in place of the
-//! default [`trogon_decider_runtime::FailOnSnapshotFailure`]. See
-//! [`WasmSnapshotFailurePolicy`] and [`WasmSnapshotFailureContext`].
+//! The default policy fails the command if a snapshot cannot be read, lies ahead
+//! of the stream, or fails to restore in the guest. The last case surfaces as
+//! [`WasmCommandError::InvalidSnapshot`]. Opt into a full replay with
+//! [`WasmCommandExecution::with_snapshot_failure_policy`] and
+//! [`trogon_decider_runtime::DiscardAndReplaySnapshotFailure`]. Recovery respects
+//! replay limits and refreshes an enabled snapshot after a successful append.
 //!
 //! # Runtime rollout
 //!
