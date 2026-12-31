@@ -539,4 +539,5 @@ impl Decider for AdvanceWorkflow {
 }
 
 #[cfg(test)]
+#[path = "lib_tests.rs"]
 mod tests;
