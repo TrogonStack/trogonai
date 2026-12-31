@@ -12,6 +12,7 @@ use trogon_connector_control::{
 };
 use trogon_connector_relay::RelayConfirmationKey;
 use trogon_identity_types::SubjectPrincipal;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::connections::{
     catalog::v1alpha1 as catalog,
     connections::{state::v1alpha1::Connection, v1alpha1 as connection},
@@ -19,7 +20,6 @@ use trogonai_proto::connections::{
     types::v1alpha1 as types,
 };
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 
 use super::{Endpoint, GatewayIdentity, NativeBrokerFixture, claim_tests::Claim, durable_secret_ref};
 

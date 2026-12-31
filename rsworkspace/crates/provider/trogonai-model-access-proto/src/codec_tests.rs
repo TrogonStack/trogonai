@@ -1,7 +1,7 @@
 use buffa::Message;
 use serde_json::json;
 
-use crate::model_access::provider_connections::v1alpha1::{ProviderEndpoint, ProviderModelOffering};
+use crate::provider_connections::v1alpha1::{ProviderEndpoint, ProviderModelOffering};
 use trogonai_base_proto::test_support::assert_json_codec;
 
 #[test]

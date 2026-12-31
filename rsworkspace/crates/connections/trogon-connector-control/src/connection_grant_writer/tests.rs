@@ -1,8 +1,8 @@
 #![allow(clippy::disallowed_methods, clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::{str::FromStr as _, sync::Mutex};
+use trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionCeiling;
 use trogonai_proto::connections::catalog::v1alpha1 as catalog;
-use trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionCeiling;
 
 use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
@@ -11,16 +11,16 @@ use buffa_types::google::protobuf::Timestamp;
 use trogon_decider::{Decision, WritePrecondition};
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentRevisionRef};
 use trogonai_proto::connections::admission::v1alpha1::ResolvedConnectionUse;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::*;
 use crate::connection_grants::ConnectionGrantReader;
@@ -279,9 +279,9 @@ fn workload_facts() -> WorkloadGrantFacts {
                     trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole::Files.into(),
                 )),
             },
-            target: trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionTarget {
+            target: trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionTarget {
                 target: Some(
-                    trogonai_proto::policy::connection_permissions::v1alpha1::connection_target::Target::ConnectionId(
+                    trogonai_policy_proto::connection_permissions::v1alpha1::connection_target::Target::ConnectionId(
                         Box::new(types::ConnectionId {
                             value: "connection-1".to_owned(),
                         }),

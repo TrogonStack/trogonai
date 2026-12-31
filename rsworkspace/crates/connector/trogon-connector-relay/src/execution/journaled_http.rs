@@ -11,10 +11,10 @@
 use std::future::Future;
 
 use trogon_decider_runtime::StreamPosition;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionGrantRef, HttpRequestRestrictions, HttpTransportProfile, InvocationId, ProxyBinding, ProxyBindingId,
 };
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 
 use super::{AcquisitionPort, AdmissionError, AdmittedInvocation, BrokerOnlyAcquisition, WorkloadUse};
 use crate::acquisition::VerifiedCredential;

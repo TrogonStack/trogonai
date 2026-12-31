@@ -19,7 +19,7 @@ use trogonai_proto::secrets::broker::v1alpha1::{
     connector_credential_use,
 };
 use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 const GRANT: &str = "grant-1";
 const BINDING: &str = "binding-1";

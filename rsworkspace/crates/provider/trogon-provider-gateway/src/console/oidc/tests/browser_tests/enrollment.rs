@@ -1,5 +1,5 @@
 use super::*;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     EnrollApprovedCredentialRequest as Enrollment, EnrollApprovedCredentialResponse as Confirmation,
 };
 

@@ -24,8 +24,10 @@ trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
 trogonai-identity-proto = { workspace = true }
+trogonai-policy-proto = { workspace = true }
 trogonai-proto = { workspace = true, features = ["credential-broker"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogonai-session-references-proto = { workspace = true }

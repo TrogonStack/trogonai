@@ -1000,9 +1000,9 @@ pub struct ConnectionPermissionResourceName {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
+        ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
         ::buffa::Inline<
-            super::super::super::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
+            ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::ConnectionPermissionParent,
         >,
     >,
 }

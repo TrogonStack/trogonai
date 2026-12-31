@@ -3,7 +3,7 @@ use trogon_session_plan::wire::agent;
 use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentRevisionRef, Digest};
 use trogonai_proto::connections::types::v1alpha1::ProjectResourceParent;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::*;
 

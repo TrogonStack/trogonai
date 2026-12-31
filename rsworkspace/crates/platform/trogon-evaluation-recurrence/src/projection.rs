@@ -2,11 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 
 use buffa::EnumValue;
-use trogonai_proto::agents::agents::v1alpha1::PlatformComponent;
-use trogonai_proto::evaluation::bindings::v1alpha1::{
+use trogonai_evaluation_proto::bindings::v1alpha1::{
     EvaluationBindingEvent, EvaluationResultRecorded, Finding, RubricBound,
 };
-use trogonai_proto::evaluation::bindings::{EvaluationBindingEventCase, FindingTargetCase};
+use trogonai_evaluation_proto::bindings::{EvaluationBindingEventCase, FindingTargetCase};
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::PlatformComponent;
 
 use crate::rubric_key::RubricKey;
 

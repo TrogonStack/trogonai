@@ -4,7 +4,7 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId};
-use trogonai_proto::model_access::provider_credentials::v1alpha1::ProviderCredentialIdentityVersion;
+use trogonai_model_access_proto::provider_credentials::v1alpha1::ProviderCredentialIdentityVersion;
 use uuid::Uuid;
 
 use super::{Error, ProviderEndpoint};

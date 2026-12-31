@@ -1,4 +1,4 @@
-use trogonai_proto::evaluation::rubrics::v1alpha1::RubricVersionRef;
+use trogonai_evaluation_proto::rubrics::v1alpha1::RubricVersionRef;
 
 /// A rubric version reference that does not name one rubric version.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

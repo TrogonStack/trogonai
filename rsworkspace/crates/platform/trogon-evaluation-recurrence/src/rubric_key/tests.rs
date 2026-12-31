@@ -1,4 +1,4 @@
-use trogonai_proto::evaluation::rubrics::v1alpha1::{RubricId, RubricVersionRef};
+use trogonai_evaluation_proto::rubrics::v1alpha1::{RubricId, RubricVersionRef};
 
 use super::{RubricKey, RubricKeyError};
 

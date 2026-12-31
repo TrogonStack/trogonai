@@ -99,6 +99,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_std::time::{EpochClock, SystemClock};
+use trogonai_policy_proto::connection_permissions::v1alpha1::{ConnectionCeiling, ConnectionPermit, connection_target};
 use trogonai_proto::connections::catalog::v1alpha1::{
     AuthenticationMethod, ConnectorReleaseStanding, CredentialRoleKind, user_exchange_profile,
 };
@@ -112,9 +113,6 @@ use trogonai_proto::connections::types::v1alpha1::{
     HttpTransportProfile, InvocationId, McpExecutorProfile, ProxyBinding, ProxyBindingId,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{
-    ConnectionCeiling, ConnectionPermit, connection_target,
-};
 use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressHost, egress_destination};
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
 use trogonai_proto::secrets::broker::v1alpha1::{

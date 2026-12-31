@@ -418,8 +418,10 @@ pub struct ProviderModelPricing {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub rate_id: ::buffa::MessageField<
-        super::super::super::session::sessions::v1alpha1::PriceRateId,
-        ::buffa::Inline<super::super::super::session::sessions::v1alpha1::PriceRateId>,
+        ::trogonai_session_references_proto::trogonai::session::sessions::v1alpha1::PriceRateId,
+        ::buffa::Inline<
+            ::trogonai_session_references_proto::trogonai::session::sessions::v1alpha1::PriceRateId,
+        >,
     >,
     /// Field 3: `token_rates`
     #[serde(

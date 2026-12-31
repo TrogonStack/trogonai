@@ -1,4 +1,4 @@
-use trogonai_proto::hierarchy::v1alpha1 as proto;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1 as proto;
 
 use super::ProtoConversionError;
 use crate::node_id::NodeId;

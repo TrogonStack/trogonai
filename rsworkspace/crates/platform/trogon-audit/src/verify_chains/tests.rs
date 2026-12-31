@@ -1,7 +1,7 @@
 use async_nats::HeaderMap;
 use buffa::{Message, MessageField};
 use bytes::Bytes;
-use trogonai_proto::platform::audit::v1::{AuditRecord, Integrity};
+use trogonai_platform_audit_proto::v1::{AuditRecord, Integrity};
 
 use super::*;
 use crate::constants::{HEADER_CHAIN, HEADER_WRITER};
