@@ -19,6 +19,7 @@
     feature = "files",
     feature = "agent-vault",
     feature = "project-memberships",
+    feature = "t3code-tasks",
     feature = "nats-administration",
     feature = "rex",
     feature = "policy",
@@ -82,6 +83,9 @@ pub mod agent_vault;
 
 #[cfg(feature = "project-memberships")]
 pub mod project_memberships;
+
+#[cfg(feature = "t3code-tasks")]
+pub mod t3code_tasks;
 
 #[cfg(feature = "schedules")]
 pub use trogonai_base_proto::trogon::content;
