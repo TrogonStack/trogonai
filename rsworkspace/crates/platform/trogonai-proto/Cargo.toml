@@ -20,12 +20,6 @@ chrono = ["trogonai-base-proto/chrono"]
 schedules = ["dep:trogonai-scheduler-proto", "chrono"]
 # Re-exports the binding types trogonai-base-proto owns (ADR 0016).
 grpc-nats-micro = []
-# Files domain contracts (ADR 0108): FileImport commands, events, state and the
-# GetFileImport query, with event and snapshot codecs for the decider runtime.
-files = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "trogon-decider-codec/persistence", "chrono"]
-# Project membership contracts (ADR 0066, ADR 0120): the policy plane's per-project membership
-# events, state and service requests, with event and snapshot codecs for the decider runtime.
-project-memberships = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "trogon-decider-codec/persistence"]
 decider = ["chrono"]
 # Generated types for the policy packages (egress, delegation, holds, model ceilings,
 # budgets, rate limits, verdict authorities, and the shared subjects). Types only: no
@@ -37,10 +31,6 @@ model-access = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:ser
 # like `policy`. A record names policy by `PolicyRuleRef`, so it enables `policy` for a
 # writer to name that type and the agent, tenant and project identifiers.
 audit = ["policy"]
-key-custody = ["audit"]
-# Generated ADR 0083 sealed-content envelope. DekWrap's KeyRef also requires
-# the key-custody types.
-sealing = ["key-custody"]
 # Generated types for the secrets exchange contract (trogonai.secrets.exchange.v1alpha1)
 # that the release path serves. Types only, like `policy`. A release request names its
 # destination by `EgressHost` and its correlation by `AuditCorrelationId`, so it enables
@@ -55,18 +45,16 @@ credential-broker = ["secrets-exchange"]
 evaluation = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"]
 
 [dependencies]
-thiserror = { workspace = true }
 buffa = { workspace = true, optional = true }
 buffa-types = { workspace = true, optional = true }
 buffa-descriptor = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
-trogon-decider-codec = { workspace = true, features = ["protobuf"], optional = true }
 trogonai-base-proto = { workspace = true }
 trogonai-connection-types-proto = { workspace = true }
 trogonai-identity-proto = { workspace = true }
+trogonai-key-custody-proto = { workspace = true }
 trogonai-scheduler-proto = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
-trogon-decider-runtime = { workspace = true }
 trogonai-base-proto = { workspace = true, features = ["test-support"] }

@@ -4,7 +4,7 @@ use buffa::Message as _;
 use buffa_types::google::protobuf::Timestamp;
 use bytes::Bytes;
 use trogon_sealing::{DataKeyRef, Generation, SealingUnits, SeriesId, ShareWraps};
-use trogonai_proto::sealing::v1::{self as wire, FilesGenerationRecord, files_generation_record};
+use trogonai_key_custody_proto::sealing::v1::{self as wire, FilesGenerationRecord, files_generation_record};
 
 use super::FilesGenerationError;
 use super::constants::{MAX_GENERATION_AGE, MAX_TIMESTAMP_SECONDS};

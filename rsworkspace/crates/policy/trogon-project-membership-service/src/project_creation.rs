@@ -11,7 +11,7 @@ use trogon_decider_nats_server::event_actor::{InvalidActorError, recorded_actor}
 use trogon_decider_runtime::StreamEvent;
 use trogon_identity_types::{PrincipalKind, SubjectPrincipalId};
 use trogon_project_membership_domain::ProjectId;
-use trogonai_proto::project_memberships::projects_v1alpha1::{ProjectAccessPreset, ProjectEvent, project_event::Event};
+use trogonai_project_memberships_proto::projects_v1alpha1::{ProjectAccessPreset, ProjectEvent, project_event::Event};
 
 use crate::client::{self, Operation, Outcome};
 use crate::constants::PROJECTOR_CHECKPOINT_BUCKET;

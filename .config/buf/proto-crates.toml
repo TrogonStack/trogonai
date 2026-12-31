@@ -79,6 +79,18 @@ packages = ["trogonai.agent_vault"]
 path = "rsworkspace/crates/scheduler/trogonai-t3code-tasks-proto"
 packages = ["trogonai.t3code.tasks"]
 
+[crates.trogonai-files-proto]
+path = "rsworkspace/crates/files/trogonai-files-proto"
+packages = ["trogonai.files"]
+
+[crates.trogonai-project-memberships-proto]
+path = "rsworkspace/crates/policy/trogonai-project-memberships-proto"
+packages = ["trogonai.policy.project_memberships"]
+
+[crates.trogonai-key-custody-proto]
+path = "rsworkspace/crates/platform/trogonai-key-custody-proto"
+packages = ["trogonai.platform.key_custody", "trogonai.platform.sealing"]
+
 # Also keeps the options only the domain generator reads at build time
 # (trogonai.domain and the buf.validate rules), which no wire type refers to.
 [crates.trogonai-proto]

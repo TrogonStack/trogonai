@@ -1,9 +1,7 @@
 use buffa::{Message, MessageName};
 use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
 
-use crate::project_memberships::{
-    ProjectMembershipEventCase, ProjectMembershipEventPayloadError, projects_v1alpha1, v1alpha1,
-};
+use crate::{ProjectMembershipEventCase, ProjectMembershipEventPayloadError, projects_v1alpha1, v1alpha1};
 
 fn revoked() -> v1alpha1::ProjectMembershipEvent {
     v1alpha1::ProjectMembershipEvent {

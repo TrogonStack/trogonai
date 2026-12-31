@@ -13,8 +13,8 @@ use trogon_decider_runtime::CommandId;
 use trogon_files_domain::domain::{
     AbandonmentCause, AttemptNumber, ClaimCheck, DeliveryBudget, FileImportId, RecordableFailureReason,
 };
-use trogonai_proto::convert::{duration_from_std, timestamp_from_datetime};
-use trogonai_proto::files::imports::v1alpha1;
+use trogonai_base_proto::convert::{duration_from_std, timestamp_from_datetime};
+use trogonai_files_proto::imports::v1alpha1;
 use uuid::Uuid;
 
 /// A command ready to send, with the id its redeliveries reuse.

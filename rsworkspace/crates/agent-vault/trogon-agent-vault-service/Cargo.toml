@@ -63,5 +63,5 @@ trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-project-membership-service = { workspace = true }
 trogon-secret-store = { workspace = true, features = ["test-support"] }
-trogonai-proto = { workspace = true, features = ["project-memberships"] }
+trogonai-project-memberships-proto = { workspace = true }
 wiremock = { workspace = true }

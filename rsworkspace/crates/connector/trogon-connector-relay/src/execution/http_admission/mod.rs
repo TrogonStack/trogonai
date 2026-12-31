@@ -16,11 +16,11 @@ use std::{fmt, sync::Arc};
 
 use tokio::sync::{mpsc, watch};
 use trogon_aauth_verify::{SystemTimeSource, TimeSource};
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
 use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, Digest, InvocationId, ProviderAccountRef, ProxyBindingRef,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionPurpose, ConnectorCredentialUse};
 
 pub(crate) use super::journaled_http::ReplayStatus;
