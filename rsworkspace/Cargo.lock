@@ -9169,7 +9169,9 @@ dependencies = [
  "buffa-descriptor",
  "proc-macro2",
  "quote",
+ "trogonai-base-proto",
  "trogonai-proto",
+ "uuid",
 ]
 
 [[package]]

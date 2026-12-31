@@ -2,16 +2,15 @@
 // source: trogonai/agent_vault/types/v1alpha1/grant_identity_version.proto
 
 /// The rule a grant id was derived by (ADR#0529748013). A new rule is a new value, and
-/// ids already recorded keep the rule they were derived under. Records written
-/// before this field existed were derived under V1.
+/// ids already recorded keep the rule they were derived under. protoc-gen-trogon-domain
+/// generates the derivation, and it hashes the value's name into the namespace, so
+/// renaming a value changes every id.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(i32)]
 pub enum GrantIdentityVersion {
     GRANT_IDENTITY_VERSION_UNSPECIFIED = 0i32,
-    /// UUIDv5 under the namespace 74726f67-6f6e-6169-2d61-67656e747631. The name is
-    /// "grant", item_id, agent_id and the use kind's text, each after its length in
-    /// bytes as a big-endian uint64.
+    /// agent_id is the only input that may hold a slash, so it comes last.
     GRANT_IDENTITY_VERSION_V1 = 1i32,
 }
 impl GrantIdentityVersion {

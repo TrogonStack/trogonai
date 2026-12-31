@@ -76,6 +76,8 @@ it is not a stream root.
 - `grant_id` is a UUIDv5 of `(item_id, agent_id, use_kind)`. A second grant of
   a live grant is rejected, and a revoked grant may be granted again on the
   same stream.
+- `VaultIdentityVersion` and `GrantIdentityVersion` declare the exact rules in
+  the proto contract, and the code that derives both ids is generated from them.
 - `item_id` and `attempt_id` are minted UUIDv7 values and their first command
   requires an empty stream.
 
