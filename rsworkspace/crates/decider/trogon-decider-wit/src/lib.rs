@@ -11,7 +11,7 @@
 //!
 //! Both sides re-export the same WIT-derived types (`AnyEnvelope`, `CommandEnvelope`,
 //! `CommandSpec`, `CommandDiagnostic`, `DecideError`, `ErrorDetails`, `EvolveError`, `SnapshotRestoreError`,
-//! `SnapshotPolicy`, `WritePrecondition`) so application code can reason about one contract
+//! `WritePrecondition`) so application code can reason about one contract
 //! regardless of which side it is compiled into.
 
 pub mod constants;
@@ -41,7 +41,7 @@ pub mod guest {
 
     pub use bindings::exports::trogon::decider::handler::{
         AnyEnvelope, CommandDiagnostic, CommandEnvelope, CommandSpec, DecideError, ErrorDetails, EvolveError, Guest,
-        GuestSession, ModuleDescriptor, SnapshotPolicy, SnapshotRestoreError, WritePrecondition,
+        GuestSession, ModuleDescriptor, SnapshotRestoreError, WritePrecondition,
     };
 }
 
@@ -141,7 +141,7 @@ pub mod host {
 
     pub use bindings::exports::trogon::decider::handler::{
         AnyEnvelope, CommandDiagnostic, CommandEnvelope, CommandSpec, DecideError, ErrorDetails, EvolveError, Guest,
-        GuestSession, ModuleDescriptor, SnapshotPolicy, SnapshotRestoreError, WritePrecondition,
+        GuestSession, ModuleDescriptor, SnapshotRestoreError, WritePrecondition,
     };
 
     impl SnapshotRestoreError {

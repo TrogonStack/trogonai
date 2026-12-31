@@ -1,11 +1,10 @@
-//! The exported descriptor must preserve the policies native command execution uses.
+//! The exported descriptor must preserve each command's write precondition.
 
 use std::convert::Infallible;
 
 use buffa::Message as _;
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, SnapshotCadence, StateSnapshot,
-    WritePrecondition,
+    Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, StateSnapshot, WritePrecondition,
 };
 use trogon_decider_guest_sdk::export_decider;
 use trogonai_scheduler_proto::{
@@ -13,22 +12,20 @@ use trogonai_scheduler_proto::{
 };
 
 use __trogon_decider_bindings::{
-    CommandEnvelope, DecideError, EvolveError, Guest, GuestSession, SnapshotPolicy, SnapshotRestoreError,
+    CommandEnvelope, DecideError, EvolveError, Guest, GuestSession, SnapshotRestoreError,
     WritePrecondition as GuestWritePrecondition,
 };
 
 trait Declaration {
     const WRITE_PRECONDITION: WritePrecondition;
-    const SNAPSHOT_CADENCE: SnapshotCadence;
 
     fn schedule_id(&self) -> &str;
 }
 
 macro_rules! declaration {
-    ($proto:ty, $precondition:expr, $cadence:expr) => {
+    ($proto:ty, $precondition:expr) => {
         impl Declaration for $proto {
             const WRITE_PRECONDITION: WritePrecondition = $precondition;
-            const SNAPSHOT_CADENCE: SnapshotCadence = $cadence;
 
             fn schedule_id(&self) -> &str {
                 &self.schedule_id
@@ -37,22 +34,10 @@ macro_rules! declaration {
     };
 }
 
-declaration!(v1::CreateSchedule, WritePrecondition::NoStream, SnapshotCadence::Never);
-declaration!(
-    v1::PauseSchedule,
-    WritePrecondition::StreamUnchanged,
-    SnapshotCadence::every_events(17)
-);
-declaration!(
-    v1::ResumeSchedule,
-    WritePrecondition::StreamExists,
-    SnapshotCadence::every_events(1)
-);
-declaration!(
-    v1::RemoveSchedule,
-    WritePrecondition::Any,
-    SnapshotCadence::every_events(u64::MAX)
-);
+declaration!(v1::CreateSchedule, WritePrecondition::NoStream);
+declaration!(v1::PauseSchedule, WritePrecondition::StreamUnchanged);
+declaration!(v1::ResumeSchedule, WritePrecondition::StreamExists);
+declaration!(v1::RemoveSchedule, WritePrecondition::Any);
 
 struct DeclaredCommand<P>(P);
 
@@ -150,7 +135,6 @@ impl<P: Declaration + 'static> Decider for DeclaredCommand<P> {
     type Event = PausedEvent;
     type DecideError = FixtureError;
     const WRITE_PRECONDITION: WritePrecondition = P::WRITE_PRECONDITION;
-    const SNAPSHOT_CADENCE: SnapshotCadence = P::SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &str {
         self.0.schedule_id()
@@ -308,25 +292,13 @@ fn exported_session_restores_and_encodes_state_payload() -> Result<(), SnapshotR
 }
 
 #[test]
-fn exported_descriptor_preserves_each_commands_concurrency_and_snapshot_policy() {
+fn exported_descriptor_preserves_each_commands_write_precondition() {
     let descriptor = Component::descriptor();
     let expected = [
-        (
-            CREATE_SCHEDULE_TYPE_URL,
-            <DeclaredCommand<v1::CreateSchedule> as Decider>::SNAPSHOT_CADENCE,
-        ),
-        (
-            PAUSE_SCHEDULE_TYPE_URL,
-            <DeclaredCommand<v1::PauseSchedule> as Decider>::SNAPSHOT_CADENCE,
-        ),
-        (
-            RESUME_SCHEDULE_TYPE_URL,
-            <DeclaredCommand<v1::ResumeSchedule> as Decider>::SNAPSHOT_CADENCE,
-        ),
-        (
-            REMOVE_SCHEDULE_TYPE_URL,
-            <DeclaredCommand<v1::RemoveSchedule> as Decider>::SNAPSHOT_CADENCE,
-        ),
+        CREATE_SCHEDULE_TYPE_URL,
+        PAUSE_SCHEDULE_TYPE_URL,
+        RESUME_SCHEDULE_TYPE_URL,
+        REMOVE_SCHEDULE_TYPE_URL,
     ];
     assert_eq!(descriptor.commands.len(), expected.len());
     assert!(matches!(
@@ -345,12 +317,7 @@ fn exported_descriptor_preserves_each_commands_concurrency_and_snapshot_policy()
         descriptor.commands[3].write_precondition,
         GuestWritePrecondition::Any
     ));
-    for (command, (type_url, cadence)) in descriptor.commands.iter().zip(expected) {
+    for (command, type_url) in descriptor.commands.iter().zip(expected) {
         assert_eq!(command.command_type, type_url);
-        let frequency = match command.snapshot_policy {
-            SnapshotPolicy::NoSnapshot => None,
-            SnapshotPolicy::Frequency(frequency) => Some(frequency),
-        };
-        assert_eq!(frequency, cadence.frequency().map(std::num::NonZeroU64::get));
     }
 }

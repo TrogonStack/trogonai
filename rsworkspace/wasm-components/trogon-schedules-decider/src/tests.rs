@@ -1,10 +1,9 @@
 use buffa::{Message as _, MessageField, MessageName as _};
 use buffa_types::google::protobuf::Duration;
-use trogon_decider::Decider;
 
 use super::*;
 use __trogon_decider_bindings::{
-    CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy, SnapshotRestoreError, WritePrecondition,
+    CommandEnvelope, DecideError, Guest, GuestSession, SnapshotRestoreError, WritePrecondition,
 };
 
 #[test]
@@ -18,16 +17,16 @@ fn session_refuses_a_decodable_snapshot_without_a_lifecycle() {
 }
 
 #[test]
-fn descriptor_exports_the_native_commands_and_snapshot_policies() {
+fn descriptor_exports_the_native_commands_and_write_preconditions() {
     let descriptor = Component::descriptor();
     assert_eq!(descriptor.name, "scheduler.schedules");
-    assert_eq!(descriptor.commands.len(), 4);
     let expected = [
-        (CREATE_SCHEDULE_TYPE_URL, CreateSchedule::SNAPSHOT_CADENCE),
-        (PAUSE_SCHEDULE_TYPE_URL, PauseSchedule::SNAPSHOT_CADENCE),
-        (REMOVE_SCHEDULE_TYPE_URL, RemoveSchedule::SNAPSHOT_CADENCE),
-        (RESUME_SCHEDULE_TYPE_URL, ResumeSchedule::SNAPSHOT_CADENCE),
+        CREATE_SCHEDULE_TYPE_URL,
+        PAUSE_SCHEDULE_TYPE_URL,
+        REMOVE_SCHEDULE_TYPE_URL,
+        RESUME_SCHEDULE_TYPE_URL,
     ];
+    assert_eq!(descriptor.commands.len(), expected.len());
     assert!(matches!(
         descriptor.commands[0].write_precondition,
         WritePrecondition::NoStream
@@ -35,13 +34,8 @@ fn descriptor_exports_the_native_commands_and_snapshot_policies() {
     for command in &descriptor.commands[1..] {
         assert!(matches!(command.write_precondition, WritePrecondition::StreamUnchanged));
     }
-    for (command, (type_url, cadence)) in descriptor.commands.iter().zip(expected) {
+    for (command, type_url) in descriptor.commands.iter().zip(expected) {
         assert_eq!(command.command_type, type_url);
-        let frequency = match command.snapshot_policy {
-            SnapshotPolicy::NoSnapshot => None,
-            SnapshotPolicy::Frequency(frequency) => Some(frequency),
-        };
-        assert_eq!(frequency, cadence.frequency().map(std::num::NonZeroU64::get));
     }
 }
 

@@ -12,6 +12,24 @@ error preserves the operation and its typed cause. The runtime also owns snapsho
 (`SnapshotPolicy`, `SnapshotFailurePolicy`), event headers (`Headers`, distinct from event
 payloads), and stream position semantics (`StreamPosition`, `ReadFrom`).
 
+The host chooses a snapshot policy once per execution. It can use the same
+cadence across commands and change it between executions.
+
+```rust
+let cadence = SnapshotCadence::every_events(config.snapshot_every_events);
+let result = CommandExecution::new(&events, &command)
+    .with_snapshot(Snapshots::new(&snapshots, cadence))
+    .with_task_runtime(TokioSnapshotTaskScheduler)
+    .execute()
+    .await?;
+```
+
+Zero selects `SnapshotCadence::Never`. An attached store still supplies snapshots
+for replay, but writes and repairs are disabled. With a positive cadence and
+`DiscardAndReplaySnapshotFailure`, the runtime replaces an unusable snapshot after
+a successful append even below the threshold. A custom `SnapshotPolicy<C>`
+receives `DecideSnapshot::discarded_snapshot` and chooses whether to repair it.
+
 This crate has no dependency on any specific storage backend; `trogon-decider-nats` is one
 adapter that implements its traits against NATS JetStream, and `#[cfg(feature =
 "test-support")]`'s `InMemoryStore` is another used only in tests.

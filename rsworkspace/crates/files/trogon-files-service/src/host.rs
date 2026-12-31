@@ -23,7 +23,7 @@ use trogon_decider_nats_server::{
 };
 use trogon_decider_runtime::{
     AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandId, CommandPrincipal, DecisionError,
-    ReplayError, Snapshots, StoreError, StreamPosition, TokioSnapshotTaskScheduler, UnauthorizedError,
+    ReplayError, SnapshotCadence, Snapshots, StoreError, StreamPosition, TokioSnapshotTaskScheduler, UnauthorizedError,
 };
 use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogon_files_domain::domain::{FileImportId, TenantAccount};
@@ -53,6 +53,7 @@ struct Inner {
     query_endpoint: QueryEndpoint,
     store: JetStreamStore<FileImportSubjects>,
     commands: StrictImportStore,
+    snapshot_cadence: SnapshotCadence,
     reader: FileImportReader,
     authorizer: FileImportAuthorizer,
     tenant: TenantAccount,
@@ -90,6 +91,7 @@ impl FilesHost {
         reader: FileImportReader,
         authorizer: FileImportAuthorizer,
         tenant: TenantAccount,
+        snapshot_cadence: SnapshotCadence,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -100,6 +102,7 @@ impl FilesHost {
                 reader,
                 authorizer,
                 tenant,
+                snapshot_cadence,
             }),
         }
     }
@@ -185,7 +188,7 @@ impl FilesHost {
     {
         let inner = &*self.inner;
         let mut execution = CommandExecution::new(&inner.commands, &command)
-            .with_snapshot(Snapshots::new(&inner.store, <C as Decider>::SNAPSHOT_CADENCE))
+            .with_snapshot(Snapshots::new(&inner.store, inner.snapshot_cadence))
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .with_command_id(input.command_id)
             .with_expected_revision(input.expected_revision)

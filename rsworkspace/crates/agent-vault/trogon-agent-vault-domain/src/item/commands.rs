@@ -2,11 +2,10 @@
 //! once; every later transition uses `StreamUnchanged` so two writers cannot both
 //! move the same item (ADR#0119, section 5).
 
-use trogon_decider::{Active, Decider, Decision, Events, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::{CardStage, ItemLifecycle, ItemState};
-use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{
     CaptureRef, CardEffect, CardExpiry, CardRejectionReason, DispatchId, ItemId, ItemKind, Label, LastFour,
     ProcessorTokenRef, ProfileId, ReplacementFailureReason, SecretRef, SecretVersion, SecretWriteFailure, UsageHint,
@@ -75,7 +74,6 @@ macro_rules! add_decider {
             type Event = v1alpha1::VaultItemEvent;
             type DecideError = AddItemError;
             const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
-            const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
             fn stream_id(&self) -> &Self::StreamId {
                 self.evidence.item_id()
@@ -302,7 +300,6 @@ macro_rules! item_decider {
             type Event = v1alpha1::VaultItemEvent;
             type DecideError = $error;
             const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-            const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
             fn stream_id(&self) -> &Self::StreamId {
                 &self.item_id

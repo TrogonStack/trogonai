@@ -46,7 +46,7 @@ event log, and the workflow is what the log captures over time. One aggregate,
 one stream, one module; wherever this ADR says "stream" or "aggregate" it
 means this same unit, never two different module boundaries. There is one
 module per stream, named for that stream.
-`commands` (with its nested `state`, `snapshot`, and `domain` submodules) and
+`commands` (with its nested `state` and `domain` submodules) and
 the read-side `processor` are subdivisions inside a stream, never top-level
 buckets that imply the whole crate is a single command model.
 
@@ -61,8 +61,6 @@ A stream module contains:
   - `commands/state`: the state's no-history `Default`, its `Evolve<Event>` replay
     and `Terminal` lifetime rules, and the checked restoration of the proto
     state payload. Shared replay helpers used by the read side also belong here.
-  - `commands/snapshot`: the snapshot policy only, for example the snapshot
-    frequency. It does not contain the snapshot codec.
   - `commands/domain`: the aggregate's value objects used as command inputs,
     one type per file. The event and state shapes are proto, so this module
     holds value objects, not event or state definitions.
@@ -73,7 +71,8 @@ A stream module contains:
 - The aggregate's persistence and command handler: the event store, stream and
   subject configuration, and the handler that executes commands against the
   store. These belong to the aggregate and live inside its module, next to the
-  commands they serve. They are not hoisted to the crate root.
+  commands they serve. The handler selects the snapshot policy for the stream
+  when configuring command execution. Commands can share one policy.
 
 A crate that owns exactly one aggregate places that aggregate at the crate root,
 so a root-level `commands/` reads correctly (`trogon-scheduler`: the crate is the
@@ -164,8 +163,8 @@ A domain with its own generated crate keeps its hand-written support module
 `trogonai-proto` has a codec; one that needs a codec moves to its own generated
 crate first. The consuming crate uses the generated event and state payload, with any
 state wrapper limited to the behavior described above. `trogon-scheduler` with `trogonai-scheduler-proto` is
-the reference; its `commands/snapshot.rs` is only the policy const because the codec
-lives in the generated crate.
+the reference. The host can change how often to snapshot without changing the
+codec or rebuilding the domain crate.
 
 ### Domain stays free of infrastructure
 
@@ -190,9 +189,9 @@ under that processor.
   `Evolve<Event>`, and `Terminal`. Do not add parallel domain enums or hand-written schema
   conversion ([ADR#0009](./0009-protocol-buffers-wire-contracts.md)).
 - The event and snapshot codec implementations live on the proto types, in the
-  crate that owns them, and depend on `trogon-decider-codec`. The consuming crate's
-  `commands/snapshot` module holds only the snapshot policy.
-- Keep the fold (`evolve`) separate from the snapshot policy.
+  crate that owns them, and depend on `trogon-decider-codec`.
+- Configure snapshot policy at the execution boundary. Keep it out of the
+  command definition and the fold (`evolve`).
 - Name a stream for the workflow it represents, expressed as a noun (a workflow
   made noun), not for the event-sourcing mechanism. Reject `Lifecycle`,
   `Manager`, `Service`, `Info`, and similar mechanism or filler qualifiers in

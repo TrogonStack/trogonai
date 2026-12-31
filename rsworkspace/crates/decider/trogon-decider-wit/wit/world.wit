@@ -1,5 +1,5 @@
-// 0.7.0 names the shared command payload command-diagnostic. Rebuild the host and guest together.
-package trogon:decider@0.7.0;
+// 0.8.0 moves snapshot cadence to the host. Rebuild the host and guest together.
+package trogon:decider@0.8.0;
 
 /// Contract every compiled Trogon decider component exports.
 interface handler {
@@ -69,29 +69,12 @@ interface handler {
     any,
   }
 
-  /// How often the host should persist a snapshot of the session's state for a command.
-  ///
-  /// Mirrors the host-side `SnapshotPolicy` implementations the native path selects through
-  /// `CommandSnapshotPolicy`, so a decider keeps one cadence across both execution paths.
-  variant snapshot-policy {
-    /// Never snapshot. The host does not call `session.snapshot` for this command.
-    no-snapshot,
-    /// Snapshot once at least this many events have been read or appended since the last one.
-    ///
-    /// Must be greater than zero; a host rejects the module at registration otherwise. A host may
-    /// also clamp the value up to a configured floor so a module cannot impose an arbitrary
-    /// snapshot-write rate on shared storage.
-    frequency(u64),
-  }
-
-  /// One command type a decider module handles, plus the policies its execution requires.
+  /// A command type the module handles and the guard it requires at append time.
   record command-spec {
     /// Persistent command type name this spec covers.
     command-type: string,
     /// Concurrency guard this command's events require on append.
     write-precondition: write-precondition,
-    /// Snapshot cadence the host applies after this command's events are appended.
-    snapshot-policy: snapshot-policy,
   }
 
   /// Static identity and command coverage of a compiled decider module, returned by `descriptor`.
@@ -139,8 +122,7 @@ interface handler {
 
     /// Serializes the session's current state, or `none` if the state is not snapshottable.
     ///
-    /// Cadence is not decided here: the host calls this only when the command's
-    /// `snapshot-policy` says a snapshot is due.
+    /// The host chooses when to request a snapshot and persists it only after a successful append.
     snapshot: func() -> option<list<u8>>;
   }
 }

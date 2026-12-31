@@ -1,6 +1,6 @@
 use trogon_credential_aggregate::proto::rotated_to_proto;
 use trogon_credential_domain::{CredentialKey, CredentialMetadata};
-use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{Active, Decider, Decision, WritePrecondition};
 use trogonai_gateway_proto::credentials::v1;
 
 use super::state::{CredentialDecideError, CredentialPhase, ensure_active_metadata, ensure_recorded_identity};
@@ -50,10 +50,4 @@ impl Decider for ActivateCredentialRotation {
             event: Some(rotated_to_proto(current_ref, &command.metadata).into()),
         }))
     }
-}
-
-impl CommandSnapshotPolicy for ActivateCredentialRotation {
-    type SnapshotPolicy = FrequencySnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 }

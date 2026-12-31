@@ -23,7 +23,6 @@ pub trait Decider: Sized {
     type DecideError: std::error::Error;
 
     const WRITE_PRECONDITION: WritePrecondition;
-    const SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::Never;
 
     fn stream_id(&self) -> &Self::StreamId;
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
@@ -36,7 +35,7 @@ The guest checks admission once per command. An existing outcome is a WIT
 `rejected` response with code `already-terminal`. The typed outcome stays in the guest.
 
 For snapshots the state also implements `StateSnapshot` to name its protobuf `Payload` type.
-The standard `From<Payload>` and `AsRef<Payload>` implementations restore the state and borrow
+The standard `TryFrom<Payload>` and `AsRef<Payload>` implementations restore the state and borrow
 the payload for encoding. Native stores keep using the protobuf payload type.
 
 `decide` returns a `Decision<Self>`, which is either a flat batch of events
@@ -68,7 +67,6 @@ export_decider!(
         module = "scheduler.schedules",
         version = "0.1.0",
         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
-        write_precondition = no_stream,
     },
     PauseSchedule {
         type_url = PAUSE_SCHEDULE_TYPE_URL,
@@ -92,8 +90,8 @@ for the wire command). Fields:
 - `stream_id` (optional): a `fn(&StreamId) -> String` that names the command's stream to the host,
   which uses the result as the event subject's last token. The default is `ToString::to_string`.
   Set it when the id's text form differs from the token its history is stored under.
-- `write_precondition` (optional): `any`, `stream_exists`, `no_stream`, or `default` (the
-  decider's own `Decider::WRITE_PRECONDITION`, which is also the default when omitted).
+
+The macro exports each command's required `Decider::WRITE_PRECONDITION` automatically.
 
 When a bundle has more than one command, `export_decider!` requires every command's `Decider`
 impl to share the canonical (first-listed) command's `State` and `Event` types, and asserts this
@@ -107,12 +105,12 @@ crate's location.
 
 ## WIT contract summary
 
-The `handler` interface in `trogon:decider@0.7.0` defines one session per
+The `handler` interface in `trogon:decider@0.8.0` defines one session per
 command attempt. Rebuild both the host and guest when upgrading. Existing
 snapshots keep their encoding.
 
 - `descriptor()` returns the module name, version and command specifications.
-  Each command declares its type, write precondition and snapshot policy.
+  Each command declares its type and write precondition. The host chooses the snapshot cadence.
 - `stream-id(command)` resolves the target stream or returns a `command-diagnostic`.
 - `constructor(snapshot)` returns `result<session, snapshot-restore-error>`.
   Only `none` starts from the initial state. Invalid bytes or a schema mismatch

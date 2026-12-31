@@ -18,8 +18,8 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, TROGON_EVENT_TYPE, read_snapshot, snapshot_key, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure,
-    FrequencySnapshot, Headers, ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure, Headers,
+    ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
 };
 use trogonai_board_coordination_proto::gateway_ingress::{GatewayIngressEventCase, state_v1, v1};
 
@@ -27,7 +27,7 @@ use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
 use crate::gateway_ingress::replayers::{GatewayIntegrationNotConsumedError, GatewayReplayOperator};
 use crate::gateway_ingress::{gateway_poison_action_command_id, gateway_poison_command_id, is_duplicate_event_id};
-use crate::snapshot::PAGE;
+use crate::snapshot::SNAPSHOT_CADENCE;
 use crate::{Store, board_id};
 use board_domain::gateway_ingress::GATEWAY_INGRESS_SUBJECT_SCOPE;
 
@@ -120,7 +120,7 @@ macro_rules! execute_gateway_poison {
             let result = Box::pin(
                 CommandExecution::new(&store, $command)
                     .with_headers(headers)
-                    .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                    .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
                     .with_task_runtime(TokioSnapshotTaskScheduler)
                     .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                     .with_conflict_retry(retry)
@@ -266,7 +266,7 @@ impl Store {
         let result = Box::pin(
             CommandExecution::new(&store, &command)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
@@ -305,7 +305,7 @@ impl Store {
         let result = Box::pin(
             CommandExecution::new(&store, &command)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)

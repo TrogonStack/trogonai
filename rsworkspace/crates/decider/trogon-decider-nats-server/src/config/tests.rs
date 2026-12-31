@@ -10,6 +10,7 @@ fn args() -> Args {
         queue_group: None,
         events_stream: None,
         snapshot_bucket: None,
+        snapshot_every_events: None,
         module_store: None,
         modules: Vec::new(),
         admission_limit: None,
@@ -40,6 +41,7 @@ fn the_defaults_are_a_complete_deployment_but_for_the_modules() {
     assert_eq!(config.queue_group, "q");
     assert_eq!(config.events_stream, "DECIDER_EVENTS");
     assert_eq!(config.snapshot_bucket, "DECIDER_SNAPSHOTS");
+    assert_eq!(config.snapshot_cadence, SnapshotCadence::every_events(32));
     assert_eq!(
         config.module_store,
         ModuleStore::ObjectStore("DECIDER_MODULES".to_owned())
@@ -47,6 +49,31 @@ fn the_defaults_are_a_complete_deployment_but_for_the_modules() {
     assert_eq!(config.admission_limit.as_usize(), 32);
     assert_eq!(config.replay_limit, None);
     assert_eq!(config.duplicate_window.as_duration(), Duration::from_secs(120));
+}
+
+#[test]
+fn the_host_can_change_or_disable_snapshot_writes_without_rebuilding_the_module() {
+    let env = InMemoryEnv::new();
+    env.set(ENV_DECIDER_SNAPSHOT_EVERY_EVENTS, "19");
+    let from_env = config(with_module(args()), &env).expect("an unsigned interval");
+    assert_eq!(from_env.snapshot_cadence, SnapshotCadence::every_events(19));
+
+    let args = Args::try_parse_from(["host", "--snapshot-every-events", "0"]).expect("zero disables writes");
+    let from_flag = config(with_module(args), &env).expect("the flag overrides the environment");
+    assert_eq!(from_flag.snapshot_cadence, SnapshotCadence::Never);
+}
+
+#[test]
+fn an_invalid_snapshot_interval_stops_startup() {
+    let env = InMemoryEnv::new();
+    env.set(ENV_DECIDER_SNAPSHOT_EVERY_EVENTS, "-1");
+    assert!(matches!(
+        config(with_module(args()), &env),
+        Err(ConfigError::NotANumber {
+            name: ENV_DECIDER_SNAPSHOT_EVERY_EVENTS,
+            ..
+        })
+    ));
 }
 
 #[test]

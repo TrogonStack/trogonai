@@ -1,14 +1,18 @@
+mod cadence;
 mod codec;
+mod policy;
 mod read_snapshot;
 mod write_snapshot;
 
 use crate::StreamPosition;
 
+pub use cadence::SnapshotCadence;
 pub use codec::{
     EncodedSnapshot, SnapshotDecodeError, SnapshotEncodeError, SnapshotEnvelopeDecodeError,
     SnapshotEnvelopeEncodeError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, decode_snapshot,
     encode_snapshot,
 };
+pub use policy::{DecideSnapshot, SnapshotDecision, SnapshotPolicy};
 pub use read_snapshot::{ReadSnapshotRequest, ReadSnapshotResponse, SnapshotRead};
 pub use trogon_decider_codec::{InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
 pub use write_snapshot::{SnapshotWrite, WriteSnapshotRequest, WriteSnapshotResponse};

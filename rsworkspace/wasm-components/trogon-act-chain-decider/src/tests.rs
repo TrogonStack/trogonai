@@ -3,12 +3,10 @@ use trogon_decider::testing::TestCase;
 
 use super::*;
 use __trogon_decider_bindings::WritePrecondition as GuestWritePrecondition;
-use __trogon_decider_bindings::{
-    CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy, SnapshotRestoreError,
-};
+use __trogon_decider_bindings::{CommandEnvelope, DecideError, Guest, GuestSession, SnapshotRestoreError};
 
 #[test]
-fn descriptor_keeps_the_act_commands_native_policies() {
+fn descriptor_keeps_the_act_commands_native_write_precondition() {
     let descriptor = Component::descriptor();
     assert_eq!(descriptor.commands.len(), 1);
     let command = &descriptor.commands[0];
@@ -17,7 +15,6 @@ fn descriptor_keeps_the_act_commands_native_policies() {
         command.write_precondition,
         GuestWritePrecondition::StreamUnchanged
     ));
-    assert!(matches!(command.snapshot_policy, SnapshotPolicy::NoSnapshot));
 }
 
 fn plan_envelope() -> CommandEnvelope {

@@ -50,7 +50,7 @@ trogon-decider-nats = { workspace = true }
 trogon-decider-nats-server = { workspace = true, optional = true }
 trogon-decider-runtime = { workspace = true }
 trogon-decider-wasm-runtime = { workspace = true, optional = true }
-trogon-scheduler-domain = { path = "../trogon-scheduler-domain", features = ["runtime-snapshot"] }
+trogon-scheduler-domain = { path = "../trogon-scheduler-domain" }
 trogonai-base-proto = { workspace = true, features = ["chrono"] }
 trogonai-scheduler-proto = { workspace = true, features = ["persistence"] }
 trogon-std = { workspace = true, features = ["uuid"] }

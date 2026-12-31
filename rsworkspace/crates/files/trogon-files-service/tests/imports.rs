@@ -16,7 +16,7 @@ use futures::StreamExt as _;
 use tokio_util::sync::CancellationToken;
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_nats_server::{CommandEndpoint, PrincipalPrefix, SubjectPrefix, TenantPosition, find_detail};
-use trogon_decider_runtime::CommandId;
+use trogon_decider_runtime::{CommandId, SnapshotCadence};
 use trogon_files_domain::domain::RecordableFailureReason;
 use trogon_files_domain::domain::{
     AbandonmentCause, AttemptNumber, ConnectionResourceName, DeclaredFile, DeliveryBudget, FetchFailureReason,
@@ -109,6 +109,7 @@ impl Harness {
                 sweeper: principal(SWEEPER),
             }),
             TenantAccount::new(TENANT).unwrap(),
+            SnapshotCadence::every_events(32),
         );
         let token = shutdown.clone();
         let serving = nats.clone();

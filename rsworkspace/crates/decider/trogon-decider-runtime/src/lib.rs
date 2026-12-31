@@ -22,6 +22,14 @@
 //! domain rejection as a storage problem, and it lets storage adapters stay
 //! focused on backend-specific read, append, and snapshot operations.
 //!
+//! # Snapshot Policy
+//!
+//! The application selects a [`SnapshotPolicy`] when starting an execution.
+//! Pass [`Snapshots::new`] a store and a [`SnapshotCadence`] to reuse the
+//! same threshold across commands. [`SnapshotCadence::Never`] still allows
+//! reads from an attached store. Omit [`CommandExecution::with_snapshot`]
+//! to replay from the beginning without accessing a snapshot store.
+//!
 //! # Event Replay Boundaries
 //!
 //! [`EventDecode::decode`] returns `Ok(Some(event))` for an owned event and
@@ -91,7 +99,7 @@ pub mod memory;
 mod replay_bounds;
 mod replay_chunk_size;
 mod replay_limit;
-/// Snapshot read/write contracts and payload codec traits.
+/// Snapshot policies, read/write contracts, and payload codec traits.
 pub mod snapshot;
 /// Reusable conformance checks for retained Decider event stores.
 #[cfg(feature = "test-support")]
@@ -113,14 +121,13 @@ pub use event::{Event, EventId, EventIdentity, StreamEvent};
 #[cfg(any(test, feature = "test-support"))]
 pub use execution::ImmediateSnapshotTaskScheduler;
 pub use execution::{
-    AdmissionError, CommandError, CommandExecution, CommandResult, CommandSnapshotPolicy, CommandSuccess,
-    DecideSnapshot, DiscardAndReplaySnapshotFailure, DrainableSnapshotTaskScheduler, EncodeError, ExecutionSnapshots,
-    FailOnSnapshotFailure, FrequencySnapshot, LoadReplayError, LoadReplayResult, NoSnapshot, ObservedExecution,
-    PreconditionConflictError, ReplayContext, ReplayError, ReplayLimitExceededError, RevisionAheadOfStream,
-    SnapshotAheadOfStreamError, SnapshotDecision, SnapshotFailure, SnapshotFailureContext, SnapshotFailureDecision,
-    SnapshotFailurePolicy, SnapshotPolicy, SnapshotTaskScheduler, Snapshots, StoreError, TokioSnapshotTaskScheduler,
-    WithoutSnapshotTaskScheduler, WithoutSnapshots, ensure_replay_within_limit, ensure_snapshot_not_ahead,
-    read_stream_for_execution, resolve_write_precondition,
+    AdmissionError, CommandError, CommandExecution, CommandResult, CommandSuccess, DiscardAndReplaySnapshotFailure,
+    DrainableSnapshotTaskScheduler, EncodeError, ExecutionSnapshots, FailOnSnapshotFailure, LoadReplayError,
+    LoadReplayResult, ObservedExecution, PreconditionConflictError, ReplayContext, ReplayError,
+    ReplayLimitExceededError, RevisionAheadOfStream, SnapshotAheadOfStreamError, SnapshotFailure,
+    SnapshotFailureContext, SnapshotFailureDecision, SnapshotFailurePolicy, SnapshotTaskScheduler, Snapshots,
+    StoreError, TokioSnapshotTaskScheduler, WithoutSnapshotTaskScheduler, WithoutSnapshots, ensure_replay_within_limit,
+    ensure_snapshot_not_ahead, read_stream_for_execution, resolve_write_precondition,
 };
 pub use headers::{FromEntriesError, HeaderName, HeaderNameError, HeaderValue, HeaderValueError, Headers};
 #[cfg(feature = "test-support")]
@@ -129,9 +136,9 @@ pub use replay_bounds::{ReplayBounds, ReplayCursor};
 pub use replay_chunk_size::{ReplayChunkSize, ReplayChunkSizeError};
 pub use replay_limit::{ReplayLimit, ReplayLimitError};
 pub use snapshot::{
-    InvalidSnapshotTypeNameError, ReadSnapshotRequest, ReadSnapshotResponse, Snapshot, SnapshotPayloadData,
-    SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotRead, SnapshotType, SnapshotTypeName, SnapshotWrite,
-    WriteSnapshotRequest, WriteSnapshotResponse,
+    DecideSnapshot, InvalidSnapshotTypeNameError, ReadSnapshotRequest, ReadSnapshotResponse, Snapshot, SnapshotCadence,
+    SnapshotDecision, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotPolicy, SnapshotRead,
+    SnapshotType, SnapshotTypeName, SnapshotWrite, WriteSnapshotRequest, WriteSnapshotResponse,
 };
 pub use stream::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, InvalidStreamPositionError, ReadAfterOverflowError,
@@ -143,7 +150,6 @@ pub use trogon_decider::testing;
 pub use trogon_decider::testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
 pub use trogon_decider::{
     Act, ActBuilder, Active, Decider, DeciderState, Decision, DecisionError, DecisionResult, Events, Evolve,
-    EvolveError, SnapshotCadence, SnapshotRestoreError, StateSnapshot, Terminal, TerminalOutcome, WritePrecondition,
-    evaluate_decision,
+    EvolveError, SnapshotRestoreError, StateSnapshot, Terminal, TerminalOutcome, WritePrecondition, evaluate_decision,
 };
 pub use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};

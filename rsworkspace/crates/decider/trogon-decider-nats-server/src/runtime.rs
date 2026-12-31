@@ -27,7 +27,7 @@ use trogon_decider_nats::{
 };
 use trogon_decider_runtime::{
     CommandAuthorizer, CommandPrincipal, ConcurrencyAdmission, DrainableSnapshotTaskScheduler, ReplayLimit,
-    SnapshotTaskScheduler as _,
+    SnapshotCadence, SnapshotTaskScheduler as _,
 };
 use trogon_decider_wasm_runtime::{
     CommandType, DeciderRegistry, DeciderRegistryHandle, LoadWasmDeciderError, ModuleName, RegisterModuleError,
@@ -157,6 +157,7 @@ pub struct DeciderHost {
     authorizer: Box<dyn CommandAuthorizer<CommandEnvelope> + Send + Sync>,
     stores: HashMap<ModuleName, JetStreamStore<ModuleEventSubjects>>,
     snapshots: DrainableSnapshotTaskScheduler,
+    snapshot_cadence: SnapshotCadence,
     admission: ConcurrencyAdmission,
     replay_limit: Option<ReplayLimit>,
     queries: Vec<QueryDispatcher>,
@@ -209,6 +210,7 @@ impl DeciderHost {
             authorizer: Box::new(AdmitAnyPrincipal),
             stores,
             snapshots: DrainableSnapshotTaskScheduler::new(),
+            snapshot_cadence: config.snapshot_cadence,
             admission: ConcurrencyAdmission::new(config.admission_limit),
             replay_limit: config.replay_limit,
             queries: Vec::new(),
@@ -280,7 +282,7 @@ impl DeciderHost {
         };
         let execution = WasmCommandExecution::new(&routed.module, store, routed.request.command())
             .with_headers(headers)
-            .with_snapshot_store(store, &self.snapshots)
+            .with_snapshot_store(store, &self.snapshots, self.snapshot_cadence)
             .with_expected_revision(routed.request.expected_revision())
             .with_replay_limit(self.replay_limit)
             .with_command_id(routed.request.command_id())

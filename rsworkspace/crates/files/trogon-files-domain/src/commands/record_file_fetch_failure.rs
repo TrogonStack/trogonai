@@ -1,4 +1,4 @@
-use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, FileImportId, RecordableFailureReason};
@@ -57,7 +57,6 @@ impl Decider for RecordFileFetchFailure {
     type Event = v1alpha1::FileImportEvent;
     type DecideError = RecordFileFetchFailureError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.file_import_id

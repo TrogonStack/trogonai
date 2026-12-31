@@ -129,7 +129,7 @@ fn decode(bytes: &[u8]) -> Result<Loaded, CodecError> {
 #[cfg(test)]
 mod tests {
     use trogon_agent_vault_domain::vault::VaultState;
-    use trogonai_proto::agent_vault::state_v1alpha1 as state;
+    use trogonai_agent_vault_proto::state_v1alpha1 as state;
 
     #[test]
     fn projection_json_cannot_bypass_snapshot_validation() {

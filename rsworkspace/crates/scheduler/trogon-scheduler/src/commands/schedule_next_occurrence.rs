@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
-use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{Active, Decider, Decision, WritePrecondition};
 use trogonai_base_proto::convert::timestamp_from_datetime;
 use trogonai_scheduler_proto::v1;
 
@@ -121,11 +121,6 @@ fn recurrence_event(
     };
 
     Ok(v1::ScheduleEvent { event: Some(event) })
-}
-
-impl CommandSnapshotPolicy for ScheduleNextOccurrence {
-    type SnapshotPolicy = FrequencySnapshot;
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::COMMAND_SNAPSHOT_POLICY;
 }
 
 #[cfg(test)]

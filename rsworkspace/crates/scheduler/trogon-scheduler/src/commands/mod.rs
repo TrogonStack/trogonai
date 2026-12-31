@@ -2,7 +2,6 @@ pub mod domain;
 mod occurrence_state;
 mod record_schedule_occurrence;
 mod schedule_next_occurrence;
-mod snapshot;
 
 pub use trogon_scheduler_domain::{
     CreateSchedule, CreateScheduleDecideError, EvolveError, PauseSchedule, PauseScheduleError, RemoveSchedule,

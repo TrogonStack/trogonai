@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_base_proto::convert::timestamp_from_datetime;
 use trogonai_files_proto::imports::v1alpha1;
 
@@ -78,7 +78,6 @@ impl Decider for AbandonFileImportAttempt {
     type Event = v1alpha1::FileImportEvent;
     type DecideError = AbandonFileImportAttemptError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.file_import_id

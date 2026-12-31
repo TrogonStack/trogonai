@@ -174,8 +174,7 @@ async fn a_no_stream_precondition_skips_the_live_jetstream_snapshot_read_and_rep
 
     let snapshot_scheduler = DrainableSnapshotTaskScheduler::new();
     WasmCommandExecution::new(&module, &store, &create_command(WITH_SNAPSHOT_SCHEDULE_ID))
-        .with_snapshot_store(&store, &snapshot_scheduler)
-        .with_snapshot_cadence(SnapshotCadence::every_events(1))
+        .with_snapshot_store(&store, &snapshot_scheduler, SnapshotCadence::every_events(1))
         .execute()
         .await
         .expect("seed schedule history and snapshot in JetStream");
@@ -192,7 +191,7 @@ async fn a_no_stream_precondition_skips_the_live_jetstream_snapshot_read_and_rep
     assert!(snapshot.snapshot.is_some());
 
     let Err(error) = WasmCommandExecution::new(&module, &store, &create_command(WITH_SNAPSHOT_SCHEDULE_ID))
-        .with_snapshot_store(&store, &snapshot_scheduler)
+        .with_snapshot_store(&store, &snapshot_scheduler, SnapshotCadence::Never)
         .execute()
         .await
     else {

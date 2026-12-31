@@ -2,31 +2,12 @@
 //! stream with `StreamUnchanged`, so two concurrent
 //! revokes of the last two administrators cannot both succeed.
 
-use std::num::NonZeroU64;
-
-use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_project_memberships_proto::v1alpha1;
 
 use crate::ids::{PrincipalId, ProjectId};
 use crate::role::ProjectRole;
 use crate::state::ProjectMembershipStateView;
-
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        constant_outside_constants_module,
-        reason = "command snapshot policy stays next to the command declarations"
-    )
-)]
-const SNAPSHOT_EVERY: NonZeroU64 = NonZeroU64::new(32).unwrap();
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        constant_outside_constants_module,
-        reason = "command snapshot policy stays next to the command declarations"
-    )
-)]
-const CADENCE: SnapshotCadence = SnapshotCadence::EveryEvents(SNAPSHOT_EVERY);
 
 fn membership_event(
     payload: impl Into<trogonai_project_memberships_proto::ProjectMembershipEventCase>,
@@ -66,7 +47,6 @@ impl Decider for EstablishProjectMembership {
     type Event = v1alpha1::ProjectMembershipEvent;
     type DecideError = EstablishProjectMembershipError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.project_id
@@ -132,7 +112,6 @@ impl Decider for GrantProjectRole {
     type Event = v1alpha1::ProjectMembershipEvent;
     type DecideError = GrantProjectRoleError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.project_id
@@ -212,7 +191,6 @@ impl Decider for RevokeProjectRole {
     type Event = v1alpha1::ProjectMembershipEvent;
     type DecideError = RevokeProjectRoleError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.project_id

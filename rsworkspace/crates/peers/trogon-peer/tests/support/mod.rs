@@ -36,7 +36,7 @@ pub fn enrolled(session: &str, seconds: i64) -> PeerState {
     )
 }
 pub fn renew_attachment(state: PeerState, session: &str, seconds: i64) -> PeerState {
-    let mut payload: trogonai_proto::peers::state_v1alpha1::PeerState = state.into();
+    let mut payload: trogonai_peers_proto::state_v1alpha1::PeerState = state.into();
     payload.attachment = enrolled(session, seconds).attachment.clone();
     PeerState::try_from(payload).unwrap()
 }

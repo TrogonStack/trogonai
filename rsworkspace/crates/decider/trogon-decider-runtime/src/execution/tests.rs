@@ -13,8 +13,8 @@ use super::*;
 use crate::{
     AdmissionLimit, AppendStreamResponse, AuthorizationDeniedError, ConcurrencyAdmission, Decision, EventData,
     EventDecode, EventEncode, EventIdentity, EventType, InvalidSnapshotTypeNameError, OverloadedError, PrincipalClaim,
-    PrincipalId, PrincipalKind, ReadSnapshotResponse, ReadStreamResponse, SnapshotType, SnapshotTypeName, StreamEvent,
-    UnauthorizedError, WriteSnapshotResponse,
+    PrincipalId, PrincipalKind, ReadSnapshotResponse, ReadStreamResponse, SnapshotCadence, SnapshotType,
+    SnapshotTypeName, StreamEvent, UnauthorizedError, WriteSnapshotResponse,
 };
 
 fn position(value: u64) -> StreamPosition {
@@ -309,18 +309,6 @@ impl Decider for TestCommand {
     }
 }
 
-impl CommandSnapshotPolicy for TestCommand {
-    type SnapshotPolicy = NoSnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = NoSnapshot;
-}
-
-impl CommandSnapshotPolicy for RequiredRegisterCommand {
-    type SnapshotPolicy = NoSnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = NoSnapshot;
-}
-
 impl Decider for RequiredRegisterCommand {
     type StreamId = str;
     type State = TestState;
@@ -340,12 +328,6 @@ impl Decider for RequiredRegisterCommand {
             TestState::Present { .. } => Err(TestDecisionError::AlreadyRegistered),
         }
     }
-}
-
-impl CommandSnapshotPolicy for ExistingOnlyCommand {
-    type SnapshotPolicy = NoSnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = NoSnapshot;
 }
 
 impl Decider for ExistingOnlyCommand {
@@ -1069,7 +1051,7 @@ fn restores_from_snapshot_and_reads_only_delta_after_snapshot_position() {
 
     let result = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .execute(),
     )
     .unwrap();
@@ -1086,27 +1068,49 @@ fn restores_from_snapshot_and_reads_only_delta_after_snapshot_position() {
 }
 
 #[test]
-fn command_snapshot_policy_allows_store_shorthand() {
-    let runtime = FakeRuntime {
-        stream_position: position(1),
-        ..Default::default()
-    };
-    let command = TestCommand::new("alpha", TestAction::Register);
+fn a_borrowed_policy_can_cover_multiple_commands_sharing_state() {
+    struct WhenDisabled;
 
-    let result = block_on(
-        CommandExecution::new(&runtime, &command)
-            .with_snapshot(&runtime)
-            .with_task_runtime(ImmediateSnapshotTaskScheduler)
+    impl<C: Decider<State = TestState>> SnapshotPolicy<C> for WhenDisabled {
+        fn decide_snapshot(&self, context: DecideSnapshot<'_, C>) -> SnapshotDecision {
+            match context.state {
+                TestState::Present { enabled: false } => SnapshotDecision::Take,
+                _ => SnapshotDecision::Skip,
+            }
+        }
+    }
+
+    let policy = WhenDisabled;
+    let runtime = FakeRuntime::default();
+    let register = RequiredRegisterCommand::new("alpha");
+    let registered = block_on(
+        CommandExecution::new(&runtime, &register)
+            .with_snapshot(test_snapshots(&runtime, &policy))
             .execute(),
     )
     .unwrap();
-
-    assert_eq!(result.state(), &TestState::Present { enabled: true });
-    assert_eq!(
-        runtime.loaded_stream_ids.lock().unwrap().as_slice(),
-        &["alpha".to_string()]
-    );
     assert!(runtime.written_snapshots.lock().unwrap().is_empty());
+
+    let runtime = FakeRuntime {
+        current_position: Some(registered.stream_position()),
+        stream_events: vec![stream_event(1, registered.events().first().clone())],
+        stream_position: position(2),
+        ..runtime
+    };
+    let disable = TestCommand::new("alpha", TestAction::Disable);
+    let disabled = block_on(
+        CommandExecution::new(&runtime, &disable)
+            .with_snapshot(test_snapshots(&runtime, &policy))
+            .execute(),
+    )
+    .unwrap();
+    assert_eq!(
+        runtime.written_snapshots.lock().unwrap().as_slice(),
+        &[Snapshot::new(
+            disabled.stream_position(),
+            TestState::Present { enabled: false }
+        )]
+    );
 }
 
 #[test]
@@ -1120,7 +1124,7 @@ fn errors_when_snapshot_is_ahead_of_stream() {
 
     let error = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .execute(),
     )
     .unwrap_err();
@@ -1145,7 +1149,7 @@ fn errors_when_snapshot_exists_without_stream_history() {
 
     let error = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .execute(),
     )
     .unwrap_err();
@@ -1170,7 +1174,7 @@ fn fail_on_snapshot_failure_policy_still_errors_on_ahead_of_stream() {
 
     let error = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .with_snapshot_failure_policy(FailOnSnapshotFailure)
             .execute(),
     )
@@ -1196,7 +1200,7 @@ fn fail_on_snapshot_failure_policy_still_errors_on_read_failure() {
 
     let error = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .with_snapshot_failure_policy(FailOnSnapshotFailure)
             .execute(),
     )
@@ -1227,7 +1231,7 @@ fn discard_and_replay_recovers_from_snapshot_ahead_of_stream() {
 
     let result = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(100)))
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
             .execute(),
     )
@@ -1273,7 +1277,7 @@ fn discard_and_replay_recovery_rejects_when_the_full_replay_exceeds_the_limit() 
     let error = block_on(
         CommandExecution::new(&runtime, &command)
             .with_replay_limit(limit)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(100)))
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
             .execute(),
     )
@@ -1312,7 +1316,7 @@ fn discard_and_replay_recovery_succeeds_when_the_full_replay_is_within_the_limit
     let result = block_on(
         CommandExecution::new(&runtime, &command)
             .with_replay_limit(limit)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(100)))
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
             .execute(),
     )
@@ -1344,7 +1348,7 @@ fn discard_and_replay_recovers_from_snapshot_read_failure() {
 
     let result = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(100)))
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
             .execute(),
     )
@@ -1495,7 +1499,7 @@ fn propagates_decision_failures() {
 
     let error = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(1)))
             .execute(),
     )
     .unwrap_err();
@@ -1504,6 +1508,7 @@ fn propagates_decision_failures() {
         error,
         CommandError::Decision(DecisionError::Rejected(TestDecisionError::AlreadyRegistered))
     ));
+    assert!(runtime.written_snapshots.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -1517,7 +1522,7 @@ fn reports_the_observed_position_with_a_decision_failure() {
 
     let observed = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .execute_observed(),
     );
 
@@ -1558,7 +1563,7 @@ fn propagates_already_disabled_decision_failures() {
 
     let error = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .execute(),
     )
     .unwrap_err();
@@ -1581,7 +1586,7 @@ fn an_empty_cursor_guards_the_entire_act_without_loading_history() {
     let result = block_on(
         CommandExecution::new(&runtime, &command)
             .expect_empty_stream()
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .execute(),
     )
     .unwrap();
@@ -1703,7 +1708,7 @@ fn encodes_emitted_events_and_returns_stream_position() {
 
     let result = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .execute(),
     )
     .unwrap();
@@ -1731,7 +1736,7 @@ fn builder_applies_headers_and_event_id_generator_with_snapshots() {
 
     let _ = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .with_headers(headers)
             .with_event_id_generator(FixedUuidGenerator(event_id))
             .execute(),
@@ -1949,7 +1954,7 @@ fn expected_revision_on_a_creation_command_conflicts_before_any_snapshot_read() 
 
     let error = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .with_expected_revision(position(1))
             .execute(),
     )
@@ -2008,7 +2013,7 @@ fn no_stream_command_with_snapshots_skips_snapshot_and_stream_reads() {
 
     let result = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .execute(),
     )
     .unwrap();
@@ -2032,7 +2037,7 @@ fn no_stream_command_with_snapshots_writes_snapshot_when_policy_takes() {
 
     let result = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, FrequencySnapshot::new(NonZeroU64::MIN)))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(1)))
             .execute(),
     )
     .unwrap();
@@ -2072,7 +2077,7 @@ fn propagates_snapshot_read_failures() {
 
     let error = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .execute(),
     )
     .unwrap_err();
@@ -2109,7 +2114,7 @@ fn writes_snapshot_when_policy_requests_it() {
 
     let result = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(Snapshots::new(&runtime, FrequencySnapshot::new(NonZeroU64::MIN)))
+            .with_snapshot(Snapshots::new(&runtime, SnapshotCadence::every_events(1)))
             .with_task_runtime(ImmediateSnapshotTaskScheduler)
             .execute(),
     )
@@ -2123,52 +2128,38 @@ fn writes_snapshot_when_policy_requests_it() {
 }
 
 #[test]
-fn frequency_snapshot_writes_after_enough_replayed_and_emitted_events() {
-    const EVERY_TWO_EVENTS: NonZeroU64 = NonZeroU64::new(2).expect("snapshot cadence must be non-zero");
-    assert_eq!(FrequencySnapshot::new(EVERY_TWO_EVENTS).frequency(), EVERY_TWO_EVENTS);
-    let runtime = FakeRuntime {
-        current_position: Some(position(1)),
-        stream_events: vec![stream_event(
-            1,
-            TestEvent::Registered {
-                id: "alpha".to_string(),
-            },
-        )],
-        stream_position: position(3),
-        ..Default::default()
-    };
+fn cadence_changes_snapshot_writes_without_changing_the_command_result() {
     let command = TestCommand::new("alpha", TestAction::Disable);
-
-    let _ = block_on(
-        CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, FrequencySnapshot::new(EVERY_TWO_EVENTS)))
-            .execute(),
-    )
-    .unwrap();
-
-    assert_eq!(
-        runtime.written_snapshots.lock().unwrap().as_slice(),
-        &[Snapshot::new(position(3), TestState::Present { enabled: false })]
-    );
-}
-
-#[test]
-fn frequency_snapshot_skips_before_enough_replayed_and_emitted_events() {
-    const EVERY_TWO_EVENTS: NonZeroU64 = NonZeroU64::new(2).expect("snapshot cadence must be non-zero");
-    let runtime = FakeRuntime {
-        stream_position: position(2),
-        ..Default::default()
+    let run = |cadence| {
+        let runtime = FakeRuntime {
+            current_position: Some(position(1)),
+            stream_events: vec![stream_event(
+                1,
+                TestEvent::Registered {
+                    id: "alpha".to_string(),
+                },
+            )],
+            stream_position: position(3),
+            ..Default::default()
+        };
+        let result = block_on(
+            CommandExecution::new(&runtime, &command)
+                .with_snapshot(test_snapshots(&runtime, cadence))
+                .execute(),
+        )
+        .unwrap();
+        let snapshots = runtime.written_snapshots.lock().unwrap().clone();
+        (result, snapshots)
     };
-    let command = TestCommand::new("alpha", TestAction::Register);
 
-    let _ = block_on(
-        CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, FrequencySnapshot::new(EVERY_TWO_EVENTS)))
-            .execute(),
-    )
-    .unwrap();
-
-    assert!(runtime.written_snapshots.lock().unwrap().is_empty());
+    let (due, written) = run(SnapshotCadence::every_events(2));
+    let (below_threshold, skipped) = run(SnapshotCadence::every_events(3));
+    assert_eq!(due, below_threshold);
+    assert_eq!(
+        written,
+        [Snapshot::new(position(3), TestState::Present { enabled: false })]
+    );
+    assert!(skipped.is_empty());
 }
 
 #[test]
@@ -2181,7 +2172,7 @@ fn does_not_write_snapshot_when_policy_skips_it() {
 
     let _ = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .execute(),
     )
     .unwrap();
@@ -2200,7 +2191,7 @@ fn does_not_fail_committed_command_when_snapshot_write_fails() {
 
     let result = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, FrequencySnapshot::new(NonZeroU64::MIN)))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(1)))
             .execute(),
     )
     .unwrap();
@@ -2410,7 +2401,7 @@ fn replay_limit_exceeded_fails_before_folding_with_snapshot() {
 
     let error = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .with_replay_limit(limit)
             .execute(),
     )
@@ -3371,7 +3362,7 @@ fn a_chunked_replay_resumes_from_a_snapshot_and_still_walks_the_rest() {
 
     let result = block_on(
         CommandExecution::new(&runtime, &command)
-            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .with_replay_chunk_size(chunk_size(2))
             .execute(),
     )

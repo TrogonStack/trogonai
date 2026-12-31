@@ -270,29 +270,5 @@ pub enum WritePreconditionTag {
     Any,
 }
 
-/// Projects the native [`trogon_decider::SnapshotCadence`] into the guest-side
-/// [`SnapshotPolicyTag`].
-///
-/// The WIT `frequency` case carries a plain `u64`, so a cadence that never snapshots crosses as
-/// [`SnapshotPolicyTag::NoSnapshot`] rather than as a zero frequency.
-pub fn map_snapshot_cadence(value: trogon_decider::SnapshotCadence) -> SnapshotPolicyTag {
-    match value.frequency() {
-        None => SnapshotPolicyTag::NoSnapshot,
-        Some(frequency) => SnapshotPolicyTag::Frequency(frequency.get()),
-    }
-}
-
-/// Guest-side mirror of the WIT `snapshot-policy` variant.
-///
-/// Carries the same per-crate binding constraint as [`WritePreconditionTag`]: callers convert it
-/// into their generated `SnapshotPolicy` type (see `map_snapshot_policy_tag` in
-/// `trogon-decider-guest-macros`).
-pub enum SnapshotPolicyTag {
-    /// The host never snapshots this command's state.
-    NoSnapshot,
-    /// The host snapshots once this many events accumulate since the last snapshot.
-    Frequency(u64),
-}
-
 #[cfg(test)]
 mod tests;

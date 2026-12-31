@@ -25,15 +25,17 @@ pub use store_error::StoreError;
 use crate::admission::{CommandAdmission, WithoutAdmission};
 use crate::authorization::{CommandAuthorizer, CommandPrincipal, WithoutAuthorization};
 use crate::constants::METER_NAME;
-use crate::snapshot::{ReadSnapshotRequest, Snapshot, SnapshotRead, SnapshotType, SnapshotWrite, WriteSnapshotRequest};
+use crate::snapshot::{
+    DecideSnapshot, ReadSnapshotRequest, Snapshot, SnapshotDecision, SnapshotPolicy, SnapshotRead, SnapshotType,
+    SnapshotWrite, WriteSnapshotRequest,
+};
 use crate::stream::{
     AppendFailure, AppendStreamRequest, ReadAfterOverflowError, ReadFrom, ReadStreamRequest, ReadStreamResponse,
     StreamAppend, StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use crate::{
     ConflictRetryLimit, Decider, Event, EventDecode, EventEncode, EventId, EventIdentity, EventType, Events, Evolve,
-    EvolveError, Headers, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, SnapshotCadence, StreamEvent,
-    WritePrecondition,
+    EvolveError, Headers, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, StreamEvent, WritePrecondition,
 };
 use trogon_decider::{DecisionError, SnapshotRestoreError, StateSnapshot, TerminalOutcome, evaluate_decision};
 use trogon_semconv::{attribute, metric, span};
@@ -48,7 +50,6 @@ use tracing::Instrument;
 use std::{
     borrow::Borrow,
     future::Future,
-    num::NonZeroU64,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
@@ -304,125 +305,6 @@ impl SnapshotTaskScheduler for ImmediateSnapshotTaskScheduler {
         let handle = std::thread::spawn(move || futures::executor::block_on(task));
         if handle.join().is_err() {
             tracing::warn!("test snapshot task panicked");
-        }
-    }
-}
-
-/// Outcome of consulting a [`SnapshotPolicy`] after a successful command execution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SnapshotDecision {
-    /// Do not take a snapshot for this execution.
-    Skip,
-    /// Take a snapshot for this execution.
-    Take,
-}
-
-/// Context passed to a [`SnapshotPolicy`] so it can decide whether to snapshot.
-#[derive(Debug, Clone, Copy)]
-pub struct DecideSnapshot<'a, C: Decider> {
-    /// The command that produced the execution result.
-    pub command: &'a C,
-    /// The stream high-watermark after the append that may trigger a snapshot.
-    ///
-    /// Use this as the position for a new snapshot if the policy decides to snapshot.
-    /// Do not use it as a gapless event count.
-    pub stream_position: StreamPosition,
-    /// Snapshot position before this execution replayed trailing events.
-    ///
-    /// `None` means execution started without a snapshot.
-    pub snapshot_position: Option<StreamPosition>,
-    /// State after replaying history and applying the newly decided events.
-    pub state: &'a C::State,
-    /// Events decided by this execution, already appended to the stream.
-    pub events: &'a Events<C::Event>,
-    /// Number of persisted stream events read after the snapshot position.
-    pub replayed_event_count: u64,
-}
-
-/// Decides whether a command execution should take a snapshot after it appends events.
-pub trait SnapshotPolicy<C: Decider> {
-    /// Decides whether to take a snapshot for the given execution context.
-    fn decide_snapshot(&self, context: DecideSnapshot<'_, C>) -> SnapshotDecision;
-}
-
-/// Associates a [`Decider`] with the [`SnapshotPolicy`] its command executions
-/// should use, so callers can build a configured [`Snapshots`] without
-/// repeating the policy at every call site.
-pub trait CommandSnapshotPolicy: Decider
-where
-    Self::State: StateSnapshot,
-    <Self::State as StateSnapshot>::Payload: SnapshotType,
-{
-    /// The snapshot policy this decider's command executions use.
-    type SnapshotPolicy: SnapshotPolicy<Self>;
-
-    /// The snapshot policy instance this decider's command executions use.
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy;
-
-    /// Builds the [`Snapshots`] configuration for this decider from a snapshot store.
-    fn snapshots<'a, S>(snapshot_store: &'a S) -> Snapshots<'a, S, Self::SnapshotPolicy> {
-        Snapshots::new(snapshot_store, Self::SNAPSHOT_POLICY)
-    }
-}
-
-/// Applies the cadence a decider declares through
-/// [`Decider::SNAPSHOT_CADENCE`](trogon_decider::Decider::SNAPSHOT_CADENCE).
-///
-/// Prefer this over [`NoSnapshot`] or [`FrequencySnapshot`] when a decider also runs on the
-/// sandboxed path: the WASM host reads the same declaration out of the module descriptor, so
-/// selecting it here is what keeps the two paths on one cadence.
-///
-/// ```ignore
-/// impl CommandSnapshotPolicy for PauseSchedule {
-///     type SnapshotPolicy = SnapshotCadence;
-///     const SNAPSHOT_POLICY: SnapshotCadence = Self::SNAPSHOT_CADENCE;
-/// }
-/// ```
-impl<C: Decider> SnapshotPolicy<C> for SnapshotCadence {
-    fn decide_snapshot(&self, context: DecideSnapshot<'_, C>) -> SnapshotDecision {
-        if self.is_due(context.replayed_event_count + context.events.len() as u64) {
-            SnapshotDecision::Take
-        } else {
-            SnapshotDecision::Skip
-        }
-    }
-}
-
-/// A [`SnapshotPolicy`] that never takes a snapshot.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NoSnapshot;
-
-impl<C: Decider> SnapshotPolicy<C> for NoSnapshot {
-    fn decide_snapshot(&self, _context: DecideSnapshot<'_, C>) -> SnapshotDecision {
-        SnapshotDecision::Skip
-    }
-}
-
-/// A [`SnapshotPolicy`] that takes a snapshot once at least `frequency` events
-/// have been read or appended since the last snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FrequencySnapshot {
-    frequency: NonZeroU64,
-}
-
-impl FrequencySnapshot {
-    /// Creates a policy that snapshots every `frequency` events.
-    pub const fn new(frequency: NonZeroU64) -> Self {
-        Self { frequency }
-    }
-
-    /// Returns the configured snapshot frequency.
-    pub const fn frequency(self) -> NonZeroU64 {
-        self.frequency
-    }
-}
-
-impl<C: Decider> SnapshotPolicy<C> for FrequencySnapshot {
-    fn decide_snapshot(&self, context: DecideSnapshot<'_, C>) -> SnapshotDecision {
-        if context.replayed_event_count + context.events.len() as u64 >= self.frequency.get() {
-            SnapshotDecision::Take
-        } else {
-            SnapshotDecision::Skip
         }
     }
 }
@@ -789,8 +671,7 @@ pub struct ReplayContext<State> {
     stream_events: Vec<StreamEvent>,
     /// Stream high-watermark observed by the read that produced `stream_events`.
     current_position: Option<StreamPosition>,
-    /// A stored snapshot could not be trusted and was thrown away, so this execution owes the
-    /// store a replacement whatever the [`SnapshotPolicy`] would otherwise decide.
+    /// The policy can replace the discarded snapshot after a successful append.
     discarded_snapshot: bool,
 }
 
@@ -894,11 +775,8 @@ where
     where
         E: StreamRead<C::StreamId>;
 
-    /// Persists the state this execution ended at, if the configuration keeps any.
-    ///
-    /// `discarded_snapshot` reports that [`load_replay_context`](Self::load_replay_context) threw
-    /// away a snapshot it could not trust.
-    fn store(&self, stream_id: &C::StreamId, discarded_snapshot: bool, context: DecideSnapshot<'_, C>);
+    /// Schedules a snapshot when the policy requests one after a successful append.
+    fn store(&self, stream_id: &C::StreamId, context: DecideSnapshot<'_, C>);
 }
 
 /// Marks a [`CommandExecution`] that has not been configured with a
@@ -947,7 +825,7 @@ where
         })
     }
 
-    fn store(&self, _stream_id: &C::StreamId, _discarded_snapshot: bool, _context: DecideSnapshot<'_, C>) {}
+    fn store(&self, _stream_id: &C::StreamId, _context: DecideSnapshot<'_, C>) {}
 }
 
 /// Marks a [`Snapshots`] configuration that has not been given a
@@ -1144,81 +1022,17 @@ where
         })
     }
 
-    fn store(&self, stream_id: &C::StreamId, discarded_snapshot: bool, context: DecideSnapshot<'_, C>) {
-        if discarded_snapshot {
-            // The discarded snapshot is still sitting in the store at this
-            // stream id. The normal policy might choose to skip a snapshot
-            // this time, which would leave that stale or undecodable payload
-            // in place for the next execution to trip over again. Writing
-            // unconditionally here overwrites it with a snapshot the recovered
-            // execution can trust.
+    fn store(&self, stream_id: &C::StreamId, context: DecideSnapshot<'_, C>) {
+        let position = context.stream_position;
+        let state = context.state;
+        if self.policy.decide_snapshot(context) == SnapshotDecision::Take {
             schedule_snapshot_write(
                 &self.schedule_snapshot_task,
                 self.snapshot_store,
                 stream_id,
-                Snapshot::new(context.stream_position, context.state.as_ref().clone()),
+                Snapshot::new(position, state.as_ref().clone()),
             );
-        } else {
-            maybe_take_snapshot(self, stream_id, context);
         }
-    }
-}
-
-/// Converts a value into a [`Snapshots`] configuration for a [`Decider`].
-///
-/// Implemented for a plain snapshot store reference (using the decider's
-/// [`CommandSnapshotPolicy`]) and for an already-built [`Snapshots`], so
-/// [`CommandExecution::with_snapshot`] can accept either.
-pub trait IntoSnapshots<'a, C>: Sized
-where
-    C: Decider,
-{
-    /// The resulting configuration's snapshot store type.
-    type Store;
-    /// The resulting configuration's snapshot policy type.
-    type Policy;
-    /// The resulting configuration's snapshot task scheduler type.
-    type SnapshotTaskScheduler;
-    /// The resulting configuration's snapshot failure policy type.
-    type FailurePolicy;
-
-    /// Builds the [`Snapshots`] configuration.
-    fn into_snapshots(
-        self,
-    ) -> Snapshots<'a, Self::Store, Self::Policy, Self::SnapshotTaskScheduler, Self::FailurePolicy>;
-}
-
-impl<'a, C, S, P, Spawn, F> IntoSnapshots<'a, C> for Snapshots<'a, S, P, Spawn, F>
-where
-    C: Decider,
-{
-    type Store = S;
-    type Policy = P;
-    type SnapshotTaskScheduler = Spawn;
-    type FailurePolicy = F;
-
-    fn into_snapshots(
-        self,
-    ) -> Snapshots<'a, Self::Store, Self::Policy, Self::SnapshotTaskScheduler, Self::FailurePolicy> {
-        self
-    }
-}
-
-impl<'a, C, S> IntoSnapshots<'a, C> for &'a S
-where
-    C: CommandSnapshotPolicy,
-    C::State: StateSnapshot,
-    <C::State as StateSnapshot>::Payload: SnapshotType,
-{
-    type Store = S;
-    type Policy = C::SnapshotPolicy;
-    type SnapshotTaskScheduler = WithoutSnapshotTaskScheduler;
-    type FailurePolicy = FailOnSnapshotFailure;
-
-    fn into_snapshots(
-        self,
-    ) -> Snapshots<'a, Self::Store, Self::Policy, Self::SnapshotTaskScheduler, Self::FailurePolicy> {
-        C::snapshots(self)
     }
 }
 
@@ -1279,37 +1093,21 @@ impl<'a, E, C, G, A, Auth> CommandExecution<'a, E, C, WithoutSnapshots, G, A, Au
 where
     C: Decider,
 {
-    /// Configures this execution to read and write snapshots, accepting
-    /// either a bare snapshot store (using the decider's
-    /// [`CommandSnapshotPolicy`]) or an explicitly built [`Snapshots`].
-    #[allow(clippy::type_complexity)]
-    pub fn with_snapshot<I>(
+    /// Configures the snapshot store and policy for this execution and all its retries.
+    /// Set the write scheduler with [`with_task_runtime`](CommandExecution::with_task_runtime).
+    pub fn with_snapshot<S, P, Spawn, F>(
         self,
-        snapshots: I,
-    ) -> CommandExecution<
-        'a,
-        E,
-        C,
-        Snapshots<
-            'a,
-            <I as IntoSnapshots<'a, C>>::Store,
-            <I as IntoSnapshots<'a, C>>::Policy,
-            <I as IntoSnapshots<'a, C>>::SnapshotTaskScheduler,
-            <I as IntoSnapshots<'a, C>>::FailurePolicy,
-        >,
-        G,
-        A,
-        Auth,
-    >
+        snapshots: Snapshots<'a, S, P, Spawn, F>,
+    ) -> CommandExecution<'a, E, C, Snapshots<'a, S, P, Spawn, F>, G, A, Auth>
     where
-        I: IntoSnapshots<'a, C>,
+        P: SnapshotPolicy<C>,
     {
         CommandExecution {
             event_store: self.event_store,
             command: self.command,
             expected_revision: self.expected_revision,
             expect_empty: self.expect_empty,
-            snapshots: snapshots.into_snapshots(),
+            snapshots,
             headers: self.headers,
             command_id: self.command_id,
             event_id_generator: self.event_id_generator,
@@ -1643,13 +1441,10 @@ where
     /// replays the events recorded after it, decides, and appends the result
     /// under the resolved write precondition.
     ///
-    /// What the surrounding configuration adds is the snapshot half. Without
-    /// [`with_snapshot`](Self::with_snapshot) the stream is replayed from the
-    /// beginning and nothing is persisted. With it, a snapshot is loaded so
-    /// only the events after it are replayed, and a new one is scheduled when
-    /// the configured [`SnapshotPolicy`] decides to take it. A snapshot the
-    /// [`SnapshotFailurePolicy`] cannot trust is discarded, replayed past, and
-    /// replaced.
+    /// Without [`with_snapshot`](Self::with_snapshot), replay starts at the beginning.
+    /// With a store attached, replay can resume from a snapshot. [`SnapshotFailurePolicy`]
+    /// controls recovery from unusable snapshots. After a successful append,
+    /// [`SnapshotPolicy`] controls all writes, including repairs.
     ///
     /// A [`with_admission`](Self::with_admission) limiter, if one is
     /// configured, gates all of that: the permit is taken before the first
@@ -1813,8 +1608,8 @@ where
 
         self.snapshots.store(
             stream_id,
-            discarded_snapshot,
             DecideSnapshot {
+                discarded_snapshot,
                 command: self.command,
                 stream_position: success.stream_position,
                 snapshot_position,
@@ -1926,35 +1721,6 @@ pub fn ensure_snapshot_not_ahead(
             snapshot_position,
             stream_position,
         }),
-    }
-}
-
-fn maybe_take_snapshot<S, C, P, Spawn, F>(
-    snapshots: &Snapshots<'_, S, P, Spawn, F>,
-    stream_id: &C::StreamId,
-    context: DecideSnapshot<'_, C>,
-) where
-    C: Decider,
-    C::State: StateSnapshot + Send + 'static,
-    <C::State as StateSnapshot>::Payload: Clone + SnapshotType + Send + 'static,
-    C::StreamId: std::fmt::Display + ToOwned,
-    <C::StreamId as ToOwned>::Owned: Borrow<C::StreamId> + Send + 'static,
-    S: Clone + SnapshotWrite<<C::State as StateSnapshot>::Payload, C::StreamId> + 'static,
-    S::Error: std::fmt::Display + Send + 'static,
-    P: SnapshotPolicy<C>,
-    Spawn: SnapshotTaskScheduler + Send + Sync,
-{
-    let stream_position = context.stream_position;
-    let state = context.state;
-    let snapshot_decision = snapshots.policy.decide_snapshot(context);
-
-    if snapshot_decision == SnapshotDecision::Take {
-        schedule_snapshot_write(
-            &snapshots.schedule_snapshot_task,
-            snapshots.snapshot_store,
-            stream_id,
-            Snapshot::new(stream_position, state.as_ref().clone()),
-        );
     }
 }
 

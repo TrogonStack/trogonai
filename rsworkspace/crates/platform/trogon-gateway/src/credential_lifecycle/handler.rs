@@ -14,7 +14,8 @@ use trogon_credential_domain::{
 };
 use trogon_decider_runtime::{
     CommandError, CommandExecution, CommandSuccess, DecisionError, ReadFrom, ReadStreamRequest, ReplayError,
-    SnapshotRead, SnapshotWrite, StreamAppend, StreamPosition, StreamRead, TokioSnapshotTaskScheduler,
+    SnapshotCadence, SnapshotRead, SnapshotWrite, Snapshots, StreamAppend, StreamPosition, StreamRead,
+    TokioSnapshotTaskScheduler,
 };
 use trogon_secret_store::{
     SecretDestroyReason, SecretStoreDestroy, SecretStoreError, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke,
@@ -24,7 +25,7 @@ use trogon_semconv::{attribute, metric};
 use trogon_std::SecretString;
 use trogonai_gateway_proto::credentials::{CredentialEventPayloadError, CredentialStateSnapshotCase, state_v1, v1};
 
-use super::constants::CREDENTIAL_LOCK_STRIPES;
+use super::constants::{CREDENTIAL_LOCK_STRIPES, CREDENTIAL_SNAPSHOT_CADENCE};
 use crate::constants::METER_NAME;
 use crate::credential::commands::state::{CredentialPhase, CredentialState};
 use crate::credential::{
@@ -224,6 +225,10 @@ impl<EventStore, Secrets> CredentialHandler<EventStore, Secrets> {
             secrets,
             write_locks: CredentialWriteLocks::new(),
         }
+    }
+
+    fn snapshots(&self) -> Snapshots<'_, EventStore, SnapshotCadence> {
+        Snapshots::new(&self.event_store, CREDENTIAL_SNAPSHOT_CADENCE)
     }
 }
 
@@ -546,7 +551,7 @@ where
                     &self.event_store,
                     &RecordCredentialWriteFailure::new(CredentialKey::from(&credential_ref), reason),
                 )
-                .with_snapshot(&self.event_store)
+                .with_snapshot(self.snapshots())
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .execute()
                 .await
@@ -567,7 +572,7 @@ where
             }
         }
         let result = CommandExecution::new(&self.event_store, &ActivateCredentialWrite::new(metadata))
-            .with_snapshot(&self.event_store)
+            .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
             .await
@@ -589,7 +594,7 @@ where
                     &self.event_store,
                     &RecordCredentialRotationFailure::new(command.active_ref, reason),
                 )
-                .with_snapshot(&self.event_store)
+                .with_snapshot(self.snapshots())
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .execute()
                 .await
@@ -599,7 +604,7 @@ where
             Err(source) => return Err(CredentialHandlerError::SecretMetadata { source }),
         };
         let result = CommandExecution::new(&self.event_store, &ActivateCredentialRotation::new(metadata))
-            .with_snapshot(&self.event_store)
+            .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
             .await
@@ -644,7 +649,7 @@ where
             .await
             .map_err(|source| CredentialHandlerError::SecretMetadata { source })?;
         let result = CommandExecution::new(&self.event_store, &ActivateCredentialWrite::new(metadata))
-            .with_snapshot(&self.event_store)
+            .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
             .await
@@ -666,7 +671,7 @@ where
         >,
     > {
         match CommandExecution::new(&self.event_store, command)
-            .with_snapshot(&self.event_store)
+            .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
             .await
@@ -700,7 +705,7 @@ where
         >,
     > {
         CommandExecution::new(&self.event_store, &RecordCredentialWriteFailure::new(stream_id, reason))
-            .with_snapshot(&self.event_store)
+            .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
             .await
@@ -755,7 +760,7 @@ where
             .await
             .map_err(|source| CredentialHandlerError::SecretMetadata { source })?;
         let result = CommandExecution::new(&self.event_store, &ActivateCredentialRotation::new(metadata))
-            .with_snapshot(&self.event_store)
+            .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
             .await
@@ -777,7 +782,7 @@ where
         >,
     > {
         match CommandExecution::new(&self.event_store, command)
-            .with_snapshot(&self.event_store)
+            .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
             .await
@@ -816,7 +821,7 @@ where
             &self.event_store,
             &RecordCredentialRotationFailure::new(credential_ref, reason),
         )
-        .with_snapshot(&self.event_store)
+        .with_snapshot(self.snapshots())
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -861,7 +866,7 @@ where
         let mut expected = stream_position;
         loop {
             match CommandExecution::new(&self.event_store, &revoke)
-                .with_snapshot(&self.event_store)
+                .with_snapshot(self.snapshots())
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_expected_revision(expected)
                 .execute()
@@ -932,7 +937,7 @@ where
             &self.event_store,
             &CompleteCredentialDestroy::new(command.credential_ref),
         )
-        .with_snapshot(&self.event_store)
+        .with_snapshot(self.snapshots())
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -954,7 +959,7 @@ where
         >,
     > {
         match CommandExecution::new(&self.event_store, command)
-            .with_snapshot(&self.event_store)
+            .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
             .await
@@ -1003,7 +1008,7 @@ where
             &self.event_store,
             &RecordCredentialDestroyFailure::new(credential_ref, reason),
         )
-        .with_snapshot(&self.event_store)
+        .with_snapshot(self.snapshots())
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await

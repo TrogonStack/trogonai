@@ -332,8 +332,7 @@ async fn activating_a_new_module_version_starts_cold_and_keeps_the_prior_snapsho
 
     let v1_create_module = handle.route(&create_type()).expect("v1 routes create");
     WasmCommandExecution::new(&v1_create_module, &event_store, &create_command(SCHEDULE_ID))
-        .with_snapshot_store(&snapshot_store, &scheduler)
-        .with_snapshot_cadence(SnapshotCadence::every_events(1))
+        .with_snapshot_store(&snapshot_store, &scheduler, SnapshotCadence::every_events(1))
         .execute()
         .await
         .expect("create succeeds against v1");
@@ -354,8 +353,7 @@ async fn activating_a_new_module_version_starts_cold_and_keeps_the_prior_snapsho
     assert_eq!(v2_pause_module.version().as_str(), "0.2.0");
 
     let result = WasmCommandExecution::new(&v2_pause_module, &event_store, &pause_command(SCHEDULE_ID))
-        .with_snapshot_store(&snapshot_store, &scheduler)
-        .with_snapshot_cadence(SnapshotCadence::every_events(1))
+        .with_snapshot_store(&snapshot_store, &scheduler, SnapshotCadence::every_events(1))
         .execute()
         .await
         .expect("pause against v2 replays from the beginning instead of resuming a v1 snapshot");

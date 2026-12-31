@@ -24,7 +24,7 @@ use trogon_decider_nats_server::{
 use trogon_decider_runtime::{
     AdmissionError, AppendFailure, AuthorizationDeniedError, CommandAuthorizer, CommandError, CommandExecution,
     CommandId, CommandPrincipal, ConflictRetryLimit, Decider, DecisionError, EventEncode, EventId, EventType, Headers,
-    NoSnapshot, Snapshots, StoreError, StreamAppend, StreamPosition, TokioSnapshotTaskScheduler,
+    SnapshotCadence, Snapshots, StoreError, StreamAppend, StreamPosition, TokioSnapshotTaskScheduler,
 };
 use trogonai_base_proto::google::rpc::Status;
 use trogonai_base_proto::trogonai::decider::v1::{DecideResponse, DecidedEvent};
@@ -387,7 +387,7 @@ impl Handler {
             .insert(FINGERPRINT_HEADER.parse().map_err(internal)?, &digest)
             .map_err(internal)?;
         let mut execution = CommandExecution::new(&self.store, command)
-            .with_snapshot(Snapshots::new(&self.tasks, NoSnapshot))
+            .with_snapshot(Snapshots::new(&self.tasks, SnapshotCadence::Never))
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .with_principal(principal)
             .with_authorizer(OwnerOnly)

@@ -1,6 +1,6 @@
 use trogon_credential_aggregate::proto::destroy_failed_to_proto;
 use trogon_credential_domain::{CredentialFailureReason, CredentialKey, CredentialRef};
-use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{Active, Decider, Decision, WritePrecondition};
 use trogonai_gateway_proto::credentials::v1;
 
 use super::state::{CredentialDecideError, CredentialPhase, ensure_recorded_ref};
@@ -46,10 +46,4 @@ impl Decider for RecordCredentialDestroyFailure {
             event: Some(destroy_failed_to_proto(&command.credential_ref, &command.reason).into()),
         }))
     }
-}
-
-impl CommandSnapshotPolicy for RecordCredentialDestroyFailure {
-    type SnapshotPolicy = FrequencySnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 }

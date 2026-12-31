@@ -495,6 +495,12 @@ fn recovery_plan_skips_completed_state() {
     assert_eq!(command, None);
 }
 
+#[test]
+fn credential_snapshots_are_due_after_32_events() {
+    assert!(!CREDENTIAL_SNAPSHOT_CADENCE.is_due(31));
+    assert!(CREDENTIAL_SNAPSHOT_CADENCE.is_due(32));
+}
+
 #[tokio::test]
 async fn invalid_snapshot_cannot_resume_a_pending_write() {
     let events = HandlerTestStreamStore::default();

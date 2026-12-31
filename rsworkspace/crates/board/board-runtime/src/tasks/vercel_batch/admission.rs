@@ -482,7 +482,7 @@ impl Store {
         match CommandExecution::new(&adapter, &command)
             .with_snapshot(trogon_decider_runtime::Snapshots::new(
                 progress,
-                trogon_decider_runtime::NoSnapshot,
+                trogon_decider_runtime::SnapshotCadence::Never,
             ))
             .with_task_runtime(trogon_decider_runtime::TokioSnapshotTaskScheduler)
             .with_headers(headers)

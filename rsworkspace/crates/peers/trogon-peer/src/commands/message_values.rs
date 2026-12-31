@@ -194,7 +194,7 @@ pub(super) fn receipt_matches_message(receipt: &proto::RecipientReceipt, message
         }
 }
 
-pub(super) fn pending_inbox(state: &trogonai_proto::peers::state_v1alpha1::PeerState) -> (usize, u64) {
+pub(super) fn pending_inbox(state: &trogonai_peers_proto::state_v1alpha1::PeerState) -> (usize, u64) {
     let pending_batch = state.batches.last().filter(|b| !b.acknowledged_at.is_set());
     state
         .inbox

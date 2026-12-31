@@ -1,11 +1,10 @@
 //! Grant-stream commands. A grant stream id is derived from item, agent and use
 //! kind, so one live grant per combination is a stream rule.
 
-use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::GrantState;
-use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{AgentId, GrantId, ItemKind, UseKind};
 use crate::evidence::GrantEvidence;
 
@@ -66,7 +65,6 @@ impl Decider for GrantVaultUse {
     type Event = v1alpha1::VaultUseGrantEvent;
     type DecideError = GrantVaultUseError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.grant_id
@@ -123,7 +121,6 @@ impl Decider for RevokeVaultUseGrant {
     type Event = v1alpha1::VaultUseGrantEvent;
     type DecideError = RevokeVaultUseGrantError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.grant_id

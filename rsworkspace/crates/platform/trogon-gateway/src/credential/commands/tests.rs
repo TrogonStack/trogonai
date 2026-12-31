@@ -19,14 +19,13 @@ use trogon_credential_domain::{
 use trogon_decider::Terminal;
 use trogon_decider::testing::TestCase;
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, CommandSnapshotPolicy, DecisionError,
-    EventData, EventDecode, EventEncode, EventType, ReadFrom, ReadStreamRequest, ReadStreamResponse,
-    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, StoreError, StreamAppend, StreamEvent,
-    StreamPosition, StreamRead, StreamWritePrecondition,
+    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError, EventData, EventDecode,
+    EventEncode, EventType, ReadFrom, ReadStreamRequest, ReadStreamResponse, SnapshotPayloadData,
+    SnapshotPayloadDecode, SnapshotPayloadEncode, StoreError, StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    StreamWritePrecondition,
 };
 use trogonai_gateway_proto::credentials::{CredentialEventCase, CredentialStateSnapshotCase, state_v1, v1 as proto};
 
-use super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 use super::state::{CredentialDecideError, CredentialState};
 use super::{
     ActivateCredentialRotation, ActivateCredentialWrite, CompleteCredentialDestroy, RecordCredentialDestroyFailure,
@@ -275,51 +274,6 @@ fn rebuild_state_from_events(
         .into_iter()
         .try_fold(initial_state(), |state, event| evolve(state, &event))
         .unwrap()
-}
-
-#[test]
-fn snapshot_policy_uses_scheduler_frequency_pattern() {
-    assert_eq!(CREDENTIAL_SNAPSHOT_POLICY.frequency().get(), 32);
-    assert_eq!(
-        <RequestCredentialWrite as CommandSnapshotPolicy>::SNAPSHOT_POLICY,
-        CREDENTIAL_SNAPSHOT_POLICY
-    );
-    assert_eq!(
-        <ActivateCredentialWrite as CommandSnapshotPolicy>::SNAPSHOT_POLICY,
-        CREDENTIAL_SNAPSHOT_POLICY
-    );
-    assert_eq!(
-        <RecordCredentialWriteFailure as CommandSnapshotPolicy>::SNAPSHOT_POLICY,
-        CREDENTIAL_SNAPSHOT_POLICY
-    );
-    assert_eq!(
-        <RequestCredentialRotation as CommandSnapshotPolicy>::SNAPSHOT_POLICY,
-        CREDENTIAL_SNAPSHOT_POLICY
-    );
-    assert_eq!(
-        <RecordCredentialRotationFailure as CommandSnapshotPolicy>::SNAPSHOT_POLICY,
-        CREDENTIAL_SNAPSHOT_POLICY
-    );
-    assert_eq!(
-        <ActivateCredentialRotation as CommandSnapshotPolicy>::SNAPSHOT_POLICY,
-        CREDENTIAL_SNAPSHOT_POLICY
-    );
-    assert_eq!(
-        <RevokeCredential as CommandSnapshotPolicy>::SNAPSHOT_POLICY,
-        CREDENTIAL_SNAPSHOT_POLICY
-    );
-    assert_eq!(
-        <RequestCredentialDestroy as CommandSnapshotPolicy>::SNAPSHOT_POLICY,
-        CREDENTIAL_SNAPSHOT_POLICY
-    );
-    assert_eq!(
-        <CompleteCredentialDestroy as CommandSnapshotPolicy>::SNAPSHOT_POLICY,
-        CREDENTIAL_SNAPSHOT_POLICY
-    );
-    assert_eq!(
-        <RecordCredentialDestroyFailure as CommandSnapshotPolicy>::SNAPSHOT_POLICY,
-        CREDENTIAL_SNAPSHOT_POLICY
-    );
 }
 
 #[test]

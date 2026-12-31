@@ -10,6 +10,7 @@ use clap::{Args, Parser, Subcommand};
 use tokio_util::sync::CancellationToken;
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_nats_server::{CommandEndpoint, PrincipalPrefix, SubjectPrefix, TenantPosition};
+use trogon_decider_runtime::SnapshotCadence;
 use trogon_files_domain::domain::TenantAccount;
 use trogon_files_domain::{FileImportAuthorizer, FilesPrincipals};
 use trogon_files_service::client::FilesClient;
@@ -63,6 +64,9 @@ struct ServeArgs {
     worker_principal: String,
     #[arg(long, env = "FILES_SWEEPER_PRINCIPAL")]
     sweeper_principal: String,
+    /// Persist a snapshot after this many events. Zero disables writes and keeps reads enabled.
+    #[arg(long, env = "FILES_SNAPSHOT_EVERY_EVENTS", default_value_t = 32)]
+    snapshot_every_events: u64,
 }
 
 #[derive(Debug, Args)]
@@ -139,6 +143,7 @@ async fn run(cli: Cli) -> Result<()> {
                 FileImportReader::new(files.events, subjects),
                 FileImportAuthorizer::new(principals),
                 TenantAccount::new(args.tenant)?,
+                SnapshotCadence::every_events(args.snapshot_every_events),
             );
             serve::serve(nats, host, shutdown).await?;
         }

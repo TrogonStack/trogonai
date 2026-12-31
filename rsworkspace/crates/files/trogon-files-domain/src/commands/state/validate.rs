@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
-use trogonai_proto::convert::datetime_from_timestamp;
-use trogonai_proto::files::imports::{AttemptOutcomeKind, state_v1alpha1 as state};
-use trogonai_proto::files::types_v1alpha1 as types;
+use trogonai_base_proto::convert::datetime_from_timestamp;
+use trogonai_files_proto::imports::{AttemptOutcomeKind, state_v1alpha1 as state};
+use trogonai_files_proto::types_v1alpha1 as types;
 
 use super::StateInvariantError as Error;
 use crate::commands::domain::{

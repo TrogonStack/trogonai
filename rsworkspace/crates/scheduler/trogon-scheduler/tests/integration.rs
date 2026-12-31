@@ -8,10 +8,11 @@ use chrono::{DateTime, TimeDelta, Utc};
 use tracing::instrument::WithSubscriber;
 use trogon_decider_runtime::{
     CommandExecution, CommandPrincipal, PrincipalId, PrincipalKind, ReadFrom, ReadSnapshotRequest,
-    ReadSnapshotResponse, ReadStreamRequest, Snapshot, SnapshotRead, SnapshotWrite, StreamRead,
+    ReadSnapshotResponse, ReadStreamRequest, Snapshot, SnapshotRead, SnapshotWrite, Snapshots, StreamRead,
     TokioSnapshotTaskScheduler, WriteSnapshotRequest,
 };
 use trogon_scheduler::commands::domain::Schedule;
+use trogon_scheduler::constants::DEFAULT_SNAPSHOT_CADENCE;
 use trogon_scheduler::{
     CreateSchedule, GetScheduleCommand, ListSchedulesCommand, PauseSchedule, RecordScheduleOccurrence, RemoveSchedule,
     ResumeSchedule, ScheduleEventCase, ScheduleEventSchedule, ScheduleEventStatus, ScheduleId, ScheduleNextOccurrence,
@@ -411,7 +412,7 @@ async fn event_store_rebuilds_current_state_for_new_client() {
 
     CommandExecution::new(&store.event_store, &job).execute().await.unwrap();
     CommandExecution::new(&store.event_store, &PauseSchedule::new(command_schedule_id("eventful")))
-        .with_snapshot(&store.event_store)
+        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -441,7 +442,7 @@ async fn removed_schedule_reads_back_as_absent() {
         .await
         .unwrap();
     CommandExecution::new(&store.event_store, &RemoveSchedule::new(id))
-        .with_snapshot(&store.event_store)
+        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -795,7 +796,7 @@ async fn commands_execute_full_lifecycle_against_event_store() {
     );
 
     let paused = CommandExecution::new(&store.event_store, &PauseSchedule::new(command_id.clone()))
-        .with_snapshot(&store.event_store)
+        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -807,7 +808,7 @@ async fn commands_execute_full_lifecycle_against_event_store() {
     );
 
     let resumed = CommandExecution::new(&store.event_store, &ResumeSchedule::new(command_id.clone()))
-        .with_snapshot(&store.event_store)
+        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -822,7 +823,7 @@ async fn commands_execute_full_lifecycle_against_event_store() {
     );
 
     let removed = CommandExecution::new(&store.event_store, &RemoveSchedule::new(command_id.clone()))
-        .with_snapshot(&store.event_store)
+        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await

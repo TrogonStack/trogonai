@@ -1,7 +1,5 @@
 use chrono::{DateTime, Utc};
-use trogon_decider_runtime::{
-    Active, CommandSnapshotPolicy, Decider, Decision, Events, FrequencySnapshot, WritePrecondition,
-};
+use trogon_decider_runtime::{Active, Decider, Decision, Events, WritePrecondition};
 use trogonai_scheduler_proto::v1;
 
 use super::domain::{
@@ -165,11 +163,6 @@ fn recurrence_event(
     };
 
     Ok(v1::ScheduleEvent { event: Some(event) })
-}
-
-impl CommandSnapshotPolicy for RecordScheduleOccurrence {
-    type SnapshotPolicy = FrequencySnapshot;
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::COMMAND_SNAPSHOT_POLICY;
 }
 
 #[cfg(test)]

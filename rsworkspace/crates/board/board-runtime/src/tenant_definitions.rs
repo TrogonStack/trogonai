@@ -1,7 +1,7 @@
 use crate::{
     Store,
     access::{AccessError, Caller},
-    snapshot::PAGE,
+    snapshot::SNAPSHOT_CADENCE,
 };
 use anyhow::{Result, ensure};
 use async_nats::jetstream::stream::RawMessageErrorKind;
@@ -19,8 +19,8 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, read_snapshot, record_stream_message, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure,
-    FrequencySnapshot, Headers, Snapshots, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure, Headers,
+    Snapshots, TokioSnapshotTaskScheduler,
 };
 use trogonai_board_coordination_proto::tenants::{TenantDefinitionsEventCase, v1};
 
@@ -112,7 +112,7 @@ impl Store {
         let result = Box::pin(
             CommandExecution::new(&store, &command)
                 .with_headers(Headers::from_entries([("actor", actor)])?)
-                .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
@@ -221,7 +221,7 @@ impl Store {
         let result = Box::pin(
             CommandExecution::new(&store, &command)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)

@@ -23,7 +23,7 @@ use trogon_decider_nats_server::constants::{
 };
 use trogon_decider_nats_server::find_detail;
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, DecisionError, NoSnapshot, Snapshots, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, DecisionError, SnapshotCadence, Snapshots, TokioSnapshotTaskScheduler,
 };
 use trogon_scheduler::commands::domain::ScheduleId;
 use trogonai_base_proto::convert::duration_from_std;
@@ -375,7 +375,7 @@ impl Processor {
             outcome,
         };
         let mut execution = CommandExecution::new(&self.store, &command)
-            .with_snapshot(Snapshots::new(&self.tasks, NoSnapshot))
+            .with_snapshot(Snapshots::new(&self.tasks, SnapshotCadence::Never))
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .with_principal(key.owner().clone())
             .with_authorizer(OwnerOnly);

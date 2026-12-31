@@ -1,4 +1,4 @@
-use trogon_decider::{Active, Decider, Decision, Events, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, AttemptNumberError, ConnectionResourceName, FileImportId, RequesterRef};
@@ -62,7 +62,6 @@ impl Decider for RetryFileImport {
     type Event = v1alpha1::FileImportEvent;
     type DecideError = RetryFileImportError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.file_import_id

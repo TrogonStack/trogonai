@@ -1,6 +1,6 @@
 use trogon_credential_aggregate::proto::write_requested_to_proto;
 use trogon_credential_domain::{CredentialIdentity, CredentialKey};
-use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{Active, Decider, Decision, WritePrecondition};
 use trogonai_gateway_proto::credentials::v1;
 
 use super::state::{CredentialDecideError, CredentialPhase, ensure_recorded_identity};
@@ -71,10 +71,4 @@ impl Decider for RequestCredentialWrite {
             event: Some(write_requested_to_proto(&command.identity).into()),
         }))
     }
-}
-
-impl CommandSnapshotPolicy for RequestCredentialWrite {
-    type SnapshotPolicy = FrequencySnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 }

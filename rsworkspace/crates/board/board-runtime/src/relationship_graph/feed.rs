@@ -16,8 +16,8 @@ use trogon_decider::{EventData, EventDecode, EventEncode};
 use trogon_decider_nats::{StreamStoreError, TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE, record_stream_message};
 use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandExecution, DiscardAndReplaySnapshotFailure,
-    FrequencySnapshot, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, ReadStreamResponse,
-    ReplayChunkSize, Snapshot, SnapshotPayloadEncode, SnapshotRead, SnapshotType, SnapshotWrite, Snapshots,
+    ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, ReadStreamResponse, ReplayChunkSize,
+    Snapshot, SnapshotCadence, SnapshotPayloadEncode, SnapshotRead, SnapshotType, SnapshotWrite, Snapshots,
     StreamAppend, StreamPosition, StreamRead, StreamWritePrecondition, TokioSnapshotTaskScheduler,
     WriteSnapshotRequest, WriteSnapshotResponse,
     snapshot::{EncodedSnapshot, decode_snapshot},
@@ -28,10 +28,10 @@ use trogonai_board_proto::relationships::state_v1::IssueGraphSnapshot;
 use super::constants::{EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT, FILTER, MAX_SNAPSHOT_BYTES, SNAPSHOT};
 use crate::Store;
 use crate::relationship_scope::{IssueRef, map_references};
-use crate::snapshot::PAGE;
+use crate::snapshot::{PAGE, SNAPSHOT_CADENCE};
 
 type FeedSnapshots<'a> =
-    Snapshots<'a, Feed, FrequencySnapshot, TokioSnapshotTaskScheduler, DiscardAndReplaySnapshotFailure>;
+    Snapshots<'a, Feed, SnapshotCadence, TokioSnapshotTaskScheduler, DiscardAndReplaySnapshotFailure>;
 
 /// The tenant-wide relationship feed: every board's relationship subject read as one ordered stream.
 ///
@@ -94,7 +94,7 @@ impl Feed {
         C: trogon_decider::Decider<StreamId = str>,
     {
         CommandExecution::new(self, command)
-            .with_snapshot(Snapshots::new(self, FrequencySnapshot::new(PAGE)))
+            .with_snapshot(Snapshots::new(self, SNAPSHOT_CADENCE))
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
             .with_replay_chunk_size(ReplayChunkSize::new(PAGE))

@@ -20,7 +20,6 @@ pub trait Decider: Sized {
     type DecideError: std::error::Error;
 
     const WRITE_PRECONDITION: WritePrecondition;
-    const SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::Never;
 
     fn stream_id(&self) -> &Self::StreamId;
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
@@ -257,9 +256,9 @@ let execution = CommandExecution::new(&event_store, &command)
     .with_admission(&limiter)                // optional concurrency gate, off by default
     .with_principal(principal)               // who is submitting; None unless the caller sets it
     .with_authorizer(&authorizer)            // optional authorization gate, off by default
-    .with_snapshot(snapshot_store)           // moves to the snapshot-enabled type state
+    .with_snapshot(Snapshots::new(&snapshot_store, cadence))
     .with_task_runtime(scheduler)
-    .with_snapshot_failure_policy(policy);
+    .with_snapshot_failure_policy(recovery);
 ```
 
 Native `execute().await` returns a `CommandResult`. Applying `?` propagates a
@@ -299,9 +298,9 @@ states are the only implementations. The phases are:
   is ahead of the stream, `SnapshotFailurePolicy` chooses `Fail` or `DiscardAndReplay`.
   Discarding starts replay from the beginning.
 - **Decide and append**, guarded by the resolved `StreamWritePrecondition`.
-- **Snapshot.** After decide and append succeed, a snapshot write is scheduled: always, if a
-  bad snapshot was just discarded and overwritten with a trustworthy one; otherwise only when
-  the configured `SnapshotPolicy::decide_snapshot` returns `SnapshotDecision::Take`.
+- **Snapshot.** After a successful append, the runtime schedules a write only when
+  `SnapshotPolicy::decide_snapshot` returns `SnapshotDecision::Take`. A rejected command
+  or failed append cannot publish a snapshot.
 
 `with_replay_limit` (`ReplayLimit`, a non-zero event count) bounds how much history one
 command execution may replay. Once a limit is configured, the read itself is capped to one
@@ -310,10 +309,9 @@ back to the unbounded `read_stream` for implementations that have not opted into
 bound; `trogon-decider-nats` has). If the capped read comes back with more events than the
 limit, the command fails with `CommandError::Replay(ReplayError::LimitExceeded(_))`
 before the runtime folds any events. This makes a missing or misconfigured snapshot policy
-visible before replay latency grows without bound. A discard-and-replay snapshot recovery is
-bounded by the same limit: its full replay from the beginning is otherwise a deliberate
-one-off that ends by overwriting the discarded snapshot, but a stream that has grown far
-beyond the configured limit still fails loudly instead of replaying without bound.
+visible before replay latency grows without bound. Recovery from a discarded snapshot must also
+fit within the replay limit. If the replacement write is disabled or fails, the next
+execution may have to replay the full stream again.
 
 What the limit bounds depends on the store. The loud failure and the skipped fold hold for
 every `StreamRead` implementation. The I/O and memory bound holds only for implementations
@@ -494,17 +492,45 @@ paths the host does not serve still populate no principal on their own.
 
 ### Snapshot policy and failure recovery
 
-`SnapshotPolicy<C>` decides whether to take a snapshot after a successful append
-(`decide_snapshot(context: DecideSnapshot<'_, C>) -> SnapshotDecision`). Two implementations
-ship: `NoSnapshot` (never) and `FrequencySnapshot` (takes one once at least `frequency`
-events have been read or appended since the last snapshot). `CommandSnapshotPolicy: Decider`
-lets a decider declare its own default policy via an associated `SNAPSHOT_POLICY` const, so
-callers build a configured `Snapshots` without repeating the policy at every call site.
+The command owns its stream ID and write precondition because both affect which
+writes are valid. The application chooses how much replay to trade for snapshot
+writes. It can read a setting at startup or resolve a cached setting once before
+building the execution. Retries use the same policy.
 
-`SnapshotFailurePolicy<C, ReadSnapshotError, RestoreError>` decides how to react to a snapshot execution
-cannot trust: `FailOnSnapshotFailure` (the default, fails the command) or
-`DiscardAndReplaySnapshotFailure` (discards the bad snapshot and replays from the beginning
-of the stream instead of failing).
+```rust
+let cadence = SnapshotCadence::every_events(config.snapshot_every_events);
+let snapshots = Snapshots::new(&store, cadence);
+let result = CommandExecution::new(&store, &command)
+    .with_snapshot(snapshots)
+    .with_task_runtime(TokioSnapshotTaskScheduler)
+    .execute()
+    .await?;
+```
+
+`SnapshotCadence` implements `SnapshotPolicy<C>` for every decider. One value
+can serve all the commands on a stream. For example, the Files host passes its
+configured cadence to all six file import commands. Each execution counts the
+events replayed since its own snapshot plus the events it appended. A stream
+position can have gaps, so subtracting positions would give the wrong count.
+
+- Omit `with_snapshot` to skip the snapshot store entirely.
+- Attach a store with `SnapshotCadence::Never` to read existing snapshots and
+  disable every write, including repairs. A configured interval of zero selects
+  this mode.
+- `SnapshotCadence::EveryEvents(n)` requests a write once the count reaches
+  `n`. After a discarded snapshot it requests a replacement on the next
+  successful append even below that threshold.
+
+A custom native policy implements `SnapshotPolicy<C>`. It can constrain
+`C: Decider<State = MyState>` to cover a family of commands or name a single
+command. `DecideSnapshot<'_, C>` gives it the command, resulting state, appended
+events, positions, replay count and `discarded_snapshot` flag. The policy has
+the final say on repairs too. A shared policy can be passed by reference.
+
+`SnapshotFailurePolicy<C, ReadSnapshotError, RestoreError>` controls recovery
+when a snapshot cannot be trusted. The default `FailOnSnapshotFailure` stops
+the command. `DiscardAndReplaySnapshotFailure` rebuilds state from the start
+of the stream.
 
 Scheduled snapshot writes run through a `SnapshotTaskScheduler` (`fn schedule`, plus a
 `drain` future that defaults to resolving immediately). `TokioSnapshotTaskScheduler` is
@@ -677,10 +703,8 @@ export_decider!(
 );
 ```
 
-Neither the write precondition nor the snapshot cadence is restated here. The macro reads both
-off the `Decider` itself, `C::WRITE_PRECONDITION` and `C::SNAPSHOT_CADENCE`, and emits them into
-the descriptor, so a decider declares each policy once and keeps it across both execution paths
-instead of having a wasm-only copy that can drift from the native one.
+The macro copies `C::WRITE_PRECONDITION` into the command descriptor. The
+host can change snapshot cadence without rebuilding the guest.
 
 It expands to a hidden module containing `wit_bindgen::generate!` bindings, a `Component`
 unit struct implementing the WIT `Guest` trait (`descriptor()`, `stream_id(command)`), and a
@@ -692,9 +716,9 @@ into `trogon-decider-wit` at that crate's own compile time, so a component crate
 any directory depth relative to it.
 
 The contract in `trogon-decider-wit/wit/world.wit` defines the `decider` world
-and the `handler` interface in `trogon:decider@0.7.0`. The guest and host
+and the `handler` interface in `trogon:decider@0.8.0`. The guest and host
 bindings share the same operations. The descriptor names the module, its
-version and the write precondition and snapshot policy for each command.
+version and the command types it handles, each with its write precondition.
 
 | Operation | WIT failure type | What the caller can distinguish |
 | --- | --- | --- |
@@ -793,6 +817,16 @@ between chunks while the next read happens on the async executor. The session's 
 owed either way: a fold that fails runs it before returning, and so does a read between two
 chunks that fails.
 
+The Wasm host attaches a store with
+`.with_snapshot_store(&store, &scheduler, cadence)`. It uses the same
+`SnapshotCadence` calculation as native execution. The guest owns the typed
+state, so the host only needs event counts and the recovery flag.
+
+The NATS host reads `DECIDER_SNAPSHOT_EVERY_EVENTS` and the Files host reads
+`FILES_SNAPSHOT_EVERY_EVENTS`. Both default to 32 events. The
+`--snapshot-every-events` flag overrides the environment at startup. Set it
+to `0` for read-only snapshot access.
+
 A successful `session.decide` advances the guest's provisional state through
 the complete event batch. When a snapshot is due, the host asks the guest to
 serialize that state directly. The host persists the bytes at the acknowledged
@@ -803,9 +837,8 @@ On the host, `execute().await?` yields a `WasmCommandSuccess` with the appended
 events and stream position. The domain state stays in the guest.
 
 Build the guests with `mise run artifacts:wasm-components` and upgrade
-the host and guests together to `trogon:decider@0.7.0`. The exported
-`command-diagnostic` type changes the component interface. The persisted
-snapshot format is unchanged.
+the host and guests together to `trogon:decider@0.8.0`. The descriptor no
+longer carries a snapshot policy. The persisted snapshot format is unchanged.
 
 Once the command's outcome is determined, whether it decided events, rejected, or faulted,
 the session is dropped, which runs the guest's `session` resource destructor, real guest

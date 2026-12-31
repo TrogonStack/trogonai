@@ -148,11 +148,6 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                         <#ty as ::trogon_decider::Decider>::WRITE_PRECONDITION,
                     ),
                 ),
-                snapshot_policy: __trogon_decider_bindings::map_snapshot_policy_tag(
-                    ::trogon_decider_guest_sdk::map_snapshot_cadence(
-                        <#ty as ::trogon_decider::Decider>::SNAPSHOT_CADENCE,
-                    ),
-                ),
             }
         }
     });
@@ -256,11 +251,11 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
             use ::trogon_decider_guest_sdk as sdk;
             use ::trogon_decider_guest_sdk::{
                 AnyEnvelopeParts, AnyEnvelopeView, CommandEnvelopeView, DecideErrorView, CommandDiagnosticParts,
-                SnapshotPolicyTag, WritePreconditionTag,
+                WritePreconditionTag,
             };
             pub use exports::trogon::decider::handler::{
                 AnyEnvelope, CommandEnvelope, CommandDiagnostic, CommandSpec, DecideError, ErrorDetails,
-                EvolveError, Guest, GuestSession, ModuleDescriptor, SnapshotPolicy, SnapshotRestoreError,
+                EvolveError, Guest, GuestSession, ModuleDescriptor, SnapshotRestoreError,
                 WritePrecondition,
             };
 
@@ -357,13 +352,6 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                     WritePreconditionTag::NoStream => WritePrecondition::NoStream,
                     WritePreconditionTag::StreamExists => WritePrecondition::StreamExists,
                     WritePreconditionTag::Any => WritePrecondition::Any,
-                }
-            }
-
-            pub fn map_snapshot_policy_tag(tag: SnapshotPolicyTag) -> SnapshotPolicy {
-                match tag {
-                    SnapshotPolicyTag::NoSnapshot => SnapshotPolicy::NoSnapshot,
-                    SnapshotPolicyTag::Frequency(frequency) => SnapshotPolicy::Frequency(frequency),
                 }
             }
         }

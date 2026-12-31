@@ -1,4 +1,4 @@
-use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 
 use super::domain::{Lifecycle, ScheduleId, ScheduleRemoved};
 use super::{RemoveSchedule, ScheduleEvent};
@@ -15,7 +15,6 @@ impl Decider for RemoveSchedule {
     type Event = ScheduleEvent;
     type DecideError = RemoveScheduleError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.id

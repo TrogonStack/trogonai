@@ -303,11 +303,11 @@ impl<ReadSnapshotError> WasmSnapshotFailurePolicy<ReadSnapshotError> for Discard
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WithoutSnapshotStore;
 
-/// Snapshot store, best-effort task scheduler, and snapshot failure policy
-/// attached to an execution.
+/// The host's snapshot store, write cadence, task scheduler and failure policy.
 pub struct WithSnapshotStore<'a, S, Sched, F = FailOnSnapshotFailure> {
     store: &'a S,
     task_scheduler: &'a Sched,
+    cadence: SnapshotCadence,
     failure_policy: F,
 }
 
@@ -321,7 +321,6 @@ pub struct WasmCommandExecution<'a, E, Snapshots, G, A = WithoutAdmission, Auth 
     replay_limit: Option<ReplayLimit>,
     replay_chunk_size: Option<ReplayChunkSize>,
     conflict_retry_limit: Option<ConflictRetryLimit>,
-    snapshot_cadence: Option<SnapshotCadence>,
     headers: Headers,
     command_id: Option<CommandId>,
     event_id_generator: G,
@@ -342,7 +341,6 @@ impl<'a, E> WasmCommandExecution<'a, E, WithoutSnapshotStore, trogon_std::UuidV7
             replay_limit: None,
             replay_chunk_size: None,
             conflict_retry_limit: None,
-            snapshot_cadence: None,
             headers: Headers::empty(),
             command_id: None,
             event_id_generator: trogon_std::UuidV7Generator,
@@ -354,16 +352,16 @@ impl<'a, E> WasmCommandExecution<'a, E, WithoutSnapshotStore, trogon_std::UuidV7
 }
 
 impl<'a, E, G, A, Auth> WasmCommandExecution<'a, E, WithoutSnapshotStore, G, A, Auth> {
-    /// Attaches a snapshot store and best-effort snapshot task scheduler.
+    /// Attaches a snapshot store, task scheduler and write cadence for this execution.
     ///
-    /// Defaults to [`FailOnSnapshotFailure`], which fails the command on an
-    /// untrusted snapshot exactly as before this policy existed. Chain
-    /// [`WasmCommandExecution::with_snapshot_failure_policy`] to recover
-    /// instead.
+    /// [`SnapshotCadence::Never`] permits reads and skips all writes, including repairs.
+    /// Untrusted snapshots fail the command unless
+    /// [`WasmCommandExecution::with_snapshot_failure_policy`] selects recovery.
     pub fn with_snapshot_store<S, Sched>(
         self,
         snapshot_store: &'a S,
         snapshot_task_scheduler: &'a Sched,
+        cadence: SnapshotCadence,
     ) -> WasmCommandExecution<'a, E, WithSnapshotStore<'a, S, Sched, FailOnSnapshotFailure>, G, A, Auth> {
         WasmCommandExecution {
             module: self.module,
@@ -372,13 +370,13 @@ impl<'a, E, G, A, Auth> WasmCommandExecution<'a, E, WithoutSnapshotStore, G, A, 
             snapshots: WithSnapshotStore {
                 store: snapshot_store,
                 task_scheduler: snapshot_task_scheduler,
+                cadence,
                 failure_policy: FailOnSnapshotFailure,
             },
             expected_revision: self.expected_revision,
             replay_limit: self.replay_limit,
             replay_chunk_size: self.replay_chunk_size,
             conflict_retry_limit: self.conflict_retry_limit,
-            snapshot_cadence: self.snapshot_cadence,
             command_id: self.command_id,
             headers: self.headers,
             event_id_generator: self.event_id_generator,
@@ -406,13 +404,13 @@ impl<'a, E, S, Sched, F, G, A, Auth> WasmCommandExecution<'a, E, WithSnapshotSto
             snapshots: WithSnapshotStore {
                 store: self.snapshots.store,
                 task_scheduler: self.snapshots.task_scheduler,
+                cadence: self.snapshots.cadence,
                 failure_policy,
             },
             expected_revision: self.expected_revision,
             replay_limit: self.replay_limit,
             replay_chunk_size: self.replay_chunk_size,
             conflict_retry_limit: self.conflict_retry_limit,
-            snapshot_cadence: self.snapshot_cadence,
             command_id: self.command_id,
             headers: self.headers,
             event_id_generator: self.event_id_generator,
@@ -490,22 +488,6 @@ impl<'a, E, Snapshots, G, A, Auth> WasmCommandExecution<'a, E, Snapshots, G, A, 
         self
     }
 
-    /// Overrides the snapshot cadence the module declares for this command.
-    ///
-    /// The descriptor's cadence is what keeps this path in parity with
-    /// [`trogon_decider_runtime::CommandExecution`], so prefer leaving it alone. This exists for
-    /// the same reason the native path accepts an explicit
-    /// [`Snapshots`](trogon_decider_runtime::Snapshots) policy instead of the decider's own:
-    /// cadence is a cost trade rather than a correctness one, so a host that knows its storage
-    /// costs better than the module's author does may set its own.
-    pub fn with_snapshot_cadence<S>(mut self, snapshot_cadence: S) -> Self
-    where
-        S: Into<Option<SnapshotCadence>>,
-    {
-        self.snapshot_cadence = snapshot_cadence.into();
-        self
-    }
-
     /// Attaches metadata headers propagated onto every appended event.
     pub fn with_headers(mut self, headers: Headers) -> Self {
         self.headers = headers;
@@ -548,7 +530,6 @@ impl<'a, E, Snapshots, G, A, Auth> WasmCommandExecution<'a, E, Snapshots, G, A, 
             replay_limit: self.replay_limit,
             replay_chunk_size: self.replay_chunk_size,
             conflict_retry_limit: self.conflict_retry_limit,
-            snapshot_cadence: self.snapshot_cadence,
             command_id: self.command_id,
             headers: self.headers,
             event_id_generator,
@@ -582,7 +563,6 @@ impl<'a, E, Snapshots, G, A, Auth> WasmCommandExecution<'a, E, Snapshots, G, A, 
             replay_limit: self.replay_limit,
             replay_chunk_size: self.replay_chunk_size,
             conflict_retry_limit: self.conflict_retry_limit,
-            snapshot_cadence: self.snapshot_cadence,
             command_id: self.command_id,
             headers: self.headers,
             event_id_generator: self.event_id_generator,
@@ -637,7 +617,6 @@ impl<'a, E, Snapshots, G, A, Auth> WasmCommandExecution<'a, E, Snapshots, G, A, 
             replay_limit: self.replay_limit,
             replay_chunk_size: self.replay_chunk_size,
             conflict_retry_limit: self.conflict_retry_limit,
-            snapshot_cadence: self.snapshot_cadence,
             command_id: self.command_id,
             headers: self.headers,
             event_id_generator: self.event_id_generator,
@@ -759,10 +738,8 @@ pub trait WasmExecutionSnapshots: sealed::Sealed {
         SnapshotFailureDecision::Fail
     }
 
-    /// Narrows the cadence the module declares to the one this configuration can honor.
-    ///
-    /// A host without a snapshot store skips serialization.
-    fn snapshot_cadence(&self, declared: SnapshotCadence) -> SnapshotCadence;
+    /// The host's write cadence, or [`SnapshotCadence::Never`] without a store.
+    fn snapshot_cadence(&self) -> SnapshotCadence;
 
     /// Persists the bytes the guest serialized itself into, if there is a store to persist them to.
     fn store(&self, module: &WasmDeciderModule, stream_id: &str, stream_position: StreamPosition, bytes: Vec<u8>);
@@ -789,7 +766,7 @@ impl WasmExecutionSnapshots for WithoutSnapshotStore {
             .map_err(WasmLoadReplayError::ReadStream)
     }
 
-    fn snapshot_cadence(&self, _declared: SnapshotCadence) -> SnapshotCadence {
+    fn snapshot_cadence(&self) -> SnapshotCadence {
         SnapshotCadence::Never
     }
 
@@ -923,8 +900,8 @@ where
             ))
     }
 
-    fn snapshot_cadence(&self, declared: SnapshotCadence) -> SnapshotCadence {
-        declared
+    fn snapshot_cadence(&self) -> SnapshotCadence {
+        self.cadence
     }
 
     fn store(&self, module: &WasmDeciderModule, stream_id: &str, stream_position: StreamPosition, bytes: Vec<u8>) {
@@ -949,11 +926,10 @@ where
 {
     /// Runs the command against a fresh guest session and appends its decided events.
     ///
-    /// What [`with_snapshot_store`](WasmCommandExecution::with_snapshot_store) adds is the snapshot
-    /// half: the session resumes from stored bytes so only the events after them are replayed, and
-    /// the guest is asked to serialize itself again when the declared
-    /// [`SnapshotCadence`] falls due. Without a store the session starts empty and the guest is
-    /// never asked to serialize.
+    /// With a [snapshot store](WasmCommandExecution::with_snapshot_store), the session
+    /// resumes from stored bytes and replays the remaining history. The guest serializes
+    /// its updated state when the host's [`SnapshotCadence`] calls for a write.
+    /// Without a store the session starts empty and skips serialization.
     ///
     /// A [`with_admission`](Self::with_admission) limiter, if one is configured, gates all of that:
     /// the permit is taken before the first guest store exists and released when this future
@@ -978,9 +954,15 @@ where
             .authorize_execution(self.principal.as_ref(), self.command)
             .map_err(WasmCommandError::Unauthorized)?;
 
-        let mut retries_left = self.resolved_conflict_retry_budget();
+        let declared = self
+            .module
+            .commands()
+            .iter()
+            .find(|spec| spec.command_type().as_str() == self.command.type_)
+            .map_or(WritePrecondition::StreamUnchanged, WasmCommandSpec::write_precondition);
+        let mut retries_left = self.resolved_conflict_retry_budget(declared);
         loop {
-            let result = self.attempt().await;
+            let result = self.attempt(declared).await;
 
             let WasmCommandError::Append(append_error) = (match result {
                 Err(ref error) => error,
@@ -1014,9 +996,7 @@ where
     ///
     /// Resolved once rather than per attempt, because none of its inputs can change while the
     /// command runs.
-    fn resolved_conflict_retry_budget(&self) -> u32 {
-        let declared = command_spec(self.module, &self.command.type_)
-            .map_or(WritePrecondition::StreamUnchanged, WasmCommandSpec::write_precondition);
+    fn resolved_conflict_retry_budget(&self, declared: WritePrecondition) -> u32 {
         let retryable = declared == WritePrecondition::StreamUnchanged && self.expected_revision.is_none();
         match self.conflict_retry_limit {
             Some(limit) if retryable => limit.as_u32(),
@@ -1088,6 +1068,7 @@ where
     #[allow(clippy::type_complexity)]
     async fn attempt(
         &self,
+        declared: WritePrecondition,
     ) -> Result<
         WasmCommandSuccess,
         WasmCommandError<Sn::ReadError, <E as StreamRead<str>>::Error, <E as StreamAppend<str>>::Error>,
@@ -1103,13 +1084,6 @@ where
             Ok((store, bindings, stream_id))
         })
         .await?;
-
-        let spec = command_spec(self.module, &self.command.type_);
-        let declared = spec.map_or(WritePrecondition::StreamUnchanged, WasmCommandSpec::write_precondition);
-        let snapshot_cadence = self.snapshots.snapshot_cadence(
-            self.snapshot_cadence
-                .unwrap_or_else(|| spec.map_or(SnapshotCadence::Never, WasmCommandSpec::snapshot_cadence)),
-        );
 
         // A command that may only create its stream has no history to load: any history at all
         // would already violate the precondition the append is about to be guarded on.
@@ -1212,6 +1186,7 @@ where
             return Err(failure);
         }
 
+        let snapshot_cadence = self.snapshots.snapshot_cadence();
         let replayed_event_count = cursor.replayed_event_count();
         let engine = self.module.engine().clone();
         let command = self.command.clone();
@@ -1226,8 +1201,7 @@ where
                 .and_then(ensure_decided_events_are_non_empty)
                 .and_then(|decided_envelopes| {
                     let events_since_snapshot = replayed_event_count.saturating_add(decided_envelopes.len() as u64);
-                    let repair = discarded_snapshot && snapshot_cadence != SnapshotCadence::Never;
-                    if !repair && !snapshot_cadence.is_due(events_since_snapshot) {
+                    if !snapshot_cadence.should_write(events_since_snapshot, discarded_snapshot) {
                         return Ok((decided_envelopes, None));
                     }
                     let new_snapshot_bytes = take_snapshot(&mut store, &bindings, &engine, session, &phase_context)?;
@@ -1738,17 +1712,6 @@ where
             headers: headers.clone(),
         })
         .collect()
-}
-
-/// Looks up the policies the module descriptor declares for the command being executed.
-///
-/// A command the descriptor does not declare is not routable to this module, so reaching this
-/// point with an unknown type is a host routing bug rather than a domain condition.
-fn command_spec<'a>(module: &'a WasmDeciderModule, command_type: &str) -> Option<&'a WasmCommandSpec> {
-    module
-        .commands()
-        .iter()
-        .find(|spec| spec.command_type().as_str() == command_type)
 }
 
 fn ensure_snapshot_not_ahead(

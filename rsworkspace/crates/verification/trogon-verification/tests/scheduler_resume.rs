@@ -5,10 +5,11 @@ use tokio::sync::Notify;
 use trogon_decider_runtime::{
     AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, Decider, DecisionError, EventData,
     EventDecode, Evolve, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, ReadStreamResponse,
-    Snapshot, SnapshotRead, SnapshotWrite, StoreError, StreamAppend, StreamEvent, StreamPosition, StreamRead,
-    StreamWritePrecondition, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
+    Snapshot, SnapshotRead, SnapshotWrite, Snapshots, StoreError, StreamAppend, StreamEvent, StreamPosition,
+    StreamRead, StreamWritePrecondition, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
 };
 use trogon_nats::test_support::JetStreamTestServer;
+use trogon_scheduler::constants::DEFAULT_SNAPSHOT_CADENCE;
 use trogon_scheduler::{
     CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule, ScheduleEventCase, ScheduleOutcome, SchedulerError,
     commands::domain::{
@@ -188,7 +189,7 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
     assert!(!agrees_with_history(&persisted, &omitted, &history)?);
 
     let recovered = CommandExecution::new(&fresh, &resume)
-        .with_snapshot(&fresh)
+        .with_snapshot(Snapshots::new(&fresh, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute_observed()
         .await;

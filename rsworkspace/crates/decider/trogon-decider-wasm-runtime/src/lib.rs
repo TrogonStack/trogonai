@@ -1,7 +1,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Production host runtime for compiled WASM Trogon decider components.
 //!
-//! This crate loads a compiled `trogon:decider@0.7.0` component, structurally
+//! This crate loads a compiled `trogon:decider@0.8.0` component, structurally
 //! enforces that it declares zero imports, and executes commands against it
 //! end to end: replaying stream history into a fresh guest session, deciding
 //! the command, appending the resulting events, and best-effort snapshotting
@@ -42,7 +42,11 @@
 //! module version bump changes the id every snapshot lookup uses, so an old
 //! snapshot is simply not found and execution falls back to a full replay.
 //!
-//! # Snapshot failure recovery
+//! # Snapshot cadence and recovery
+//!
+//! [`WasmCommandExecution::with_snapshot_store`] takes a host-selected
+//! [`trogon_decider_runtime::SnapshotCadence`] for the whole execution, including retries.
+//! `Never` allows reading snapshots while disabling all writes, including repairs.
 //!
 //! The default policy fails the command if a snapshot cannot be read, lies ahead
 //! of the stream, or fails to restore in the guest. The last case surfaces as

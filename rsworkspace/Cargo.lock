@@ -15906,7 +15906,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "trogon-decider",
- "trogon-decider-runtime",
  "trogon_object_id",
  "trogonai-base-proto",
  "trogonai-scheduler-proto",

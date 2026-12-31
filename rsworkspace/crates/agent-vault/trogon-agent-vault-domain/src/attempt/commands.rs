@@ -3,11 +3,10 @@
 //! calls; its outcome is recorded once against the stream (`StreamUnchanged`),
 //! so a processor that retries cannot record two outcomes.
 
-use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::AttemptState;
-use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{
     AttemptId, DispatchId, LeaseId, Money, Origin, ProcessorChargeRef, SessionId, UseFailureReason, UseKind,
     VariableName, Website,
@@ -77,7 +76,6 @@ impl Decider for RequestVaultItemUse {
     type Event = v1alpha1::VaultUseAttemptEvent;
     type DecideError = RequestVaultItemUseError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
-    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.attempt_id
@@ -179,7 +177,6 @@ impl Decider for ClaimVaultUseAttempt {
     type Event = v1alpha1::VaultUseAttemptEvent;
     type DecideError = ClaimVaultUseAttemptError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.attempt_id
@@ -283,7 +280,6 @@ macro_rules! complete_decider {
             type Event = v1alpha1::VaultUseAttemptEvent;
             type DecideError = CompleteUseError;
             const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-            const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
             fn stream_id(&self) -> &Self::StreamId {
                 &self.attempt_id

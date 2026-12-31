@@ -1,6 +1,6 @@
 use trogon_credential_aggregate::proto::write_failed_to_proto;
 use trogon_credential_domain::{CredentialFailureReason, CredentialKey};
-use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{Active, Decider, Decision, WritePrecondition};
 use trogonai_gateway_proto::credentials::v1;
 
 use super::state::{CredentialDecideError, CredentialPhase};
@@ -46,10 +46,4 @@ impl Decider for RecordCredentialWriteFailure {
             event: Some(write_failed_to_proto(&command.stream_id, &command.reason).into()),
         }))
     }
-}
-
-impl CommandSnapshotPolicy for RecordCredentialWriteFailure {
-    type SnapshotPolicy = FrequencySnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 }

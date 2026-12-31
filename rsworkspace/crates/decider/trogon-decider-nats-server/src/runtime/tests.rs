@@ -44,6 +44,7 @@ fn config() -> ServerConfig {
         modules: Vec::new(),
         admission_limit: AdmissionLimit::try_new(4).expect("four is not zero"),
         replay_limit: None,
+        snapshot_cadence: SnapshotCadence::Never,
         duplicate_window: DuplicateWindow::try_new(Duration::from_secs(120)).expect("two minutes is a window"),
     }
 }

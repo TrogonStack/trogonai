@@ -15,8 +15,7 @@ mod snapshot_restore_error;
 
 pub use bridge::{
     AnyEnvelopeParts, AnyEnvelopeView, CommandBridgeError, CommandDiagnosticParts, CommandEnvelopeView,
-    DecideErrorView, SnapshotPolicyTag, WritePreconditionTag, decide_command, decode_command, evolve_one,
-    map_snapshot_cadence, map_write_precondition,
+    DecideErrorView, WritePreconditionTag, decide_command, decode_command, evolve_one, map_write_precondition,
 };
 pub use error_details::ErrorDetails;
 pub use replay_error::ReplayError;

@@ -19,9 +19,8 @@
 //! - [`Decision`], the outcome of `decide`: either a batch of events directly, or a
 //!   multi-step plan ([`Decision::act`]) whose later steps observe the state that would
 //!   result from earlier steps.
-//! - [`Events`], a non-empty ordered batch, [`WritePrecondition`], the concurrency guard a
-//!   command declares for persisting its events, and [`SnapshotCadence`], how often it asks for
-//!   its state to be snapshotted.
+//! - [`Events`], a non-empty ordered batch, and [`WritePrecondition`], the concurrency guard a
+//!   command declares for persisting its events.
 //!
 //! # Example
 //!
@@ -116,7 +115,6 @@ mod decider_state;
 mod decision;
 pub mod event;
 mod events;
-mod snapshot_cadence;
 #[cfg(feature = "test-support")]
 pub mod testing;
 mod write_precondition;
@@ -128,7 +126,6 @@ pub use decider_state::{Active, DeciderState, Terminal};
 pub use decision::{Decision, DecisionError, DecisionResult, evaluate_decision};
 pub use event::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 pub use events::Events;
-pub use snapshot_cadence::SnapshotCadence;
 #[cfg(feature = "test-support")]
 pub use testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
 pub use trogon_decider_codec::{SnapshotRestoreError, StateSnapshot};
@@ -174,13 +171,6 @@ pub trait Decider: Sized {
     /// is defined. [`WritePrecondition::StreamUnchanged`] is the optimistic-concurrency choice for
     /// an ordinary state transition; [`WritePrecondition::NoStream`] for a creation command.
     const WRITE_PRECONDITION: WritePrecondition;
-
-    /// Snapshot cadence applied after this command's events are appended.
-    ///
-    /// Defaults to [`SnapshotCadence::Never`]: unlike the write precondition, an omitted cadence
-    /// costs replay time rather than correctness. Declared here, at the command, so the native and
-    /// sandboxed execution paths cannot drift apart on it.
-    const SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::Never;
 
     /// Returns the stream identifier this command targets.
     fn stream_id(&self) -> &Self::StreamId;

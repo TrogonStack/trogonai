@@ -12,10 +12,10 @@ use sha2::{Digest, Sha256};
 use trogon_decider_nats::{StreamSubject, ensure_stream, subject_current_position};
 use trogon_decider_runtime::{
     AdmissionError, CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure,
-    FrequencySnapshot, ReplayChunkSize, Snapshots, StoreError, StreamPosition, TokioSnapshotTaskScheduler,
+    ReplayChunkSize, Snapshots, StoreError, StreamPosition, TokioSnapshotTaskScheduler,
 };
 
-use crate::snapshot::PAGE;
+use crate::snapshot::{PAGE, SNAPSHOT_CADENCE};
 use crate::subject_journal::{Journal, JournalError};
 use crate::{Store, board_id};
 
@@ -191,7 +191,7 @@ impl PullWatchers {
 
     async fn execute(&self, command: &PullWatcherCommand, guard: Guard) -> Result<Outcome> {
         let execution = CommandExecution::new(&self.journal, command)
-            .with_snapshot(Snapshots::new(&self.cache, FrequencySnapshot::new(PAGE)))
+            .with_snapshot(Snapshots::new(&self.cache, SNAPSHOT_CADENCE))
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
             .with_replay_chunk_size(ReplayChunkSize::new(PAGE));

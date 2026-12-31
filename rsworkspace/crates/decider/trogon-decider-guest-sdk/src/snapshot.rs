@@ -24,10 +24,7 @@ where
 
 /// Encode the current guest state into a versioned snapshot frame.
 ///
-/// Returns the frame rather than an `option<list<u8>>`, even though that is what the WIT
-/// `session.snapshot` export returns. A guest asked for a snapshot always has one to give; whether
-/// one is worth taking is a cost question the host answers from the cadence in the module
-/// descriptor, before it makes the call.
+/// The host chooses when to request a frame. The guest can always encode its current state.
 pub fn encode_current<S>(state: &S, schema_version: &str) -> Vec<u8>
 where
     S: buffa::Message,

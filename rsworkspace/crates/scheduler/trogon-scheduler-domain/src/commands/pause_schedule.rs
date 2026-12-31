@@ -1,4 +1,4 @@
-use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 
 use super::domain::{Lifecycle, ScheduleId, SchedulePaused};
 use super::{PauseSchedule, ScheduleEvent};
@@ -17,7 +17,6 @@ impl Decider for PauseSchedule {
     type Event = ScheduleEvent;
     type DecideError = PauseScheduleError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.id

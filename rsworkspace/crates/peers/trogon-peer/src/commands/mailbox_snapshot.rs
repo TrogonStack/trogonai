@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use trogonai_proto::peers::{state_v1alpha1::PeerState, v1alpha1 as proto};
+use trogonai_peers_proto::{state_v1alpha1::PeerState, v1alpha1 as proto};
 
 use super::domain::BatchId;
 use super::evolve_error::EvolveError::{self, InvalidMessageTransition};
