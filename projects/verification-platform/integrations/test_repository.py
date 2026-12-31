@@ -138,6 +138,7 @@ class RepositoryTest(Checkout):
         self.assertIn("removal", self.view()["claims"])
         evidence = self.invoke("explain", "--submission", "--only", "removal")
         self.assertEqual(evidence["commit"], state["commit"])
+        packet_digest = evidence["observations"][0]["digest"]
         self.assertEqual(evidence["observations"][0]["observation"]["refuted"], "removalPreventsResume")
         self.assertEqual(self.view()["position"], state["position"])
         self.invoke("explain", fail=True)
@@ -217,7 +218,7 @@ class RepositoryTest(Checkout):
         for rule in trace["requirements"]:
             (check,) = rule["checks"]
             self.assertEqual(check["publication"], released["guarantees"]["removal"])
-            self.assertEqual(check["digest"], evidence["observations"][0]["digest"])
+            self.assertEqual(check["digest"], packet_digest)
             self.assertEqual(rule["status"], "unproved")
         self.assertEqual(self.invoke("status"), state)
         output.write_bytes(original.replace(b'"schema":1', b'"schema":true'))
@@ -239,8 +240,9 @@ class RepositoryTest(Checkout):
         self.invoke("submit", *options, fail=True)
         self.invoke("release", fail=True)
         self.cmd(["git", "restore", "verification/Removal.lean"])
-        evidence = self.repo / ".git/trogon-verification" / state["commit"] / "submission/evidence"
-        next(evidence.iterdir()).write_bytes(b"changed")
+        packet = self.repo / ".git/trogon-verification" / state["commit"] / "submission/evidence" / packet_digest
+        self.assertEqual(digest(packet.read_bytes()), packet_digest)
+        packet.write_bytes(b"changed")
         self.invoke("release", fail=True)
         self.invoke("confirm", output, fail=True)
 
