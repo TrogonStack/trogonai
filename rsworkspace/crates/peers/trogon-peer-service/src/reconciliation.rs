@@ -14,7 +14,7 @@ use trogon_peer::{
     AcceptedMessage, AuthoritativeReceipt, DisposeMessage, IntakeMessage, MessageError, MessageId, PeerId,
     SettleMessage, TerminalDisposition, TrustedContent, TrustedPeerOwner,
 };
-use trogonai_proto::convert::datetime_from_timestamp;
+use trogonai_base_proto::convert::datetime_from_timestamp;
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
 where
     S: StreamRead<PeerId> + StreamAppend<PeerId> + ScopedPeerStore,

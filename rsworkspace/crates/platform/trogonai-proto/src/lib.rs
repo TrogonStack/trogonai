@@ -10,19 +10,9 @@
 )]
 #[cfg(any(
     feature = "domain-codegen",
-    feature = "gateway",
-    feature = "peers",
-    feature = "teams",
-    feature = "files",
-    feature = "agent-vault",
-    feature = "project-memberships",
-    feature = "t3code-tasks",
-    feature = "nats-administration",
-    feature = "rex",
     feature = "policy",
     feature = "model-access",
     feature = "audit",
-    feature = "sealing",
     feature = "secrets-exchange",
     feature = "evaluation"
 ))]
@@ -50,32 +40,11 @@ pub mod session_contracts;
 #[cfg(feature = "chrono")]
 pub use trogonai_base_proto::convert;
 
-#[cfg(feature = "gateway")]
-pub mod gateway;
-
 #[cfg(feature = "schedules")]
 pub mod scheduler;
 
 #[cfg(feature = "decider")]
 pub use trogonai_base_proto::trogonai::decider;
-
-#[cfg(feature = "peers")]
-pub mod peers;
-
-#[cfg(feature = "teams")]
-pub mod teams;
-
-#[cfg(feature = "files")]
-pub mod files;
-
-#[cfg(feature = "agent-vault")]
-pub mod agent_vault;
-
-#[cfg(feature = "project-memberships")]
-pub mod project_memberships;
-
-#[cfg(feature = "t3code-tasks")]
-pub mod t3code_tasks;
 
 #[cfg(feature = "schedules")]
 pub use trogonai_base_proto::trogon::content;
@@ -87,30 +56,18 @@ pub use trogonai_base_proto::trogon::nats;
     feature = "schedules",
     feature = "decider",
     feature = "grpc-nats-micro",
-    feature = "rex",
     feature = "policy"
 ))]
 pub mod google;
-
-#[cfg(feature = "rex")]
-pub use crate::r#gen::trogonai::rex;
 
 #[cfg(any(feature = "policy", feature = "evaluation"))]
 pub mod policy;
 
 #[cfg(feature = "model-access")]
 pub use crate::r#gen::trogonai::model_access;
-#[cfg(feature = "nats-administration")]
-pub use crate::r#gen::trogonai::nats as nats_administration;
 
 #[cfg(any(feature = "audit", feature = "policy"))]
 pub mod platform;
-
-#[cfg(feature = "sealing")]
-pub use crate::r#gen::trogonai::platform::sealing;
-
-#[cfg(feature = "key-custody")]
-pub use crate::r#gen::trogonai::platform::key_custody;
 
 #[cfg(any(feature = "audit", feature = "credential-broker", feature = "evaluation"))]
 pub use crate::r#gen::trogonai::session;
@@ -121,18 +78,13 @@ pub mod secrets;
 #[cfg(feature = "evaluation")]
 pub mod evaluation;
 
-#[cfg(any(feature = "policy", feature = "model-access", feature = "files"))]
+#[cfg(any(feature = "policy", feature = "model-access"))]
 pub mod connections;
 
 #[cfg(feature = "credential-broker")]
 pub use trogonai_identity_proto::trogonai::tools;
 
-#[cfg(any(
-    feature = "policy",
-    feature = "model-access",
-    feature = "files",
-    feature = "project-memberships"
-))]
+#[cfg(any(feature = "policy", feature = "model-access"))]
 pub use trogonai_identity_proto::trogonai::projects;
 
 #[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
@@ -150,7 +102,6 @@ pub use trogonai_scheduler_proto::{EventDecodeError, decode_event_to_json};
 #[cfg(all(
     test,
     any(
-        feature = "gateway",
         feature = "policy",
         feature = "model-access",
         feature = "audit",

@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField};
 use trogon_decider::{Evolve, StateSnapshot};
-use trogonai_proto::agent_vault::{AgentVaultEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
+use trogonai_agent_vault_proto::{AgentVaultEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
 
 use crate::domain::{ItemId, ItemKind, PrincipalId, ProjectId, VariableName, VaultId};
 

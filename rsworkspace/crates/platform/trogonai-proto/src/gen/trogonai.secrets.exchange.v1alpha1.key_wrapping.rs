@@ -829,8 +829,10 @@ pub struct AuthenticatedBinding {
     /// Field 4: `purpose`
     #[serde(rename = "purpose")]
     pub purpose: ::buffa::MessageField<
-        super::super::super::platform::key_custody::v1alpha1::KeyPurpose,
-        ::buffa::Inline<super::super::super::platform::key_custody::v1alpha1::KeyPurpose>,
+        ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyPurpose,
+        ::buffa::Inline<
+            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyPurpose,
+        >,
     >,
 }
 impl ::core::fmt::Debug for AuthenticatedBinding {
@@ -1201,12 +1203,12 @@ impl<'de> ::serde::Deserialize<'de> for KeyWrappingTarget {
                     match key.as_str() {
                         "exactKeyRef" | "exact_key_ref" => {
                             let v: ::core::option::Option<
-                                super::super::super::platform::key_custody::v1alpha1::KeyRef,
+                                ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::platform::key_custody::v1alpha1::KeyRef,
+                                            ::trogonai_key_custody_proto::trogonai::platform::key_custody::v1alpha1::KeyRef,
                                         >::new(),
                                     ),
                                 )?;

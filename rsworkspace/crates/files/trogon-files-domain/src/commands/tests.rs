@@ -6,8 +6,8 @@ use std::time::Duration;
 use buffa::MessageField;
 use chrono::{DateTime, TimeZone, Utc};
 use trogon_decider::{Decider, WritePrecondition};
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::files::imports::v1alpha1;
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_files_proto::imports::v1alpha1;
 use uuid::Builder;
 
 use super::domain::{
@@ -89,7 +89,7 @@ pub(crate) fn record_stored(number: u32) -> RecordFileStored {
     }
 }
 
-fn event(case: impl Into<Option<trogonai_proto::files::imports::FileImportEventCase>>) -> v1alpha1::FileImportEvent {
+fn event(case: impl Into<Option<trogonai_files_proto::imports::FileImportEventCase>>) -> v1alpha1::FileImportEvent {
     v1alpha1::FileImportEvent { event: case.into() }
 }
 

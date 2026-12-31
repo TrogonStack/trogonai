@@ -9,7 +9,7 @@ use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
 use trogon_peer_mcp::{ConnectorConfigInput, EnrollPeer, PeerMcp, PeerMcpError, PeerMcpErrorCode, PreparePeerBatch};
-use trogonai_proto::peers::v1alpha1 as v1;
+use trogonai_peers_proto::v1alpha1 as v1;
 
 #[derive(Clone, Copy)]
 enum Work {

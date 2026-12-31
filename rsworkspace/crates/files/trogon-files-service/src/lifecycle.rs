@@ -7,8 +7,8 @@ use buffa::{Message, MessageName};
 use chrono::{DateTime, Utc};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_files_domain::domain::{AttemptNumber, AttemptNumberError};
-use trogonai_proto::convert::datetime_from_timestamp;
-use trogonai_proto::files::imports::v1alpha1;
+use trogonai_base_proto::convert::datetime_from_timestamp;
+use trogonai_files_proto::imports::v1alpha1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttemptEvent {

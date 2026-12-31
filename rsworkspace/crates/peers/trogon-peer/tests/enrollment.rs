@@ -7,8 +7,8 @@ use trogon_peer::{
     CallerId, CollaborationRef, ConnectorId, Enroll, EnrollError, EnrollmentIdentity, EvolveError, InstallationId,
     NativeSessionId, PeerDisplayName, TenantId, TrustedPeerOwner,
 };
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::peers::{state_v1alpha1 as state, v1alpha1 as proto};
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_peers_proto::{state_v1alpha1 as state, v1alpha1 as proto};
 
 #[test]
 fn fresh_enrollment_records_trusted_owner_and_a_ten_second_attachment() {

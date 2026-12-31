@@ -1,6 +1,6 @@
 use buffa::EnumValue;
 use trogon_decider::{Evolve, TestCase};
-use trogonai_proto::agent_vault::{AgentVaultEventCase, types_v1alpha1, v1alpha1};
+use trogonai_agent_vault_proto::{AgentVaultEventCase, types_v1alpha1, v1alpha1};
 
 use super::*;
 use crate::domain::{ItemKind, PrincipalId, ProjectId, VaultId};

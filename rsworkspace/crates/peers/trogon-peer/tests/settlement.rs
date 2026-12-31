@@ -4,7 +4,7 @@ mod support;
 use support::*;
 use trogon_decider::{Decider, WritePrecondition, evaluate_decision, testing::TestCase};
 use trogon_peer::*;
-use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
+use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 #[test]
 fn acknowledgment_stops_replay_and_releases_recipient_quota_exactly_once() {
@@ -197,7 +197,7 @@ fn malformed_ack_and_settlement_events_or_internal_proofs_are_refused() {
                         proto::PeerBatchAcknowledged {
                             batch_id: Some(batch.into()),
                             acknowledged_at: buffa::MessageField::some(
-                                trogonai_proto::convert::timestamp_from_datetime(&time(4))
+                                trogonai_base_proto::convert::timestamp_from_datetime(&time(4))
                             )
                         }
                         .into()
@@ -221,7 +221,7 @@ fn malformed_ack_and_settlement_events_or_internal_proofs_are_refused() {
                 4 => proof.batch_id = None,
                 _ => {
                     proof.decided_at =
-                        buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&time(3601)))
+                        buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&time(3601)))
                 }
             }
             settled.receipt = buffa::MessageField::some(proof.clone());
@@ -306,7 +306,7 @@ fn core761_authority_rejects_missing_batch_membership_or_changed_preparation_clo
         }))
     ));
     let mut changed_clock = prepared;
-    changed_clock.batches[0].prepared_at = trogonai_proto::convert::timestamp_from_datetime(&time(4)).into();
+    changed_clock.batches[0].prepared_at = trogonai_base_proto::convert::timestamp_from_datetime(&time(4)).into();
     assert!(matches!(
         AuthoritativeReceipt::from_recipient_history(&changed_clock, &id),
         Err(MessageError::InvalidTransition)
@@ -404,7 +404,7 @@ fn core761_ack_and_settlement_replay_reject_duplicate_or_fenced_effects() {
     );
     let mut early = ack.clone();
     if let Some(PeerEventCase::PeerBatchAcknowledged(ref mut event)) = early.event {
-        event.acknowledged_at = trogonai_proto::convert::timestamp_from_datetime(&time(2)).into();
+        event.acknowledged_at = trogonai_base_proto::convert::timestamp_from_datetime(&time(2)).into();
     }
     assert_eq!(
         trogon_peer::commands::state::evolve(prepared.clone(), &early),
@@ -508,7 +508,7 @@ fn prepared_receipt_evidence_requires_matching_batch_membership_time_and_inbox()
             0 => corrupt.batches[0].message_ids.clear(),
             1 => {
                 corrupt.batches[0].prepared_at =
-                    buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&time(4)))
+                    buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&time(4)))
             }
             _ => corrupt.inbox.clear(),
         }
@@ -526,9 +526,9 @@ fn replay_rejects_duplicate_settlement_and_acknowledgment_before_preparation() {
         event: Some(
             proto::PeerBatchAcknowledged {
                 batch_id: Some("batch".to_owned()),
-                acknowledged_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&time(
-                    seconds,
-                ))),
+                acknowledged_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                    &time(seconds),
+                )),
             }
             .into(),
         ),
@@ -557,9 +557,9 @@ fn acknowledgment_replay_cannot_use_an_expired_or_detached_attachment() {
         event: Some(
             proto::PeerBatchAcknowledged {
                 batch_id: Some("batch".to_owned()),
-                acknowledged_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&time(
-                    seconds,
-                ))),
+                acknowledged_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                    &time(seconds),
+                )),
             }
             .into(),
         ),

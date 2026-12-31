@@ -1,6 +1,6 @@
 use super::{domain::*, evolve_error::EvolveError, state_values};
 use sha2::{Digest, Sha256};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 pub(super) fn value<T>(result: Result<T, PeerValueError>, field: &'static str) -> Result<T, EvolveError> {
     result.map_err(|source| EvolveError::InvalidValue { field, source })

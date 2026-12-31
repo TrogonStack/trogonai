@@ -23,7 +23,8 @@ tokio = { workspace = true, features = ["time"] }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
-trogonai-proto = { workspace = true, features = ["credential-broker", "files"] }
+trogonai-identity-proto = { workspace = true }
+trogonai-proto = { workspace = true, features = ["credential-broker"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

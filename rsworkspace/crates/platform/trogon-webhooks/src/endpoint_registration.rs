@@ -1,5 +1,5 @@
 use buffa::Message as _;
-use trogonai_proto::gateway::webhooks::v1;
+use trogonai_gateway_proto::webhooks::v1;
 
 use crate::{
     AuthenticationMode, EndpointId, EndpointIdError, EndpointStatus, ProjectId, ProjectIdError, TimestampTolerance,

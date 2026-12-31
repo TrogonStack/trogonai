@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use buffa::MessageField;
 use serde::{Deserialize, Serialize};
 use trogon_std::time::SystemClock;
-use trogonai_proto::rex::v1::{
+use trogonai_rex_proto::v1::{
     BlockCreated, BlockCwdChanged, BlockSummary, ChildExit, EventSource, ProcessIdentity, ProgramStatusChanged,
     ProgramStatusRecord, SessionCreated, SessionView, SessionViewChanged,
 };
@@ -274,7 +274,7 @@ where
                 &format!("view:{revision}"),
                 Some(revision),
                 EventSource::Reconciliation,
-                trogonai_proto::rex::v1::event_envelope::Data::SessionViewChanged(Box::new(SessionViewChanged {
+                trogonai_rex_proto::v1::event_envelope::Data::SessionViewChanged(Box::new(SessionViewChanged {
                     view: MessageField::some(view),
                 })),
             )?;
@@ -424,7 +424,7 @@ fn baseline_events(
             "created",
             Some(session.view.as_ref().and_then(|view| view.revision).unwrap_or(0)),
             EventSource::Reconciliation,
-            trogonai_proto::rex::v1::event_envelope::Data::SessionCreated(Box::new(SessionCreated {
+            trogonai_rex_proto::v1::event_envelope::Data::SessionCreated(Box::new(SessionCreated {
                 session_id: Some(session.session_id.clone()),
                 display_name: Some(session.display_name.clone()),
             })),
@@ -438,7 +438,7 @@ fn baseline_events(
                 "view",
                 view.revision,
                 EventSource::Reconciliation,
-                trogonai_proto::rex::v1::event_envelope::Data::SessionViewChanged(Box::new(SessionViewChanged {
+                trogonai_rex_proto::v1::event_envelope::Data::SessionViewChanged(Box::new(SessionViewChanged {
                     view: MessageField::some(view.clone()),
                 })),
             )?);
@@ -464,7 +464,7 @@ fn baseline_events(
                 "created",
                 session.view.as_ref().and_then(|view| view.revision),
                 EventSource::Reconciliation,
-                trogonai_proto::rex::v1::event_envelope::Data::BlockCreated(Box::new(BlockCreated {
+                trogonai_rex_proto::v1::event_envelope::Data::BlockCreated(Box::new(BlockCreated {
                     block: MessageField::some(block.block.clone()),
                     session_revision: session.view.as_ref().and_then(|view| view.revision),
                 })),
@@ -478,7 +478,7 @@ fn baseline_events(
                     "cwd",
                     session.view.as_ref().and_then(|view| view.revision),
                     EventSource::Reconciliation,
-                    trogonai_proto::rex::v1::event_envelope::Data::BlockCwdChanged(Box::new(BlockCwdChanged {
+                    trogonai_rex_proto::v1::event_envelope::Data::BlockCwdChanged(Box::new(BlockCwdChanged {
                         session_id: Some(session.session_id.clone()),
                         block_id: Some(block_id.clone()),
                         pwd: Some(cwd.clone()),
@@ -495,8 +495,8 @@ fn baseline_events(
                     "exit",
                     session.view.as_ref().and_then(|view| view.revision),
                     EventSource::Reconciliation,
-                    trogonai_proto::rex::v1::event_envelope::Data::ChildExited(Box::new(
-                        trogonai_proto::rex::v1::ChildExited {
+                    trogonai_rex_proto::v1::event_envelope::Data::ChildExited(Box::new(
+                        trogonai_rex_proto::v1::ChildExited {
                             session_id: Some(session.session_id.clone()),
                             block_id: Some(block_id.clone()),
                             exit_code: exit.exit_code,
@@ -515,7 +515,7 @@ fn baseline_events(
                     &format!("status:{}:{record_id}", record.root.unwrap_or(false)),
                     session.view.as_ref().and_then(|view| view.revision),
                     EventSource::Reconciliation,
-                    trogonai_proto::rex::v1::event_envelope::Data::ProgramStatusChanged(Box::new(
+                    trogonai_rex_proto::v1::event_envelope::Data::ProgramStatusChanged(Box::new(
                         ProgramStatusChanged {
                             session_id: Some(session.session_id.clone()),
                             block_id: Some(block_id.clone()),

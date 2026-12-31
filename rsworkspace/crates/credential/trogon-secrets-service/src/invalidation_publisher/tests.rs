@@ -20,7 +20,7 @@ use trogon_decider_runtime::{EventEncode, EventType};
 use trogon_nats::jetstream::{JetStreamConsumer, JetStreamCreateConsumer, JetStreamPublisher, JsAck, JsAckWith};
 use trogon_nats::mocks::MockError;
 use trogon_std::log_capture::{CapturedEvent, CapturedEvents, LevelFilter};
-use trogonai_proto::gateway::credentials::{CredentialEventCase, v1};
+use trogonai_gateway_proto::credentials::{CredentialEventCase, v1};
 
 use super::InvalidationPublisher;
 use crate::constants::{INVALIDATION_PUBLISHER_ACK_WAIT, INVALIDATION_PUBLISHER_DURABLE, INVALIDATION_RETRY_DELAY};

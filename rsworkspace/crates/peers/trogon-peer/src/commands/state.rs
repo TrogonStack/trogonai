@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use trogon_decider::Evolve;
-use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
+use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 pub use super::evolve_error::EvolveError;
 pub use super::peer_state::PeerState;

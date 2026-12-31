@@ -5,8 +5,8 @@ use trogon_credential_domain::CredentialKey;
 use trogon_decider_nats::record_stream_message;
 use trogon_decider_runtime::EventDecodeOutcome;
 use trogon_nats::jetstream::{JetStreamFirstRawMessageBySubject, JetStreamLastRawMessageBySubject};
-use trogonai_proto::gateway::credentials::state_v1::CredentialStateSnapshot;
-use trogonai_proto::gateway::credentials::v1;
+use trogonai_gateway_proto::credentials::state_v1::CredentialStateSnapshot;
+use trogonai_gateway_proto::credentials::v1;
 
 use super::constants::BOUND_VANISHED;
 use super::{CredentialStateRead, CredentialStateReadError};

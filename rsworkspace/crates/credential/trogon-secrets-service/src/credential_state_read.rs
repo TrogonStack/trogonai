@@ -1,7 +1,7 @@
 use std::future::Future;
 
 use trogon_credential_domain::{CredentialKey, CredentialVersion};
-use trogonai_proto::gateway::credentials::state_v1::CredentialStateSnapshot;
+use trogonai_gateway_proto::credentials::state_v1::CredentialStateSnapshot;
 
 use super::CredentialStateReadError;
 

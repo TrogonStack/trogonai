@@ -11,6 +11,7 @@ use trogon_connection_audit::{
     validate_connection_audit_stream,
 };
 use trogon_nats::test_support::JetStreamTestServer;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
 use trogonai_proto::connections::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, ConnectionUseCompleted, ConnectionUseDenied, GrantedUse,
     ModelInferenceUse, ProviderRequestAbsence, WorkloadUse, connection_audit_fact, connection_use_completed,
@@ -21,7 +22,6 @@ use trogonai_proto::connections::types::v1alpha1::{
     ConnectorReleaseRef, Digest, InvocationId, McpBindingId, McpToolName, PrincipalId, ProjectResourceParent,
     ProviderAccountRef, ProxyBindingId, provider_account_ref,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
 use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;

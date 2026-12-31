@@ -1,6 +1,6 @@
 use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_proto::t3code_tasks::TaskRunStartedSource;
-use trogonai_proto::t3code_tasks::v1alpha1;
+use trogonai_t3code_tasks_proto::TaskRunStartedSource;
+use trogonai_t3code_tasks_proto::v1alpha1;
 
 use super::TaskRefusalError;
 use super::domain::{Instant, Occurrence, RunId, TaskKey};

@@ -9,7 +9,7 @@ use trogon_files_domain::domain::{ConnectionResourceName, ProviderFileRef};
 use trogon_std::env::ReadEnv;
 use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
 use trogonai_base_proto::trogonai::decider::v1::DecideRequest;
-use trogonai_proto::files::imports::v1alpha1::{
+use trogonai_files_proto::imports::v1alpha1::{
     GetFileImportRequest, GetFileImportResponse, ImportFile, RetryFileImport,
 };
 use uuid::Uuid;

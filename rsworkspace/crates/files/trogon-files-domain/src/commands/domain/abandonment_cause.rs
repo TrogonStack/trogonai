@@ -1,5 +1,5 @@
 use buffa::EnumValue;
-use trogonai_proto::files::imports::v1alpha1 as imports;
+use trogonai_files_proto::imports::v1alpha1 as imports;
 
 /// Why the sweeper closes an open attempt (ADR#0108, section 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -9,7 +9,7 @@ use reqwest::{StatusCode, Url};
 use serde::Deserialize;
 use tokio::sync::Mutex;
 use trogon_std::ReadFile;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 use zeroize::Zeroizing;
 
 use crate::openbao_binding_validation::{OpenBaoTokenScope, OpenBaoTokenSource};

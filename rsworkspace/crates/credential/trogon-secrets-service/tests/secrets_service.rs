@@ -85,11 +85,11 @@ use trogon_std::env::InMemoryEnv;
 use trogon_std::fs::MemFs;
 use trogon_std::log_capture::{CapturedEvents, LevelFilter};
 use trogon_std::time::SystemClock;
+use trogonai_gateway_proto::credentials::v1;
 use trogonai_proto::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CredentialResourceParent, ProjectResourceParent, StagePromotionProtection,
     credential_resource_parent,
 };
-use trogonai_proto::gateway::credentials::v1;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::exchange::v1alpha1::{CredentialAddress, ReleaseInvalidated, ReleaseInvalidationReason};
 use trogonai_proto::secrets::v1alpha1::SecretVersionRef;

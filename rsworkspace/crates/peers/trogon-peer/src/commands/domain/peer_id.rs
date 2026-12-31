@@ -1,7 +1,7 @@
 use std::fmt;
 
 use sha2::{Digest, Sha256};
-use trogonai_proto::peers::v1alpha1::PeerIdentityVersion;
+use trogonai_peers_proto::v1alpha1::PeerIdentityVersion;
 
 use super::{InstallationId, NativeSessionId, TrustedPeerOwner};
 

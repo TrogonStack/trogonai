@@ -17,8 +17,8 @@ use trogon_decider_runtime::{
     CommandPrincipal, EventData, EventDecode, EventDecodeOutcome, ReadSnapshotRequest, ReadSnapshotResponse, Snapshot,
     SnapshotRead, SnapshotWrite, StreamEvent, StreamPosition, WriteSnapshotRequest, WriteSnapshotResponse,
 };
-use trogonai_proto::t3code_tasks::projections_v1alpha1::{TaskProjection, task_projection::AcceptedCommand};
-use trogonai_proto::t3code_tasks::{TaskEventCase, state_v1alpha1, v1alpha1};
+use trogonai_t3code_tasks_proto::projections_v1alpha1::{TaskProjection, task_projection::AcceptedCommand};
+use trogonai_t3code_tasks_proto::{TaskEventCase, state_v1alpha1, v1alpha1};
 
 use crate::commands::domain::{ObjectIdError, TaskId, TaskKey, TaskKeyError, owner_row_prefix};
 use crate::commands::state::TaskStateView;
@@ -70,7 +70,7 @@ pub(crate) fn row_state(row: &TaskProjection) -> TaskStateView {
 #[derive(Debug, thiserror::Error)]
 pub enum EventKeyError {
     #[error(transparent)]
-    Payload(#[from] trogonai_proto::t3code_tasks::TaskEventPayloadError),
+    Payload(#[from] trogonai_t3code_tasks_proto::TaskEventPayloadError),
     #[error("event is not a task event")]
     Foreign,
     #[error(transparent)]

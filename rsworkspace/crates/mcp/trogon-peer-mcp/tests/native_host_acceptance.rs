@@ -20,8 +20,8 @@ use trogon_peer_nats::test_support::{
 use trogon_peer_nats::{PeerAccount, PeerTenant, serve_peer_rpc};
 use trogon_peer_service::{WorkLimit, test_support::Fixture};
 use trogon_std::env::{EnumerateEnv, InMemoryEnv, ReadEnv, SystemEnv};
-use trogonai_proto::peers::state_v1alpha1::PeerState;
-use trogonai_proto::peers::v1alpha1 as v1;
+use trogonai_peers_proto::state_v1alpha1::PeerState;
+use trogonai_peers_proto::v1alpha1 as v1;
 
 const TURN_DEADLINE: Duration = Duration::from_secs(60);
 const TOOL_PREFIX: &str = "mcp__plugin_trogon-peer_peer__";

@@ -105,8 +105,7 @@ async fn generic_webhooks_mount_with_provider_routes_and_runtime_credentials() {
     let messages = published.published_messages();
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].subject, format!("webhooks.tenant-1.{endpoint_id}.received"));
-    let event =
-        trogonai_proto::gateway::webhooks::v1::WebhookReceived::decode_from_slice(&messages[0].payload).unwrap();
+    let event = trogonai_gateway_proto::webhooks::v1::WebhookReceived::decode_from_slice(&messages[0].payload).unwrap();
     assert_eq!(event.endpoint_id, endpoint_id);
     assert_eq!(event.project_id, "tenant-1");
     assert_eq!(event.configuration_revision, 17);

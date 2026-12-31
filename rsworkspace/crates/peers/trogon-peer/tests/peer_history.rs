@@ -5,7 +5,7 @@ use support::*;
 use trogon_decider::{Decider, evaluate_decision};
 use trogon_peer::PeerState;
 use trogon_peer::*;
-use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
+use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 fn enrollment(session: &str) -> Enroll {
     Enroll::new(
@@ -43,7 +43,7 @@ fn default_replay_preserves_initial_intake_ordinal_across_snapshot_conversion() 
     let history = enrolled_history("replay");
     assert_eq!(history.state().next_intake_ordinal, Some(1));
 
-    let wire: trogonai_proto::peers::state_v1alpha1::PeerState = history.clone().into_state().into();
+    let wire: trogonai_peers_proto::state_v1alpha1::PeerState = history.clone().into_state().into();
     let restored: trogon_peer::PeerState = wire.into();
     assert_eq!(restored, *history.state());
 }

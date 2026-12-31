@@ -4,13 +4,13 @@
 //! close (ADR#0119, section 4).
 
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
-use trogonai_proto::agent_vault::v1alpha1;
+use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::VaultState;
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{ItemId, ItemKind, PrincipalId, ProjectId, VariableName, VaultId};
 
-fn vault_event(payload: impl Into<trogonai_proto::agent_vault::AgentVaultEventCase>) -> v1alpha1::AgentVaultEvent {
+fn vault_event(payload: impl Into<trogonai_agent_vault_proto::AgentVaultEventCase>) -> v1alpha1::AgentVaultEvent {
     v1alpha1::AgentVaultEvent {
         event: Some(payload.into()),
     }

@@ -38,7 +38,7 @@ use trogon_credential_domain::{
     CredentialVersion, SourceIntegrationId, SourceKind,
 };
 use trogon_secret_store::{MockOpenBaoSecretStore, SecretDestroyReason, SecretStoreError, SecretStoreMetadata};
-use trogonai_proto::gateway::credentials::CredentialStateSnapshotCase;
+use trogonai_gateway_proto::credentials::CredentialStateSnapshotCase;
 
 #[derive(Debug, thiserror::Error)]
 #[error("worker test stream store rejected the request")]

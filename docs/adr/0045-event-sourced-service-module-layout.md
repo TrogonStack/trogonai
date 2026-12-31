@@ -154,11 +154,10 @@ signatures. Generated crates depend on it instead of `trogon-decider` or
 code. Both re-export the traits for their callers.
 
 A domain with its own generated crate keeps its hand-written support module
-(codec, payload error types, oneof re-exports) there. A domain that still lives in
-`trogonai-proto` registers a cargo feature there (`gateway`) that gates that module
-and pulls in `trogon-decider-codec` with any other codec dependencies. The consuming
-crate uses the generated event and state payload, with any state wrapper limited to
-the behavior described above. `trogon-scheduler` with `trogonai-scheduler-proto` is
+(codec, payload error types, oneof re-exports) there. No domain that still lives in
+`trogonai-proto` has a codec; one that needs a codec moves to its own generated
+crate first. The consuming crate uses the generated event and state payload, with any
+state wrapper limited to the behavior described above. `trogon-scheduler` with `trogonai-scheduler-proto` is
 the reference; its `commands/snapshot.rs` is only the policy const because the codec
 lives in the generated crate.
 
@@ -213,12 +212,11 @@ under that processor.
   `trogon-scheduler` as the reference.
 - `trogon-gateway` migrates: the credential aggregate consolidates under
   `credential/` with `lifecycle` dropped, and its event and snapshot codec moves
-  out of `credential/commands/` into `trogonai-proto` behind the `gateway`
-  feature (which gains `trogon-decider-runtime`), so the deciders use the proto
-  `CredentialEvent` and `CredentialStateSnapshot` payloads and the hand-written
-  domain-enum conversion is removed. Domain-owned state initialization and
-  replay can use the transparent wrapper defined above. Done before the
-  contract ships.
+  out of `credential/commands/` into `trogonai-gateway-proto`, so the deciders
+  use the proto `CredentialEvent` and `CredentialStateSnapshot` payloads and the
+  hand-written domain-enum conversion is removed. Domain-owned state
+  initialization and replay can use the transparent wrapper defined above. Done
+  before the contract ships.
 
 ## References
 
@@ -226,5 +224,4 @@ under that processor.
 - [ADR#0009: Protocol Buffers Wire Contracts](./0009-protocol-buffers-wire-contracts.md)
 - [Rust crate conventions](../architecture/rust-crate-conventions.md)
 - `rsworkspace/crates/scheduler/trogonai-scheduler-proto` (generated crate + codec convention)
-- `rsworkspace/crates/platform/trogonai-proto` (per-domain feature convention)
 - `rsworkspace/crates/trogon-scheduler` (reference implementation)

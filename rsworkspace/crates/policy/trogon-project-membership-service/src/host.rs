@@ -12,7 +12,7 @@ use trogon_decider_nats_server::{
     TenantPosition,
 };
 use trogon_decider_runtime::CommandPrincipal;
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
 
 use crate::constants::{ERROR_DOMAIN, EXECUTE_METHOD_NAME, MAX_ERROR_TEXT_BYTES, REQUEST_SUBJECT_PREFIX, SERVICE_NAME};
 use crate::error::ServiceError;

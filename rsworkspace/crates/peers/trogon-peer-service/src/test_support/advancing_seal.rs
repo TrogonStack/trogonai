@@ -1,7 +1,7 @@
 use super::Fixture;
 use crate::{ContentBinding, ContentSeal, MessageText, PeerAccess, PeerPortError, PeerService};
 use chrono::Duration;
-use trogonai_proto::peers::v1alpha1::HeartbeatRequest;
+use trogonai_peers_proto::v1alpha1::HeartbeatRequest;
 
 pub struct AdvancingSeal<'a> {
     pub fixture: &'a Fixture,

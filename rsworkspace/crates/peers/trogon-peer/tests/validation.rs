@@ -9,8 +9,8 @@ use trogon_peer::{
     CallerId, CollaborationRef, ConnectorId, Enroll, EnrollError, EnrollmentIdentity, EvolveError, InstallationId,
     NativeSessionId, PeerDisplayName, PeerValueError, TenantId, TrustedPeerOwner,
 };
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 fn identity(tenant: &str, caller: &str, installation: &str, session: &str) -> EnrollmentIdentity {
     EnrollmentIdentity::new(

@@ -1,4 +1,4 @@
-use trogonai_proto::convert::TimestampConversionError;
+use trogonai_base_proto::convert::TimestampConversionError;
 
 use super::domain::PeerValueError;
 

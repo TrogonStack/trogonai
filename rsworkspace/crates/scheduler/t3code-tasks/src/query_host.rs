@@ -11,9 +11,9 @@ use trogon_decider_nats_server::{
     TenantPosition,
 };
 use trogon_decider_runtime::CommandPrincipal;
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
-use trogonai_proto::t3code_tasks::projections_v1alpha1::TaskProjection;
-use trogonai_proto::t3code_tasks::queries_v1alpha1::{
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_t3code_tasks_proto::projections_v1alpha1::TaskProjection;
+use trogonai_t3code_tasks_proto::queries_v1alpha1::{
     GetTaskRequest, GetTaskResponse, ListTasksRequest, ListTasksResponse, TaskSummary, TaskView,
 };
 

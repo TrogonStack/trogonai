@@ -16,7 +16,8 @@ serde = { workspace = true }
 grpc-nats-micro = { workspace = true }
 trogon-peer-service = { path = "../trogon-peer-service" }
 trogon-decider-runtime = { workspace = true }
-trogonai-proto = { workspace = true, features = ["grpc-nats-micro", "peers"] }
+trogonai-base-proto = { workspace = true }
+trogonai-peers-proto = { workspace = true }
 async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_12"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
@@ -42,5 +43,4 @@ buffa-types = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util"] }
 trogon-decider-runtime = { workspace = true }
 trogon-nats = { path = "../../platform/trogon-nats", features = ["test-support"] }
-trogonai-proto = { workspace = true, features = ["peers"] }
 uuid = { workspace = true }
