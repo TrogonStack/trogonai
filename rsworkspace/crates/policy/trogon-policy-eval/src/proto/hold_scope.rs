@@ -1,4 +1,4 @@
-use trogonai_proto::policy::holds::v1alpha1 as proto;
+use trogonai_policy_proto::holds::v1alpha1 as proto;
 
 use super::ProtoConversionError;
 use crate::hold_scope::HoldScope;

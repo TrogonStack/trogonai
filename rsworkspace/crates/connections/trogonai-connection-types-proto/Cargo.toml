@@ -15,3 +15,7 @@ buffa-types = { workspace = true }
 serde = { workspace = true }
 trogonai-base-proto = { workspace = true }
 trogonai-identity-proto = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+trogonai-base-proto = { workspace = true, features = ["test-support"] }

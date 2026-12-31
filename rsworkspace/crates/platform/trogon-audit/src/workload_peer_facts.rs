@@ -1,5 +1,5 @@
 use buffa_types::google::protobuf::Timestamp;
-use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPeerEvidence, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{WorkloadPeerEvidence, WorkloadRole};
 
 use crate::constants::WORKLOAD_PUBLIC_FINGERPRINT_BYTES;
 use crate::credential_activation_facts::{timestamp_nanos, valid_binding};

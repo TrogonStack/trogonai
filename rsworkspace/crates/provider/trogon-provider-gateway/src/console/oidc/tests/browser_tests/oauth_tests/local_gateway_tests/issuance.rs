@@ -18,15 +18,13 @@ use trogon_connector_control::{
 };
 use trogon_decider_runtime::CommandId;
 use trogon_identity_types::SubjectPrincipal;
-use trogonai_proto::{
-    connections::{
-        grants::{
-            state::v1alpha1::ConnectionGrant,
-            v1alpha1::{ConnectionGrantLifecycle, ConnectionGrantTerms, connection_grant_terms},
-        },
-        types::v1alpha1 as types,
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
+use trogonai_proto::connections::{
+    grants::{
+        state::v1alpha1::ConnectionGrant,
+        v1alpha1::{ConnectionGrantLifecycle, ConnectionGrantTerms, connection_grant_terms},
     },
-    policy::connection_permissions::v1alpha1::WorkloadPurpose,
+    types::v1alpha1 as types,
 };
 use uuid::Uuid;
 

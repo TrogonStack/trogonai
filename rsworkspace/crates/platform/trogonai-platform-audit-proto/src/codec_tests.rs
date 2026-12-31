@@ -1,7 +1,7 @@
 use buffa::Message;
 use serde_json::json;
 
-use crate::platform::audit::v1::{
+use crate::v1::{
     AuditCheckpoint, AuditClass, AuditRecord, ChainResetReason, Change, ChangeKind, CheckpointStatement, CredentialUse,
     CredentialUseKind, Integrity, WriterLifecycle, WriterLifecycleKind,
 };

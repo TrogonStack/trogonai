@@ -2,7 +2,7 @@ use async_nats::HeaderMap;
 use async_nats::header::NATS_MESSAGE_ID;
 use buffa::Message;
 use bytes::Bytes;
-use trogonai_proto::platform::audit::v1::{AuditClass, Integrity};
+use trogonai_platform_audit_proto::v1::{AuditClass, Integrity};
 
 use crate::chain_id::ChainId;
 use crate::constants::{HEADER_CHAIN, HEADER_SEQUENCE, HEADER_WRITER};

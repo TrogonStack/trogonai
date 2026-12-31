@@ -6,8 +6,8 @@ use trogon_std::CapturedEvents;
 use trogon_std::log_capture::CapturedLogs;
 use trogon_std::log_capture::LevelFilter;
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::platform::audit::v1::WriterLifecycleKind;
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
+use trogonai_platform_audit_proto::v1::WriterLifecycleKind;
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
 
 use super::*;
 use crate::chain_anchor::ChainAnchor;

@@ -91,6 +91,30 @@ packages = ["trogonai.policy.project_memberships"]
 path = "rsworkspace/crates/platform/trogonai-key-custody-proto"
 packages = ["trogonai.platform.key_custody", "trogonai.platform.sealing"]
 
+# Identifiers and references other domains use to name a session.
+[crates.trogonai-session-references-proto]
+path = "rsworkspace/crates/session/trogonai-session-references-proto"
+packages = ["trogonai.session.sessions"]
+
+# Any policy without a longer prefix elsewhere in this file.
+[crates.trogonai-policy-proto]
+path = "rsworkspace/crates/policy/trogonai-policy-proto"
+packages = ["trogonai.policy"]
+
+# Evaluations judge agent candidates, and verdict authorities refer to agent
+# proposals, so these packages stay together.
+[crates.trogonai-evaluation-proto]
+path = "rsworkspace/crates/platform/trogonai-evaluation-proto"
+packages = ["trogonai.agents", "trogonai.evaluation", "trogonai.policy.verdict_authorities"]
+
+[crates.trogonai-platform-audit-proto]
+path = "rsworkspace/crates/platform/trogonai-platform-audit-proto"
+packages = ["trogonai.platform.audit"]
+
+[crates.trogonai-model-access-proto]
+path = "rsworkspace/crates/provider/trogonai-model-access-proto"
+packages = ["trogonai.model_access"]
+
 # Also keeps the options only the domain generator reads at build time
 # (trogonai.domain and the buf.validate rules), which no wire type refers to.
 [crates.trogonai-proto]

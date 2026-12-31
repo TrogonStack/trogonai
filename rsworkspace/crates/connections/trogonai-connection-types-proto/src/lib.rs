@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Protobuf value types that connection contracts and their consumers share.
 //!
 //! `.config/buf/proto-crates.toml` decides which packages live here.
@@ -13,3 +14,6 @@
 mod r#gen;
 
 pub use r#gen::trogonai;
+
+#[cfg(test)]
+mod codec_tests;

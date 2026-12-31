@@ -4,8 +4,8 @@ use buffa::{EnumValue, Message, MessageField};
 use buffa_types::google::protobuf::Timestamp;
 use bytes::Bytes;
 use trogon_nats::NatsToken;
-use trogonai_proto::platform::audit::v1::audit_actor::Unattributed;
-use trogonai_proto::platform::audit::v1::{
+use trogonai_platform_audit_proto::v1::audit_actor::Unattributed;
+use trogonai_platform_audit_proto::v1::{
     AuditActor, AuditClass, AuditRecord, ChainResetReason, Integrity, WriterLifecycle, WriterLifecycleKind,
 };
 

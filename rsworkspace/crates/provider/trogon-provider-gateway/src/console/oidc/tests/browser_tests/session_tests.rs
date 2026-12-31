@@ -2,8 +2,8 @@ use grpc_nats_micro::{
     ContentType,
     status_codec::{Outcome, encode_reply},
 };
+use trogonai_model_access_proto::provider_management::v1alpha1::{RunSessionTurnRequest, RunSessionTurnResponse};
 use trogonai_proto::google::rpc::Code;
-use trogonai_proto::model_access::provider_management::v1alpha1::{RunSessionTurnRequest, RunSessionTurnResponse};
 
 use super::*;
 

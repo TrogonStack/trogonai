@@ -429,7 +429,7 @@ mod tests {
 
     #[test]
     fn permission_ledger_reports_only_known_events_and_operations() {
-        use trogonai_proto::policy::connection_permissions::v1alpha1::{
+        use trogonai_policy_proto::connection_permissions::v1alpha1::{
             ConnectionPermissionCleared, ConnectionPermissionInitialized, ConnectionPermissionSet,
         };
         for (entry, event, operation) in [

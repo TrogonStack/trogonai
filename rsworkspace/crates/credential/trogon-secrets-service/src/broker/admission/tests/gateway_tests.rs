@@ -1,5 +1,6 @@
 use buffa::MessageName as _;
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, evaluate_decision};
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::connections::audit::v1alpha1::DelegatedUse;
 use trogonai_proto::connections::catalog::v1alpha1::{CredentialInjection, credential_injection};
 use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
@@ -8,7 +9,6 @@ use trogonai_proto::connections::types::v1alpha1::{
     provider_app_parent,
 };
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionAccepted, ModelAcquisitionAccepted, acquisition_event};
 
 use super::*;

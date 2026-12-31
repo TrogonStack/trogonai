@@ -14,7 +14,9 @@ use trogon_nats::test_support::TlsJetStreamCluster;
 use trogon_workload_identity::test_support::{TestCa, WorkloadApiFixture};
 use trogon_workload_identity::{ActivationAudit, ActivationAuditError, ActivationFact};
 use trogon_workload_registration::{MAX_SNAPSHOT_BYTES, RegistrationProjectionError};
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, RegistrationSnapshot, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    RegistrationBinding, RegistrationSnapshot, WorkloadRole,
+};
 
 use super::*;
 use crate::audit_config::AuditConfig;

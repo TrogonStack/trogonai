@@ -21,7 +21,7 @@ use trogon_workload_registration::{
     RegistrationArtifact, RegistrationArtifactInput, RegistrationArtifactKind, RegistrationProducer, RegistrationRole,
     StreamProfile, approval_signing_bytes, provision_streams,
 };
-use trogonai_proto::platform::workload_identity::v1alpha1::{
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
     RegistrationBinding, RegistrationSnapshot, StoredRegistrationApprovalV1, WorkloadRole,
 };
 

@@ -55,10 +55,10 @@ use trogonai_harness_wasmtime_host::{
     Capability, HostProviderLease, HostState, NativeHostPolicy, StoreScope,
     headless::{HeadlessExit, ManagedComponent, ManagedTurn, run_managed_component},
 };
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     RunSessionTurnRequest as Request, RunSessionTurnResponse as Response,
 };
+use trogonai_proto::google::rpc::Code;
 use uuid::Uuid;
 
 pub use super::settings_rpc::Caller;

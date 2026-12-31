@@ -6,7 +6,9 @@ use buffa::Message;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_workload_identity::constants::{MAX_BINDINGS, MAX_REGISTRATION_LIFETIME, MAX_ROOTS};
 use trogon_workload_identity::{RegistrationBinding, RegistrationSet, WorkloadRole};
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationSnapshot, WorkloadRole as WireRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    RegistrationSnapshot, WorkloadRole as WireRole,
+};
 
 use crate::registration_plane::RegistrationPlane;
 use crate::{MAX_SNAPSHOT_BYTES, RegistrationError, RegistrationScope, ScopeName, StreamProfile};

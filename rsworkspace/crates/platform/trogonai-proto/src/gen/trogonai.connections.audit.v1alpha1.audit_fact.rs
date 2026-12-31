@@ -244,8 +244,10 @@ pub struct GrantedUse {
     /// Field 1: `session_id`
     #[serde(rename = "sessionId", alias = "session_id")]
     pub session_id: ::buffa::MessageField<
-        super::super::super::session::sessions::v1alpha1::SessionId,
-        ::buffa::Inline<super::super::super::session::sessions::v1alpha1::SessionId>,
+        ::trogonai_session_references_proto::trogonai::session::sessions::v1alpha1::SessionId,
+        ::buffa::Inline<
+            ::trogonai_session_references_proto::trogonai::session::sessions::v1alpha1::SessionId,
+        >,
     >,
     /// Field 2: `execution_attempt_id`
     #[serde(
@@ -485,7 +487,7 @@ pub struct WorkloadUse {
     /// Field 3: `purpose`
     #[serde(rename = "purpose", with = "::buffa::json_helpers::proto_enum")]
     pub purpose: ::buffa::EnumValue<
-        super::super::super::policy::connection_permissions::v1alpha1::WorkloadPurpose,
+        ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::WorkloadPurpose,
     >,
     /// Field 4: `file_import_id`
     #[serde(rename = "fileImportId", alias = "file_import_id")]
@@ -750,7 +752,7 @@ pub struct ModelInferenceUse {
     /// Field 3: `purpose`
     #[serde(rename = "purpose", with = "::buffa::json_helpers::proto_enum")]
     pub purpose: ::buffa::EnumValue<
-        super::super::super::policy::connection_permissions::v1alpha1::WorkloadPurpose,
+        ::trogonai_policy_proto::trogonai::policy::connection_permissions::v1alpha1::WorkloadPurpose,
     >,
 }
 impl ::core::fmt::Debug for ModelInferenceUse {

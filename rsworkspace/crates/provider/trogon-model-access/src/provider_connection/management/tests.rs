@@ -3,7 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use async_nats::jetstream::stream::Config;
 use nkeys::KeyPair;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::model_access::provider_connections::state::v1alpha1 as state_v1;
+use trogonai_model_access_proto::provider_connections::state::v1alpha1 as state_v1;
 use uuid::Uuid;
 
 use super::*;

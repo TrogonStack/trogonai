@@ -18,9 +18,9 @@ use trogon_model_access::provider_connection::{
     validator::ApprovedModel,
 };
 use trogon_secrets_client::TenantAccount;
+use trogonai_model_access_proto::provider_connections::v1alpha1 as wire;
 use trogonai_proto::agents::agents::v1alpha1::{Digest, ModelVersionRef};
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::model_access::provider_connections::v1alpha1 as wire;
 
 use crate::{connection_status::valid_scope, model_request::digest, settings_rpc::SettingsError};
 

@@ -1,3 +1,4 @@
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::connections::audit::v1alpha1::{
     ConnectionAuditFact, ModelInferenceUse, WorkloadUse, connection_audit_fact,
 };
@@ -7,7 +8,6 @@ use trogonai_proto::connections::types::v1alpha1::{
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
 
 mod constants;
