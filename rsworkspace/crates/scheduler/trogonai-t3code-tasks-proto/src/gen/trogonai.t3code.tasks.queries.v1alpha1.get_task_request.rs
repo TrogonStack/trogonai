@@ -2,20 +2,15 @@
 // source: trogonai/t3code/tasks/queries/v1alpha1/get_task_request.proto
 
 #[derive(Clone, PartialEq, Default)]
-#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[derive(::serde::Serialize)]
 #[serde(default)]
 pub struct GetTaskRequest {
-    /// Field 1: `task_id`
-    #[serde(
-        rename = "taskId",
-        alias = "task_id",
-        with = "::buffa::json_helpers::proto_string"
-    )]
-    pub task_id: ::buffa::alloc::string::String,
+    #[serde(flatten)]
+    pub task: ::core::option::Option<__buffa::oneof::get_task_request::Task>,
 }
 impl ::core::fmt::Debug for GetTaskRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("GetTaskRequest").field("task_id", &self.task_id).finish()
+        f.debug_struct("GetTaskRequest").field("task", &self.task).finish()
     }
 }
 impl GetTaskRequest {
@@ -45,7 +40,16 @@ impl ::buffa::Message for GetTaskRequest {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.task_id) as u64;
+        if let ::core::option::Option::Some(ref v) = self.task {
+            match v {
+                __buffa::oneof::get_task_request::Task::TaskId(x) => {
+                    size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
+                }
+                __buffa::oneof::get_task_request::Task::TaskKey(x) => {
+                    size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
+                }
+            }
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -55,7 +59,16 @@ impl ::buffa::Message for GetTaskRequest {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.task_id, buf);
+        if let ::core::option::Option::Some(ref v) = self.task {
+            match v {
+                __buffa::oneof::get_task_request::Task::TaskId(x) => {
+                    ::buffa::types::put_string_field(1u32, x, buf);
+                }
+                __buffa::oneof::get_task_request::Task::TaskKey(x) => {
+                    ::buffa::types::put_string_field(2u32, x, buf);
+                }
+            }
+        }
     }
     fn merge_field(
         &mut self,
@@ -73,7 +86,22 @@ impl ::buffa::Message for GetTaskRequest {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.task_id, buf)?;
+                self.task = ::core::option::Option::Some(
+                    __buffa::oneof::get_task_request::Task::TaskId(
+                        ::buffa::types::decode_string(buf)?,
+                    ),
+                );
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                self.task = ::core::option::Option::Some(
+                    __buffa::oneof::get_task_request::Task::TaskKey(
+                        ::buffa::types::decode_string(buf)?,
+                    ),
+                );
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -82,7 +110,91 @@ impl ::buffa::Message for GetTaskRequest {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.task_id.clear();
+        self.task = ::core::option::Option::None;
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for GetTaskRequest {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        struct _V;
+        impl<'de> ::serde::de::Visitor<'de> for _V {
+            type Value = GetTaskRequest;
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str("struct GetTaskRequest")
+            }
+            #[allow(clippy::field_reassign_with_default)]
+            fn visit_map<A: ::serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> ::core::result::Result<GetTaskRequest, A::Error> {
+                let mut __oneof_task: ::core::option::Option<
+                    __buffa::oneof::get_task_request::Task,
+                > = None;
+                while let Some(key) = map.next_key::<::buffa::alloc::string::String>()? {
+                    match key.as_str() {
+                        "taskId" | "task_id" => {
+                            let v: ::core::option::Option<
+                                ::buffa::alloc::string::String,
+                            > = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            ::buffa::alloc::string::String,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_task.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'task'",
+                                        ),
+                                    );
+                                }
+                                __oneof_task = Some(
+                                    __buffa::oneof::get_task_request::Task::TaskId(v),
+                                );
+                            }
+                        }
+                        "taskKey" | "task_key" => {
+                            let v: ::core::option::Option<
+                                ::buffa::alloc::string::String,
+                            > = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            ::buffa::alloc::string::String,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_task.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'task'",
+                                        ),
+                                    );
+                                }
+                                __oneof_task = Some(
+                                    __buffa::oneof::get_task_request::Task::TaskKey(v),
+                                );
+                            }
+                        }
+                        _ => {
+                            map.next_value::<::serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                let mut __r = <GetTaskRequest as ::core::default::Default>::default();
+                __r.task = __oneof_task;
+                Ok(__r)
+            }
+        }
+        d.deserialize_map(_V)
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GetTaskRequest {
@@ -105,3 +217,9 @@ pub const __GET_TASK_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::
     from_json: ::buffa::type_registry::any_from_json::<GetTaskRequest>,
     is_wkt: false,
 };
+pub mod get_task_request {
+    #[allow(unused_imports)]
+    use super::*;
+    #[doc(inline)]
+    pub use super::__buffa::oneof::get_task_request::Task;
+}

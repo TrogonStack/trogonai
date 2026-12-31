@@ -1,5 +1,6 @@
 //! A started attempt that recorded no receipt is cleaned up by the containers this worker labelled with its lease
 //! and attempt.
+#![allow(clippy::expect_used)]
 
 use std::collections::HashMap;
 use std::error::Error;

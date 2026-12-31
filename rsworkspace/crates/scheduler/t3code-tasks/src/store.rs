@@ -6,7 +6,7 @@ use trogon_decider_nats::{
     SubjectScope, SubjectScopeError, SubjectState, ensure_bucket, ensure_stream, subject_current_position,
 };
 
-use crate::commands::domain::TaskKey;
+use crate::commands::domain::TaskStreamId;
 use crate::constants::{EVENTS_FILTER, EVENTS_STREAM, EVENTS_SUBJECT_ROOT, TASKS_BUCKET};
 
 pub type EventStore = JetStreamStore<TaskSubjects>;
@@ -24,7 +24,7 @@ pub enum TaskSubjectError {
     Store(#[from] StreamStoreError),
 }
 
-impl StreamSubjectResolver<TaskKey> for TaskSubjects {
+impl StreamSubjectResolver<TaskStreamId> for TaskSubjects {
     type Error = TaskSubjectError;
 
     fn subject_scope(&self) -> Option<&SubjectScope> {
@@ -34,7 +34,7 @@ impl StreamSubjectResolver<TaskKey> for TaskSubjects {
     async fn resolve_subject_state(
         &self,
         events_stream: &stream::Stream,
-        key: &TaskKey,
+        key: &TaskStreamId,
     ) -> Result<SubjectState, Self::Error> {
         let subject = StreamSubject::new(key.event_subject())?;
         let current_position = subject_current_position(events_stream, &subject).await?;

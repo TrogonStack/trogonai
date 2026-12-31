@@ -113,6 +113,7 @@ Run it from `rsworkspace/`. Without `--write` it only checks and exits non-zero 
 
 | Field | docker | docker-sandboxes | k8s | kubevirt | hyperlight | daytona | aca | subprocess | substrate | v8-wasm | wasmcloud | wasmkernel | modal | e2b | vercel | virtax | fly | agent37 | instabox | celesto | proxmox | space | firecracker | firecracker (networked) | memory |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `default_image` | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | `trogon-sandbox` | - | - | - | - | - | - | - | - |
 | `guest.architecture` | - | - | - | - | - | - | `amd64` | - | - | - | - | `arm64` | `amd64` | - | `amd64` | - | `amd64` | - | - | - | - | - | platform-dependent | platform-dependent | - |
 | `guest.execution_mode` | - | - | - | - | - | - | `native` | - | - | - | - | `emulated` | `native` | - | `native` | - | `native` | - | - | - | - | - | `native` | `native` | - |
 | `guest.os` | - | - | - | - | - | - | `linux` | - | - | - | - | `linux` | `linux` | - | `linux` | - | `linux` | - | - | - | - | - | `linux` | `linux` | - |
