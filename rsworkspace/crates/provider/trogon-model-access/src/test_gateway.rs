@@ -83,7 +83,7 @@ pub fn account(tenant: &TenantAccount, project: &str, protocol: PersonalProtocol
     }
     .into();
     let auth = current.authorization.get_or_insert_default();
-    auth.authorization_generation = 2;
+    auth.authorization_generation = 1;
     auth.account_claim_id.get_or_insert_default().value = "claim".into();
     auth.attempt_id.get_or_insert_default().value = "consent".into();
     let account = auth.provider_account.get_or_insert_default();
@@ -160,7 +160,7 @@ pub fn histories(tenant: &TenantAccount, key_id: &str, protocol: PersonalProtoco
     let terms = grant.terms.get_or_insert_default();
     terms.connection_ref = route.connection.into();
     terms.resource_parent = connection.resource_parent.clone();
-    terms.authorization_generation = 2;
+    terms.authorization_generation = connection.authorization.authorization_generation;
     terms.mode = types::ConnectionUseMode::HttpProxy.into();
     terms.audience = grants_v1::ConnectionGrantAudience::HttpProxy.into();
     let restrictions = terms

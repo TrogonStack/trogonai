@@ -587,10 +587,8 @@ async fn durable_connection_rejects_missing_foreign_and_disconnected_history() {
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
     let mut seed = Zeroizing::new([0; 32]);
     OsRng.fill_bytes(seed.as_mut());
-    let (mut expected, mut grant) =
+    let (expected, grant) =
         trogon_model_access::test_gateway::test_histories(&tenant, *seed, PersonalProtocol::Responses);
-    expected.authorization.get_or_insert_default().authorization_generation = 1;
-    grant.terms.get_or_insert_default().authorization_generation = 1;
     assert!(crate::test_gateway_history::provision(&js, true).await.is_err());
     crate::test_gateway_history::provision(&js, false).await.unwrap();
     let runtime = connections(&js).await.unwrap();
