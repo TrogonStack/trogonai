@@ -37,6 +37,7 @@ board-runtime = { path = "crates/board/board-runtime" }
 board-server = { path = "crates/board/board-server" }
 trogon-scheduler = { path = "crates/scheduler/trogon-scheduler" }
 trogon-scheduler-domain = { path = "crates/scheduler/trogon-scheduler-domain" }
+trogon-workflow-domain = { path = "crates/workflows/trogon-workflow-domain" }
 a2a-auth-callout = { path = "crates/a2a/a2a-auth-callout" }
 a2a-bridge = { path = "crates/a2a/a2a-bridge" }
 a2a-identity-types = { path = "crates/a2a/a2a-identity-types" }
