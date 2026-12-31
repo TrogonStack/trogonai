@@ -16358,6 +16358,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-workflow-decider"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "trogon-decider",
+ "trogon-decider-guest-sdk",
+ "trogon-workflow-domain",
+ "wit-bindgen 0.64.0",
+]
+
+[[package]]
+name = "trogon-workflow-domain"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "trogon-decider",
+]
+
+[[package]]
 name = "trogon-workflow-server"
 version = "0.1.0"
 dependencies = [

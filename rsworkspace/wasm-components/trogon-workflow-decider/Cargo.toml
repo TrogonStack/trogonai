@@ -1,0 +1,31 @@
+[package]
+name = "trogon-workflow-decider"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+trogon-decider = { workspace = true }
+trogon-decider-guest-sdk = { workspace = true }
+trogon-workflow-domain = { workspace = true }
+wit-bindgen = { workspace = true }
+
+[dev-dependencies]
+trogon-decider = { workspace = true, features = ["test-support"] }
+
+[package.metadata.component]
+package = "trogon:decider"
+
+[package.metadata.decider-test]
+exempt = "the workflow decision layer is not a proto-backed decider: its commands and events are JSON payloads of the recipe control tree, so decider-test has no type registry to encode a YAML suite against. Covered by trogon-workflow-domain unit tests and the native/WASM parity test in crates/workflows/trogon-workflow-domain."
+
+[package.metadata.decider-parity]
+exempt = "there is no separate native bundle to compare against: the component and the native path call the same trogon-workflow-domain Decider, so a parity test in trogon-decider-sim would only prove the copy matches its original. Covered by trogon-workflow-domain unit tests and the host-side wiring test in this crate."
