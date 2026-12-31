@@ -14,7 +14,7 @@ import evidence as ev
 from catalog import ROOT, unique_fields
 
 MANIFEST = Path(__file__).with_name("control-fixtures.json")
-REVISION = "56ef4b162948ece2ae97cf8bcde7ec261cb7bd3d"
+REVISION = "88888c664509a7ee06a12b54817096060c385b55"
 JOURNAL = "tlaworkspace/decider-journal"
 TLC = ".config/mise/tasks/tla/check"
 LEAN = ["mise", "exec", ev.TOOLCHAIN, "--", "lean"]
