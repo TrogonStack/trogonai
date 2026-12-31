@@ -6,9 +6,11 @@ use std::fmt;
 use trogonai_agent_vault_proto::types_v1alpha1 as types;
 use uuid::Uuid;
 
-use super::UseKind;
+use super::UseKind as VaultUseKind;
 use super::text::{TextFieldError, bounded_text};
-use crate::constants::{AGENT_VAULT_ID_NAMESPACE, ID_MAX_LEN, UUID_V5, UUID_V7};
+use crate::constants::{ID_MAX_LEN, UUID_V5, UUID_V7};
+
+mod generated;
 
 /// Why a UUID id was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -242,39 +244,3 @@ uuid_id!(
     "att",
     UUID_V7
 );
-
-impl VaultId {
-    /// The rule `for_owner` applies.
-    pub const IDENTITY_VERSION: types::VaultIdentityVersion = types::VaultIdentityVersion::VAULT_IDENTITY_VERSION_V1;
-
-    /// Derives the vault of `owner` in `project`.
-    pub fn for_owner(project: &ProjectId, owner: &PrincipalId) -> Self {
-        let mut name = Vec::new();
-        write_field(&mut name, b"vault");
-        write_field(&mut name, project.as_str().as_bytes());
-        write_field(&mut name, owner.as_str().as_bytes());
-        Self::unchecked(Uuid::new_v5(&AGENT_VAULT_ID_NAMESPACE, &name))
-    }
-}
-
-impl GrantId {
-    /// The rule `for_use` applies.
-    pub const IDENTITY_VERSION: types::GrantIdentityVersion = types::GrantIdentityVersion::GRANT_IDENTITY_VERSION_V1;
-
-    /// Derives the grant of `use_kind` on `item` to `agent`.
-    pub fn for_use(item: &ItemId, agent: &AgentId, use_kind: UseKind) -> Self {
-        let mut name = Vec::new();
-        write_field(&mut name, b"grant");
-        write_field(&mut name, item.as_str().as_bytes());
-        write_field(&mut name, agent.as_str().as_bytes());
-        write_field(&mut name, use_kind.as_str().as_bytes());
-        Self::unchecked(Uuid::new_v5(&AGENT_VAULT_ID_NAMESPACE, &name))
-    }
-}
-
-/// Appends `field` after its length, so adjacent fields cannot run together
-/// into the same name.
-fn write_field(canonical: &mut Vec<u8>, field: &[u8]) {
-    canonical.extend_from_slice(&(field.len() as u64).to_be_bytes());
-    canonical.extend_from_slice(field);
-}

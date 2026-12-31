@@ -13,21 +13,25 @@
 //! `(trogonai.domain.v1alpha1.field).placement = PLACEMENT_PARENT` exposes a
 //! nested optional value on the parent. Required, defined-only enum fields
 //! supply closed Rust enums using their buf.validate membership rules.
+//!
+//! The `ids` plugin parameter generates derived identities instead; see `ids`.
 use std::io::{self, Read, Write};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use buffa::Message;
 use buffa_descriptor::generated::{
     compiler::{
-        CodeGeneratorResponse,
+        CodeGeneratorRequest, CodeGeneratorResponse,
         code_generator_response::{Feature, File},
     },
     descriptor::Edition,
 };
 use proc_macro2::TokenStream;
 
+mod constants;
 mod context;
 mod enums;
+mod ids;
 mod models;
 mod schema;
 
@@ -46,17 +50,26 @@ fn main() -> Result<()> {
         maximum_edition: Some(Edition::EDITION_2024 as i32),
         ..Default::default()
     };
-    match generate(&request) {
-        Ok((model, adapters)) => {
-            response.file = vec![
-                output("domain/generated.rs", model),
-                output("proto_wire/generated.rs", adapters),
-            ];
-        }
+    match files(&request) {
+        Ok(files) => response.file = files,
         Err(error) => response.error = Some(format!("{error:#}")),
     }
     io::stdout().write_all(&response.encode_to_vec())?;
     Ok(())
+}
+
+fn files(request: &CodeGeneratorRequest) -> Result<Vec<File>> {
+    match request.parameter.as_deref().unwrap_or_default() {
+        "" => {
+            let (model, adapters) = generate(request)?;
+            Ok(vec![
+                output("domain/generated.rs", model),
+                output("proto_wire/generated.rs", adapters),
+            ])
+        }
+        "ids" => Ok(vec![output("generated.rs", ids::generate(request)?)]),
+        other => bail!("unknown parameter {other:?}"),
+    }
 }
 
 fn output(name: &str, content: TokenStream) -> File {

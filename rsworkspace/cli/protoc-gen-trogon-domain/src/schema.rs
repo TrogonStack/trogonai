@@ -20,7 +20,7 @@ use crate::{
     models::{self, Payload},
 };
 
-fn inputs(request: &CodeGeneratorRequest) -> impl Iterator<Item = &FileDescriptorProto> + Clone {
+pub(super) fn inputs(request: &CodeGeneratorRequest) -> impl Iterator<Item = &FileDescriptorProto> + Clone {
     request
         .proto_file
         .iter()

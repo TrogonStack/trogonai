@@ -37,7 +37,7 @@ pub fn profile() -> ProfileId {
 }
 
 pub fn vault() -> VaultId {
-    VaultId::for_owner(&project(), &owner())
+    VaultId::derive(&project(), &owner())
 }
 
 pub fn item(n: u8) -> ItemId {
@@ -49,7 +49,7 @@ pub fn attempt(n: u8) -> AttemptId {
 }
 
 pub fn grant(item_id: &ItemId, kind: UseKind) -> GrantId {
-    GrantId::for_use(item_id, &agent(), kind)
+    GrantId::derive(item_id, kind, &agent())
 }
 
 pub fn var(name: &str) -> VariableName {
