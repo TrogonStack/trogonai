@@ -13,7 +13,8 @@ use trogonai_scheduler_proto::{
 };
 
 use __trogon_decider_bindings::{
-    CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy, WritePrecondition as GuestWritePrecondition,
+    CommandEnvelope, DecideError, EvolveError, Guest, GuestSession, SnapshotPolicy, SnapshotRestoreError,
+    WritePrecondition as GuestWritePrecondition,
 };
 
 trait Declaration {
@@ -79,9 +80,12 @@ impl Default for DeclaredState {
 }
 
 impl Evolve<PausedEvent> for DeclaredState {
-    type Error = Infallible;
+    type Error = FixtureError;
 
     fn evolve(self, event: &PausedEvent) -> Result<Self, Self::Error> {
+        if event.0.schedule_id == "fail-transition" {
+            return Err(FixtureError);
+        }
         Ok(Self(event.0.clone()))
     }
 }
@@ -217,27 +221,53 @@ fn assert_failed_session(session: &Session) {
         session.decide(pause("next")),
         Err(DecideError::Faulted(error)) if error.code == "invalid-session"
     ));
-    assert!(matches!(session.evolve(Vec::new()), Err(error) if error.code == "invalid-session"));
+    assert!(matches!(
+        session.evolve(Vec::new()),
+        Err(EvolveError::InvalidSession(_))
+    ));
     assert_eq!(session.snapshot(), None);
 }
 
 #[test]
-fn a_failed_replay_discards_the_entire_attempt() -> Result<(), DecideError> {
-    let mut batch = Session::new(None)
-        .map_err(DecideError::Faulted)?
-        .decide(pause("accepted"))?;
+fn a_failed_replay_discards_the_entire_attempt() -> Result<(), Box<dyn std::error::Error>> {
+    let mut batch = Session::new(None)?.decide(pause("accepted"))?;
     batch.push(__trogon_decider_bindings::AnyEnvelope {
         type_: batch[0].type_.clone(),
         payload: vec![0xff],
     });
-    let session = Session::new(None).map_err(DecideError::Faulted)?;
-    assert!(matches!(session.evolve(batch), Err(error) if error.code == "decode-failed"));
+    let session = Session::new(None)?;
+    assert!(matches!(session.evolve(batch), Err(EvolveError::DecodeFailed(_))));
     assert_failed_session(&session);
     Ok(())
 }
 
 #[test]
-fn a_failed_decision_act_or_encoding_leaves_no_reusable_state() -> Result<(), __trogon_decider_bindings::DomainError> {
+fn invalid_transitions_identify_recorded_history_or_proposed_events() -> Result<(), SnapshotRestoreError> {
+    let session = Session::new(None)?;
+    let event = __trogon_decider_bindings::AnyEnvelope {
+        type_: "trogonai.scheduler.schedules.v1.SchedulePaused".into(),
+        payload: v1::SchedulePaused {
+            schedule_id: "fail-transition".into(),
+        }
+        .encode_to_vec(),
+    };
+    assert!(matches!(
+        session.evolve(vec![event]),
+        Err(EvolveError::InvalidTransition(error)) if error.details == [("cause.0".into(), "fixture failure".into())]
+    ));
+    assert_failed_session(&session);
+
+    let session = Session::new(None)?;
+    assert!(matches!(
+        session.decide(pause("fail-transition")),
+        Err(DecideError::Faulted(error)) if error.code == "evolve-failed"
+    ));
+    assert_failed_session(&session);
+    Ok(())
+}
+
+#[test]
+fn a_failed_decision_act_or_encoding_leaves_no_reusable_state() -> Result<(), SnapshotRestoreError> {
     for id in ["reject", "reject-second-step"] {
         let session = Session::new(None)?;
         assert!(matches!(session.decide(pause(id)), Err(DecideError::Rejected(_))));
@@ -253,7 +283,7 @@ fn a_failed_decision_act_or_encoding_leaves_no_reusable_state() -> Result<(), __
 }
 
 #[test]
-fn exported_session_restores_and_encodes_state_payload() -> Result<(), __trogon_decider_bindings::DomainError> {
+fn exported_session_restores_and_encodes_state_payload() -> Result<(), SnapshotRestoreError> {
     let initial = Session::new(None)?;
     let snapshot = trogon_decider_guest_sdk::encode_current_state(&DeclaredState::default(), "fixture-state/v1");
     assert_eq!(initial.snapshot(), Some(snapshot.clone()));

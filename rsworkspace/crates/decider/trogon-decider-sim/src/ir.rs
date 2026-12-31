@@ -133,28 +133,28 @@ pub struct ScenarioStep {
     pub expect: StepExpectation,
 }
 
-/// The WIT `domain-error` fields shared by the native and WASM runners.
+/// The WIT `command-error` fields shared by the native and WASM runners.
 ///
 /// [`StepOutcome`] distinguishes a rejection from a fault. Both carry the
 /// same fields so the parity check can compare causes as well as messages.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{code}: {message}")]
-pub struct WireDomainError {
-    /// The domain error's stable, machine-readable code.
+pub struct WireCommandError {
+    /// The command error's stable, machine-readable code.
     pub code: String,
-    /// The domain error's human-readable message.
+    /// The command error's human-readable message.
     pub message: String,
-    /// The domain error's causal chain, as ordered `(label, text)` pairs, most specific cause
+    /// The command error's causal chain, as ordered `(label, text)` pairs, most specific cause
     /// last.
     pub details: Vec<(String, String)>,
 }
 
-impl From<host::DomainError> for WireDomainError {
-    fn from(value: host::DomainError) -> Self {
+impl From<host::CommandError> for WireCommandError {
+    fn from(value: host::CommandError) -> Self {
         Self {
             code: value.code,
-            message: value.message,
-            details: value.details,
+            message: value.diagnostic.message,
+            details: value.diagnostic.details,
         }
     }
 }
@@ -166,10 +166,10 @@ pub enum StepOutcome {
     /// The command was accepted, producing these events in order.
     Events(Vec<WireEnvelope>),
     /// The command was rejected by a business rule.
-    Rejected(WireDomainError),
+    Rejected(WireCommandError),
     /// The command failed for a reason other than a business rule: an unknown command type, a
     /// decode failure, an encode failure, and so on.
-    Faulted(WireDomainError),
+    Faulted(WireCommandError),
 }
 
 /// The stream ID or error obtained from the scenario's first command.
@@ -178,7 +178,7 @@ pub enum StreamIdResolution {
     /// The command's stream id resolved successfully.
     Resolved(String),
     /// Resolving the command's stream id failed.
-    Failed(WireDomainError),
+    Failed(WireCommandError),
 }
 
 /// Everything one runner produced from a full run of a [`ScenarioIr`]: the stream id its first

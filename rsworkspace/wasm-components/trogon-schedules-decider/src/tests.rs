@@ -3,7 +3,9 @@ use buffa_types::google::protobuf::Duration;
 use trogon_decider::Decider;
 
 use super::*;
-use __trogon_decider_bindings::{CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy, WritePrecondition};
+use __trogon_decider_bindings::{
+    CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy, SnapshotRestoreError, WritePrecondition,
+};
 
 #[test]
 fn session_refuses_a_decodable_snapshot_without_a_lifecycle() {
@@ -11,7 +13,7 @@ fn session_refuses_a_decodable_snapshot_without_a_lifecycle() {
     let snapshot = trogon_decider_guest_sdk::encode_snapshot(&wire, SCHEDULES_STATE_SCHEMA_VERSION);
     assert!(matches!(
         Session::new(Some(snapshot)),
-        Err(error) if error.code == "invalid-snapshot-state" && !error.details.is_empty()
+        Err(SnapshotRestoreError::InvalidState(error)) if !error.details.is_empty()
     ));
 }
 
@@ -86,25 +88,22 @@ fn create_envelope(id: &str) -> CommandEnvelope {
 }
 
 #[test]
-fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Result<(), DecideError> {
+fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Result<(), Box<dyn std::error::Error>> {
     let id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
     let stream_id = "0198fa2f6d0a7b1a8cf9f762e73a1c45";
-    assert_eq!(
-        Component::stream_id(create_envelope(id)).map_err(DecideError::Faulted)?,
-        stream_id
-    );
+    assert_eq!(Component::stream_id(create_envelope(id))?, stream_id);
     assert!(
         Component::stream_id(create_envelope(stream_id)).is_err(),
         "a stream id is not a schedule id"
     );
-    let session = Session::new(None).map_err(DecideError::Faulted)?;
-    let replay = Session::new(None).map_err(DecideError::Faulted)?;
+    let session = Session::new(None)?;
+    let replay = Session::new(None)?;
     let created = session.decide(create_envelope(id))?;
     assert_eq!(created.len(), 1);
     assert_eq!(created[0].type_, v1::ScheduleCreated::FULL_NAME);
-    replay.evolve(created).map_err(DecideError::Faulted)?;
+    replay.evolve(created)?;
     assert_eq!(session.snapshot(), replay.snapshot());
-    let session = Session::new(session.snapshot()).map_err(DecideError::Faulted)?;
+    let session = Session::new(session.snapshot())?;
     for (type_url, payload, event_type) in [
         (
             PAUSE_SCHEDULE_TYPE_URL,
@@ -135,8 +134,7 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
             Component::stream_id(CommandEnvelope {
                 type_: type_url.to_string(),
                 payload: payload.clone(),
-            })
-            .map_err(DecideError::Faulted)?,
+            })?,
             stream_id
         );
         let events = session.decide(CommandEnvelope {
@@ -145,10 +143,10 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
         })?;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].type_, event_type);
-        replay.evolve(events).map_err(DecideError::Faulted)?;
+        replay.evolve(events)?;
         assert_eq!(session.snapshot(), replay.snapshot());
     }
-    let removed = Session::new(session.snapshot()).map_err(DecideError::Faulted)?;
+    let removed = Session::new(session.snapshot())?;
     assert!(matches!(
         removed.decide(create_envelope(id)),
         Err(DecideError::Rejected(error)) if error.code == "already-terminal"
@@ -158,8 +156,8 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
 }
 
 #[test]
-fn exported_admission_failures_leave_the_session_unchanged() -> Result<(), DecideError> {
-    let session = Session::new(None).map_err(DecideError::Faulted)?;
+fn exported_admission_failures_leave_the_session_unchanged() -> Result<(), SnapshotRestoreError> {
+    let session = Session::new(None)?;
     let initial = session.snapshot();
     for (type_url, payload) in [
         ("future.scheduler.Command", Vec::new()),

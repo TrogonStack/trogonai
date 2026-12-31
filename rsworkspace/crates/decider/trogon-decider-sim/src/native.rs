@@ -9,11 +9,12 @@
 
 use trogon_decider::{Decider, EventDecode, EventEncode, EventType, EvolveError};
 use trogon_decider_guest_sdk::{
-    AnyEnvelopeParts, AnyEnvelopeView, CommandEnvelopeView, DecideErrorView, DomainErrorParts, decide_command,
+    AnyEnvelopeParts, AnyEnvelopeView, CommandEnvelopeView, CommandErrorParts, DecideErrorView, decide_command,
     decode_command, evolve_one,
 };
 
-use crate::ir::{ScenarioIr, ScenarioRun, StepOutcome, StreamIdResolution, WireDomainError, WireEnvelope};
+use crate::ReplayError;
+use crate::ir::{ScenarioIr, ScenarioRun, StepOutcome, StreamIdResolution, WireCommandError, WireEnvelope};
 
 impl CommandEnvelopeView for &WireEnvelope {
     fn command_type(&self) -> &str {
@@ -44,12 +45,12 @@ impl From<AnyEnvelopeParts> for WireEnvelope {
     }
 }
 
-impl From<DomainErrorParts> for WireDomainError {
-    fn from(value: DomainErrorParts) -> Self {
+impl From<CommandErrorParts> for WireCommandError {
+    fn from(value: CommandErrorParts) -> Self {
         Self {
             code: value.code,
-            message: value.message,
-            details: value.details,
+            message: value.diagnostic.message,
+            details: value.diagnostic.details,
         }
     }
 }
@@ -58,17 +59,17 @@ impl From<DomainErrorParts> for WireDomainError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NativeDecideError {
     /// The command was rejected by a business rule.
-    Rejected(WireDomainError),
+    Rejected(WireCommandError),
     /// The command failed for a reason other than a business rule.
-    Faulted(WireDomainError),
+    Faulted(WireCommandError),
 }
 
 impl DecideErrorView for NativeDecideError {
-    fn rejected(parts: DomainErrorParts) -> Self {
+    fn rejected(parts: CommandErrorParts) -> Self {
         Self::Rejected(parts.into())
     }
 
-    fn faulted(parts: DomainErrorParts) -> Self {
+    fn faulted(parts: CommandErrorParts) -> Self {
         Self::Faulted(parts.into())
     }
 }
@@ -81,12 +82,12 @@ impl DecideErrorView for NativeDecideError {
 pub fn decode_native_command<Proto, Cmd>(
     expected_type_url: &str,
     envelope: &WireEnvelope,
-) -> Result<Cmd, WireDomainError>
+) -> Result<Cmd, WireCommandError>
 where
     Proto: buffa::Message,
     Cmd: TryFrom<Proto, Error: std::error::Error + 'static>,
 {
-    decode_command::<&WireEnvelope, Proto, Cmd, WireDomainError>(expected_type_url, envelope)
+    decode_command::<&WireEnvelope, Proto, Cmd, WireCommandError>(expected_type_url, envelope)
 }
 
 /// Folds one wire event envelope into a decider's state.
@@ -94,13 +95,13 @@ where
 /// Reuses the exact contract the wasm guest bridge's `evolve_one` enforces: an envelope outside
 /// `C::Event`'s decoded set is skipped rather than treated as an error, mirroring native runtime
 /// replay.
-pub fn native_evolve_one<C>(state: C::State, envelope: &WireEnvelope) -> Result<C::State, WireDomainError>
+pub fn native_evolve_one<C>(state: C::State, envelope: &WireEnvelope) -> Result<C::State, ReplayError>
 where
     C: Decider,
     EvolveError<C>: 'static,
     C::Event: EventDecode,
 {
-    evolve_one::<C, WireDomainError, &WireEnvelope>(state, envelope)
+    evolve_one::<C, &WireEnvelope>(state, envelope)
 }
 
 /// Decides a typed command against a decider's state.
@@ -125,10 +126,10 @@ pub trait NativeDeciderBundle {
     type State: Default;
 
     /// Resolves the stream id a command envelope targets.
-    fn stream_id(command: &WireEnvelope) -> Result<String, WireDomainError>;
+    fn stream_id(command: &WireEnvelope) -> Result<String, WireCommandError>;
 
     /// Folds one wire event envelope into the bundle's state.
-    fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, WireDomainError>;
+    fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, ReplayError>;
 
     /// Returns the state after applying the command and the wire events it produced.
     fn decide(
@@ -145,18 +146,18 @@ pub enum NativeRunError {
     Given {
         /// The zero-based index of the failing `given` event.
         index: usize,
-        /// The domain error the failing evolve produced.
+        /// The event decoding or transition failure.
         #[source]
-        source: WireDomainError,
+        source: ReplayError,
     },
     /// Replaying an accepted batch after a rejected or faulted command failed.
     #[error("failed to fold step {index}'s emitted events: {source}")]
     Fold {
         /// The zero-based index of the step whose emitted events failed to fold.
         index: usize,
-        /// The domain error the failing evolve produced.
+        /// The event decoding or transition failure.
         #[source]
-        source: WireDomainError,
+        source: ReplayError,
     },
 }
 

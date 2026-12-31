@@ -13,14 +13,16 @@ use buffa::MessageField;
 use buffa::MessageName as _;
 use support::{ContendedEventStore, InMemoryEventStore, InMemorySnapshotStore};
 use trogon_decider_runtime::{
-    AdmissionLimit, AuthorizationDeniedError, CommandAdmission, CommandAuthorizer, CommandPrincipal,
-    ConcurrencyAdmission, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, ImmediateSnapshotTaskScheduler,
-    PreconditionConflictError, PrincipalClaim, PrincipalId, PrincipalKind, ReadFrom, ReplayChunkSize, ReplayLimit,
-    SnapshotCadence, StreamPosition, StreamWritePrecondition, UnauthorizedError,
+    AdmissionLimit, AppendStreamRequest, AuthorizationDeniedError, CommandAdmission, CommandAuthorizer,
+    CommandPrincipal, ConcurrencyAdmission, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, Event, EventId,
+    Headers, ImmediateSnapshotTaskScheduler, PreconditionConflictError, PrincipalClaim, PrincipalId, PrincipalKind,
+    ReadFrom, ReplayChunkSize, ReplayLimit, SnapshotCadence, SnapshotFailure, SnapshotFailureDecision, StreamAppend,
+    StreamPosition, StreamWritePrecondition, UnauthorizedError,
 };
 use trogon_decider_wasm_runtime::{
-    OpaqueSnapshotPayload, WasmCommandError, WasmCommandExecution, WasmDeciderEngine, WasmDeciderModule,
-    WasmEngineConfig, WasmSnapshotId,
+    EvolveError, OpaqueSnapshotPayload, SnapshotRestoreError, WasmCommandError, WasmCommandExecution,
+    WasmDeciderEngine, WasmDeciderModule, WasmEngineConfig, WasmSnapshotFailureContext, WasmSnapshotFailurePolicy,
+    WasmSnapshotId,
 };
 use trogon_decider_wit::host::CommandEnvelope;
 use trogonai_base_proto::trogon::content::v1alpha1 as content_v1alpha1;
@@ -348,16 +350,102 @@ async fn invalid_snapshot_at_the_stream_head_is_a_typed_failure_before_append() 
         .with_snapshot_store(&snapshots, &ImmediateSnapshotTaskScheduler)
         .execute()
         .await;
-    let Err(WasmCommandError::InvalidSnapshot(error)) = result else {
+    let Err(WasmCommandError::InvalidSnapshot(SnapshotRestoreError::DecodeFailed(error))) = result else {
         panic!("expected the guest's snapshot error, got {result:?}");
     };
-    assert_eq!(error.code, "snapshot-decode-failed");
     assert_eq!(
         error.details,
         [("cause.0".to_string(), "missing schema_version".to_string())]
     );
     assert_eq!(events.stored_events(SCHEDULE_ID).len(), 1);
     assert_eq!(snapshots.get(id.as_str()).unwrap().position, position(1));
+}
+
+#[tokio::test]
+async fn a_snapshot_policy_can_recover_decode_failures_and_refuse_invalid_state() {
+    struct ReplayUnreadable;
+
+    impl<E> WasmSnapshotFailurePolicy<E> for ReplayUnreadable {
+        fn decide_snapshot_failure(&self, context: WasmSnapshotFailureContext<'_, E>) -> SnapshotFailureDecision {
+            match context.failure {
+                SnapshotFailure::InvalidSnapshot(SnapshotRestoreError::DecodeFailed(_)) => {
+                    SnapshotFailureDecision::DiscardAndReplay
+                }
+                _ => SnapshotFailureDecision::Fail,
+            }
+        }
+    }
+
+    let module = schedules_module();
+    let events = InMemoryEventStore::default();
+    let snapshots = InMemorySnapshotStore::default();
+    let id = WasmSnapshotId::new(module.name(), module.version(), SCHEDULE_ID);
+    WasmCommandExecution::new(&module, &events, &create_command(SCHEDULE_ID))
+        .with_snapshot_store(&snapshots, &ImmediateSnapshotTaskScheduler)
+        .with_snapshot_cadence(SnapshotCadence::every_events(1))
+        .execute()
+        .await
+        .unwrap();
+
+    let pause = pause_command(SCHEDULE_ID);
+    let attempt = || {
+        WasmCommandExecution::new(&module, &events, &pause)
+            .with_snapshot_store(&snapshots, &ImmediateSnapshotTaskScheduler)
+            .with_snapshot_failure_policy(ReplayUnreadable)
+    };
+    let mut frame = snapshots.get(id.as_str()).unwrap().payload.into_bytes();
+    // Protobuf keeps the last value of field 2. An empty payload decodes to a state without a lifecycle.
+    frame.extend_from_slice(b"\x12\x00");
+    snapshots.insert(
+        id.as_str(),
+        trogon_decider_runtime::Snapshot::new(position(1), OpaqueSnapshotPayload::new(frame)),
+    );
+    let result = attempt().execute().await;
+    let Err(WasmCommandError::InvalidSnapshot(SnapshotRestoreError::InvalidState(error))) = result else {
+        panic!("expected invalid snapshot state, got {result:?}");
+    };
+    assert_eq!(error.details[0].1, "state value is missing");
+    assert_eq!(events.stored_events(SCHEDULE_ID).len(), 1);
+
+    snapshots.insert(
+        id.as_str(),
+        trogon_decider_runtime::Snapshot::new(position(1), OpaqueSnapshotPayload::new(Vec::new())),
+    );
+    assert_eq!(attempt().execute().await.unwrap().stream_position(), position(2));
+}
+
+#[tokio::test]
+async fn replay_distinguishes_undecodable_events_from_invalid_transitions() {
+    async fn replay_creation(content: Vec<u8>) -> EvolveError {
+        let module = schedules_module();
+        let events = InMemoryEventStore::default();
+        events
+            .append_stream(AppendStreamRequest {
+                stream_id: SCHEDULE_ID,
+                stream_write_precondition: StreamWritePrecondition::NoStream,
+                events: vec![Event {
+                    id: EventId::new(uuid::Uuid::now_v7()),
+                    r#type: v1::ScheduleCreated::FULL_NAME.to_owned(),
+                    content,
+                    headers: Headers::default(),
+                }],
+            })
+            .await
+            .unwrap();
+        let result = WasmCommandExecution::new(&module, &events, &pause_command(SCHEDULE_ID))
+            .execute()
+            .await;
+        assert_eq!(events.stored_events(SCHEDULE_ID).len(), 1);
+        let Err(WasmCommandError::Evolve(error)) = result else {
+            panic!("expected replay failure, got {result:?}");
+        };
+        error
+    }
+
+    let malformed = replay_creation(vec![0xff]).await;
+    assert!(matches!(malformed, EvolveError::DecodeFailed(_)));
+    let missing_schedule = replay_creation(v1::ScheduleCreated::default().encode_to_vec()).await;
+    assert!(matches!(missing_schedule, EvolveError::InvalidTransition(_)));
 }
 
 #[tokio::test]

@@ -14,20 +14,22 @@ fn command(type_: &str) -> host::CommandEnvelope {
     }
 }
 
-fn domain_error(code: &str, message: &str, details: &[(&str, &str)]) -> host::DomainError {
-    host::DomainError {
+fn command_error(code: &str, message: &str, details: &[(&str, &str)]) -> host::CommandError {
+    host::CommandError {
         code: code.to_string(),
-        message: message.to_string(),
-        details: details
-            .iter()
-            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
-            .collect(),
+        diagnostic: host::ErrorDetails {
+            message: message.to_string(),
+            details: details
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+        },
     }
 }
 
 #[test]
-fn a_guest_domain_error_keeps_every_field_of_the_wit_record() {
-    let error = GuestDomainError::from(domain_error(
+fn a_guest_command_error_keeps_every_field_of_the_wit_record() {
+    let error = GuestCommandError::from(command_error(
         "order.already_placed",
         "order 7 was already placed",
         &[("cause", "duplicate submission")],
@@ -42,8 +44,8 @@ fn a_guest_domain_error_keeps_every_field_of_the_wit_record() {
 }
 
 #[test]
-fn a_guest_domain_error_renders_its_source_chain_after_the_message() {
-    let error = GuestDomainError::from(domain_error(
+fn a_guest_command_error_renders_its_source_chain_after_the_message() {
+    let error = GuestCommandError::from(command_error(
         "order.rejected",
         "order 7 was rejected",
         &[("cause", "stock exhausted"), ("root", "warehouse offline")],
@@ -56,8 +58,8 @@ fn a_guest_domain_error_renders_its_source_chain_after_the_message() {
 }
 
 #[test]
-fn a_guest_domain_error_without_causes_renders_code_and_message_only() {
-    let error = GuestDomainError::from(domain_error("order.rejected", "order 7 was rejected", &[]));
+fn a_guest_command_error_without_causes_renders_code_and_message_only() {
+    let error = GuestCommandError::from(command_error("order.rejected", "order 7 was rejected", &[]));
 
     assert_eq!(error.to_string(), "order.rejected: order 7 was rejected");
 }
@@ -144,14 +146,14 @@ fn a_trap_expectation_reports_what_it_got_instead() {
     ));
     assert!(matches!(
         check_outcome(
-            Err(host::DecideError::Rejected(domain_error("rejected", "no", &[]))),
+            Err(host::DecideError::Rejected(command_error("rejected", "no", &[]))),
             Expectation::Trap
         ),
         Err(ScenarioError::TrapGotRejection { error }) if error.code() == "rejected"
     ));
     assert!(matches!(
         check_outcome(
-            Err(host::DecideError::Faulted(domain_error("faulted", "no", &[]))),
+            Err(host::DecideError::Faulted(command_error("faulted", "no", &[]))),
             Expectation::Trap
         ),
         Err(ScenarioError::TrapGotFault { error }) if error.code() == "faulted"

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ir::{WireDomainError, WireEnvelope};
+use crate::ir::{WireCommandError, WireEnvelope};
 
 fn events_outcome(type_url: &str) -> StepOutcome {
     StepOutcome::Events(vec![WireEnvelope::new(type_url, Vec::new())])
@@ -37,12 +37,12 @@ fn compare_outcomes_reports_the_first_mismatched_step() {
 
 #[test]
 fn compare_outcomes_distinguishes_rejected_from_faulted() {
-    let native = vec![StepOutcome::Rejected(WireDomainError {
+    let native = vec![StepOutcome::Rejected(WireCommandError {
         code: "already-exists".to_string(),
         message: "nope".to_string(),
         details: Vec::new(),
     })];
-    let wasm = vec![StepOutcome::Faulted(WireDomainError {
+    let wasm = vec![StepOutcome::Faulted(WireCommandError {
         code: "already-exists".to_string(),
         message: "nope".to_string(),
         details: Vec::new(),
@@ -53,12 +53,12 @@ fn compare_outcomes_distinguishes_rejected_from_faulted() {
 
 #[test]
 fn compare_outcomes_distinguishes_by_details() {
-    let native = vec![StepOutcome::Rejected(WireDomainError {
+    let native = vec![StepOutcome::Rejected(WireCommandError {
         code: "already-exists".to_string(),
         message: "nope".to_string(),
         details: vec![("cause".to_string(), "duplicate id".to_string())],
     })];
-    let wasm = vec![StepOutcome::Rejected(WireDomainError {
+    let wasm = vec![StepOutcome::Rejected(WireCommandError {
         code: "already-exists".to_string(),
         message: "nope".to_string(),
         details: Vec::new(),
@@ -118,7 +118,7 @@ fn compare_stream_ids_reports_a_one_sided_resolution_as_divergence() {
 
 #[test]
 fn compare_stream_ids_reports_a_declared_mismatch_when_both_runners_failed() {
-    let failed = StreamIdResolution::Failed(WireDomainError {
+    let failed = StreamIdResolution::Failed(WireCommandError {
         code: "boom".to_string(),
         message: "stream id resolution failed".to_string(),
         details: Vec::new(),

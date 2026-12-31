@@ -49,7 +49,8 @@ use wasmtime::Store;
 
 use crate::constants::METER_NAME;
 use crate::{
-    GuestDomainError, OpaqueSnapshotPayload, WasmCommandSpec, WasmDeciderEngine, WasmDeciderModule, WasmSnapshotId,
+    EvolveError, GuestCommandError, OpaqueSnapshotPayload, SnapshotRestoreError, WasmCommandSpec, WasmDeciderEngine,
+    WasmDeciderModule, WasmSnapshotId,
 };
 
 struct WasmExecutionMetrics {
@@ -169,27 +170,27 @@ impl WasmCommandSuccess {
 pub enum WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError> {
     /// The guest rejected the command as a domain failure.
     #[error("command rejected: {0}")]
-    Rejected(#[source] GuestDomainError),
+    Rejected(#[source] GuestCommandError),
     /// The guest faulted while deciding the command.
     #[error("command faulted: {0}")]
-    Faulted(#[source] GuestDomainError),
+    Faulted(#[source] GuestCommandError),
     /// The guest's `decide` call reported success but returned zero events,
     /// violating the WIT `decide` contract's non-empty invariant (see
     /// `world.wit`). Rejected before the session is folded, snapshotted, or
     /// appended, the same as [`Self::Rejected`] and [`Self::Faulted`].
     #[error("command decided no events")]
     EmptyDecision,
-    /// The guest could not evolve session state from a replayed or decided event.
-    #[error("command state evolution failed: {0}")]
-    Evolve(#[source] GuestDomainError),
+    /// The guest could not apply a recorded event during replay.
+    #[error("command state evolution failed: {}", .0.diagnostic().message)]
+    Evolve(#[source] EvolveError),
     /// The guest could not compute the command's stream id.
     #[error("command stream id resolution failed: {0}")]
-    StreamId(#[source] GuestDomainError),
+    StreamId(#[source] GuestCommandError),
     /// A guest call trapped (fuel exhaustion, memory limit, or ABI failure).
     ///
-    /// Distinct from [`Self::Faulted`]: a trap is a host-level wasmtime
-    /// failure, not a domain error the guest chose to report. Distinct from
-    /// [`Self::DeadlineExceeded`]: this variant is every other trap cause.
+    /// Wasmtime reports a trap at the host boundary. A guest can return a
+    /// structured error through [`Self::Faulted`]. Epoch interruptions use
+    /// [`Self::DeadlineExceeded`].
     #[error("guest call trapped")]
     Trap(#[source] wasmtime::Error),
     /// A guest call exceeded its wall-clock epoch deadline.
@@ -207,8 +208,8 @@ pub enum WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>
     #[error("command snapshot read failed: {0}")]
     ReadSnapshot(#[source] ReadSnapshotError),
     /// The guest could not decode or restore the supplied snapshot.
-    #[error("invalid command snapshot: {0}")]
-    InvalidSnapshot(#[source] GuestDomainError),
+    #[error("invalid command snapshot: {}", .0.diagnostic().message)]
+    InvalidSnapshot(#[source] SnapshotRestoreError),
     /// Stream history loading failed.
     #[error("command stream read failed: {0}")]
     ReadStream(#[source] ReadStreamError),
@@ -261,7 +262,7 @@ pub struct WasmSnapshotFailureContext<'a, ReadSnapshotError> {
     /// Stream id the command resolved before loading its snapshot.
     pub stream_id: &'a str,
     /// The failure the policy must decide how to handle.
-    pub failure: SnapshotFailure<'a, ReadSnapshotError, GuestDomainError>,
+    pub failure: SnapshotFailure<'a, ReadSnapshotError, SnapshotRestoreError>,
 }
 
 /// Chooses how a [`WasmCommandExecution`] reacts to a snapshot it cannot trust.
@@ -753,7 +754,7 @@ pub trait WasmExecutionSnapshots: sealed::Sealed {
         _module: &WasmDeciderModule,
         _command: &CommandEnvelope,
         _stream_id: &str,
-        _error: &GuestDomainError,
+        _error: &SnapshotRestoreError,
     ) -> SnapshotFailureDecision {
         SnapshotFailureDecision::Fail
     }
@@ -802,7 +803,7 @@ impl<S, Sched, F> WithSnapshotStore<'_, S, Sched, F> {
         module: &'ctx WasmDeciderModule,
         command: &'ctx CommandEnvelope,
         stream_id: &'ctx str,
-        failure: SnapshotFailure<'ctx, ReadSnapshotError, GuestDomainError>,
+        failure: SnapshotFailure<'ctx, ReadSnapshotError, SnapshotRestoreError>,
     ) -> WasmSnapshotFailureContext<'ctx, ReadSnapshotError> {
         WasmSnapshotFailureContext {
             module_name: module.name().as_str(),
@@ -911,7 +912,7 @@ where
         module: &WasmDeciderModule,
         command: &CommandEnvelope,
         stream_id: &str,
-        error: &GuestDomainError,
+        error: &SnapshotRestoreError,
     ) -> SnapshotFailureDecision {
         self.failure_policy
             .decide_snapshot_failure(Self::snapshot_failure_context(
@@ -1394,7 +1395,7 @@ fn create_session<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
                 record_phase_trap(context, attribute::GuestPhase::Instantiate, classification);
                 map_trap(error, WasmCommandError::Trap)
             })?
-            .map_err(|error| WasmCommandError::InvalidSnapshot(error.into()))
+            .map_err(WasmCommandError::InvalidSnapshot)
     })
 }
 
@@ -1432,7 +1433,7 @@ fn replay_events<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
         let fuel_consumed = phase_fuel_consumed(store, fuel_budget);
         record_phase_metrics(context, attribute::GuestPhase::Replay, duration, fuel_consumed);
         match result {
-            Ok(inner) => inner.map_err(|error| WasmCommandError::Evolve(error.into())),
+            Ok(inner) => inner.map_err(WasmCommandError::Evolve),
             Err(error) => {
                 let classification = trap_classification(&error);
                 span.record(attribute::TRAP_CLASSIFICATION, classification.as_str());
@@ -1657,9 +1658,8 @@ fn conclude_session<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
 }
 
 /// Drops a guest session after the command outcome it belongs to is already
-/// determined: the events [`decide`] returned or the domain error it
-/// surfaced, and for a [`WithSnapshotStore`] execution, the state
-/// [`take_snapshot`] serialized.
+/// determined. The host has the events or command error from [`decide`]
+/// and any state [`take_snapshot`] serialized.
 ///
 /// Unlike every guest call before it in this flow, the WIT `session`
 /// resource's destructor is real guest code (per the `resource session`

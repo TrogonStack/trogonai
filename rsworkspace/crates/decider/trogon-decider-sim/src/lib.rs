@@ -30,7 +30,7 @@ pub use host::{SimError, SimHost, SimInstance};
 pub use import_check::{ImportCheckError, assert_zero_imports};
 pub use ir::{
     BudgetOverrides, ScenarioIr, ScenarioRun, ScenarioStep, StepExpectation, StepOutcome, StreamIdResolution,
-    WireDomainError, WireEnvelope,
+    WireCommandError, WireEnvelope,
 };
 #[cfg(feature = "test-support")]
 pub use native::{
@@ -38,6 +38,9 @@ pub use native::{
 };
 #[cfg(feature = "test-support")]
 pub use parity::{ParityError, assert_parity};
-pub use scenario::{GuestDomainError, ScenarioError, SimScenario};
+pub use scenario::{GuestCommandError, ScenarioError, SimScenario};
 pub use session::SimSession;
+#[cfg(feature = "test-support")]
+pub use trogon_decider_guest_sdk::ReplayError;
 pub use trogon_decider_wasm_runtime::{ModuleName, ModuleNameError, WasmEngineConfig, WasmEngineError};
+pub use trogon_decider_wit::host::{EvolveError, SnapshotRestoreError};

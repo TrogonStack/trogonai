@@ -3,6 +3,7 @@ use trogon_decider_runtime::{
     AdmissionLimit, AuthorizationDeniedError, EventId, Headers, OverloadedError, PreconditionConflictError,
     RevisionAheadOfStream, SnapshotAheadOfStreamError, StreamWritePrecondition, UnauthorizedError,
 };
+use trogon_decider_wasm_runtime::{ErrorDetails, EvolveError, SnapshotRestoreError};
 use trogonai_base_proto::google::rpc::{Code, DebugInfo, ErrorInfo};
 use uuid::Uuid;
 
@@ -64,8 +65,8 @@ fn write_conflict() -> StoreError {
     })
 }
 
-fn guest_error() -> GuestDomainError {
-    GuestDomainError {
+fn guest_error() -> GuestCommandError {
+    GuestCommandError {
         code: "schedule_already_exists".to_owned(),
         message: "schedule 'nightly' already exists".to_owned(),
         details: vec![("cause.0".to_owned(), "duplicate key".to_owned())],
@@ -339,11 +340,10 @@ fn a_snapshot_read_failure_is_a_storage_fault() {
 
 #[test]
 fn an_invalid_snapshot_preserves_the_guest_cause_on_the_fault_channel() {
-    let error = TestCommandError::InvalidSnapshot(GuestDomainError {
-        code: "invalid-snapshot-state".to_owned(),
+    let error = TestCommandError::InvalidSnapshot(SnapshotRestoreError::InvalidState(ErrorDetails {
         message: "invalid snapshot state".to_owned(),
         details: vec![("cause.0".to_owned(), "state value is missing".to_owned())],
-    });
+    }));
     let reply = CommandReply::from_command_error(&module(), &error);
     assert_eq!(fault_reason(&reply), FaultClass::Guest.reason());
     let status = faulted(&reply);
@@ -352,6 +352,25 @@ fn an_invalid_snapshot_preserves_the_guest_cause_on_the_fault_channel() {
     assert_eq!(info.metadata["guestCode"], "invalid-snapshot-state");
     let debug = find_detail::<DebugInfo>(status).unwrap();
     assert!(debug.stack_entries[0].contains("state value is missing"));
+}
+
+#[test]
+fn a_snapshot_and_an_event_that_fail_to_decode_report_their_own_guest_codes() {
+    let diagnostic = ErrorDetails {
+        message: "failed to decode".to_owned(),
+        details: vec![("cause.0".to_owned(), "truncated payload".to_owned())],
+    };
+    let snapshot = TestCommandError::InvalidSnapshot(SnapshotRestoreError::DecodeFailed(diagnostic.clone()));
+    let event = TestCommandError::Evolve(EvolveError::DecodeFailed(diagnostic));
+    for (error, code) in [(snapshot, "snapshot-decode-failed"), (event, "decode-failed")] {
+        let reply = CommandReply::from_command_error(&module(), &error);
+        let status = faulted(&reply);
+        let info = find_detail::<ErrorInfo>(status).unwrap();
+        assert_eq!(info.reason, FaultClass::Guest.reason());
+        assert_eq!(info.metadata["guestCode"], code);
+        let debug = find_detail::<DebugInfo>(status).unwrap();
+        assert!(debug.stack_entries[0].contains("truncated payload"));
+    }
 }
 
 #[test]

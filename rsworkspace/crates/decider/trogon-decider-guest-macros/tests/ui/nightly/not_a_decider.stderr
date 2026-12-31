@@ -64,7 +64,7 @@ help: the trait `Decider` is not implemented for `NotADecider`
 note: required by a bound in `evolve_one`
  --> $WORKSPACE/crates/decider/trogon-decider-guest-sdk/src/bridge.rs
   |
-  | pub fn evolve_one<C, E, A>(state: C::State, envelope: A) -> Result<C::State, E>
+  | pub fn evolve_one<C, A>(state: C::State, envelope: A) -> Result<C::State, ReplayError>
   |        ---------- required by a bound in this function
   | where
   |     C: Decider,

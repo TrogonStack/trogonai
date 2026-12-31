@@ -15,7 +15,7 @@ pub struct SimSession<'a, T: 'static> {
 impl<T: 'static> SimSession<'_, T> {
     /// Arms the guest call budget and folds `events` into this session's decider state via the
     /// guest's `evolve` export.
-    pub fn evolve(&mut self, events: &[host::AnyEnvelope]) -> Result<Result<(), host::DomainError>, wasmtime::Error> {
+    pub fn evolve(&mut self, events: &[host::AnyEnvelope]) -> wasmtime::Result<Result<(), host::EvolveError>> {
         arm_guest_call(self.store, &self.config)?;
         host::evolve(self.bindings, self.store, self.session, events)
     }

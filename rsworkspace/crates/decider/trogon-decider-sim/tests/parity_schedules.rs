@@ -4,10 +4,13 @@
 use std::collections::BTreeSet;
 use std::fs;
 
+use buffa::MessageName as _;
 use trogon_decider::Decider;
+use trogon_decider_sim::native::run_native;
 use trogon_decider_sim::{
-    NativeDecideError, NativeDeciderBundle, ParityError, ScenarioIr, SimFixture, SimHost, WireDomainError,
-    WireEnvelope, assert_parity, decode_native_command, native_decide, native_evolve_one,
+    EvolveError, NativeDecideError, NativeDeciderBundle, NativeRunError, ParityError, ReplayError, ScenarioError,
+    ScenarioIr, SimFixture, SimHost, WireCommandError, WireEnvelope, assert_parity, decode_native_command,
+    native_decide, native_evolve_one,
 };
 use trogon_decider_test::Suite;
 use trogon_scheduler_domain::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule};
@@ -17,8 +20,8 @@ use trogonai_scheduler_proto::{
 
 const BACKUP_STREAM_ID: &str = "0198be07a38479e1a376f250f9181be9";
 
-fn invalid_command(other: &str) -> WireDomainError {
-    WireDomainError {
+fn invalid_command(other: &str) -> WireCommandError {
+    WireCommandError {
         code: "invalid-command".to_string(),
         message: format!("unknown command type '{other}'"),
         details: Vec::new(),
@@ -33,7 +36,7 @@ struct SchedulesBundle;
 impl NativeDeciderBundle for SchedulesBundle {
     type State = trogon_scheduler_domain::ScheduleState;
 
-    fn stream_id(command: &WireEnvelope) -> Result<String, WireDomainError> {
+    fn stream_id(command: &WireEnvelope) -> Result<String, WireCommandError> {
         match command.type_url.as_str() {
             CREATE_SCHEDULE_TYPE_URL => {
                 let command =
@@ -59,7 +62,7 @@ impl NativeDeciderBundle for SchedulesBundle {
         }
     }
 
-    fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, WireDomainError> {
+    fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, ReplayError> {
         native_evolve_one::<CreateSchedule>(state, event)
     }
 
@@ -156,6 +159,36 @@ fn create_backup_scenario() -> ScenarioIr {
         .into_iter()
         .find(|scenario| scenario.name == "create schedule from initial state")
         .expect("schedules.yaml declares the initial-state create scenario")
+}
+
+#[test]
+fn replay_failures_keep_their_kind_and_causes_across_the_guest_boundary() {
+    let host = SimHost::load(SimFixture::schedules().bytes()).unwrap();
+    let mut instance = host.instantiate(()).unwrap();
+    // A truncated protobuf fails decoding. An empty protobuf decodes, but lacks the required schedule.
+    for payload in [&[0xff][..], &[]] {
+        let mut scenario = ScenarioIr::new("invalid schedule history");
+        scenario
+            .given
+            .push(WireEnvelope::new(v1::ScheduleCreated::FULL_NAME, payload));
+
+        let NativeRunError::Given { index: 0, source } = run_native::<SchedulesBundle>(&scenario).unwrap_err() else {
+            panic!("expected a native failure at the first recorded event");
+        };
+        let ScenarioError::Evolve { error } = scenario.run_wasm(&mut instance).unwrap_err() else {
+            panic!("expected a guest replay failure");
+        };
+        assert!(matches!(
+            (payload, &source, &error),
+            ([0xff], ReplayError::DecodeFailed(_), EvolveError::DecodeFailed(_))
+                | ([], ReplayError::InvalidTransition(_), EvolveError::InvalidTransition(_))
+        ));
+        let native = source.diagnostic();
+        let guest = error.diagnostic();
+        assert!(!guest.details.is_empty());
+        assert_eq!(native.message, guest.message);
+        assert_eq!(native.details, guest.details);
+    }
 }
 
 /// `assert_parity` resolves the scenario's first command's stream id through both runners and,

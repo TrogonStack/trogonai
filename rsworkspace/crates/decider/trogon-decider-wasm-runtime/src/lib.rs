@@ -1,7 +1,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Production host runtime for compiled WASM Trogon decider components.
 //!
-//! This crate loads a compiled `trogon:decider@0.5.0` component, structurally
+//! This crate loads a compiled `trogon:decider@0.6.0` component, structurally
 //! enforces that it declares zero imports, and executes commands against it
 //! end to end: replaying stream history into a fresh guest session, deciding
 //! the command, appending the resulting events, and best-effort snapshotting
@@ -46,7 +46,9 @@
 //!
 //! The default policy fails the command if a snapshot cannot be read, lies ahead
 //! of the stream, or fails to restore in the guest. The last case surfaces as
-//! [`WasmCommandError::InvalidSnapshot`]. Opt into a full replay with
+//! [`WasmCommandError::InvalidSnapshot`]. A policy can match
+//! [`SnapshotRestoreError::DecodeFailed`] or [`SnapshotRestoreError::InvalidState`]
+//! to choose which failures warrant a full replay. Opt into recovery for all three with
 //! [`WasmCommandExecution::with_snapshot_failure_policy`] and
 //! [`trogon_decider_runtime::DiscardAndReplaySnapshotFailure`]. Recovery respects
 //! replay limits and refreshes an enabled snapshot after a successful append.
@@ -65,9 +67,9 @@
 mod command_spec;
 mod command_type;
 mod constants;
-mod domain_error_detail;
 mod engine;
 mod execution;
+mod guest_command_error;
 mod module;
 mod module_name;
 mod module_version;
@@ -87,13 +89,13 @@ pub use constants::{
     DEFAULT_MAX_INSTANCES_PER_SESSION, DEFAULT_MAX_MEMORIES_PER_SESSION, DEFAULT_MAX_MEMORY_BYTES,
     DEFAULT_MAX_TABLE_ELEMENTS, DEFAULT_MAX_TABLES_PER_SESSION,
 };
-pub use domain_error_detail::GuestDomainError;
 pub use engine::{WasmDeciderEngine, WasmEngineConfig, WasmEngineError};
 pub use execution::{
     ReplayContext, WasmCommandError, WasmCommandExecution, WasmCommandSuccess, WasmExecutionSnapshots,
     WasmLoadReplayError, WasmLoadReplayResult, WasmSnapshotFailureContext, WasmSnapshotFailurePolicy,
     WithSnapshotStore, WithoutSnapshotStore,
 };
+pub use guest_command_error::GuestCommandError;
 pub use module::{InvalidDescriptorError, LoadWasmDeciderError, WasmDeciderModule};
 pub use module_name::{ModuleName, ModuleNameError};
 pub use module_version::{ModuleVersion, ModuleVersionError};
@@ -103,3 +105,4 @@ pub use registry::{
     RouteInfo, UnknownCommandTypeError,
 };
 pub use snapshot_id::WasmSnapshotId;
+pub use trogon_decider_wit::host::{ErrorDetails, EvolveError, SnapshotRestoreError};

@@ -178,32 +178,27 @@ struct WireError {
 }
 
 impl DecideErrorView for WireError {
-    fn rejected(parts: DomainErrorParts) -> Self {
+    fn rejected(parts: CommandErrorParts) -> Self {
         Self {
             kind: WireErrorKind::Rejected,
             code: parts.code,
-            message: parts.message,
-            details: parts.details,
+            message: parts.diagnostic.message,
+            details: parts.diagnostic.details,
         }
     }
 
-    fn faulted(parts: DomainErrorParts) -> Self {
-        Self {
-            kind: WireErrorKind::Faulted,
-            code: parts.code,
-            message: parts.message,
-            details: parts.details,
-        }
+    fn faulted(parts: CommandErrorParts) -> Self {
+        parts.into()
     }
 }
 
-impl From<DomainErrorParts> for WireError {
-    fn from(parts: DomainErrorParts) -> Self {
+impl From<CommandErrorParts> for WireError {
+    fn from(parts: CommandErrorParts) -> Self {
         Self {
             kind: WireErrorKind::Faulted,
             code: parts.code,
-            message: parts.message,
-            details: parts.details,
+            message: parts.diagnostic.message,
+            details: parts.diagnostic.details,
         }
     }
 }
@@ -243,7 +238,7 @@ fn act_decision_matches_native_evaluation() {
 
     let mut folded_state = FixtureState::New;
     for event in bridge_events {
-        folded_state = evolve_one::<OpenAndFund, WireError, WireEvent>(folded_state, event)
+        folded_state = evolve_one::<OpenAndFund, WireEvent>(folded_state, event)
             .expect("bridge-encoded events must replay cleanly");
     }
     assert_eq!(folded_state, native_state);

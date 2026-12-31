@@ -15,7 +15,7 @@ use buffa_types::google::protobuf::Any;
 use std::error::Error as StdError;
 use trogon_decider_nats::OptimisticConcurrencyConflictError;
 use trogon_decider_runtime::{Event, StreamPosition};
-use trogon_decider_wasm_runtime::{GuestDomainError, ModuleName, WasmCommandError, WasmCommandSuccess};
+use trogon_decider_wasm_runtime::{GuestCommandError, ModuleName, WasmCommandError, WasmCommandSuccess};
 use trogon_semconv::attribute::DecisionOutcome;
 use trogonai_base_proto::google::rpc::Status;
 use trogonai_base_proto::trogonai::decider::v1;
@@ -63,7 +63,7 @@ impl CommandReply {
     /// decided nothing and appended nothing. The code space it reports under is
     /// the module's rather than the host's, which is the whole of what makes it
     /// different from a fault.
-    pub fn rejected(module: &ModuleName, error: &GuestDomainError) -> Self {
+    pub fn rejected(module: &ModuleName, error: &GuestCommandError) -> Self {
         Self::service_error(
             DecisionOutcome::Rejected,
             status::rejected(module.as_str(), &error.code, error.message.clone(), &error.details),
@@ -106,8 +106,14 @@ impl CommandReply {
         ReadStreamError: StdError + 'static,
         AppendStreamError: StdError + 'static,
     {
+        let guest_fault = |code: &str, details: &[(String, String)]| {
+            Self::service_error(
+                DecisionOutcome::Faulted,
+                status::guest_faulted(error.to_string(), code, details),
+            )
+        };
         match error {
-            WasmCommandError::Rejected(domain) => Self::rejected(module, domain),
+            WasmCommandError::Rejected(command) => Self::rejected(module, command),
             WasmCommandError::Overloaded(overloaded) => {
                 Self::service_error(DecisionOutcome::Shed, status::shed(*overloaded))
             }
@@ -122,13 +128,11 @@ impl CommandReply {
             WasmCommandError::Append(append) if carries_write_conflict(append) => {
                 Self::faulted(FaultClass::Conflict, error)
             }
-            WasmCommandError::Faulted(domain)
-            | WasmCommandError::InvalidSnapshot(domain)
-            | WasmCommandError::Evolve(domain)
-            | WasmCommandError::StreamId(domain) => Self::service_error(
-                DecisionOutcome::Faulted,
-                status::guest_faulted(error.to_string(), &domain.code, &domain.details),
-            ),
+            WasmCommandError::Faulted(command) | WasmCommandError::StreamId(command) => {
+                guest_fault(&command.code, &command.details)
+            }
+            WasmCommandError::InvalidSnapshot(restore) => guest_fault(restore.code(), &restore.diagnostic().details),
+            WasmCommandError::Evolve(evolve) => guest_fault(evolve.code(), &evolve.diagnostic().details),
             WasmCommandError::Trap(_) | WasmCommandError::EmptyDecision | WasmCommandError::Instantiate(_) => {
                 Self::faulted(FaultClass::Guest, error)
             }

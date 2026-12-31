@@ -3,7 +3,9 @@ use trogon_decider::testing::TestCase;
 
 use super::*;
 use __trogon_decider_bindings::WritePrecondition as GuestWritePrecondition;
-use __trogon_decider_bindings::{CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy};
+use __trogon_decider_bindings::{
+    CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy, SnapshotRestoreError,
+};
 
 #[test]
 fn descriptor_keeps_the_act_commands_native_policies() {
@@ -29,12 +31,9 @@ fn plan_envelope() -> CommandEnvelope {
 }
 
 #[test]
-fn exported_session_applies_the_whole_act_once_and_restores_its_snapshot() -> Result<(), DecideError> {
-    assert_eq!(
-        Component::stream_id(plan_envelope()).map_err(DecideError::Faulted)?,
-        "plan-7"
-    );
-    let session = Session::new(None).map_err(DecideError::Faulted)?;
+fn exported_session_applies_the_whole_act_once_and_restores_its_snapshot() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(Component::stream_id(plan_envelope())?, "plan-7");
+    let session = Session::new(None)?;
     let initial = session.snapshot();
     let events = session.decide(plan_envelope())?;
     assert_eq!(events.len(), 2);
@@ -44,10 +43,10 @@ fn exported_session_applies_the_whole_act_once_and_restores_its_snapshot() -> Re
     let persisted = session.snapshot();
     assert!(persisted.is_some());
     assert_ne!(persisted, initial);
-    let replay = Session::new(None).map_err(DecideError::Faulted)?;
-    replay.evolve(events).map_err(DecideError::Faulted)?;
+    let replay = Session::new(None)?;
+    replay.evolve(events)?;
     assert_eq!(replay.snapshot(), persisted);
-    let restored = Session::new(persisted).map_err(DecideError::Faulted)?;
+    let restored = Session::new(persisted)?;
     assert_eq!(restored.snapshot(), session.snapshot());
     for completed in [session, restored] {
         assert!(matches!(
@@ -60,8 +59,8 @@ fn exported_session_applies_the_whole_act_once_and_restores_its_snapshot() -> Re
 }
 
 #[test]
-fn exported_command_admission_rejects_unknown_types_and_malformed_payloads() -> Result<(), DecideError> {
-    let session = Session::new(None).map_err(DecideError::Faulted)?;
+fn exported_command_admission_rejects_unknown_types_and_malformed_payloads() -> Result<(), SnapshotRestoreError> {
+    let session = Session::new(None)?;
     let initial = session.snapshot();
     for (type_url, payload) in [
         ("future.plan.Command", Vec::new()),

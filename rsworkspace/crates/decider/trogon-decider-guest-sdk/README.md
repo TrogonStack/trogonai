@@ -107,27 +107,28 @@ crate's location.
 
 ## WIT contract summary
 
-The contract lives in `trogon-decider-wit`'s `wit/world.wit` (package `trogon:decider`, world
-`decider`, interface `handler`):
+The `handler` interface in `trogon:decider@0.6.0` defines one session per
+command attempt. Rebuild both the host and guest when upgrading. Existing
+snapshots keep their encoding.
 
-- `module-descriptor { name, version, commands: list<command-spec> }` and
-  `command-spec { command-type, write-precondition, snapshot-policy }`, returned by
-  `descriptor()`.
-- `command-envelope { type, payload }` and `any-envelope { type, payload }`: type-URL-tagged
-  protobuf bytes for commands and events, respectively.
-- `domain-error { code, message, details: list<tuple<string, string>> }`: a stable machine
-  `code`, a human-readable `message`, and `details` as ordered key/value pairs carrying the
-  error's `#[source]` chain (`("cause.0", ...)`, `("cause.1", ...)`, ...) below `message`, so
-  causes that `message`'s single `Display` line would otherwise erase remain available in
-  structured form.
-- `decide-error` is a variant of `rejected(domain-error)` or `faulted(domain-error)`.
-- The `session` resource has a fallible `constructor(snapshot) -> result<session, domain-error>`.
-  Only `none` starts from the initial state. Invalid bytes or a schema mismatch return
-  `snapshot-decode-failed`. A failed `State::try_from` returns `invalid-snapshot-state`.
+- `descriptor()` returns the module name, version and command specifications.
+  Each command declares its type, write precondition and snapshot policy.
+- `stream-id(command)` resolves the target stream or returns a `command-error`.
+- `constructor(snapshot)` returns `result<session, snapshot-restore-error>`.
+  Only `none` starts from the initial state. Invalid bytes or a schema mismatch
+  return `decode-failed`. A failed `State::try_from` returns `invalid-state`.
   The conversion error must implement `std::error::Error + 'static`.
-  Use `evolve` to replay stored events. On success, `decide`
-  has already applied its entire batch to session state. A snapshot taken now includes those
-  events. Replaying them again would apply them twice.
+- `session.evolve(events)` applies recorded events. Its `evolve-error` cases
+  are `decode-failed`, `invalid-transition` and `invalid-session`.
+- `session.decide(command)` returns events or a `decide-error`. A business
+  rejection returns `rejected(command-error)`. A processing failure,
+  including a failure applying a proposed event, returns `faulted(command-error)`.
+  A successful decision has already applied the entire batch. A snapshot
+  taken now includes those events.
+
+The shared `error-details` record contains a message and the ordered causes
+from the Rust error's source chain. Match the restoration and replay variants
+directly. Command errors add a code for the module's own reasons.
 
 The session owns its state, so `State` needs no `Clone` implementation. A failed replay or a
 failed decision after command decoding consumes the attempt. Its snapshot returns `none`

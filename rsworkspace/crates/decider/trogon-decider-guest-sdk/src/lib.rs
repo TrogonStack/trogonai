@@ -7,12 +7,20 @@ proto `map<>` decoded via buffa seeds a hasher that pulls `wasi:random` on wasip
 "]
 
 mod bridge;
+mod error_details;
+mod replay_error;
 mod snapshot;
+mod snapshot_decode_error;
+mod snapshot_restore_error;
 
 pub use bridge::{
-    AnyEnvelopeParts, AnyEnvelopeView, BridgeError, CommandEnvelopeView, DecideErrorView, DomainErrorParts,
-    SnapshotPolicyTag, WritePreconditionTag, decide_command, decode_command, evolve_one, load_or_initial,
-    map_snapshot_cadence, map_write_precondition,
+    AnyEnvelopeParts, AnyEnvelopeView, CommandBridgeError, CommandEnvelopeView, CommandErrorParts, DecideErrorView,
+    SnapshotPolicyTag, WritePreconditionTag, decide_command, decode_command, evolve_one, map_snapshot_cadence,
+    map_write_precondition,
 };
-pub use snapshot::{SnapshotDecodeError, decode_snapshot, encode_current, encode_current_state, encode_snapshot};
+pub use error_details::ErrorDetails;
+pub use replay_error::ReplayError;
+pub use snapshot::{decode_snapshot, encode_current, encode_current_state, encode_snapshot, load_or_initial};
+pub use snapshot_decode_error::SnapshotDecodeError;
+pub use snapshot_restore_error::SnapshotRestoreError;
 pub use trogon_decider_guest_macros::export_decider;

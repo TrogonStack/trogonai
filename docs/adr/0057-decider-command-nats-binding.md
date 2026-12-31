@@ -349,8 +349,10 @@ Query handlers use the same service error shape and host domain.
 cannot route with `UNIMPLEMENTED`. Both reasons are declared in `faults.proto`.
 
 When the guest supplies a structured fault, `ErrorInfo.metadata["guestCode"]`
-preserves its code under the host's `GUEST_FAULT` reason. Callers can identify
-a snapshot restoration failure without parsing the status message.
+identifies the cause under the host's `GUEST_FAULT` reason. For snapshot
+restoration the host maps `decode-failed` to `snapshot-decode-failed` and
+`invalid-state` to `invalid-snapshot-state`. Event replay retains the codes
+`decode-failed`, `evolve-failed` and `invalid-session`.
 
 Where an error has a cause chain, it travels as `google.rpc.DebugInfo`, whose
 `stack_entries` is ordered outermost cause first. A guest's chain crossed the WIT

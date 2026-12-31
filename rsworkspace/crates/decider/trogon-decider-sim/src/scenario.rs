@@ -2,39 +2,39 @@ use trogon_decider_wit::host;
 
 use crate::host::SimInstance;
 
-/// A guest-reported [`host::DomainError`], kept whole.
+/// A guest-reported [`host::CommandError`], kept whole.
 ///
 /// The WIT record carries a `details` source chain alongside `code` and `message`, so splitting
 /// it into two strings at the error boundary drops the causes a failing scenario most needs. This
 /// wrapper keeps the record intact and renders the chain in its `Display`.
 #[derive(Debug, Clone, thiserror::Error)]
-#[error("{}: {}{}", .0.code, .0.message, format_details(&.0.details))]
-pub struct GuestDomainError(host::DomainError);
+#[error("{}: {}{}", .0.code, .0.diagnostic.message, format_details(&.0.diagnostic.details))]
+pub struct GuestCommandError(host::CommandError);
 
-impl GuestDomainError {
-    /// The domain error's stable, machine-readable code.
+impl GuestCommandError {
+    /// The command error's stable, machine-readable code.
     pub fn code(&self) -> &str {
         &self.0.code
     }
 
-    /// The domain error's human-readable message.
+    /// The command error's human-readable message.
     pub fn message(&self) -> &str {
-        &self.0.message
+        &self.0.diagnostic.message
     }
 
     /// The error's source chain as ordered key/value pairs, most specific cause last.
     pub fn details(&self) -> &[(String, String)] {
-        &self.0.details
+        &self.0.diagnostic.details
     }
 }
 
-impl From<host::DomainError> for GuestDomainError {
-    fn from(error: host::DomainError) -> Self {
+impl From<host::CommandError> for GuestCommandError {
+    fn from(error: host::CommandError) -> Self {
         Self(error)
     }
 }
 
-/// Renders a domain error's source chain as a trailing ` (key: value)` sequence.
+/// Renders a guest error's source chain as a trailing ` (key: value)` sequence.
 fn format_details(details: &[(String, String)]) -> String {
     details
         .iter()
@@ -42,9 +42,8 @@ fn format_details(details: &[(String, String)]) -> String {
         .collect()
 }
 
-/// Typed failure from running a [`SimScenario`]: a Wasmtime/session fault, an evolve error, or a
-/// then-expectation mismatch. Each variant keeps its structured context (the source Wasmtime error
-/// or the whole [`GuestDomainError`]) instead of flattening it into a string.
+/// A [`SimScenario`] failure retains the Wasmtime error, the guest operation's typed error,
+/// or the details of the failed expectation.
 #[derive(Debug, thiserror::Error)]
 pub enum ScenarioError {
     /// `.run(...)` was called without ever setting a command via `.when(...)`.
@@ -61,10 +60,11 @@ pub enum ScenarioError {
         source: wasmtime::Error,
     },
     /// The guest refused to construct a session.
-    #[error("session creation failed: {error}")]
+    #[error("session creation failed: {}{}", .error.diagnostic().message, format_details(&.error.diagnostic().details))]
     SessionCreation {
         /// The guest's constructor error.
-        error: GuestDomainError,
+        #[source]
+        error: host::SnapshotRestoreError,
     },
     /// Replaying `given` or an accepted step's events via `evolve` failed at the host-call level.
     #[error("failed to call evolve")]
@@ -87,11 +87,12 @@ pub enum ScenarioError {
         #[source]
         source: wasmtime::Error,
     },
-    /// Replaying `given` or an accepted step's events was rejected by the decider's domain logic.
-    #[error("evolve failed: {error}")]
+    /// A recorded event could not be replayed into the session.
+    #[error("evolve failed: {}{}", .error.diagnostic().message, format_details(&.error.diagnostic().details))]
     Evolve {
-        /// The domain error the guest reported.
-        error: GuestDomainError,
+        /// The guest's replay error.
+        #[source]
+        error: host::EvolveError,
     },
     /// `.then_error(...)` expected a specific error but the command was rejected with a
     /// different code or message.
@@ -100,7 +101,7 @@ pub enum ScenarioError {
         /// The error code or message `.then_error(...)` expected.
         expected: String,
         /// The rejection the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandError,
     },
     /// `.then_error(...)` expected a specific error but the command faulted with a different
     /// code or message.
@@ -109,7 +110,7 @@ pub enum ScenarioError {
         /// The error code or message `.then_error(...)` expected.
         expected: String,
         /// The fault the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandError,
     },
     /// `.then_error(...)` expected the command to error but it was accepted instead.
     #[error("expected error '{expected}', got {count} event(s)")]
@@ -129,31 +130,31 @@ pub enum ScenarioError {
     #[error("expected rejection, got fault: {error}")]
     RejectionGotFault {
         /// The fault the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandError,
     },
     /// `.then_accepted()` expected the command to be accepted but it was rejected instead.
     #[error("expected acceptance, got rejection: {error}")]
     AcceptanceGotRejection {
         /// The rejection the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandError,
     },
     /// `.then_accepted()` expected the command to be accepted but it faulted instead.
     #[error("expected acceptance, got fault: {error}")]
     AcceptanceGotFault {
         /// The fault the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandError,
     },
     /// `.then_events(...)` expected specific events but the command was rejected instead.
     #[error("rejected: {error}")]
     EventsGotRejection {
         /// The rejection the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandError,
     },
     /// `.then_events(...)` expected specific events but the command faulted instead.
     #[error("faulted: {error}")]
     EventsGotFault {
         /// The fault the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandError,
     },
     /// `.then_events(...)` expected a different number of events than the command produced.
     #[error("expected {expected} event(s), got {actual}")]
@@ -190,13 +191,13 @@ pub enum ScenarioError {
     #[error("expected a trap, got rejection: {error}")]
     TrapGotRejection {
         /// The rejection the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandError,
     },
     /// `.then_trap()` expected the guest call to trap but the command faulted instead.
     #[error("expected a trap, got fault: {error}")]
     TrapGotFault {
         /// The fault the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandError,
     },
     /// `.then_trap()` was declared on a step that is not the scenario's last. A trap abandons
     /// the session, so no later step could run against it.
@@ -465,13 +466,13 @@ pub(crate) fn replay_session<'i, 'e, T>(
     let mut session = instance
         .open_session(None)
         .map_err(|source| ScenarioError::OpenSession { source })?
-        .map_err(|error| ScenarioError::SessionCreation { error: error.into() })?;
+        .map_err(|error| ScenarioError::SessionCreation { error })?;
     for events in history {
         if !events.is_empty() {
             session
                 .evolve(events)
                 .map_err(|source| ScenarioError::EvolveCall { source })?
-                .map_err(|err| ScenarioError::Evolve { error: err.into() })?;
+                .map_err(|error| ScenarioError::Evolve { error })?;
         }
     }
     Ok(session)
@@ -516,7 +517,7 @@ fn check_outcome(
 ) -> Result<Option<Vec<host::AnyEnvelope>>, ScenarioError> {
     match expectation {
         Expectation::Error(expected) => {
-            let matches = |err: &host::DomainError| err.code == expected || err.message == expected;
+            let matches = |err: &host::CommandError| err.code == expected || err.diagnostic.message == expected;
             match outcome {
                 Err(host::DecideError::Rejected(err)) | Err(host::DecideError::Faulted(err)) if matches(&err) => {
                     Ok(None)

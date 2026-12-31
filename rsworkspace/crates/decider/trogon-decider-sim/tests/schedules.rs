@@ -715,12 +715,12 @@ fn snapshot_round_trips_into_a_restored_session() {
 }
 
 #[test]
-fn invalid_snapshot_returns_a_guest_error_and_the_instance_can_open_a_fresh_session() {
+fn restore_distinguishes_bad_bytes_from_invalid_state_and_keeps_the_instance_usable() {
     let host = schedules_host();
     let mut instance = host.instantiate(()).unwrap();
     assert!(matches!(
         instance.open_session(Some(&[])),
-        Ok(Err(error)) if error.code == "snapshot-decode-failed" && !error.details.is_empty()
+        Ok(Err(host::SnapshotRestoreError::DecodeFailed(error))) if !error.details.is_empty()
     ));
     let invalid = trogon_decider_guest_sdk::encode_snapshot(
         &trogonai_scheduler_proto::state_v1::State::default(),
@@ -728,7 +728,7 @@ fn invalid_snapshot_returns_a_guest_error_and_the_instance_can_open_a_fresh_sess
     );
     assert!(matches!(
         instance.open_session(Some(&invalid)),
-        Ok(Err(error)) if error.code == "invalid-snapshot-state" && error.details[0].1 == "state value is missing"
+        Ok(Err(host::SnapshotRestoreError::InvalidState(error))) if error.details[0].1 == "state value is missing"
     ));
     let mut session = instance.open_session(None).unwrap().unwrap();
     session.decide(&create_command(BACKUP_SCHEDULE_ID)).unwrap().unwrap();

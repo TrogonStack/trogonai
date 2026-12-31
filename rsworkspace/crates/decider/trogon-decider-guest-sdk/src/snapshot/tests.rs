@@ -1,5 +1,4 @@
 use super::*;
-use crate::load_or_initial;
 use std::error::Error as _;
 use trogonai_scheduler_proto::state_v1::State;
 
@@ -49,7 +48,7 @@ fn corrupt_or_incompatible_snapshot_returns_a_decode_error() {
     ] {
         assert!(matches!(
             load_or_initial::<State>(Some(&frame), "v1"),
-            Err(crate::BridgeError::SnapshotDecode(_))
+            Err(SnapshotRestoreError::DecodeFailed(_))
         ));
     }
 }

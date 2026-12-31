@@ -1,8 +1,10 @@
-use super::*;
+//! Public command diagnostics returned by the Wasm host.
+
+use trogon_decider_wasm_runtime::GuestCommandError;
 
 #[test]
 fn displays_as_code_colon_message() {
-    let detail = GuestDomainError {
+    let detail = GuestCommandError {
         code: "already-registered".to_string(),
         message: "schedule already exists".to_string(),
         details: Vec::new(),
@@ -12,7 +14,7 @@ fn displays_as_code_colon_message() {
 
 #[test]
 fn implements_error_trait_without_source() {
-    let detail = GuestDomainError {
+    let detail = GuestCommandError {
         code: "code".to_string(),
         message: "message".to_string(),
         details: Vec::new(),
@@ -21,13 +23,15 @@ fn implements_error_trait_without_source() {
 }
 
 #[test]
-fn converts_from_wit_domain_error() {
-    let wit_error = trogon_decider_wit::host::DomainError {
+fn converts_from_wit_command_error() {
+    let wit_error = trogon_decider_wit::host::CommandError {
         code: "code".to_string(),
-        message: "message".to_string(),
-        details: vec![("cause".to_string(), "inner failure".to_string())],
+        diagnostic: trogon_decider_wit::host::ErrorDetails {
+            message: "message".to_string(),
+            details: vec![("cause".to_string(), "inner failure".to_string())],
+        },
     };
-    let detail = GuestDomainError::from(wit_error);
+    let detail = GuestCommandError::from(wit_error);
     assert_eq!(detail.code, "code");
     assert_eq!(detail.message, "message");
     assert_eq!(detail.details, vec![("cause".to_string(), "inner failure".to_string())]);

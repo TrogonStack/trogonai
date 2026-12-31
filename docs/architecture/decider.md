@@ -691,24 +691,28 @@ macro resolves the WIT contract via `trogon_decider_wit::WIT_DIR`, an absolute p
 into `trogon-decider-wit` at that crate's own compile time, so a component crate can live at
 any directory depth relative to it.
 
-The contract itself lives in `trogon-decider-wit`'s `wit/world.wit` (package
-`trogon:decider@0.5.0`, world `decider`, interface `handler`): `descriptor()` returns a
-`module-descriptor { name, version, commands }`, where each `command-spec` carries the
-command's `write-precondition` and its `snapshot-policy`, both total variants with no
-`option<>` wrapper so a module states each policy rather than leaving the host to infer one;
-`stream-id(command)` resolves a `command-envelope` to its target stream.
-`constructor(snapshot)` returns `result<session, domain-error>`. The `session` resource exposes
-`evolve(events)`, `decide(command) -> result<list<any-envelope>, decide-error>`, and
-`snapshot() -> option<list<u8>>`. A successful `decide` must return a non-empty event list;
-WIT cannot express that constraint, so the guest SDK preserves it by construction (`Events`
-has no empty form) and the host rejects a violating guest with
-`WasmCommandError::EmptyDecision` before snapshot or append. `domain-error { code, message, details }` carries a stable
-code, a human-readable message, and the error's source chain as ordered key/value pairs, so
-detail that a single `Display` line would otherwise erase survives the WIT boundary.
-`trogon-decider-wit` compiles this contract for both sides: `guest` (feature `guest`, via
-`wit_bindgen::generate!`, for `wasm32` components) and `host` (feature `host`, via
-`wasmtime::component::bindgen!`, for non-`wasm32` runtimes), re-exporting the same
-WIT-derived types from both.
+The contract in `trogon-decider-wit/wit/world.wit` defines the `decider` world
+and the `handler` interface in `trogon:decider@0.6.0`. The guest and host
+bindings share the same operations. The descriptor names the module, its
+version and the write precondition and snapshot policy for each command.
+
+| Operation | WIT failure type | What the caller can distinguish |
+| --- | --- | --- |
+| `stream-id(command)` | `command-error` | The guest could not resolve the command's stream. |
+| `constructor(snapshot)` | `snapshot-restore-error` | The guest could not decode the snapshot or the decoded state violates an invariant. |
+| `session.evolve(events)` | `evolve-error` | A recorded event could not be decoded or applied, or a previous failure consumed the session. |
+| `session.decide(command)` | `decide-error` | The guest rejected the command or failed to process it, including when applying proposed events. |
+
+`error-details` carries the human-readable message and ordered causes.
+Restoration and replay use typed variants. A `command-error` adds a code
+so each module can name its own business rejections. The `decide-error`
+cases are `rejected(command-error)` and `faulted(command-error)`.
+
+A successful `decide` must return a non-empty list of event envelopes. The
+guest SDK enforces this with `Events`. The host returns
+`WasmCommandError::EmptyDecision` before snapshot or append if a guest
+returns an empty list. `session.snapshot()` returns the serialized state
+or `none` if the guest cannot provide a snapshot.
 
 ### Engine budgets and deadlines
 
@@ -792,11 +796,10 @@ including any snapshot bytes.
 On the host, `execute().await?` yields a `WasmCommandSuccess` with the appended
 events and stream position. The domain state stays in the guest.
 
-Rebuild guests and hosts together with `mise run artifacts:wasm-components`
-and the host build. Version 0.4.0 moved provisional evolution into the
-guest. Version 0.5.0 adds a fallible session constructor. The WIT package
-version prevents a host from loading a guest with an incompatible contract.
-The persisted snapshot format is unchanged.
+Build the guests with `mise run artifacts:wasm-components` and upgrade
+the host and guests together to `trogon:decider@0.6.0`. The new constructor
+and replay error types change the component interface. The persisted
+snapshot format is unchanged.
 
 Once the command's outcome is determined, whether it decided events, rejected, or faulted,
 the session is dropped, which runs the guest's `session` resource destructor, real guest
@@ -812,17 +815,22 @@ downcasting the trap to `wasmtime::Trap::Interrupt`.
 
 ### Wasm snapshot failure recovery
 
-The WIT constructor returns `result<session, domain-error>`. With no snapshot,
-the guest creates the initial state. With a snapshot, the guest checks its
-frame, schema, payload and domain invariants before returning a session.
-A failed constructor creates no session and runs no command.
+The constructor returns `result<session, snapshot-restore-error>`. Only
+`none` starts from the initial state. A failed restore creates no session
+and runs no command.
 
 The default policy, `FailOnSnapshotFailure`, returns
-`WasmCommandError::InvalidSnapshot` with the guest's code and cause chain.
-`snapshot-decode-failed` identifies an unreadable frame, incompatible schema
-or undecodable payload. `invalid-snapshot-state` identifies a decoded payload
-that violates domain invariants. A failed store read returns `ReadSnapshot`.
-Wasmtime traps and deadlines bypass the snapshot policy.
+`WasmCommandError::InvalidSnapshot` with one of two causes.
+
+- `SnapshotRestoreError::DecodeFailed` means the frame, schema version
+  or encoded payload could not be read.
+- `SnapshotRestoreError::InvalidState` means decoding succeeded and
+  `State::try_from` rejected the state.
+
+A policy can match these variants directly, for example to replay after
+a decode failure and surface an invariant violation for investigation.
+A failed store read returns `ReadSnapshot`. Wasmtime traps and deadlines
+bypass the snapshot policy.
 
 Use `WasmCommandExecution::with_snapshot_failure_policy` to select
 `DiscardAndReplaySnapshotFailure` or supply a custom policy. The policy sees
@@ -899,7 +907,7 @@ Four layers, from unit-level to conformance-level:
   happened. For example, two runners can both satisfy `StepExpectation::Accepted` and
   still emit different events. `assert_parity` compares the first command's
   `StreamIdResolution` and each step's actual events, rejection or fault. Both runners
-  use `WireDomainError` to compare the error code, message and ordered causes.
+  use `WireCommandError` to compare the error code, message and ordered causes.
 
   With the `test-support` feature, `SimFixture::schedules()` loads the WASM component
   built by `mise run artifacts:wasm-components` for integration tests.

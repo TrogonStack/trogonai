@@ -1,9 +1,9 @@
-use std::error::Error as _;
-
 use trogon_decider::{
     Decider, DecisionError, EventData, EventDecode, EventEncode, EventType, Evolve, EvolveError, TerminalOutcome,
     evaluate_decision,
 };
+
+use crate::{ErrorDetails, ReplayError};
 
 /// Abstraction over whatever concrete WIT-generated command-envelope type a guest's generated
 /// bindings produce, so the bridge functions in this module stay generic over the exact struct
@@ -24,39 +24,29 @@ pub trait AnyEnvelopeView {
     fn event_payload(&self) -> &[u8];
 }
 
-/// Wire projection of a domain error: the `code`/`message`/`details` the WIT `domain-error`
-/// record carries. Produced from a typed [`BridgeError`] at the boundary, never built from a
-/// stringified source mid-pipeline.
-///
-/// `details` carries the error's `#[source]` chain below `message` as ordered `("cause.N",
-/// text)` pairs, so causes `message`'s single `Display` line would otherwise erase crossing the
-/// WIT boundary remain available in structured form.
-pub struct DomainErrorParts {
-    /// Stable, machine-readable rejection code (see [`BridgeError::code`]).
+/// Command diagnostics for the native runner and the WIT `command-error` record.
+/// The module owns its rejection codes. Restoration and replay have separate typed errors.
+pub struct CommandErrorParts {
+    /// Stable command error code.
     pub code: String,
-    /// The error's rendered `Display` text.
-    pub message: String,
-    /// The error's `#[source]` chain below `message`, as ordered `("cause.N", text)` pairs (see
-    /// [`causal_chain`]).
-    pub details: Vec<(String, String)>,
+    /// Human-readable message and ordered causes.
+    pub diagnostic: ErrorDetails,
 }
 
-/// Constructs a caller's own decide-error type from [`DomainErrorParts`], routing business-rule
-/// rejections and processing failures to two different constructors (see [`into_decide_error`]
-/// for how [`BridgeError::is_rejection`] selects between them).
+/// Projects a command failure into the caller's `decide-error` variant.
 pub trait DecideErrorView {
     /// Builds the caller's error type for a business-rule rejection raised by `decide`.
-    fn rejected(parts: DomainErrorParts) -> Self;
+    fn rejected(parts: CommandErrorParts) -> Self;
     /// Builds the caller's error type for any other processing failure in the bridge pipeline.
-    fn faulted(parts: DomainErrorParts) -> Self;
+    fn faulted(parts: CommandErrorParts) -> Self;
 }
 
-/// Typed failures raised while bridging a [`Decider`] across the WASM boundary.
+/// Failures while resolving or deciding a command.
 ///
 /// Each variant maps to a stable wire `code`. The human-readable `message` is rendered from
-/// `Display` only when projecting into [`DomainErrorParts`] at the WIT boundary.
+/// `Display` only when projecting into [`CommandErrorParts`] at the WIT boundary.
 #[derive(Debug, thiserror::Error)]
-pub enum BridgeError {
+pub enum CommandBridgeError {
     /// The incoming command envelope's type URL did not match this decider's expected command
     /// type.
     #[error("unknown command type '{actual}'")]
@@ -72,16 +62,7 @@ pub enum BridgeError {
     /// command.
     #[error("failed to convert command: {0}")]
     CommandConvert(#[source] Box<dyn std::error::Error>),
-    /// The persisted frame, schema, or encoded payload could not be read.
-    #[error("failed to decode snapshot: {0}")]
-    SnapshotDecode(#[source] crate::SnapshotDecodeError),
-    /// The decoded snapshot violates a state invariant.
-    #[error("invalid snapshot state: {0}")]
-    InvalidSnapshot(#[source] Box<dyn std::error::Error>),
-    /// A stored event envelope's payload failed to decode during replay.
-    #[error("failed to decode event: {0}")]
-    EventDecode(#[source] Box<dyn std::error::Error>),
-    /// State evolution failed while folding a decoded event into state.
+    /// A proposed event could not be applied during the decision.
     #[error("failed to evolve state: {0}")]
     Evolve(#[source] Box<dyn std::error::Error>),
     /// Admission failed. The domain outcome does not cross the guest boundary.
@@ -102,13 +83,10 @@ pub enum BridgeError {
     EventTypeResolve(#[source] Box<dyn std::error::Error>),
 }
 
-impl BridgeError {
+impl CommandBridgeError {
     fn code(&self) -> &str {
         match self {
             Self::UnknownCommandType { .. } | Self::CommandDecode(_) | Self::CommandConvert(_) => "invalid-command",
-            Self::EventDecode(_) => "decode-failed",
-            Self::SnapshotDecode(_) => "snapshot-decode-failed",
-            Self::InvalidSnapshot(_) => "invalid-snapshot-state",
             Self::Evolve(_) => "evolve-failed",
             Self::Terminal => "already-terminal",
             Self::Rejected { .. } => "rejected",
@@ -121,38 +99,23 @@ impl BridgeError {
     }
 }
 
-impl From<BridgeError> for DomainErrorParts {
-    fn from(error: BridgeError) -> Self {
-        let details = causal_chain(error.source());
+impl From<CommandBridgeError> for CommandErrorParts {
+    fn from(error: CommandBridgeError) -> Self {
         Self {
-            code: error.code().to_string(),
-            message: error.to_string(),
-            details,
+            code: error.code().to_owned(),
+            diagnostic: ErrorDetails::from_error(&error),
         }
     }
 }
 
-/// Flattens a `#[source]` chain into ordered `("cause.N", text)` pairs, starting one level
-/// below the error whose `Display` already produced [`DomainErrorParts::message`].
-fn causal_chain(mut source: Option<&(dyn std::error::Error + 'static)>) -> Vec<(String, String)> {
-    let mut details = Vec::new();
-    let mut depth = 0usize;
-    while let Some(error) = source {
-        details.push((format!("cause.{depth}"), error.to_string()));
-        source = error.source();
-        depth += 1;
-    }
-    details
+/// Project a [`CommandBridgeError`] into a caller-facing error built from [`CommandErrorParts`].
+fn into_view<E: From<CommandErrorParts>>(error: CommandBridgeError) -> E {
+    CommandErrorParts::from(error).into()
 }
 
-/// Project a [`BridgeError`] into a caller-facing error built from [`DomainErrorParts`].
-fn into_view<E: From<DomainErrorParts>>(error: BridgeError) -> E {
-    DomainErrorParts::from(error).into()
-}
-
-/// Project a [`BridgeError`] into a [`DecideErrorView`], routing business rejections to
+/// Project a [`CommandBridgeError`] into a [`DecideErrorView`], routing business rejections to
 /// `rejected` and every processing failure to `faulted`.
-fn into_decide_error<D: DecideErrorView>(error: BridgeError) -> D {
+fn into_decide_error<D: DecideErrorView>(error: CommandBridgeError) -> D {
     if error.is_rejection() {
         D::rejected(error.into())
     } else {
@@ -160,23 +123,8 @@ fn into_decide_error<D: DecideErrorView>(error: BridgeError) -> D {
     }
 }
 
-/// Restore a checked state. Only an absent snapshot permits starting from the initial state.
-pub fn load_or_initial<S>(snapshot: Option<&[u8]>, schema_version: &str) -> Result<S, BridgeError>
-where
-    S: Default + trogon_decider::StateSnapshot,
-    S::Payload: buffa::Message,
-    trogon_decider::SnapshotRestoreError<S>: std::error::Error + 'static,
-{
-    let Some(bytes) = snapshot else {
-        return Ok(S::default());
-    };
-    let payload =
-        crate::snapshot::decode_snapshot::<S::Payload>(bytes, schema_version).map_err(BridgeError::SnapshotDecode)?;
-    S::try_from(payload).map_err(|error| BridgeError::InvalidSnapshot(Box::new(error)))
-}
-
 /// Wire-agnostic bag of an event's type name and encoded payload bytes, the encoded-event
-/// counterpart to [`DomainErrorParts`]. A caller's own event-envelope type is built
+/// counterpart to [`CommandErrorParts`]. A caller's own event-envelope type is built
 /// `From<AnyEnvelopeParts>`.
 pub struct AnyEnvelopeParts {
     /// The event's persistent type name.
@@ -187,24 +135,24 @@ pub struct AnyEnvelopeParts {
 
 /// Decodes and converts an incoming command envelope into the caller's typed command `Cmd`,
 /// checking the envelope's type URL first and returning the caller's error type `E` (built via
-/// [`DomainErrorParts`]) on any failure.
+/// [`CommandErrorParts`]) on any failure.
 pub fn decode_command<Env, Proto, Cmd, E>(expected_type_url: &str, envelope: Env) -> Result<Cmd, E>
 where
     Env: CommandEnvelopeView,
     Proto: buffa::Message,
     Cmd: TryFrom<Proto, Error: std::error::Error + 'static>,
-    E: From<DomainErrorParts>,
+    E: From<CommandErrorParts>,
 {
     if envelope.command_type() != expected_type_url {
-        return Err(into_view(BridgeError::UnknownCommandType {
+        return Err(into_view(CommandBridgeError::UnknownCommandType {
             actual: envelope.command_type().to_string(),
         }));
     }
 
     let proto = <Proto as buffa::Message>::decode_from_slice(envelope.command_payload())
-        .map_err(|source| into_view(BridgeError::CommandDecode(Box::new(source))))?;
+        .map_err(|source| into_view(CommandBridgeError::CommandDecode(Box::new(source))))?;
 
-    Cmd::try_from(proto).map_err(|source| into_view(BridgeError::CommandConvert(Box::new(source))))
+    Cmd::try_from(proto).map_err(|source| into_view(CommandBridgeError::CommandConvert(Box::new(source))))
 }
 
 /// Decodes one stored event envelope and folds it into state via [`Evolve`]. Envelopes
@@ -215,38 +163,39 @@ where
     clippy::disallowed_methods,
     reason = "decider guest bridge dispatch path; the disallowed_methods rule targets test code calling decide/evolve directly"
 )]
-pub fn evolve_one<C, E, A>(state: C::State, envelope: A) -> Result<C::State, E>
+pub fn evolve_one<C, A>(state: C::State, envelope: A) -> Result<C::State, ReplayError>
 where
     C: Decider,
     EvolveError<C>: 'static,
     C::Event: EventDecode,
     A: AnyEnvelopeView,
-    E: From<DomainErrorParts>,
 {
     let Some(event) = C::Event::decode(EventData::new(envelope.event_type(), envelope.event_payload()))
-        .map_err(|source| into_view(BridgeError::EventDecode(Box::new(source))))?
+        .map_err(|source| ReplayError::DecodeFailed(Box::new(source)))?
     else {
         return Ok(state);
     };
 
     state
         .evolve(&event)
-        .map_err(|source| into_view(BridgeError::Evolve(Box::new(source))))
+        .map_err(|source| ReplayError::InvalidTransition(Box::new(source)))
 }
 
-/// Project a [`DecisionError`] into a [`BridgeError`], mirroring the native runtime's
+/// Project a [`DecisionError`] into a [`CommandBridgeError`], mirroring the native runtime's
 /// handling of the same failure type in `append_decision`.
-fn map_decision_failure<C>(failure: DecisionError<C::DecideError, EvolveError<C>, TerminalOutcome<C>>) -> BridgeError
+fn map_decision_failure<C>(
+    failure: DecisionError<C::DecideError, EvolveError<C>, TerminalOutcome<C>>,
+) -> CommandBridgeError
 where
     C: Decider<DecideError: 'static>,
     EvolveError<C>: 'static,
 {
     match failure {
-        DecisionError::Terminal(_) => BridgeError::Terminal,
-        DecisionError::Rejected(source) => BridgeError::Rejected {
+        DecisionError::Terminal(_) => CommandBridgeError::Terminal,
+        DecisionError::Rejected(source) => CommandBridgeError::Rejected {
             source: Box::new(source),
         },
-        DecisionError::Evolve(source) => BridgeError::Evolve(Box::new(source)),
+        DecisionError::Evolve(source) => CommandBridgeError::Evolve(Box::new(source)),
     }
 }
 
@@ -281,11 +230,11 @@ where
     A: From<AnyEnvelopeParts>,
     D: DecideErrorView,
 {
-    let payload =
-        EventEncode::encode(&event).map_err(|source| into_decide_error(BridgeError::EventEncode(Box::new(source))))?;
+    let payload = EventEncode::encode(&event)
+        .map_err(|source| into_decide_error(CommandBridgeError::EventEncode(Box::new(source))))?;
     Ok(AnyEnvelopeParts {
         type_url: EventType::event_type(&event)
-            .map_err(|source| into_decide_error(BridgeError::EventTypeResolve(Box::new(source))))?
+            .map_err(|source| into_decide_error(CommandBridgeError::EventTypeResolve(Box::new(source))))?
             .to_string(),
         payload,
     }
