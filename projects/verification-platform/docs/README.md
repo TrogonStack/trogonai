@@ -49,6 +49,7 @@
 
 - [Find and run a focused check](how-to/first-check.md) with a known TLC counterexample, a Lean law and finite Hydro scenarios.
 - [Choose the right producer](reference/producers.md) and distinguish an abstract model from implementation evidence.
+- [Replay the control fixtures](how-to/control-fixtures.md) to distinguish a failed check from a deliberately broken example.
 - [Measure feedback time](how-to/measure.md) while preserving the same obligations and controls.
 
 ## Follow the verification workflow
@@ -63,7 +64,7 @@
 ## Understand the proposal
 
 - [Evidence architecture](explanation/architecture.md) follows a change through selection, execution, independent checking and selective invalidation.
-- [Record contracts](reference/contracts.md) define how claims, assumptions, controls and receipts would fit together.
+- [Record contracts](reference/contracts.md) describe claims, assumptions, controls and receipts. Validate [local verification records](reference/verification-records.md) before importing evidence.
 - [Worked examples](explanation/examples.md) show why a checked split can leave the parent open, and where recovery ends for a payment or a cancelled order.
 
 The catalog reports commands and scope. The evidence runner collects selected producer outputs. The Rust service commits decisions, checks staged objects and supports a local Scheduler target. Cross-project resolution, hosted integrations and distributed execution remain proposed work.
