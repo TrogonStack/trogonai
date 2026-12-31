@@ -2,8 +2,8 @@ use buffa::Message as _;
 use buffa::MessageField;
 use trogon_decider_runtime::{ImmediateSnapshotTaskScheduler, ReadFrom, SnapshotCadence, StreamPosition};
 use trogon_decider_wit::host::CommandEnvelope;
-use trogonai_proto::content::v1alpha1 as content_v1alpha1;
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_base_proto::trogon::content::v1alpha1 as content_v1alpha1;
+use trogonai_scheduler_proto::v1;
 
 use async_nats::jetstream;
 use buffa::MessageName as _;
@@ -25,11 +25,11 @@ const HOT_SWAP_EVENTS_SUBJECT: &str = "wasm.registry.hot_swap.events.>";
 const HOT_SWAP_SNAPSHOT_BUCKET: &str = "WASM_REGISTRY_HOT_SWAP_SNAPSHOTS";
 
 fn create_type() -> CommandType {
-    CommandType::new(trogonai_proto::scheduler::schedules::CREATE_SCHEDULE_TYPE_URL).expect("valid command type")
+    CommandType::new(trogonai_scheduler_proto::CREATE_SCHEDULE_TYPE_URL).expect("valid command type")
 }
 
 fn pause_type() -> CommandType {
-    CommandType::new(trogonai_proto::scheduler::schedules::PAUSE_SCHEDULE_TYPE_URL).expect("valid command type")
+    CommandType::new(trogonai_scheduler_proto::PAUSE_SCHEDULE_TYPE_URL).expect("valid command type")
 }
 
 /// Commands name a schedule by its object id. Streams and snapshots use the bare UUID.
@@ -39,7 +39,7 @@ fn object_id(id: &str) -> String {
 
 fn create_command(id: &str) -> CommandEnvelope {
     CommandEnvelope {
-        type_: trogonai_proto::scheduler::schedules::CREATE_SCHEDULE_TYPE_URL.to_string(),
+        type_: trogonai_scheduler_proto::CREATE_SCHEDULE_TYPE_URL.to_string(),
         payload: v1::CreateSchedule {
             schedule_id: object_id(id),
             status: MessageField::some(v1::ScheduleStatus {
@@ -83,7 +83,7 @@ fn create_command(id: &str) -> CommandEnvelope {
 
 fn pause_command(id: &str) -> CommandEnvelope {
     CommandEnvelope {
-        type_: trogonai_proto::scheduler::schedules::PAUSE_SCHEDULE_TYPE_URL.to_string(),
+        type_: trogonai_scheduler_proto::PAUSE_SCHEDULE_TYPE_URL.to_string(),
         payload: v1::PauseSchedule {
             schedule_id: object_id(id),
         }
@@ -148,7 +148,7 @@ fn routes_registered_command_types() {
         .build();
 
     let command_type =
-        CommandType::new(trogonai_proto::scheduler::schedules::CREATE_SCHEDULE_TYPE_URL).expect("valid command type");
+        CommandType::new(trogonai_scheduler_proto::CREATE_SCHEDULE_TYPE_URL).expect("valid command type");
     let module = registry.route(&command_type).expect("route succeeds");
     assert_eq!(module.name().as_str(), "scheduler.schedules");
 }

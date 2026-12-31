@@ -27,7 +27,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-use trogonai_proto::board::threads::v1::{
+use trogonai_board_threads_proto::threads::v1::{
     Attachment, ConnectorLink, ConnectorLinkFile, ConnectorLinkSnapshot, ConnectorOrigin,
 };
 use url::Url;
@@ -997,7 +997,7 @@ fn message_view(
         reason = "Compatibility views preserve the pre-migration wire shape."
     )
 )]
-fn labels_json(labels: Option<&trogonai_proto::board::threads::v1::Labels>) -> Value {
+fn labels_json(labels: Option<&trogonai_board_threads_proto::threads::v1::Labels>) -> Value {
     labels.map_or_else(
         || json!({}),
         |labels| {

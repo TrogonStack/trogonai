@@ -1,5 +1,5 @@
 use super::*;
-use trogonai_proto::issues::v1::{TransferRejection, TransferReservationsCancelled};
+use trogonai_board_issues_proto::v1::{TransferRejection, TransferReservationsCancelled};
 
 fn event(value: Event) -> TransferProcessEvent {
     TransferProcessEvent { event: Some(value) }

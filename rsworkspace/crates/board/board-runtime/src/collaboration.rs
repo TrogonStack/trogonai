@@ -8,7 +8,7 @@ use board_domain::{
 use sha2::{Digest, Sha256};
 use trogon_decider::Decider;
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
-use trogonai_proto::board::subscriptions::v1;
+use trogonai_board_coordination_proto::subscriptions::v1;
 
 impl Store {
     pub async fn discussion(&self, board: &str, caller: &Caller, reference: &str) -> Result<(String, ThreadState)> {

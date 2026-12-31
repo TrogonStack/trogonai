@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use trogon_decider::Decider;
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
-use trogonai_proto::board::handles::v1;
+use trogonai_board_coordination_proto::handles::v1;
 
 mod constants;
 use constants::SCOPE;

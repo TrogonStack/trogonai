@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use trogon_decider::{Evolve, Terminal};
-use trogonai_proto::board::watchers::{DeadLetterEventCase, v1};
+use trogonai_board_coordination_proto::watchers::{DeadLetterEventCase, v1};
 
 use super::{DeadLetterEvolveError, proto::dead_letter_from_proto};
 

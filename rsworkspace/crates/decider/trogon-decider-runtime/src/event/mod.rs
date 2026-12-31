@@ -9,16 +9,14 @@
 //! returning an error for payloads that claim to be part of its own event set
 //! but cannot be decoded.
 
-mod event_id;
-mod event_identity;
 mod stream_event;
 
 use crate::headers::Headers;
 
-pub use event_id::EventId;
-pub use event_identity::EventIdentity;
 pub use stream_event::StreamEvent;
-pub use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
+pub use trogon_decider_codec::{
+    EventData, EventDecode, EventEncode, EventId, EventIdentity, EventPayloadError, EventType,
+};
 
 /// A stored event envelope: a decoded event's stable type name, encoded
 /// payload bytes, identity, and out-of-band headers.

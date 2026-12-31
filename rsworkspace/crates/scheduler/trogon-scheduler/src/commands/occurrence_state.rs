@@ -3,10 +3,10 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{Evolve, StateSnapshot, Terminal};
 use trogon_scheduler_domain::{EvolveError, ScheduleOutcome, ScheduleState};
-use trogonai_proto::convert::{
+use trogonai_base_proto::convert::{
     StdDurationConversionError, TimestampConversionError, datetime_from_timestamp, std_from_duration,
 };
-use trogonai_proto::scheduler::schedules::{ScheduleEventCase, state_v1, v1};
+use trogonai_scheduler_proto::{ScheduleEventCase, state_v1, v1};
 
 use super::domain::{Lifecycle, Recurrence, RecurrenceError};
 

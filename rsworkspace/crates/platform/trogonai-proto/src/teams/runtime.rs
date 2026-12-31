@@ -1,11 +1,11 @@
 use buffa::Message as _;
-use trogon_decider_runtime::{
+use trogon_decider_codec::{
     EventIdentity, InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
     SnapshotType, SnapshotTypeName,
 };
 
 use super::{TeamEvent, TeamStateSnapshot};
-use crate::codec::snapshot_type;
+use trogon_decider_codec::protobuf::snapshot_type;
 
 impl EventIdentity for TeamEvent {}
 

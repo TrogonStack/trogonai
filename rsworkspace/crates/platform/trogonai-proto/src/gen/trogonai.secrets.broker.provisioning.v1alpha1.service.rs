@@ -8,9 +8,9 @@ pub struct QualifyConnectionRequest {
     /// Field 1: `provisioning`
     #[serde(rename = "provisioning")]
     pub provisioning: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::ProvisioningRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::ProvisioningRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
         >,
     >,
 }
@@ -133,9 +133,9 @@ pub struct GetQualificationRequest {
     /// Field 1: `provisioning`
     #[serde(rename = "provisioning")]
     pub provisioning: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::ProvisioningRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::ProvisioningRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
         >,
     >,
 }
@@ -458,9 +458,9 @@ pub struct QualificationStatus {
     /// Field 1: `provisioning`
     #[serde(rename = "provisioning")]
     pub provisioning: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::ProvisioningRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::ProvisioningRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
         >,
     >,
     #[serde(flatten)]
@@ -740,9 +740,9 @@ impl<'de> ::serde::Deserialize<'de> for QualificationStatus {
             ) -> ::core::result::Result<QualificationStatus, A::Error> {
                 let mut __f_provisioning: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::connections::types::v1alpha1::ProvisioningRef,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
                         ::buffa::Inline<
-                            super::super::super::super::connections::types::v1alpha1::ProvisioningRef,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
                         >,
                     >,
                 > = None;
@@ -756,9 +756,9 @@ impl<'de> ::serde::Deserialize<'de> for QualificationStatus {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::connections::types::v1alpha1::ProvisioningRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
                                             ::buffa::Inline<
-                                                super::super::super::super::connections::types::v1alpha1::ProvisioningRef,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef,
                                             >,
                                         >,
                                     >()?,

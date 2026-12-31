@@ -1,5 +1,5 @@
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::board::watchers::v1;
+use trogonai_board_coordination_proto::watchers::v1;
 
 use super::{DeadLetterDecideError, proto::dead_lettered, state::DeadLetters, values::DeadLetter};
 

@@ -817,8 +817,8 @@ pub struct AuthenticatedBinding {
     /// Field 2: `tenant_id`
     #[serde(rename = "tenantId", alias = "tenant_id")]
     pub tenant_id: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 3: `resource_ref`
     #[serde(rename = "resourceRef", alias = "resource_ref")]

@@ -677,7 +677,7 @@ where
                 .into(),
                 action: action.control_action().into(),
                 phase: phase.into(),
-                connection: resources_v1::ConnectionResourceName {
+                connection: types::ConnectionResourceName {
                     resource_parent: parent.clone().into(),
                     connection_id: types::ConnectionId { value: connection_id }.into(),
                 }

@@ -16,8 +16,10 @@ pub struct AuthorizationStatus {
     /// Field 2: `connection`
     #[serde(rename = "connection")]
     pub connection: ::buffa::MessageField<
-        super::super::resources::v1alpha1::ConnectionResourceName,
-        ::buffa::Inline<super::super::resources::v1alpha1::ConnectionResourceName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        >,
     >,
     /// Field 3: `phase`
     #[serde(rename = "phase", with = "::buffa::json_helpers::proto_enum")]
@@ -52,8 +54,10 @@ pub struct AuthorizationStatus {
     /// Field 8: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for AuthorizationStatus {
@@ -349,8 +353,10 @@ pub struct ConnectionStatus {
     /// Field 1: `resource`
     #[serde(rename = "resource")]
     pub resource: ::buffa::MessageField<
-        super::super::resources::v1alpha1::ConnectionResourceName,
-        ::buffa::Inline<super::super::resources::v1alpha1::ConnectionResourceName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        >,
     >,
     /// Field 2: `lifecycle`
     #[serde(rename = "lifecycle", with = "::buffa::json_helpers::proto_enum")]
@@ -373,7 +379,9 @@ pub struct ConnectionStatus {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec"
     )]
     pub health_reasons: ::buffa::alloc::vec::Vec<
-        ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionHealthReason>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionHealthReason,
+        >,
     >,
     /// Field 5: `cleanup_obligations`
     #[serde(
@@ -383,7 +391,9 @@ pub struct ConnectionStatus {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec"
     )]
     pub cleanup_obligations: ::buffa::alloc::vec::Vec<
-        ::buffa::EnumValue<super::super::types::v1alpha1::CleanupObligationKind>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CleanupObligationKind,
+        >,
     >,
     /// Field 6: `stream_revision`
     #[serde(
@@ -401,14 +411,18 @@ pub struct ConnectionStatus {
     /// Field 8: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 9: `connector_id`
     #[serde(rename = "connectorId", alias = "connector_id")]
     pub connector_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectionStatus {
@@ -802,8 +816,10 @@ pub struct ControlRequestRecord {
     /// Field 4: `connection`
     #[serde(rename = "connection")]
     pub connection: ::buffa::MessageField<
-        super::super::resources::v1alpha1::ConnectionResourceName,
-        ::buffa::Inline<super::super::resources::v1alpha1::ConnectionResourceName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        >,
     >,
     /// Field 5: `authorization_attempt`
     #[serde(
@@ -832,8 +848,10 @@ pub struct ControlRequestRecord {
     /// Field 8: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ControlRequestRecord {
@@ -1341,8 +1359,10 @@ pub struct ConnectionStatusFilter {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub connector_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectionStatusFilter {

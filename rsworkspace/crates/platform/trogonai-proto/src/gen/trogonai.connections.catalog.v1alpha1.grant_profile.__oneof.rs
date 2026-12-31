@@ -51,7 +51,7 @@ pub mod user_exchange_profile {
         LinkedGrant(::buffa::alloc::boxed::Box<super::super::super::ExchangeSourceRole>),
         OwnGrantRole(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::types::v1alpha1::CredentialRoleName,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
             >,
         ),
     }
@@ -72,20 +72,13 @@ pub mod user_exchange_profile {
             Self::Some(SubjectSource::from(v))
         }
     }
-    impl From<super::super::super::super::super::types::v1alpha1::CredentialRoleName>
-    for SubjectSource {
+    impl From<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
+    > for SubjectSource {
         fn from(
-            v: super::super::super::super::super::types::v1alpha1::CredentialRoleName,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
         ) -> Self {
             Self::OwnGrantRole(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::types::v1alpha1::CredentialRoleName>
-    for ::core::option::Option<SubjectSource> {
-        fn from(
-            v: super::super::super::super::super::types::v1alpha1::CredentialRoleName,
-        ) -> Self {
-            Self::Some(SubjectSource::from(v))
         }
     }
     impl ::serde::Serialize for SubjectSource {

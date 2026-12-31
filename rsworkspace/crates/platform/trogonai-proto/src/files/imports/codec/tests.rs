@@ -1,5 +1,5 @@
 use buffa::{EnumValue, Message, MessageField, MessageName};
-use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType};
 
 use crate::files::imports::{FileImportEventCase, FileImportEventPayloadError, state_v1alpha1, v1alpha1};
@@ -80,7 +80,7 @@ fn every_file_import_event_roundtrips_through_public_codec() {
     assert_roundtrip(v1alpha1::FileFetchFailed {
         file_import_id: file_import_id(),
         attempt: 2,
-        reason: EnumValue::from(v1alpha1::FetchFailureReason::FETCH_FAILURE_REASON_NOT_FOUND),
+        reason: EnumValue::from(types_v1alpha1::FetchFailureReason::FETCH_FAILURE_REASON_NOT_FOUND),
         ..Default::default()
     });
     assert_roundtrip(v1alpha1::FileImportRetried {

@@ -9,7 +9,7 @@ use board_domain::workflow::{Workflow, WorkflowError, WorkflowIntent, WorkflowUs
 use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DecisionError, Headers};
-use trogonai_proto::issues::{IssueBookEventCase, v1};
+use trogonai_board_issues_proto::{IssueBookEventCase, v1};
 
 #[derive(Clone, Debug)]
 pub(crate) struct WorkflowMutation {

@@ -1,7 +1,7 @@
 use std::fmt;
 
 use buffa::MessageField;
-use trogonai_proto::connections::{resources::v1alpha1 as resources, types::v1alpha1 as connection_types};
+use trogonai_proto::connections::types::v1alpha1 as connection_types;
 use trogonai_proto::projects::projects::v1alpha1 as projects;
 
 use super::text::{TextFieldError, bounded_text};
@@ -42,8 +42,8 @@ impl ConnectionResourceName {
         &self.connection_id
     }
 
-    pub fn to_proto(&self) -> resources::ConnectionResourceName {
-        resources::ConnectionResourceName {
+    pub fn to_proto(&self) -> connection_types::ConnectionResourceName {
+        connection_types::ConnectionResourceName {
             resource_parent: MessageField::some(connection_types::ProjectResourceParent {
                 project_id: MessageField::some(projects::ProjectId {
                     value: self.project_id.clone(),
@@ -56,7 +56,7 @@ impl ConnectionResourceName {
     }
 
     /// Whether `proto` names this same connection.
-    pub fn matches(&self, proto: &resources::ConnectionResourceName) -> bool {
+    pub fn matches(&self, proto: &connection_types::ConnectionResourceName) -> bool {
         proto
             .resource_parent
             .as_option()
@@ -69,10 +69,10 @@ impl ConnectionResourceName {
     }
 }
 
-impl TryFrom<&resources::ConnectionResourceName> for ConnectionResourceName {
+impl TryFrom<&connection_types::ConnectionResourceName> for ConnectionResourceName {
     type Error = ConnectionResourceNameError;
 
-    fn try_from(value: &resources::ConnectionResourceName) -> Result<Self, Self::Error> {
+    fn try_from(value: &connection_types::ConnectionResourceName) -> Result<Self, Self::Error> {
         let project_id = value
             .resource_parent
             .as_option()

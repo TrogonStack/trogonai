@@ -5,7 +5,7 @@ use crate::{
 };
 use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType};
-use trogonai_proto::board::schedules::{state_v1, v1};
+use trogonai_board_coordination_proto::schedules::{state_v1, v1};
 
 fn created() -> ScheduleEvent {
     let channel: ChannelPath = "ops".parse().unwrap();

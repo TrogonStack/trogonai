@@ -685,14 +685,18 @@ pub struct ClaimedCallbackHandoff {
     /// Field 1: `attempt_id`
     #[serde(rename = "attemptId", alias = "attempt_id")]
     pub attempt_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::AuthorizationAttemptId,
-        ::buffa::Inline<super::super::types::v1alpha1::AuthorizationAttemptId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
+        >,
     >,
     /// Field 2: `connection_id`
     #[serde(rename = "connectionId", alias = "connection_id")]
     pub connection_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        >,
     >,
     /// Field 3: `stream_revision`
     #[serde(
@@ -982,16 +986,18 @@ impl<'de> ::serde::Deserialize<'de> for ClaimedCallbackHandoff {
             ) -> ::core::result::Result<ClaimedCallbackHandoff, A::Error> {
                 let mut __f_attempt_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::AuthorizationAttemptId,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
                         ::buffa::Inline<
-                            super::super::types::v1alpha1::AuthorizationAttemptId,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
                         >,
                     >,
                 > = None;
                 let mut __f_connection_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ConnectionId,
-                        ::buffa::Inline<super::super::types::v1alpha1::ConnectionId>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+                        >,
                     >,
                 > = None;
                 let mut __f_stream_revision: ::core::option::Option<u64> = None;
@@ -1005,9 +1011,9 @@ impl<'de> ::serde::Deserialize<'de> for ClaimedCallbackHandoff {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::AuthorizationAttemptId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::AuthorizationAttemptId,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
                                             >,
                                         >,
                                     >()?,
@@ -1018,8 +1024,10 @@ impl<'de> ::serde::Deserialize<'de> for ClaimedCallbackHandoff {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ConnectionId,
-                                            ::buffa::Inline<super::super::types::v1alpha1::ConnectionId>,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+                                            ::buffa::Inline<
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+                                            >,
                                         >,
                                     >()?,
                             );
@@ -1168,8 +1176,10 @@ pub struct CallbackExchangeStaged {
     /// Field 1: `staged_bundle_ref`
     #[serde(rename = "stagedBundleRef", alias = "staged_bundle_ref")]
     pub staged_bundle_ref: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretVersionRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretVersionRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for CallbackExchangeStaged {

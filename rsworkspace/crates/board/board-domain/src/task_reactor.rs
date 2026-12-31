@@ -1,5 +1,5 @@
 use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
-use trogonai_proto::board::tasks::{
+use trogonai_board_coordination_proto::tasks::{
     state_v1::TaskReactorStateSnapshot,
     v1::{__buffa::oneof::task_reactor_event::Event, ReactionPlanned, TaskReactorEvent},
 };

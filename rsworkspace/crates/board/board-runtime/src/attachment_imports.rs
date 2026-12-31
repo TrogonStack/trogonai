@@ -20,14 +20,14 @@ use futures_util::StreamExt;
 use trogon_decider::{EventData, EventDecode};
 use trogon_files_domain::domain::{FileImportId, ProviderFileRef, RequesterRef, TenantAccount};
 use trogon_std::env::{ReadEnv, SystemEnv};
-use trogonai_proto::board::threads::ThreadChangeCase;
-use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
-use trogonai_proto::board::threads::v1::AttachmentAvailability;
+use trogonai_board_threads_proto::threads::ThreadChangeCase;
+use trogonai_board_threads_proto::threads::v1::__buffa::oneof::attachment::Source;
+use trogonai_board_threads_proto::threads::v1::AttachmentAvailability;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck;
 use trogonai_proto::files::imports::v1alpha1::{
     __buffa::oneof::file_import_status::Kind as StatusKind, GetFileImportRequest, GetFileImportResponse, ImportFile,
     RetryFileImport,
 };
-use trogonai_proto::files::types_v1alpha1::ClaimCheck;
 use uuid::Uuid;
 
 mod client;
@@ -968,7 +968,7 @@ fn availability(attachment: &Attachment) -> Option<AttachmentAvailability> {
     attachment.availability.as_ref().and_then(|value| value.as_known())
 }
 
-fn provider_source(attachment: &Attachment) -> Result<&trogonai_proto::board::threads::v1::ProviderSource> {
+fn provider_source(attachment: &Attachment) -> Result<&trogonai_board_threads_proto::threads::v1::ProviderSource> {
     match attachment.source.as_ref() {
         Some(Source::Provider(source)) => Ok(source),
         _ => Err(ThreadError::AttachmentGone.into()),
@@ -1100,7 +1100,7 @@ impl crate::Store {
     pub(crate) async fn mark_attachment_unavailable(
         &self,
         request: AttachmentSettle<'_>,
-        reason: trogonai_proto::files::imports::v1alpha1::FetchFailureReason,
+        reason: trogonai_identity_proto::trogonai::files::types::v1alpha1::FetchFailureReason,
         retryable: bool,
     ) -> Result<AttachmentSettleOutcome> {
         if self.board_state(request.board).await?.name().is_none() {

@@ -4,7 +4,7 @@ use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::transfer_process::ProcessError;
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
-use trogonai_proto::issues::{IssueBookEventCase, LedgerEvent};
+use trogonai_board_issues_proto::{IssueBookEventCase, LedgerEvent};
 
 use crate::{
     Store,

@@ -49,7 +49,7 @@ use board_runtime::{
     tasks::{ClaimNext, TaskQueue},
 };
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream};
-use trogonai_proto::board::threads::{ConversationActionCase, TaskStatusCase};
+use trogonai_board_threads_proto::threads::{ConversationActionCase, TaskStatusCase};
 
 type RpcResult<T> = Result<T, ConnectError>;
 

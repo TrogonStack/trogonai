@@ -9,7 +9,7 @@ use trogon_scheduler_domain::{
     RemoveScheduleError, ResumeSchedule, ResumeScheduleError, ScheduleOutcome, ScheduleState,
 };
 use trogonai_hydro_verification::{Command, Scheduler, client_orders};
-use trogonai_proto::scheduler::schedules::{ScheduleEventCase, state_v1, v1};
+use trogonai_scheduler_proto::{ScheduleEventCase, state_v1, v1};
 
 fn schedule_id() -> ScheduleId {
     uuid::Uuid::from_u128(1).into()

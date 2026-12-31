@@ -1,7 +1,7 @@
 use buffa::MessageField;
 use std::ops::Deref;
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
-use trogonai_proto::scheduler::schedules::{ScheduleEventCase, ScheduleStatusKind, state_v1, v1};
+use trogonai_scheduler_proto::{ScheduleEventCase, ScheduleStatusKind, state_v1, v1};
 
 use super::domain::{Lifecycle, LifecycleError};
 

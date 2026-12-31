@@ -1,0 +1,129 @@
+use buffa::Message as _;
+use trogon_decider_codec::{
+    EventData, EventDecode, EventEncode, EventPayloadError, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
+    SnapshotPayloadEncode, StateSnapshot,
+};
+
+#[cfg(feature = "persistence")]
+use trogon_decider_codec::protobuf::snapshot_type as proto_snapshot_type;
+use trogon_decider_codec::protobuf::{decode_event_case, event_type};
+#[cfg(feature = "persistence")]
+use trogon_decider_codec::{EventIdentity, InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
+
+use crate::{ScheduleEventCase, state_v1, v1};
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct StateSnapshotPayloadError(#[source] buffa::DecodeError);
+
+pub type ScheduleEventPayloadError = EventPayloadError<buffa::DecodeError>;
+
+impl StateSnapshot for state_v1::State {
+    type Payload = Self;
+}
+
+impl AsRef<Self> for state_v1::State {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
+impl EventEncode for v1::ScheduleEvent {
+    type Error = ScheduleEventPayloadError;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        self.event
+            .as_ref()
+            .map(encode_schedule_event_case)
+            .ok_or(ScheduleEventPayloadError::MissingEvent)
+    }
+}
+
+impl EventDecode for v1::ScheduleEvent {
+    type Error = ScheduleEventPayloadError;
+
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(decode_schedule_event_case(event)?.map(|event| Self { event: Some(event) }))
+    }
+}
+
+impl EventType for v1::ScheduleEvent {
+    type Error = ScheduleEventPayloadError;
+
+    fn event_type(&self) -> Result<&'static str, Self::Error> {
+        self.event
+            .as_ref()
+            .map(schedule_event_case_type)
+            .ok_or(ScheduleEventPayloadError::MissingEvent)
+    }
+}
+
+#[cfg(feature = "persistence")]
+impl EventIdentity for v1::ScheduleEvent {}
+
+fn encode_schedule_event_case(event: &ScheduleEventCase) -> Vec<u8> {
+    match event {
+        ScheduleEventCase::ScheduleCreated(inner) => inner.encode_to_vec(),
+        ScheduleEventCase::SchedulePaused(inner) => inner.encode_to_vec(),
+        ScheduleEventCase::ScheduleResumed(inner) => inner.encode_to_vec(),
+        ScheduleEventCase::ScheduleRemoved(inner) => inner.encode_to_vec(),
+        ScheduleEventCase::ScheduleOccurrenceRecorded(inner) => inner.encode_to_vec(),
+        ScheduleEventCase::ScheduleOccurrenceScheduled(inner) => inner.encode_to_vec(),
+        ScheduleEventCase::ScheduleCompleted(inner) => inner.encode_to_vec(),
+    }
+}
+
+fn decode_schedule_event_case(event: EventData<'_>) -> Result<Option<ScheduleEventCase>, ScheduleEventPayloadError> {
+    let Some(event) = decode_event_case::<v1::ScheduleCreated, ScheduleEventCase>(&event)
+        .or_else(|| decode_event_case::<v1::SchedulePaused, ScheduleEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::ScheduleResumed, ScheduleEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::ScheduleRemoved, ScheduleEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::ScheduleOccurrenceRecorded, ScheduleEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::ScheduleOccurrenceScheduled, ScheduleEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::ScheduleCompleted, ScheduleEventCase>(&event))
+    else {
+        return Ok(None);
+    };
+
+    event.map(Some).map_err(ScheduleEventPayloadError::Decode)
+}
+
+fn schedule_event_case_type(event: &ScheduleEventCase) -> &'static str {
+    match event {
+        ScheduleEventCase::ScheduleCreated(_) => event_type::<v1::ScheduleCreated>(),
+        ScheduleEventCase::SchedulePaused(_) => event_type::<v1::SchedulePaused>(),
+        ScheduleEventCase::ScheduleResumed(_) => event_type::<v1::ScheduleResumed>(),
+        ScheduleEventCase::ScheduleRemoved(_) => event_type::<v1::ScheduleRemoved>(),
+        ScheduleEventCase::ScheduleOccurrenceRecorded(_) => event_type::<v1::ScheduleOccurrenceRecorded>(),
+        ScheduleEventCase::ScheduleOccurrenceScheduled(_) => event_type::<v1::ScheduleOccurrenceScheduled>(),
+        ScheduleEventCase::ScheduleCompleted(_) => event_type::<v1::ScheduleCompleted>(),
+    }
+}
+
+#[cfg(feature = "persistence")]
+impl SnapshotType for state_v1::State {
+    type Error = InvalidSnapshotTypeNameError;
+
+    fn snapshot_type() -> Result<SnapshotTypeName, Self::Error> {
+        proto_snapshot_type::<Self>()
+    }
+}
+
+impl SnapshotPayloadEncode for state_v1::State {
+    type Error = std::convert::Infallible;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        Ok(self.encode_to_vec())
+    }
+}
+
+impl SnapshotPayloadDecode for state_v1::State {
+    type Error = StateSnapshotPayloadError;
+
+    fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
+        Self::decode_from_slice(payload.payload).map_err(StateSnapshotPayloadError)
+    }
+}
+
+#[cfg(test)]
+mod tests;

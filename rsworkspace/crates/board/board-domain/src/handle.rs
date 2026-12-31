@@ -11,7 +11,7 @@ use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
 };
-use trogonai_proto::board::handles::{HandleEventCase, HandleStateSnapshotPayloadError, state_v1, v1};
+use trogonai_board_coordination_proto::handles::{HandleEventCase, HandleStateSnapshotPayloadError, state_v1, v1};
 
 /// The tenant, board and principal a handle is bound to.
 #[derive(Clone, Debug, PartialEq, Eq)]

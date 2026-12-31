@@ -11,9 +11,9 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
-use trogonai_proto::board::tasks::v1::{ReactionPlanned, ReactionTarget};
-use trogonai_proto::board::threads::{ConversationActionCase, TaskEventCase, ThreadChangeCase};
-use trogonai_proto::issues::v1;
+use trogonai_board_coordination_proto::tasks::v1::{ReactionPlanned, ReactionTarget};
+use trogonai_board_issues_proto::v1;
+use trogonai_board_threads_proto::threads::{ConversationActionCase, TaskEventCase, ThreadChangeCase};
 
 use super::{
     Candidate, ClaimNext, TaskQueue, channel_key,

@@ -63,7 +63,7 @@ pub use trogon_decider_runtime::{
     AdmissionError, CommandError, CommandResult, CommandSuccess, DecisionError, EncodeError, ReplayError, StoreError,
     StreamWritePrecondition,
 };
-pub use trogonai_proto::scheduler::schedules::{
+pub use trogonai_scheduler_proto::{
     DeliveryKind, ScheduleEventCase, ScheduleEventPayloadError, ScheduleKind, ScheduleStatusKind, SourceKind,
     projections_v1, state_v1, v1,
 };

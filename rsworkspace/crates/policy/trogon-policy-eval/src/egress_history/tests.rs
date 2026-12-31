@@ -140,10 +140,12 @@ fn rejects_invalid_destination_sets_and_provisioning_origin() {
     }
     let init = InitializeEgressPermission {
         subject: MessageField::some(PolicySubject {
-            subject: NodeId {
-                value: "tenant-a".to_owned(),
-            }
-            .into(),
+            subject: Some(
+                NodeId {
+                    value: "tenant-a".to_owned(),
+                }
+                .into(),
+            ),
         }),
         policy: policy(&["start.example"]),
         provisioning_id: Some("provisioning-42".to_owned()),

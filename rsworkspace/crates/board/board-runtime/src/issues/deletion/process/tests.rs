@@ -1,6 +1,6 @@
 use buffa::Message as _;
 use trogon_decider::{DecisionError, EventData, EventDecode, Evolve, Terminal, evaluate_decision};
-use trogonai_proto::issues::v1;
+use trogonai_board_issues_proto::v1;
 
 use super::{
     DeletionProcess, DeletionProcessError, DeletionStep, DeletionStepRecorded, IssueDeletionOutcome, RecordDeletionStep,

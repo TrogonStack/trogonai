@@ -456,8 +456,8 @@ pub struct KeyWrappingReplyEvidence {
     /// Field 1: `tenant_id`
     #[serde(rename = "tenantId", alias = "tenant_id")]
     pub tenant_id: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 2: `operation_id`
     #[serde(rename = "operationId", alias = "operation_id")]

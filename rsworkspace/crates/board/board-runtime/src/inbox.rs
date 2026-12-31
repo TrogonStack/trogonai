@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
-use trogonai_proto::board::inbox::v1;
+use trogonai_board_coordination_proto::inbox::v1;
 
 use crate::constants::PERMISSION_REVIEW_SOURCE_PREFIX;
 use crate::constants::{INBOX_SCAN_CONFLICT_RETRIES, INBOX_SCAN_PAGE};

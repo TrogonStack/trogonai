@@ -18,7 +18,7 @@ use board_domain::{issue_form::Upload, thread::ThreadEvent};
 use trogon_decider::EventDecode;
 use trogon_decider_nats::record_stream_message;
 use trogon_decider_runtime::StreamEvent;
-use trogonai_proto::issues::v1;
+use trogonai_board_issues_proto::v1;
 
 use crate::{Store, constants::ORIGINAL_RECORDED_AT, issues::deletion::is_issue_fence};
 
@@ -355,10 +355,10 @@ async fn read_source_uploads(source: &Store, source_board: &str, issue: &str) ->
 }
 
 /// A provider file has no Board blob; its reference travels inside the thread event itself.
-fn is_provider_file(attachment: &trogonai_proto::board::threads::v1::Attachment) -> bool {
+fn is_provider_file(attachment: &trogonai_board_threads_proto::threads::v1::Attachment) -> bool {
     matches!(
         attachment.source,
-        Some(trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source::Provider(_))
+        Some(trogonai_board_threads_proto::threads::v1::__buffa::oneof::attachment::Source::Provider(_))
     )
 }
 

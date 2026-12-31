@@ -7,7 +7,7 @@ use trogon_decider::testing::TestCase;
 use super::*;
 use crate::commands::domain::{Schedule as DomainSchedule, ScheduleEventSchedule};
 use crate::commands::{OccurrenceState, OccurrenceStateError};
-use trogonai_proto::scheduler::schedules::state_v1;
+use trogonai_scheduler_proto::state_v1;
 
 fn schedule_id(id: &str) -> ScheduleId {
     ScheduleId::from_recorded(id).unwrap()
@@ -32,7 +32,7 @@ fn enabled_state(
         last_occurrence_sequence,
         schedule,
         pending_occurrence_at: pending_occurrence_at
-            .map(|at| MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&at)))
+            .map(|at| MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&at)))
             .unwrap_or_default(),
     }
 }
@@ -297,7 +297,7 @@ fn restore_rejects_invalid_occurrence_timestamps() {
         nanos: 0,
         ..Default::default()
     };
-    let source = trogonai_proto::convert::datetime_from_timestamp(&invalid).unwrap_err();
+    let source = trogonai_base_proto::convert::datetime_from_timestamp(&invalid).unwrap_err();
     let state = state_v1::State {
         completed: None,
         state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED)),

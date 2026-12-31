@@ -7,7 +7,7 @@ use board_domain::issue_book::{
     TransferArrival, TransferCommand, TransferDecision, TransferIdentity, TransferLock, TransferRejection,
     TransferSagaError, TransferSagaEvent,
 };
-use trogonai_proto::issues::v1;
+use trogonai_board_issues_proto::v1;
 
 pub(crate) use super::{Transfer, TransferEvent, Transfers};
 pub use board_domain::issue_book::{IssueLocation, TransferId, TransferReceipt, TransferRetry};

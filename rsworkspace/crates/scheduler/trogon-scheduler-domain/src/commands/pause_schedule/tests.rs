@@ -1,5 +1,5 @@
 use trogon_decider::testing::TestCase;
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_scheduler_proto::v1;
 
 use super::*;
 use crate::commands::domain::{

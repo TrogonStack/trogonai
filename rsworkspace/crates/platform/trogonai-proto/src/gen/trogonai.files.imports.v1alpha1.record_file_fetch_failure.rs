@@ -11,15 +11,19 @@ pub struct RecordFileFetchFailure {
     /// Field 1: `file_import_id`
     #[serde(rename = "fileImportId", alias = "file_import_id")]
     pub file_import_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::FileImportId,
-        ::buffa::Inline<super::super::types::v1alpha1::FileImportId>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        >,
     >,
     /// Field 2: `attempt`
     #[serde(rename = "attempt", with = "::buffa::json_helpers::uint32")]
     pub attempt: u32,
     /// Field 3: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
-    pub reason: ::buffa::EnumValue<FetchFailureReason>,
+    pub reason: ::buffa::EnumValue<
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FetchFailureReason,
+    >,
     /// Field 4: `detail`
     #[serde(rename = "detail", skip_serializing_if = "::core::option::Option::is_none")]
     pub detail: ::core::option::Option<::buffa::alloc::string::String>,

@@ -12,7 +12,7 @@ use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DecisionError, Headers};
-use trogonai_proto::issues::v1::{
+use trogonai_board_issues_proto::v1::{
     TransferProcessEvent, TransferRelationshipIntent, transfer_relationship_intent as intent,
 };
 

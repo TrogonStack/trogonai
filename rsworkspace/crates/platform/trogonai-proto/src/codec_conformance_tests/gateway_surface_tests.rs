@@ -269,16 +269,19 @@ fn identity_json_normalizes_snake_case_aliases() {
 
 #[test]
 fn enum_values_participate_in_repeated_proto_json() {
-    super::assert_proto_sequence(
+    trogonai_base_proto::test_support::assert_proto_sequence(
         vec![v1::CredentialSource::Github, v1::CredentialSource::Zoom],
         json!(["CREDENTIAL_SOURCE_GITHUB", "CREDENTIAL_SOURCE_ZOOM"]),
     );
-    super::assert_proto_sequence(vec![v1::CredentialKind::AppToken], json!(["CREDENTIAL_KIND_APP_TOKEN"]));
-    super::assert_proto_sequence(
+    trogonai_base_proto::test_support::assert_proto_sequence(
+        vec![v1::CredentialKind::AppToken],
+        json!(["CREDENTIAL_KIND_APP_TOKEN"]),
+    );
+    trogonai_base_proto::test_support::assert_proto_sequence(
         vec![v1::CredentialIdentityVersion::V1],
         json!(["CREDENTIAL_IDENTITY_VERSION_V1"]),
     );
-    super::assert_proto_sequence(
+    trogonai_base_proto::test_support::assert_proto_sequence(
         vec![idempotency_v1::CredentialManagementIdempotencyStatus::InProgress],
         json!(["CREDENTIAL_MANAGEMENT_IDEMPOTENCY_STATUS_IN_PROGRESS"]),
     );

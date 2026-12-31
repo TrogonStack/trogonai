@@ -54,14 +54,18 @@ pub struct ProxyRequestContext {
     /// Field 1: `binding_ref`
     #[serde(rename = "bindingRef", alias = "binding_ref")]
     pub binding_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProxyBindingRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProxyBindingRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
+        >,
     >,
     /// Field 2: `invocation_id`
     #[serde(rename = "invocationId", alias = "invocation_id")]
     pub invocation_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::InvocationId,
-        ::buffa::Inline<super::super::types::v1alpha1::InvocationId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        >,
     >,
     /// The file import this request serves, for audit attribution (ADR#0109).
     /// Required by the relay for a workload grant, absent for a Session grant.
@@ -73,8 +77,10 @@ pub struct ProxyRequestContext {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub file_import_id: ::buffa::MessageField<
-        super::super::super::files::types::v1alpha1::FileImportId,
-        ::buffa::Inline<super::super::super::files::types::v1alpha1::FileImportId>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        >,
     >,
     /// The provider account of the file being fetched. The relay requires it to
     /// equal the account a credentialed workload grant records; it is absent for
@@ -87,8 +93,10 @@ pub struct ProxyRequestContext {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub provider_account: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProxyRequestContext {
@@ -325,7 +333,9 @@ pub const __PROXY_REQUEST_CONTEXT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry
 pub struct ConnectionProxyFailure {
     /// Field 1: `result`
     #[serde(rename = "result", with = "::buffa::json_helpers::proto_enum")]
-    pub result: ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseResult>,
+    pub result: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
+    >,
     /// Field 2: `limited_by`
     #[serde(
         rename = "limitedBy",
@@ -334,7 +344,9 @@ pub struct ConnectionProxyFailure {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub limited_by: ::core::option::Option<
-        ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionRateLimitSource>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRateLimitSource,
+        >,
     >,
     /// Field 3: `retry_after`
     #[serde(
@@ -370,7 +382,9 @@ impl ConnectionProxyFailure {
     pub fn with_limited_by(
         mut self,
         value: impl Into<
-            ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionRateLimitSource>,
+            ::buffa::EnumValue<
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRateLimitSource,
+            >,
         >,
     ) -> Self {
         self.limited_by = Some(value.into());

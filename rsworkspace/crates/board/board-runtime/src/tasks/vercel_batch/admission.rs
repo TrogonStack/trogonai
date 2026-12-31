@@ -12,7 +12,7 @@ use trogon_decider::{
     Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, EventIdentity};
-use trogonai_proto::board::threads::v1::{
+use trogonai_board_threads_proto::threads::v1::{
     BatchItemPlan, BatchItemPlanChunkRecorded, BatchThreadReady, TaskBatchManifest, TaskBatchReservationAttempt,
 };
 

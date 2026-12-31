@@ -6,14 +6,14 @@ use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
 };
-use trogonai_proto::board::{
-    schedules::{
-        ScheduleEventPayloadError, state_v1, v1,
-        v1::__buffa::oneof::{
-            schedule_event::Event as ScheduleEventCase, schedule_status::State as ScheduleStateCase,
-            schedule_target::Target as ScheduleTargetCase,
-        },
+use trogonai_board_coordination_proto::schedules::{
+    ScheduleEventPayloadError, state_v1, v1,
+    v1::__buffa::oneof::{
+        schedule_event::Event as ScheduleEventCase, schedule_status::State as ScheduleStateCase,
+        schedule_target::Target as ScheduleTargetCase,
     },
+};
+use trogonai_board_proto::{
     v1 as board_v1,
     v1::__buffa::oneof::{channel_pattern::Kind as ChannelPatternKind, principal::Kind as PrincipalKind},
 };
@@ -51,7 +51,7 @@ pub enum ScheduleEventDecodeError {
 #[derive(Debug, thiserror::Error)]
 pub enum ScheduleSnapshotDecodeError {
     #[error(transparent)]
-    Payload(#[from] trogonai_proto::board::schedules::ScheduleStateSnapshotPayloadError),
+    Payload(#[from] trogonai_board_coordination_proto::schedules::ScheduleStateSnapshotPayloadError),
     #[error(transparent)]
     Proto(#[from] ScheduleProtoError),
 }

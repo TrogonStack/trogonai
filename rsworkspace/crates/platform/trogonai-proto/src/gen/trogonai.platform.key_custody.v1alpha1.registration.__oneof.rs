@@ -8,28 +8,15 @@ pub mod key_backend_owner {
     pub enum Owner {
         Tenant(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
             >,
         ),
         Platform(::buffa::alloc::boxed::Box<::buffa_types::google::protobuf::Empty>),
     }
     impl ::buffa::Oneof for Owner {}
-    impl From<
-        super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-    > for Owner {
-        fn from(
-            v: super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ) -> Self {
+    impl From<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId> for Owner {
+        fn from(v: ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId) -> Self {
             Self::Tenant(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-    > for ::core::option::Option<Owner> {
-        fn from(
-            v: super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ) -> Self {
-            Self::Some(Owner::from(v))
         }
     }
     impl From<::buffa_types::google::protobuf::Empty> for Owner {

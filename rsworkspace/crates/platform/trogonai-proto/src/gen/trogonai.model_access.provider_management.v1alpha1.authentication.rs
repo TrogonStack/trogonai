@@ -1377,8 +1377,10 @@ pub struct StoredProviderCredential {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub secret_ref: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 2: `presentation`
     #[serde(rename = "presentation")]
@@ -1627,8 +1629,10 @@ pub struct ManagedOAuth2Authentication {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub connection_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// Field 2: `presentation`
     #[serde(rename = "presentation")]

@@ -1,5 +1,5 @@
 use trogon_decider::{evaluate_decision, testing::TestCase};
-use trogonai_proto::board::reservations::v1;
+use trogonai_board_coordination_proto::reservations::v1;
 
 use super::*;
 

@@ -50,14 +50,16 @@ pub struct AuditRecord {
     /// Field 5: `tenant`
     #[serde(rename = "tenant")]
     pub tenant: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 6: `project`
     #[serde(rename = "project")]
     pub project: ::buffa::MessageField<
-        super::super::super::projects::projects::v1alpha1::ProjectId,
-        ::buffa::Inline<super::super::super::projects::projects::v1alpha1::ProjectId>,
+        ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        >,
     >,
     /// Field 7: `actor`
     #[serde(rename = "actor")]
@@ -727,17 +729,17 @@ impl<'de> ::serde::Deserialize<'de> for AuditRecord {
                 > = None;
                 let mut __f_tenant: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                         ::buffa::Inline<
-                            super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                         >,
                     >,
                 > = None;
                 let mut __f_project: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::projects::projects::v1alpha1::ProjectId,
+                        ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
                         ::buffa::Inline<
-                            super::super::super::projects::projects::v1alpha1::ProjectId,
+                            ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
                         >,
                     >,
                 > = None;
@@ -827,9 +829,9 @@ impl<'de> ::serde::Deserialize<'de> for AuditRecord {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                             ::buffa::Inline<
-                                                super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                             >,
                                         >,
                                     >()?,
@@ -840,9 +842,9 @@ impl<'de> ::serde::Deserialize<'de> for AuditRecord {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::projects::projects::v1alpha1::ProjectId,
+                                            ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
                                             ::buffa::Inline<
-                                                super::super::super::projects::projects::v1alpha1::ProjectId,
+                                                ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
                                             >,
                                         >,
                                     >()?,
@@ -1010,12 +1012,12 @@ impl<'de> ::serde::Deserialize<'de> for AuditRecord {
                         }
                         "credentialActivation" | "credential_activation" => {
                             let v: ::core::option::Option<
-                                super::super::workload_identity::v1alpha1::CredentialActivation,
+                                ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::CredentialActivation,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::workload_identity::v1alpha1::CredentialActivation,
+                                            ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::CredentialActivation,
                                         >::new(),
                                     ),
                                 )?;

@@ -134,8 +134,8 @@ pub struct TeamScope {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub tenant_id: ::buffa::MessageField<
-        super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 2: `project_id`
     #[serde(
@@ -144,8 +144,10 @@ pub struct TeamScope {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub project_id: ::buffa::MessageField<
-        super::super::projects::projects::v1alpha1::ProjectId,
-        ::buffa::Inline<super::super::projects::projects::v1alpha1::ProjectId>,
+        ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        >,
     >,
     /// Field 3: `team_id`
     #[serde(

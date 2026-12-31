@@ -129,7 +129,9 @@ async fn pending_task_deletion_abandons_graph_proposal() -> Result<()> {
         Some("trogonai.board.tasks.v1.TaskNeedsAbandoned")
     );
     let abandoned =
-        <trogonai_proto::board::tasks::v1::TaskNeedsAbandoned as buffa::Message>::decode_from_slice(&record.payload)?;
+        <trogonai_board_coordination_proto::tasks::v1::TaskNeedsAbandoned as buffa::Message>::decode_from_slice(
+            &record.payload,
+        )?;
     assert_eq!(abandoned.reason, "deleted");
     Ok(())
 }

@@ -9,7 +9,7 @@ use super::{Board, BoardStateError, state_v1};
 #[derive(Debug, thiserror::Error)]
 pub enum BoardSnapshotDecodeError {
     #[error("board snapshot payload is not valid protobuf: {0}")]
-    Proto(#[from] trogonai_proto::board::BoardStateSnapshotPayloadError),
+    Proto(#[from] trogonai_board_proto::BoardStateSnapshotPayloadError),
     #[error("board snapshot payload is not a valid board: {0}")]
     Domain(#[from] BoardStateError),
 }

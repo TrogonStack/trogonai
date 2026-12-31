@@ -10,8 +10,10 @@ pub struct IssueFileDownloadRequest {
     /// Field 1: `file_import_id`
     #[serde(rename = "fileImportId", alias = "file_import_id")]
     pub file_import_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::FileImportId,
-        ::buffa::Inline<super::super::types::v1alpha1::FileImportId>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        >,
     >,
     /// Board's attachment reference, which has to be in the import's requester
     /// set. Files does not decide whether the viewer may read it.
@@ -19,16 +21,20 @@ pub struct IssueFileDownloadRequest {
     /// Field 2: `requester_ref`
     #[serde(rename = "requesterRef", alias = "requester_ref")]
     pub requester_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::RequesterRef,
-        ::buffa::Inline<super::super::types::v1alpha1::RequesterRef>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::RequesterRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::RequesterRef,
+        >,
     >,
     /// The person Board authorized, recorded in the ticket for audit.
     ///
     /// Field 3: `viewer_ref`
     #[serde(rename = "viewerRef", alias = "viewer_ref")]
     pub viewer_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ViewerRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ViewerRef>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ViewerRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ViewerRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for IssueFileDownloadRequest {

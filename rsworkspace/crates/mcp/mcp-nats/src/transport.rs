@@ -12,14 +12,27 @@ use rmcp::transport::Transport;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 use tracing::{Instrument, Span, instrument};
+use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient, headers_with_trace_context};
 use trogon_semconv::span::RECEIVE;
 use trogon_semconv::span::SEND;
 
-use crate::nats::subjects::{McpRole, PeerSubject, method_from_suffix};
+use crate::nats::subjects::{
+    McpRole, PeerSubject, PrincipalPeerSubject, PrincipalPeerSubjectError, PrincipalReplyInbox, method_from_suffix,
+};
 use crate::{Config, McpPeerId, McpPrefix, nats, wire};
 
 type PendingReplies = Arc<Mutex<HashMap<RequestId, String>>>;
+
+#[derive(Clone)]
+enum TransportScope {
+    Legacy,
+    Principal {
+        local_role: McpRole,
+        local_peer_id: McpPeerId,
+        caller: SubjectPrincipal,
+    },
+}
 
 pub struct NatsTransport<R, N>
 where
@@ -31,9 +44,11 @@ where
     remote_peer_id: McpPeerId,
     operation_timeout: Duration,
     subscription: N::Subscription,
+    inbound_prefix: String,
     inbound_rx: mpsc::Receiver<RxJsonRpcMessage<R>>,
     inbound_tx: mpsc::Sender<RxJsonRpcMessage<R>>,
     pending_replies: PendingReplies,
+    scope: TransportScope,
 }
 
 impl<N> NatsTransport<RoleClient, N>
@@ -54,6 +69,35 @@ where
             server_id,
             config.operation_timeout(),
             subject,
+            TransportScope::Legacy,
+        )
+        .await
+    }
+
+    /// Bind this client to one caller. Configure both peers' NATS connections with
+    /// [`crate::nats::subjects::CallerInboxPrefix`] for that caller before use.
+    /// Requests with a default or foreign reply inbox are discarded. The broker
+    /// must separately enforce the caller's permissions.
+    pub async fn for_client_principal(
+        nats: N,
+        config: &Config,
+        client_id: McpPeerId,
+        server_id: McpPeerId,
+        caller: SubjectPrincipal,
+    ) -> Result<Self, NatsTransportError> {
+        let subject =
+            nats::subjects::subscriptions::OnePrincipalClientSubject::new(config.prefix(), &client_id, &caller);
+        Self::new(
+            nats,
+            config.prefix().clone(),
+            server_id,
+            config.operation_timeout(),
+            subject,
+            TransportScope::Principal {
+                local_role: McpRole::Client,
+                local_peer_id: client_id,
+                caller,
+            },
         )
         .await
     }
@@ -77,6 +121,35 @@ where
             client_id,
             config.operation_timeout(),
             subject,
+            TransportScope::Legacy,
+        )
+        .await
+    }
+
+    /// Bind this server to one caller. Configure both peers' NATS connections with
+    /// [`crate::nats::subjects::CallerInboxPrefix`] for that caller before use.
+    /// Requests with a default or foreign reply inbox are discarded. The broker
+    /// must separately enforce the caller's permissions.
+    pub async fn for_server_principal(
+        nats: N,
+        config: &Config,
+        server_id: McpPeerId,
+        client_id: McpPeerId,
+        caller: SubjectPrincipal,
+    ) -> Result<Self, NatsTransportError> {
+        let subject =
+            nats::subjects::subscriptions::OnePrincipalServerSubject::new(config.prefix(), &server_id, &caller);
+        Self::new(
+            nats,
+            config.prefix().clone(),
+            client_id,
+            config.operation_timeout(),
+            subject,
+            TransportScope::Principal {
+                local_role: McpRole::Server,
+                local_peer_id: server_id,
+                caller,
+            },
         )
         .await
     }
@@ -94,13 +167,17 @@ where
         remote_peer_id: McpPeerId,
         operation_timeout: Duration,
         subject: impl nats::markers::Subscribable,
+        scope: TransportScope,
     ) -> Result<Self, NatsTransportError> {
-        let subscription =
-            nats.subscribe(subject.to_string())
-                .await
-                .map_err(|source| NatsTransportError::Subscribe {
-                    source: Box::new(source),
-                })?;
+        let subject = subject.to_string();
+        // Retain the final dot so a peer ID cannot match a longer ID with the same prefix.
+        let inbound_prefix = subject.trim_end_matches('>').to_owned();
+        let subscription = nats
+            .subscribe(subject)
+            .await
+            .map_err(|source| NatsTransportError::Subscribe {
+                source: Box::new(source),
+            })?;
         let (inbound_tx, inbound_rx) = mpsc::channel(64);
 
         Ok(Self {
@@ -109,9 +186,11 @@ where
             remote_peer_id,
             operation_timeout,
             subscription,
+            inbound_prefix,
             inbound_rx,
             inbound_tx,
             pending_replies: Arc::new(Mutex::new(HashMap::new())),
+            scope,
         })
     }
 }
@@ -135,12 +214,13 @@ where
         let timeout = self.operation_timeout;
         let inbound_tx = self.inbound_tx.clone();
         let pending_replies = self.pending_replies.clone();
+        let scope = self.scope.clone();
         let span = Span::current();
 
         async move {
             match item {
                 JsonRpcMessage::Request(_) => {
-                    let subject = subject_for_message::<R>(&prefix, &remote_peer_id, &item)?;
+                    let subject = subject_for_message::<R>(&prefix, &remote_peer_id, &scope, &item)?;
                     crate::telemetry::transport::record_subject(&Span::current(), &subject);
                     let encoded = wire::encode_tx::<R>(&item)?;
                     let headers = wire::merge_headers(headers_with_trace_context(), encoded.headers);
@@ -156,7 +236,7 @@ where
                     Ok(())
                 }
                 JsonRpcMessage::Notification(_) => {
-                    let subject = subject_for_message::<R>(&prefix, &remote_peer_id, &item)?;
+                    let subject = subject_for_message::<R>(&prefix, &remote_peer_id, &scope, &item)?;
                     crate::telemetry::transport::record_subject(&Span::current(), &subject);
                     let encoded = wire::encode_tx::<R>(&item)?;
                     jsonrpc_publish_with_timeout(&nats, &subject, encoded, headers_with_trace_context(), timeout)
@@ -165,7 +245,7 @@ where
                 }
                 JsonRpcMessage::Response(response) => {
                     let request_id = response.id.clone();
-                    let subject = reply_subject_for_response(&request_id, &pending_replies)
+                    let subject = reply_subject_for_response(&request_id, &pending_replies, &scope)
                         .await
                         .ok_or(NatsTransportError::MissingReplySubject)?;
                     let item: TxJsonRpcMessage<R> = JsonRpcMessage::Response(response);
@@ -179,7 +259,7 @@ where
                 }
                 JsonRpcMessage::Error(error) => {
                     let request_id = error.id.clone().ok_or(NatsTransportError::MissingReplySubject)?;
-                    let subject = reply_subject_for_response(&request_id, &pending_replies)
+                    let subject = reply_subject_for_response(&request_id, &pending_replies, &scope)
                         .await
                         .ok_or(NatsTransportError::MissingReplySubject)?;
                     let item: TxJsonRpcMessage<R> = JsonRpcMessage::Error(error);
@@ -209,7 +289,7 @@ where
                     let message = message?;
                     crate::telemetry::transport::record_subject(&Span::current(), message.subject.as_str());
                     crate::telemetry::transport::record_direction(&Span::current(), "receive");
-                    match method_from_subject::<R>(message.subject.as_str()) {
+                    match inbound_method(message.subject.as_str(), &self.prefix, &self.inbound_prefix, &self.scope) {
                         Ok(method) => {
                             let headers = message.headers.clone().unwrap_or_default();
                             match wire::decode_rx::<R>(
@@ -219,8 +299,11 @@ where
                                 &message.payload,
                             ) {
                                 Ok(parsed) => {
-                                    remember_reply_subject::<R>(&parsed, &message, &self.pending_replies).await;
-                                    return Some(parsed);
+                                    if remember_reply_subject::<R>(&parsed, &message, &self.pending_replies, &self.scope)
+                                        .await
+                                    {
+                                        return Some(parsed);
+                                    }
                                 }
                                 Err(error) => {
                                     tracing::warn!(error = %error, subject = %message.subject, "Failed to decode MCP NATS message");
@@ -261,8 +344,18 @@ fn map_transport_error(err: TransportError) -> NatsTransportError {
     }
 }
 
-async fn reply_subject_for_response(request_id: &RequestId, pending_replies: &PendingReplies) -> Option<String> {
-    pending_replies.lock().await.get(request_id).cloned()
+async fn reply_subject_for_response(
+    request_id: &RequestId,
+    pending_replies: &PendingReplies,
+    scope: &TransportScope,
+) -> Option<String> {
+    let subject = pending_replies.lock().await.get(request_id).cloned()?;
+    match scope {
+        TransportScope::Legacy => Some(subject),
+        TransportScope::Principal { caller, .. } => {
+            PrincipalReplyInbox::confined_to(&subject, caller).then_some(subject)
+        }
+    }
 }
 
 async fn forget_reply_subject(request_id: &RequestId, pending_replies: &PendingReplies) {
@@ -273,27 +366,51 @@ async fn remember_reply_subject<R: ServiceRole>(
     item: &RxJsonRpcMessage<R>,
     message: &Message,
     pending_replies: &PendingReplies,
-) {
+    scope: &TransportScope,
+) -> bool {
     let JsonRpcMessage::Request(request) = item else {
-        return;
+        return true;
     };
-    let Some(reply) = &message.reply else {
-        return;
-    };
-    pending_replies
-        .lock()
-        .await
-        .insert(request.id.clone(), reply.to_string());
+    match scope {
+        TransportScope::Legacy => {
+            if let Some(reply) = &message.reply {
+                pending_replies
+                    .lock()
+                    .await
+                    .insert(request.id.clone(), reply.to_string());
+            }
+            true
+        }
+        TransportScope::Principal { caller, .. } => {
+            let Some(reply) = &message.reply else {
+                return false;
+            };
+            if !PrincipalReplyInbox::confined_to(reply.as_str(), caller) {
+                return false;
+            }
+            pending_replies
+                .lock()
+                .await
+                .insert(request.id.clone(), reply.to_string());
+            true
+        }
+    }
 }
 
 fn subject_for_message<R: ServiceRole>(
     prefix: &McpPrefix,
     peer_id: &McpPeerId,
+    scope: &TransportScope,
     item: &TxJsonRpcMessage<R>,
 ) -> Result<String, NatsTransportError> {
     let method = method_for_message::<R>(item)?;
     let role = if R::IS_CLIENT { McpRole::Server } else { McpRole::Client };
-    Ok(PeerSubject::for_method(prefix, role, peer_id, &method)?.to_string())
+    match scope {
+        TransportScope::Legacy => Ok(PeerSubject::for_method(prefix, role, peer_id, &method)?.to_string()),
+        TransportScope::Principal { caller, .. } => {
+            Ok(PrincipalPeerSubject::for_method(prefix, role, peer_id, caller, &method)?.to_string())
+        }
+    }
 }
 
 fn method_for_message<R: ServiceRole>(item: &TxJsonRpcMessage<R>) -> Result<String, NatsTransportError> {
@@ -305,18 +422,34 @@ fn method_for_message<R: ServiceRole>(item: &TxJsonRpcMessage<R>) -> Result<Stri
         .ok_or(NatsTransportError::MissingMethod)
 }
 
-fn method_from_subject<R: ServiceRole>(subject: &str) -> Result<String, NatsTransportError> {
-    let role_marker = if R::IS_CLIENT { ".client." } else { ".server." };
-    let role_pos = subject
-        .find(role_marker)
+fn inbound_method(
+    subject: &str,
+    prefix: &McpPrefix,
+    inbound_prefix: &str,
+    scope: &TransportScope,
+) -> Result<String, NatsTransportError> {
+    match scope {
+        TransportScope::Legacy => method_from_subject(subject, inbound_prefix),
+        TransportScope::Principal {
+            local_role,
+            local_peer_id,
+            caller,
+        } => {
+            let parsed = PrincipalPeerSubject::parse(prefix, subject)?;
+            if parsed.role() != *local_role || parsed.peer_id() != local_peer_id || parsed.caller() != caller {
+                return Err(NatsTransportError::PrincipalRouteMismatch);
+            }
+            Ok(parsed.method().to_owned())
+        }
+    }
+}
+
+fn method_from_subject(subject: &str, inbound_prefix: &str) -> Result<String, NatsTransportError> {
+    let suffix = subject
+        .strip_prefix(inbound_prefix)
         .ok_or_else(|| NatsTransportError::UnsupportedMethod {
             method: subject.to_string(),
         })?;
-    let suffix = &subject[role_pos + role_marker.len()..];
-    let suffix = suffix
-        .split_once('.')
-        .map(|(_, method_suffix)| method_suffix)
-        .unwrap_or(suffix);
     Ok(method_from_suffix(suffix)?)
 }
 
@@ -350,10 +483,14 @@ pub enum NatsTransportError {
     MissingMethod,
     #[error(transparent)]
     MethodMap(#[from] crate::nats::subjects::methods::MethodMapError),
+    #[error(transparent)]
+    PrincipalRoute(#[from] PrincipalPeerSubjectError),
     #[error("unsupported MCP method for NATS routing: {method}")]
     UnsupportedMethod { method: String },
     #[error("invalid encoded custom MCP method suffix: {suffix}")]
     InvalidCustomMethodSuffix { suffix: String },
+    #[error("MCP NATS subject does not match the bound principal route")]
+    PrincipalRouteMismatch,
     #[error("missing reply subject for MCP response")]
     MissingReplySubject,
     #[error("MCP NATS inbound queue is closed")]

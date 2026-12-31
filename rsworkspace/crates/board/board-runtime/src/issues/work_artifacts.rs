@@ -9,7 +9,7 @@ use board_domain::{
     task_completion::CompleteTaskWithOutputs,
 };
 use trogon_decider_runtime::DecisionError;
-use trogonai_proto::board::threads::v1::TaskOutputIntent;
+use trogonai_board_threads_proto::threads::v1::TaskOutputIntent;
 
 mod materialize;
 use materialize::output_intent;

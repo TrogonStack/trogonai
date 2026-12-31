@@ -16,8 +16,10 @@ pub struct AuthorizationServerDiscovery {
     /// Field 1: `snapshot`
     #[serde(rename = "snapshot")]
     pub snapshot: ::buffa::MessageField<
-        super::super::types::v1alpha1::DiscoverySnapshot,
-        ::buffa::Inline<super::super::types::v1alpha1::DiscoverySnapshot>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::DiscoverySnapshot,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::DiscoverySnapshot,
+        >,
     >,
     /// Exact host and port identities derived from the snapshot's endpoints by
     /// the fetcher; never patterns (ADR#0072 Decision 3).
@@ -30,7 +32,7 @@ pub struct AuthorizationServerDiscovery {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub endpoint_origins: ::buffa::alloc::vec::Vec<
-        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
     >,
 }
 impl ::core::fmt::Debug for AuthorizationServerDiscovery {

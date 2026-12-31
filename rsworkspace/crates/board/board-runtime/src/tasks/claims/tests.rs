@@ -100,8 +100,8 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
     };
     store.thread(board, &create).await.unwrap();
     let lock = ThreadCommand {
-        action: ThreadAction::Collaborate(trogonai_proto::board::threads::v1::ConversationAction {
-            action: Some(trogonai_proto::board::threads::v1::ConversationLock { reason: None }.into()),
+        action: ThreadAction::Collaborate(trogonai_board_threads_proto::threads::v1::ConversationAction {
+            action: Some(trogonai_board_threads_proto::threads::v1::ConversationLock { reason: None }.into()),
         }),
         ..create
     };

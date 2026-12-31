@@ -1286,8 +1286,10 @@ pub struct CredentialReply {
     /// Field 2: `request_digest`
     #[serde(rename = "requestDigest", alias = "request_digest")]
     pub request_digest: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 3: `access_metadata`
     #[serde(rename = "accessMetadata", alias = "access_metadata")]
@@ -1554,9 +1556,9 @@ impl<'de> ::serde::Deserialize<'de> for CredentialReply {
                 > = None;
                 let mut __f_request_digest: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::connections::types::v1alpha1::Digest,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
                         ::buffa::Inline<
-                            super::super::super::connections::types::v1alpha1::Digest,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
                         >,
                     >,
                 > = None;
@@ -1587,9 +1589,9 @@ impl<'de> ::serde::Deserialize<'de> for CredentialReply {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::connections::types::v1alpha1::Digest,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
                                             ::buffa::Inline<
-                                                super::super::super::connections::types::v1alpha1::Digest,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
                                             >,
                                         >,
                                     >()?,

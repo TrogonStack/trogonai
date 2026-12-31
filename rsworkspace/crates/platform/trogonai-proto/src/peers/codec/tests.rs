@@ -1,5 +1,5 @@
 use buffa::{Message, MessageField, MessageName};
-use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventType};
 
 use crate::peers::{PeerEventCase, PeerEventPayloadError, v1alpha1};
 

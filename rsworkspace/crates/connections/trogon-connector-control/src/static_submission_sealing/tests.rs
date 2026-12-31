@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex};
 
 use nkeys::XKey;
 use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
 use trogonai_proto::connections::types::v1alpha1 as types;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
@@ -236,7 +235,7 @@ fn provision_intent(kind: StaticCredentialKind) -> material_v1::ProvisionStaticC
 
 fn replace_intent() -> material_v1::ReplaceStaticCredentialIntent {
     material_v1::ReplaceStaticCredentialIntent {
-        resource: resources_v1::ConnectionResourceName {
+        resource: types::ConnectionResourceName {
             resource_parent: project_parent().into(),
             connection_id: types::ConnectionId {
                 value: "connection".to_owned(),

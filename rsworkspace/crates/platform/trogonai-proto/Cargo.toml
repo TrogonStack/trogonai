@@ -16,38 +16,34 @@ session-contracts = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "de
 # model_access and secrets.exchange packages import buf.validate (ADR 0064), and
 # include_imports emits it into the shared tree. The domain generator reads
 # selected enum rules at build time without a validation runtime.
-chrono = ["dep:buffa-types", "dep:chrono"]
-gateway = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
-board = ["dep:base64", "dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
-board-issues = ["dep:hex", "dep:sha2", "dep:base64", "dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
-tenants = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
-schedules = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "chrono"]
-# Generated types for the grpc-nats-micro binding (ADR 0016): google.rpc.Status/Code,
-# the trogon.nats.micro.v1alpha1 options, and the echo conformance fixture. Deliberately
-# excludes the decider/scheduler domain deps so the binding does not couple to them.
-grpc-nats-micro = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"]
+chrono = ["trogonai-base-proto/chrono"]
+gateway = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "trogon-decider-codec/persistence"]
+schedules = ["dep:trogonai-scheduler-proto", "chrono"]
+# Re-exports the binding types trogonai-base-proto owns (ADR 0016).
+grpc-nats-micro = []
 # Generated types for the read-only NATS Administration inventory service.
-nats-administration = ["grpc-nats-micro"]
+nats-administration = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "grpc-nats-micro"]
 # Generated types for the Rex adapter contract (trogonai.rex.v1). Types only:
 # the Rex WebSocket and NATS runtime live in the rex-nats crate.
 rex = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"]
 # Peer application contracts reuse decider policy types for scoped failures.
-peers = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider"]
-peers-runtime = ["peers", "dep:trogon-decider-runtime"]
-teams = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider"]
-teams-runtime = ["teams", "dep:trogon-decider-runtime"]
+peers = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider-codec"]
+peers-runtime = ["peers", "trogon-decider-codec/persistence"]
+teams = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider-codec"]
+teams-runtime = ["teams", "trogon-decider-codec/persistence"]
 # Files domain contracts (ADR 0108): FileImport commands, events, state and the
 # GetFileImport query, with event and snapshot codecs for the decider runtime.
-files = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime", "chrono"]
+files = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "trogon-decider-codec/persistence", "chrono"]
 # Agent Vault contracts (ADR 0119): four event envelopes and four state snapshots, with
 # event and snapshot codecs for the decider runtime. No chrono: events carry no timestamps.
-agent-vault = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
+agent-vault = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "trogon-decider-codec/persistence"]
 # Project membership contracts (ADR 0066, ADR 0120): the policy plane's per-project membership
 # events, state and service requests, with event and snapshot codecs for the decider runtime.
-project-memberships = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
-runtime-snapshot = ["schedules", "dep:trogon-decider-runtime"]
-runtime-host = ["schedules", "dep:trogon-decider-runtime"]
-decider = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "chrono"]
+project-memberships = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "trogon-decider-codec/persistence"]
+# T3 Code task contracts: the task aggregate's events, state, commands and owner queries,
+# with event and snapshot codecs for the decider runtime.
+t3code-tasks = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "trogon-decider-codec/persistence"]
+decider = ["chrono"]
 # Generated types for the policy packages (egress, delegation, holds, model ceilings,
 # budgets, rate limits, verdict authorities, and the shared subjects). Types only: no
 # decider runtime, so a gateway can read policy without linking the runtime.
@@ -76,17 +72,18 @@ credential-broker = ["secrets-exchange"]
 evaluation = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"]
 
 [dependencies]
-hex = { workspace = true, optional = true }
-sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true }
 buffa = { workspace = true, optional = true }
 buffa-types = { workspace = true, optional = true }
 buffa-descriptor = { workspace = true, optional = true }
-chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }
-base64 = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
-trogon-decider = { version = "0.1.0", path = "../../decider/trogon-decider", optional = true }
-trogon-decider-runtime = { workspace = true, optional = true }
+trogon-decider-codec = { workspace = true, features = ["protobuf"], optional = true }
+trogonai-base-proto = { workspace = true }
+trogonai-connection-types-proto = { workspace = true }
+trogonai-identity-proto = { workspace = true }
+trogonai-scheduler-proto = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+trogonai-base-proto = { workspace = true, features = ["test-support"] }

@@ -5,7 +5,7 @@ use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
 };
-use trogonai_proto::board::reactors::ReactorStateSnapshotPayloadError;
+use trogonai_board_coordination_proto::reactors::ReactorStateSnapshotPayloadError;
 
 use super::{
     ReactorEventCase, ReactorEvolveError,

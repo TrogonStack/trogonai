@@ -12,9 +12,11 @@ use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
 };
-use trogonai_proto::board::gateway_ingress::{GatewayBindingEventCase, GatewayIngressEventCase, state_v1, v1};
+use trogonai_board_coordination_proto::gateway_ingress::{
+    GatewayBindingEventCase, GatewayIngressEventCase, state_v1, v1,
+};
 
-pub use trogonai_proto::board::gateway_ingress::{
+pub use trogonai_board_coordination_proto::gateway_ingress::{
     GatewayBindingEventPayloadError, GatewayBindingStateSnapshotPayloadError, GatewayIngressEventPayloadError,
     GatewayIngressStateSnapshotPayloadError,
 };

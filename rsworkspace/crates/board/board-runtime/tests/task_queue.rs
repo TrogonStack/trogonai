@@ -677,8 +677,10 @@ async fn two_reactors_resume_a_plan_after_the_target_append() {
             .is_some_and(|v| v.as_str() == "trogonai.board.tasks.v1.ReactionPlanned")
         {
             let plan =
-                <trogonai_proto::board::tasks::v1::ReactionPlanned as buffa::Message>::decode_from_slice(&raw.payload)
-                    .unwrap();
+                <trogonai_board_coordination_proto::tasks::v1::ReactionPlanned as buffa::Message>::decode_from_slice(
+                    &raw.payload,
+                )
+                .unwrap();
             assert!(seen.insert(plan.source_sequence));
         }
         next = raw.sequence + 1;
@@ -918,8 +920,10 @@ async fn resumed_pin_starts_lease_at_dispatch() {
             record.headers.get("Trogon-Event-Type").map(|v| v.as_str()),
             Some("trogonai.board.tasks.v1.ClaimPinned")
         );
-        let pin = <trogonai_proto::board::tasks::v1::ClaimPinned as buffa::Message>::decode_from_slice(&record.payload)
-            .unwrap();
+        let pin = <trogonai_board_coordination_proto::tasks::v1::ClaimPinned as buffa::Message>::decode_from_slice(
+            &record.payload,
+        )
+        .unwrap();
         assert_eq!(pin.thread, WORK);
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     }
@@ -968,9 +972,11 @@ async fn reactor_starts_from_the_beginning_and_checkpoints_empty_ranges() {
         "trogonai.board.tasks.v1.ReactorCursorImported"
     );
     assert_eq!(
-        <trogonai_proto::board::tasks::v1::ReactorCursorImported as buffa::Message>::decode_from_slice(&first.payload)
-            .unwrap()
-            .source_sequence,
+        <trogonai_board_coordination_proto::tasks::v1::ReactorCursorImported as buffa::Message>::decode_from_slice(
+            &first.payload
+        )
+        .unwrap()
+        .source_sequence,
         0
     );
     let checkpoint = stream
@@ -985,7 +991,7 @@ async fn reactor_starts_from_the_beginning_and_checkpoints_empty_ranges() {
         "trogonai.board.tasks.v1.ReactionCheckpoint"
     );
     assert_eq!(
-        <trogonai_proto::board::tasks::v1::ReactionCheckpoint as buffa::Message>::decode_from_slice(
+        <trogonai_board_coordination_proto::tasks::v1::ReactionCheckpoint as buffa::Message>::decode_from_slice(
             &checkpoint.payload
         )
         .unwrap()
@@ -1101,7 +1107,7 @@ async fn fanout_plans_settle_every_dependent_across_pages() -> anyhow::Result<()
             .get("Trogon-Event-Type")
             .is_some_and(|v| v.as_str() == "trogonai.board.tasks.v1.ReactionPlanned")
         {
-            let plan = trogonai_proto::board::tasks::v1::ReactionPlanned::decode_from_slice(&raw.payload)?;
+            let plan = trogonai_board_coordination_proto::tasks::v1::ReactionPlanned::decode_from_slice(&raw.payload)?;
             if plan.source_sequence == source {
                 pages += 1;
                 for target in plan.targets.into_iter().filter(|t| t.kind == "dependency") {

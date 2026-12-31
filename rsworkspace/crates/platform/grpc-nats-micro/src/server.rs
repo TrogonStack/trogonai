@@ -14,7 +14,7 @@ use async_nats::{Client, HeaderMap};
 use futures_util::StreamExt as _;
 use thiserror::Error;
 use trogon_nats::PublishClient;
-use trogonai_proto::nats::micro::v1alpha1::ServiceOptions;
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::ServiceOptions;
 
 use crate::binding::{ServiceBinding, ServiceDescriptor};
 use crate::constants::HEADER_CONTENT_TYPE;

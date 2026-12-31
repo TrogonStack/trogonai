@@ -7,7 +7,7 @@ use trogon_decider_runtime::{
     SnapshotPayloadEncode, SnapshotType, StreamPosition,
     snapshot::{EncodedSnapshot, decode_snapshot},
 };
-use trogonai_proto::board::relationships::state_v1;
+use trogonai_board_proto::relationships::state_v1;
 
 use crate::Store;
 use crate::relationship_scope::{IssueRef, map_references};

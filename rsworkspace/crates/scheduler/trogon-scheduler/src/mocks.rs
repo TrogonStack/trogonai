@@ -141,7 +141,7 @@ fn schedule_read_model_from_proto(stream_id: &str, details: &v1::ScheduleCreated
             .schedule
             .as_option()
             .and_then(|s| s.catchup_window.as_option())
-            .map(|window| trogonai_proto::convert::std_from_duration(window).unwrap()),
+            .map(|window| trogonai_base_proto::convert::std_from_duration(window).unwrap()),
         next_occurrence_at: None,
         last_occurrence_at: None,
         status: {
@@ -413,7 +413,7 @@ impl StreamAppend<CommandScheduleId> for MockSchedulerStore {
                         job.last_occurrence_at = recorded
                             .occurrence_at
                             .as_option()
-                            .map(|at| trogonai_proto::convert::datetime_from_timestamp(at).unwrap());
+                            .map(|at| trogonai_base_proto::convert::datetime_from_timestamp(at).unwrap());
                         job.next_occurrence_at = None;
                     }
                 }
@@ -422,7 +422,7 @@ impl StreamAppend<CommandScheduleId> for MockSchedulerStore {
                         job.next_occurrence_at = planned
                             .occurrence_at
                             .as_option()
-                            .map(|at| trogonai_proto::convert::datetime_from_timestamp(at).unwrap());
+                            .map(|at| trogonai_base_proto::convert::datetime_from_timestamp(at).unwrap());
                     }
                 }
                 None => {

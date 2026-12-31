@@ -288,8 +288,10 @@ pub struct AuthorizationAttempt {
     /// Field 1: `attempt_id`
     #[serde(rename = "attemptId", alias = "attempt_id")]
     pub attempt_id: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::AuthorizationAttemptId,
-        ::buffa::Inline<super::super::super::types::v1alpha1::AuthorizationAttemptId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
+        >,
     >,
     /// Field 2: `target`
     #[serde(rename = "target")]
@@ -312,8 +314,10 @@ pub struct AuthorizationAttempt {
     /// Field 5: `capsule_ref`
     #[serde(rename = "capsuleRef", alias = "capsule_ref")]
     pub capsule_ref: ::buffa::MessageField<
-        super::super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 6: `expires_at`
     #[serde(rename = "expiresAt", alias = "expires_at")]
@@ -363,8 +367,10 @@ pub struct AuthorizationAttempt {
     /// Field 12: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for AuthorizationAttempt {

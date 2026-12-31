@@ -6,7 +6,7 @@
 //! after this one commits.
 
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::board::threads::v1::TaskOutputIntent;
+use trogonai_board_threads_proto::threads::v1::TaskOutputIntent;
 
 use crate::task::TaskCommand;
 use crate::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState};

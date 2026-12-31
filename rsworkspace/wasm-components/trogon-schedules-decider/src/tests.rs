@@ -8,7 +8,7 @@ use __trogon_decider_bindings::{CommandEnvelope, DecideError, Guest, GuestSessio
 #[test]
 #[should_panic(expected = "invalid decider snapshot state")]
 fn session_refuses_a_decodable_snapshot_without_a_lifecycle() {
-    let wire = trogonai_proto::scheduler::schedules::state_v1::State::default();
+    let wire = trogonai_scheduler_proto::state_v1::State::default();
     let snapshot = trogon_decider_guest_sdk::encode_snapshot(&wire, SCHEDULES_STATE_SCHEMA_VERSION);
     Session::new(Some(snapshot));
 }
@@ -70,7 +70,7 @@ fn create_envelope(id: &str) -> CommandEnvelope {
             ),
         }),
         message: MessageField::some(v1::Message {
-            content: MessageField::some(trogonai_proto::content::v1alpha1::Content {
+            content: MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
                 content_type: "application/json".to_string(),
                 data: b"{}".to_vec(),
             }),

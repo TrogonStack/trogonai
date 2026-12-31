@@ -1,8 +1,8 @@
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_scheduler_proto::v1;
 
 use super::domain::{
     RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence, ScheduleOccurrenceSequenceError,

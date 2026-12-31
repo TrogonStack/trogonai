@@ -157,7 +157,7 @@ class Crate:
             case "buffa::types::put_string_field", [field, text, sink]:
                 sink.append((field, text))
                 return Value("Unit")
-            case "trogonai_proto::codec::event_type", []:
+            case "trogon_decider_codec::protobuf::event_type", []:
                 ty = self.type_name(target["generics"]["types"][0])
                 return self.evaluate(f, payload=ty)
             case other:
@@ -252,4 +252,4 @@ class Crate:
         return slots[0]
 
 
-PROTO = "trogonai_proto::gen::trogonai::scheduler::schedules::v1"
+PROTO = "trogonai_scheduler_proto::gen::trogonai::scheduler::schedules::v1"

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogon_decider_runtime::{InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
-use trogonai_proto::board::pull_watchers::{PullWatcherEventCase, v1};
+use trogonai_board_coordination_proto::pull_watchers::{PullWatcherEventCase, v1};
 
 use super::{
     PullWatcherEvolveError,

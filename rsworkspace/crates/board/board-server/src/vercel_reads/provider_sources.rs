@@ -196,7 +196,7 @@ pub(super) async fn access(
             })
             .and_then(|metadata| metadata.origin.as_option())
             .and_then(|origin| origin.channel());
-        let owner = trogonai_proto::board::v1::PrincipalId {
+        let owner = trogonai_board_proto::v1::PrincipalId {
             value: workload.as_str().to_owned(),
         };
         let copies = state.connector_delivery().external(&owner);

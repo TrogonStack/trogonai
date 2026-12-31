@@ -16,7 +16,7 @@ pub use board_registry::{BoardSchemaRegistry, BoardSchemaRegistryOutcome, Regist
 pub use constants::MAX_BOARD_SCHEMAS;
 pub use equivalence::equivalent;
 pub use registered::RegisteredBoardSchema;
-pub use trogonai_proto::board::schemas::v1;
+pub use trogonai_board_threads_proto::schemas::v1;
 pub use versions::{RegisterSchemaVersion, SchemaVersions};
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]

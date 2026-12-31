@@ -302,9 +302,9 @@ pub struct ResolveForReleaseRequest {
     /// Field 2: `destination_host`
     #[serde(rename = "destinationHost", alias = "destination_host")]
     pub destination_host: ::buffa::MessageField<
-        super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         ::buffa::Inline<
-            super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+            ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
         >,
     >,
     /// Field 3: `location`
@@ -320,9 +320,9 @@ pub struct ResolveForReleaseRequest {
     /// Field 4: `correlation_id`
     #[serde(rename = "correlationId", alias = "correlation_id")]
     pub correlation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
     /// The key the value is sealed to, with the service as authenticated sender

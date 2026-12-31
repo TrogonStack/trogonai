@@ -2,7 +2,7 @@ use anyhow::anyhow;
 use board_domain::emoji::Emoji;
 use board_domain::gateway_ingress::ProviderLocation;
 
-use trogonai_proto::board::threads::v1::Attachment;
+use trogonai_board_threads_proto::threads::v1::Attachment;
 
 use super::config::SlackSourceConfig;
 use super::content::{SlackContent, SlackLink};

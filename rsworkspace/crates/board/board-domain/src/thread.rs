@@ -12,20 +12,20 @@ pub use crate::thread_error::ThreadError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trogon_decider::{Active, Decider, Decision, Events, Evolve, Terminal, WritePrecondition};
-pub use trogonai_proto::board::threads::ThreadEventPayloadError as EventDecodeError;
-use trogonai_proto::board::threads::v1;
-use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
-pub use trogonai_proto::board::threads::v1::{
+pub use trogonai_board_threads_proto::threads::ThreadEventPayloadError as EventDecodeError;
+use trogonai_board_threads_proto::threads::v1;
+use trogonai_board_threads_proto::threads::v1::__buffa::oneof::attachment::Source;
+pub use trogonai_board_threads_proto::threads::v1::{
     ActorProfile, Attachment, Block, ConnectorActor, ConnectorActorKind, ConnectorCopy, ConnectorDelivery,
     ConnectorDeliveryState, ConnectorFiles, ConnectorImportMetadata, ConnectorKey, ConnectorLink, ConnectorOrigin,
     ConnectorSyncCause, ConnectorTarget, ConnectorTargetKind, Content, Conversation, ConversationAction, Labels,
     Message, Receipt, SlackImportMetadata, SlackImportOrigin, StringSet, ThreadChange, ThreadEvent,
 };
-pub use trogonai_proto::board::threads::{
+pub use trogonai_board_threads_proto::threads::{
     ConnectorDeliveryActionCase, ConversationActionCase, ThreadChangeCase, state_v1,
 };
-use trogonai_proto::files::imports::v1alpha1::FetchFailureReason;
-use trogonai_proto::files::types_v1alpha1::ClaimCheck;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FetchFailureReason;
 
 mod redacted_event;
 pub use redacted_event::RedactedThreadEvent;
@@ -745,14 +745,14 @@ impl ConnectorFilesExt for ConnectorFiles {
 }
 
 pub trait ConnectorDeliveryExt {
-    fn owner(&self) -> &trogonai_proto::board::v1::PrincipalId;
+    fn owner(&self) -> &trogonai_board_proto::v1::PrincipalId;
     fn target(&self) -> &ConnectorTarget;
     fn action(&self) -> Option<&ConnectorDeliveryActionCase>;
     fn key(&self) -> &str;
 }
 
 impl ConnectorDeliveryExt for ConnectorDelivery {
-    fn owner(&self) -> &trogonai_proto::board::v1::PrincipalId {
+    fn owner(&self) -> &trogonai_board_proto::v1::PrincipalId {
         self.owner.as_option().unwrap_or(&DEFAULT_PRINCIPAL)
     }
 
@@ -769,25 +769,25 @@ impl ConnectorDeliveryExt for ConnectorDelivery {
     }
 }
 
-static DEFAULT_PRINCIPAL: trogonai_proto::board::v1::PrincipalId =
-    trogonai_proto::board::v1::PrincipalId { value: String::new() };
+static DEFAULT_PRINCIPAL: trogonai_board_proto::v1::PrincipalId =
+    trogonai_board_proto::v1::PrincipalId { value: String::new() };
 
 pub trait ConnectorDeliveryStateExt {
     fn is_empty(&self) -> bool;
-    fn targets(&self, owner: &trogonai_proto::board::v1::PrincipalId) -> BTreeMap<String, ConnectorTargetKind>;
-    fn external(&self, owner: &trogonai_proto::board::v1::PrincipalId) -> BTreeMap<String, ConnectorTarget>;
+    fn targets(&self, owner: &trogonai_board_proto::v1::PrincipalId) -> BTreeMap<String, ConnectorTargetKind>;
+    fn external(&self, owner: &trogonai_board_proto::v1::PrincipalId) -> BTreeMap<String, ConnectorTarget>;
     fn copies(
         &self,
-        owner: &trogonai_proto::board::v1::PrincipalId,
+        owner: &trogonai_board_proto::v1::PrincipalId,
         message: &str,
     ) -> BTreeMap<String, (ConnectorCopy, ConnectorFiles)>;
     fn files(
         &self,
-        owner: &trogonai_proto::board::v1::PrincipalId,
+        owner: &trogonai_board_proto::v1::PrincipalId,
         message: &str,
         target: &ConnectorTarget,
     ) -> Option<&ConnectorFiles>;
-    fn failures(&self, owner: &trogonai_proto::board::v1::PrincipalId, message: &str) -> BTreeMap<String, String>;
+    fn failures(&self, owner: &trogonai_board_proto::v1::PrincipalId, message: &str) -> BTreeMap<String, String>;
     /// Returns the first recorded copy of `message` at `target`, whichever workload delivered it.
     fn delivered_copy(&self, message: &str, target: &str) -> Option<&ConnectorCopy>;
     fn apply(&mut self, message: &str, delivery: &ConnectorDelivery) -> Result<bool, ThreadError>;
@@ -798,7 +798,7 @@ impl ConnectorDeliveryStateExt for ConnectorDeliveryState {
         self.owners.is_empty()
     }
 
-    fn targets(&self, owner: &trogonai_proto::board::v1::PrincipalId) -> BTreeMap<String, ConnectorTargetKind> {
+    fn targets(&self, owner: &trogonai_board_proto::v1::PrincipalId) -> BTreeMap<String, ConnectorTargetKind> {
         self.owners
             .iter()
             .find(|saved| saved.owner.as_option() == Some(owner))
@@ -817,7 +817,7 @@ impl ConnectorDeliveryStateExt for ConnectorDeliveryState {
             .unwrap_or_default()
     }
 
-    fn external(&self, owner: &trogonai_proto::board::v1::PrincipalId) -> BTreeMap<String, ConnectorTarget> {
+    fn external(&self, owner: &trogonai_board_proto::v1::PrincipalId) -> BTreeMap<String, ConnectorTarget> {
         let Some(state) = self.owners.iter().find(|saved| saved.owner.as_option() == Some(owner)) else {
             return BTreeMap::new();
         };
@@ -846,7 +846,7 @@ impl ConnectorDeliveryStateExt for ConnectorDeliveryState {
 
     fn copies(
         &self,
-        owner: &trogonai_proto::board::v1::PrincipalId,
+        owner: &trogonai_board_proto::v1::PrincipalId,
         message: &str,
     ) -> BTreeMap<String, (ConnectorCopy, ConnectorFiles)> {
         self.owners
@@ -869,7 +869,7 @@ impl ConnectorDeliveryStateExt for ConnectorDeliveryState {
 
     fn files(
         &self,
-        owner: &trogonai_proto::board::v1::PrincipalId,
+        owner: &trogonai_board_proto::v1::PrincipalId,
         message: &str,
         target: &ConnectorTarget,
     ) -> Option<&ConnectorFiles> {
@@ -888,7 +888,7 @@ impl ConnectorDeliveryStateExt for ConnectorDeliveryState {
             .as_option()
     }
 
-    fn failures(&self, owner: &trogonai_proto::board::v1::PrincipalId, message: &str) -> BTreeMap<String, String> {
+    fn failures(&self, owner: &trogonai_board_proto::v1::PrincipalId, message: &str) -> BTreeMap<String, String> {
         self.owners
             .iter()
             .find(|saved| saved.owner.as_option() == Some(owner))
@@ -1841,9 +1841,11 @@ impl ThreadState {
                     return Err(ThreadError::AttachmentAlreadyHeld);
                 }
                 let source = provider_source_mut(saved)?;
-                source.file_import_id = Some(trogonai_proto::files::types_v1alpha1::FileImportId {
-                    value: file_import_id.clone(),
-                })
+                source.file_import_id = Some(
+                    trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId {
+                        value: file_import_id.clone(),
+                    },
+                )
                 .into();
                 source.claim_check = claim_check.0.clone().into();
                 saved.availability = Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_AVAILABLE.into());
@@ -1900,9 +1902,11 @@ impl ThreadState {
                 }
                 let source = provider_source_mut(saved)?;
                 if source.file_import_id.as_option().is_none() {
-                    source.file_import_id = Some(trogonai_proto::files::types_v1alpha1::FileImportId {
-                        value: file_import_id.clone(),
-                    })
+                    source.file_import_id = Some(
+                        trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId {
+                            value: file_import_id.clone(),
+                        },
+                    )
                     .into();
                 }
                 saved.availability = Some(v1::AttachmentAvailability::ATTACHMENT_AVAILABILITY_UNAVAILABLE.into());
@@ -2207,7 +2211,7 @@ impl ThreadState {
                     });
                     let copied = owner_actor
                         .map(|owner| owner.replace("%2B", "+").replace("%25", "%"))
-                        .map(|owner| trogonai_proto::board::v1::PrincipalId { value: owner })
+                        .map(|owner| trogonai_board_proto::v1::PrincipalId { value: owner })
                         .is_some_and(|owner| {
                             self.connector_delivery()
                                 .external(&owner)

@@ -16,8 +16,8 @@ use board_domain::{
 pub use board_domain::thread::Attachment;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
-use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
-use trogonai_proto::board::v1::__buffa::oneof::principal::Kind;
+use trogonai_board_proto::v1::__buffa::oneof::principal::Kind;
+use trogonai_board_threads_proto::threads::v1::__buffa::oneof::attachment::Source;
 
 use crate::{
     Store,
@@ -48,20 +48,20 @@ pub enum AttachmentError {
     InvisibleName,
 }
 
-fn principal_to_proto(value: &Principal) -> trogonai_proto::board::v1::Principal {
-    let principal_id = |id: &board_domain::board::PrincipalId| trogonai_proto::board::v1::PrincipalId {
+fn principal_to_proto(value: &Principal) -> trogonai_board_proto::v1::Principal {
+    let principal_id = |id: &board_domain::board::PrincipalId| trogonai_board_proto::v1::PrincipalId {
         value: id.as_str().to_owned(),
     };
     let kind = match value {
         Principal::Person(id) => Kind::Person(Box::new(principal_id(id))),
         Principal::Workload(id) => Kind::Workload(Box::new(principal_id(id))),
     };
-    trogonai_proto::board::v1::Principal { kind: Some(kind) }
+    trogonai_board_proto::v1::Principal { kind: Some(kind) }
 }
 
-fn principal_from_proto(value: &trogonai_proto::board::v1::Principal) -> Option<Principal> {
+fn principal_from_proto(value: &trogonai_board_proto::v1::Principal) -> Option<Principal> {
     let id =
-        |id: &trogonai_proto::board::v1::PrincipalId| board_domain::board::PrincipalId::try_from(id.value.clone()).ok();
+        |id: &trogonai_board_proto::v1::PrincipalId| board_domain::board::PrincipalId::try_from(id.value.clone()).ok();
     match value.kind.as_ref()? {
         Kind::Person(value) => id(value).map(Principal::Person),
         Kind::Workload(value) => id(value).map(Principal::Workload),

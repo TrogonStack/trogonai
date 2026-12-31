@@ -17,7 +17,7 @@ use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, ensure_bucket};
 use trogon_decider_runtime::StreamPosition;
 
-use trogonai_proto::board::tasks::v1::ClaimPinned;
+use trogonai_board_coordination_proto::tasks::v1::ClaimPinned;
 
 use crate::{
     Store,
@@ -152,7 +152,7 @@ impl<'a> TaskQueue<'a> {
             tracing::warn!(board, reason = %error, "issue deletion reconciliation will retry");
         }
         if let Err(error) = Box::pin(self.store.recover_issue_roots(board)).await {
-            if !error.is::<trogonai_proto::issues::IssueBookEventPayloadError>() {
+            if !error.is::<trogonai_board_issues_proto::IssueBookEventPayloadError>() {
                 return Err(error);
             }
             tracing::warn!(board, reason = %error, "issue root recovery could not replay the issue ledger");

@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{
     Active, CommandSnapshotPolicy, Decider, Decision, Events, FrequencySnapshot, WritePrecondition,
 };
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_scheduler_proto::v1;
 
 use super::domain::{
     OccurrenceCursor, RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence,
@@ -103,10 +103,10 @@ impl Decider for RecordScheduleOccurrence {
                     expired: expired.then_some(true),
                     schedule_id: command.id.to_string(),
                     occurrence_sequence: Some(occurrence_sequence.as_u64()),
-                    occurrence_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(
+                    occurrence_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
                         &command.occurrence_at,
                     )),
-                    recorded_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(
+                    recorded_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
                         &command.recorded_at,
                     )),
                 }
@@ -150,8 +150,8 @@ fn recurrence_event(
             v1::ScheduleOccurrenceScheduled {
                 schedule_id: schedule_id.to_string(),
                 occurrence_sequence: Some(sequence.as_u64()),
-                occurrence_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&at)),
-                scheduled_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(
+                occurrence_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&at)),
+                scheduled_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
                     &scheduled_at,
                 )),
             }

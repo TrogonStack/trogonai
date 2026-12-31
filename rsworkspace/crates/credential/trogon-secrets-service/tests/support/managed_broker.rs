@@ -1,6 +1,14 @@
 //! Local gateway broker. Only the scoped executor and the broker's
 //! public reply key leave the fixture. The grant enters custody by value.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        constant_outside_constants_module,
+        serde_json_macro,
+        reason = "this is test support that the gateway's local-console example also compiles, so the lints' test exemption misses it"
+    )
+)]
 
 use std::io::Write as _;
 use std::process::Stdio;
@@ -486,6 +494,13 @@ impl NativeBrokerFixture {
         self.broker.stop().await;
     }
 
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            debug_remnants,
+            reason = "the demo's operator reads the failed cleanup from its stderr"
+        )
+    )]
     pub(crate) async fn stop(mut self) {
         if self.close().await.is_err() {
             tracing::warn!("Unable to finish cleanup of disconnected demo credential");

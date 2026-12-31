@@ -1091,7 +1091,7 @@ async fn reconnect_keeps_the_connection_and_fences_other_attempts() {
         expected_revision: Some(revision),
     };
     let new_request = |request_id| control_v1::ReconnectRequest {
-        resource: resources_v1::ConnectionResourceName {
+        resource: types::ConnectionResourceName {
             connection_id: id.clone().into(),
             resource_parent: parent().into(),
         }

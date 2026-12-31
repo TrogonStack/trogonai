@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
-use trogonai_proto::board::tasks::{
+use trogonai_board_coordination_proto::tasks::{
     state_v1::TaskGraphStateSnapshot,
     v1::{__buffa::oneof::task_graph_event::Event, TaskGraphEvent, TaskNeedsProposed, TaskRegistered},
 };

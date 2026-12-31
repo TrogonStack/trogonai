@@ -185,8 +185,8 @@ fn optional_duration<P: ProtoBox<Duration>>(seconds: Option<i64>, nanos: Option<
     })
 }
 
-fn timezone_text<P: ProtoBox<trogonai_proto::google::r#type::TimeZone>>(
-    tz: &MessageField<trogonai_proto::google::r#type::TimeZone, P>,
+fn timezone_text<P: ProtoBox<trogonai_base_proto::google::r#type::TimeZone>>(
+    tz: &MessageField<trogonai_base_proto::google::r#type::TimeZone, P>,
 ) -> Option<String> {
     tz.as_option().map(|tz| tz.id.clone()).filter(|id| !id.is_empty())
 }
@@ -202,12 +202,12 @@ fn timezone_version(schedule: &ScheduleKind) -> Option<String> {
         .filter(|version| !version.is_empty())
 }
 
-fn optional_timezone<P: ProtoBox<trogonai_proto::google::r#type::TimeZone>>(
+fn optional_timezone<P: ProtoBox<trogonai_base_proto::google::r#type::TimeZone>>(
     id: Option<String>,
     version: Option<String>,
-) -> MessageField<trogonai_proto::google::r#type::TimeZone, P> {
+) -> MessageField<trogonai_base_proto::google::r#type::TimeZone, P> {
     match id.filter(|id| !id.is_empty()) {
-        Some(id) => MessageField::some(trogonai_proto::google::r#type::TimeZone {
+        Some(id) => MessageField::some(trogonai_base_proto::google::r#type::TimeZone {
             id,
             version: version.unwrap_or_default(),
         }),
@@ -345,7 +345,7 @@ fn projection_from_row(row: &PgRow) -> Result<projections_v1::ScheduleProjection
     let content = match (content_type, body) {
         (None, None) => MessageField::none(),
         (Some(content_type), Some(data)) => {
-            MessageField::some(trogonai_proto::content::v1alpha1::Content { content_type, data })
+            MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content { content_type, data })
         }
         _ => return Err(malformed("message has only one of content_type/body")),
     };

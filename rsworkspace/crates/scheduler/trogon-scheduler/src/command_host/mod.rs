@@ -39,9 +39,9 @@ use trogon_decider_runtime::{
     Headers, StoreError, StreamPosition,
 };
 use trogon_scheduler_domain::{CommandWireError, ScheduleOutcome, ScheduleState};
-use trogonai_proto::decider::v1::{DecideResponse, DecidedEvent};
-use trogonai_proto::google::rpc::Status;
-use trogonai_proto::scheduler::schedules::{
+use trogonai_base_proto::google::rpc::Status;
+use trogonai_base_proto::trogonai::decider::v1::{DecideResponse, DecidedEvent};
+use trogonai_scheduler_proto::{
     CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, REMOVE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL, v1,
 };
 

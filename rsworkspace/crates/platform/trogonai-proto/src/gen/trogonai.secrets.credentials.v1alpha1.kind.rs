@@ -759,12 +759,12 @@ impl<'de> ::serde::Deserialize<'de> for CredentialSubject {
                         }
                         "providerApp" | "provider_app" => {
                             let v: ::core::option::Option<
-                                super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::connections::types::v1alpha1::ProviderAppRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -785,12 +785,12 @@ impl<'de> ::serde::Deserialize<'de> for CredentialSubject {
                         }
                         "authorizationAttempt" | "authorization_attempt" => {
                             let v: ::core::option::Option<
-                                super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -858,16 +858,18 @@ pub struct CredentialConnectionSubject {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ProjectResourceParent,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         >,
     >,
     /// Field 2: `connection_id`
     #[serde(rename = "connectionId", alias = "connection_id")]
     pub connection_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for CredentialConnectionSubject {

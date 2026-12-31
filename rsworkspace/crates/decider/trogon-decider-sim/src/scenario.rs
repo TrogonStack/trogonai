@@ -580,8 +580,8 @@ fn events_match(got: &host::AnyEnvelope, want: &host::AnyEnvelope) -> bool {
         return false;
     }
     match (
-        trogonai_proto::decode_event_to_json(&got.type_, &got.payload),
-        trogonai_proto::decode_event_to_json(&want.type_, &want.payload),
+        trogonai_scheduler_proto::decode_event_to_json(&got.type_, &got.payload),
+        trogonai_scheduler_proto::decode_event_to_json(&want.type_, &want.payload),
     ) {
         (Ok(Some(got_json)), Ok(Some(want_json))) => got_json == want_json,
         // Both unregistered (same type was checked above) → fall back to raw bytes.

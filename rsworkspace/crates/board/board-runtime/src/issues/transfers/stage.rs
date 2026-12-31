@@ -14,7 +14,7 @@ use trogon_decider_runtime::{
     DecisionError, EventIdentity, Headers, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent,
     StreamPosition, StreamRead, StreamWritePrecondition,
 };
-use trogonai_proto::issues::v1::TransferStageSeal;
+use trogonai_board_issues_proto::v1::TransferStageSeal;
 
 use super::{
     constants::{STAGE_RECORD, STAGE_SEAL},
@@ -331,7 +331,7 @@ async fn apply(store: &Store, subject: &str, records: &[Record], seal: Option<&s
 pub(super) async fn upload_record(
     store: &Store,
     subject: &str,
-    upload: &trogonai_proto::issues::v1::TransferContentUploads,
+    upload: &trogonai_board_issues_proto::v1::TransferContentUploads,
     seal: Option<&str>,
 ) -> Result<()> {
     apply(
@@ -362,7 +362,7 @@ impl Decider for FencePrefix<'_> {
         self.subject
     }
     fn decide(state: Active<Prefix>, cmd: &Self) -> Result<Decision<Self>, PrefixError> {
-        let payload = trogonai_proto::issues::v1::TransferContentFence {
+        let payload = trogonai_board_issues_proto::v1::TransferContentFence {
             transfer_id: cmd.transfer_id.into(),
         }
         .encode_to_vec();

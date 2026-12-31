@@ -19,6 +19,6 @@ workspace_compile_fail_library(
         "schedule-validation",
     ],
     dependency_overrides = {
-        "//rsworkspace/crates/platform/trogonai-proto:trogonai-proto": "//rsworkspace/crates/platform/trogonai-proto:trogonai-proto_compile_fail",
+        "//rsworkspace/crates/scheduler/trogonai-scheduler-proto:trogonai-scheduler-proto": "//rsworkspace/crates/scheduler/trogonai-scheduler-proto:trogonai-scheduler-proto_compile_fail",
     },
 )

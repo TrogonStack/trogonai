@@ -1,5 +1,5 @@
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::convert::DurationConversionError;
+use trogonai_base_proto::convert::DurationConversionError;
 
 use super::domain::{Lifecycle, ScheduleCreated, ScheduleId};
 use super::{CreateSchedule, ScheduleEvent};

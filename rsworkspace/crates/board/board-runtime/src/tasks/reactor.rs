@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{CommandId, Headers, StreamPosition};
-use trogonai_proto::board::tasks::v1::{
+use trogonai_board_coordination_proto::tasks::v1::{
     __buffa::oneof::task_reactor_event::Event, ReactionCheckpoint, ReactionPlanned, ReactionSettled, ReactionTarget,
     ReactorCursorImported, TaskReactorEvent,
 };

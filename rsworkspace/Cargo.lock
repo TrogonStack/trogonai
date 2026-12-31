@@ -1610,7 +1610,11 @@ dependencies = [
  "trogon-decider-runtime",
  "trogon-scheduler",
  "trogon-scheduler-domain",
- "trogonai-proto",
+ "trogonai-board-coordination-proto",
+ "trogonai-board-issues-proto",
+ "trogonai-board-proto",
+ "trogonai-board-threads-proto",
+ "trogonai-identity-proto",
  "url",
 ]
 
@@ -1684,6 +1688,13 @@ dependencies = [
  "trogon-scheduler",
  "trogon-scheduler-domain",
  "trogon-std",
+ "trogonai-base-proto",
+ "trogonai-board-coordination-proto",
+ "trogonai-board-issues-proto",
+ "trogonai-board-proto",
+ "trogonai-board-threads-proto",
+ "trogonai-connection-types-proto",
+ "trogonai-identity-proto",
  "trogonai-proto",
  "ulid",
  "uuid",
@@ -1743,7 +1754,10 @@ dependencies = [
  "trogon-nats",
  "trogon-semconv",
  "trogon-std",
- "trogonai-proto",
+ "trogonai-base-proto",
+ "trogonai-board-coordination-proto",
+ "trogonai-board-proto",
+ "trogonai-board-threads-proto",
  "ulid",
  "unicode-normalization",
  "url",
@@ -5390,7 +5404,7 @@ dependencies = [
  "tokio",
  "tracing",
  "trogon-nats",
- "trogonai-proto",
+ "trogonai-base-proto",
 ]
 
 [[package]]
@@ -7174,6 +7188,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "trogon-identity-types",
  "trogon-nats",
  "trogon-semconv",
  "trogon-std",
@@ -11720,6 +11735,39 @@ dependencies = [
  "trogon-scheduler",
  "trogon-std",
  "trogon-telemetry",
+ "trogonai-base-proto",
+ "trogonai-scheduler-proto",
+ "uuid",
+]
+
+[[package]]
+name = "t3code-tasks"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "buffa",
+ "buffa-types",
+ "chrono",
+ "chrono-tz",
+ "futures",
+ "hex",
+ "serde",
+ "sha2 0.11.3",
+ "testcontainers-modules",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-nats-server",
+ "trogon-decider-runtime",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-scheduler",
+ "trogon-std",
+ "trogon-telemetry",
+ "trogon_object_id",
  "trogonai-proto",
  "uuid",
 ]
@@ -13002,7 +13050,19 @@ name = "trogon-decider"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
+ "trogon-decider-codec",
  "trybuild",
+]
+
+[[package]]
+name = "trogon-decider-codec"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -13017,7 +13077,7 @@ dependencies = [
  "trogon-decider-guest-sdk",
  "trogon-decider-wit",
  "trogon-scheduler-domain",
- "trogonai-proto",
+ "trogonai-scheduler-proto",
  "trybuild",
  "wit-bindgen 0.64.0",
 ]
@@ -13030,7 +13090,7 @@ dependencies = [
  "thiserror 2.0.21",
  "trogon-decider",
  "trogon-decider-guest-macros",
- "trogonai-proto",
+ "trogonai-scheduler-proto",
  "trybuild",
  "wit-bindgen 0.64.0",
 ]
@@ -13083,7 +13143,8 @@ dependencies = [
  "trogon-semconv",
  "trogon-std",
  "trogon-telemetry",
- "trogonai-proto",
+ "trogonai-base-proto",
+ "trogonai-scheduler-proto",
  "uuid",
 ]
 
@@ -13119,6 +13180,7 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "trogon-decider",
+ "trogon-decider-codec",
  "trogon-identity-types",
  "trogon-semconv",
  "trogon-std",
@@ -13141,7 +13203,8 @@ dependencies = [
  "trogon-decider-wit",
  "trogon-scheduler-domain",
  "trogon-std",
- "trogonai-proto",
+ "trogonai-base-proto",
+ "trogonai-scheduler-proto",
  "wasmparser 0.264.0",
  "wasmtime 51.0.2",
  "wat",
@@ -13160,7 +13223,7 @@ dependencies = [
  "serde_yaml",
  "thiserror 2.0.21",
  "trogon-decider-sim",
- "trogonai-proto",
+ "trogonai-scheduler-proto",
 ]
 
 [[package]]
@@ -13182,7 +13245,8 @@ dependencies = [
  "trogon-nats",
  "trogon-semconv",
  "trogon-std",
- "trogonai-proto",
+ "trogonai-base-proto",
+ "trogonai-scheduler-proto",
  "uuid",
  "wasmtime 51.0.2",
  "wat",
@@ -15803,7 +15867,8 @@ dependencies = [
  "trogon-semconv",
  "trogon-std",
  "trogon-telemetry",
- "trogonai-proto",
+ "trogonai-base-proto",
+ "trogonai-scheduler-proto",
  "url",
  "uuid",
 ]
@@ -15825,7 +15890,8 @@ dependencies = [
  "trogon-decider",
  "trogon-decider-runtime",
  "trogon_object_id",
- "trogonai-proto",
+ "trogonai-base-proto",
+ "trogonai-scheduler-proto",
  "uuid",
 ]
 
@@ -15838,7 +15904,8 @@ dependencies = [
  "trogon-decider",
  "trogon-decider-guest-sdk",
  "trogon-scheduler-domain",
- "trogonai-proto",
+ "trogonai-base-proto",
+ "trogonai-scheduler-proto",
  "wit-bindgen 0.64.0",
 ]
 
@@ -16381,6 +16448,80 @@ dependencies = [
  "tokio",
  "trogon_claims",
  "url",
+]
+
+[[package]]
+name = "trogonai-base-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "trogonai-board-coordination-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "serde",
+ "thiserror 2.0.21",
+ "trogon-decider-codec",
+ "trogon-decider-runtime",
+ "trogonai-board-proto",
+]
+
+[[package]]
+name = "trogonai-board-issues-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "hex",
+ "serde",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "trogon-decider-codec",
+ "trogon-decider-runtime",
+ "trogonai-board-proto",
+]
+
+[[package]]
+name = "trogonai-board-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "serde",
+ "thiserror 2.0.21",
+ "trogon-decider-codec",
+ "trogon-decider-runtime",
+]
+
+[[package]]
+name = "trogonai-board-threads-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "serde",
+ "thiserror 2.0.21",
+ "trogon-decider-codec",
+ "trogon-decider-runtime",
+ "trogonai-board-proto",
+ "trogonai-connection-types-proto",
+ "trogonai-identity-proto",
+]
+
+[[package]]
+name = "trogonai-connection-types-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "serde",
+ "trogonai-base-proto",
+ "trogonai-identity-proto",
 ]
 
 [[package]]
@@ -17296,6 +17437,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "rustix 1.1.6",
+ "thiserror 2.0.21",
  "trogonai-harness-host",
  "trogonai-harness-host-native",
  "trogonai-harness-sdk",
@@ -17847,21 +17989,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-identity-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "serde",
+ "trogonai-base-proto",
+]
+
+[[package]]
 name = "trogonai-proto"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "buffa",
  "buffa-descriptor",
  "buffa-types",
- "chrono",
- "hex",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "thiserror 2.0.21",
- "trogon-decider",
+ "trogon-decider-codec",
  "trogon-decider-runtime",
+ "trogonai-base-proto",
+ "trogonai-connection-types-proto",
+ "trogonai-identity-proto",
+ "trogonai-scheduler-proto",
+]
+
+[[package]]
+name = "trogonai-scheduler-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "trogon-decider-codec",
+ "trogonai-base-proto",
 ]
 
 [[package]]

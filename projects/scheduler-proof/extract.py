@@ -12,13 +12,14 @@ from setup import HERE, RUST
 REPO = HERE.parents[1]
 WORKSPACE = REPO / "rsworkspace"
 DOMAIN = Path("crates/scheduler/trogon-scheduler-domain")
-WIRE = Path("crates/platform/trogonai-proto")
+WIRE = Path("crates/scheduler/trogonai-scheduler-proto")
+CODEC_TRAITS = Path("crates/decider/trogon-decider-codec")
 DECIDE = DOMAIN / "src/commands/resume_schedule.rs"
 EVOLVE = DOMAIN / "src/commands/state.rs"
 DECIDER = Path("crates/decider/trogon-decider")
 ADMISSION = DECIDER / "src/decider_state.rs"
 EVALUATE = DECIDER / "src/decision.rs"
-CRATES = (DOMAIN, WIRE, DECIDER)
+CRATES = (DOMAIN, WIRE, CODEC_TRAITS, DECIDER, Path("crates/platform/trogonai-base-proto"))
 SNAPSHOT_TREES = (*CRATES, Path(".cargo"))
 EXCLUDED = {".git", "target"}
 ENCODER = WIRE / "src/gen/trogonai.scheduler.schedules.v1.schedule_resumed.rs"
@@ -76,8 +77,7 @@ def extract(tools, workspace, crate, output):
             "--error-on-warnings", "--dest-file", output]
     cargo = ["--locked", "--lib", "-p", crate.name]
     if crate == WIRE:
-        cargo += ["--no-default-features", "--features", "schedules"]
-        args += ["--opaque", "trogonai_proto::gen"]
+        args += ["--opaque", "trogonai_scheduler_proto::gen", "--include", "trogon_decider_codec::protobuf::event_type"]
         for item in ("ScheduleResumed", "_::write_to", "_::FULL_NAME",
                      "__buffa::oneof::schedule_event::Event", "__buffa::oneof::schedule_event::_::from",
                      "__buffa::oneof::schedule::Kind", "__buffa::oneof::schedule_status::Kind"):

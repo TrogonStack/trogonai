@@ -365,8 +365,10 @@ pub struct ConnectionResource {
     /// Field 1: `resource`
     #[serde(rename = "resource")]
     pub resource: ::buffa::MessageField<
-        ConnectionResourceName,
-        ::buffa::Inline<ConnectionResourceName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
+        >,
     >,
     /// Field 2: `state`
     #[serde(rename = "state")]

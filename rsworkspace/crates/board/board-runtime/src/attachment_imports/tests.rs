@@ -24,21 +24,20 @@ use trogon_files_service::subjects::FileImportSubjects;
 use trogon_files_service::topology;
 use trogon_identity_types::PrincipalId;
 use trogon_std::env::ReadEnv;
-use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
-use trogonai_proto::board::threads::v1::{
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_board_threads_proto::threads::v1::__buffa::oneof::attachment::Source;
+use trogonai_board_threads_proto::threads::v1::{
     AttachmentAvailability, ProviderSource, ThreadChange, ThreadEvent, TransferFenceDeclined,
     transfer_fence_declined::Reason,
 };
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::__buffa::oneof::provider_file_ref::Kind;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::{
+    ClaimCheck, DeclaredFile, FetchFailureReason, ProviderFileRef as ProtoProviderFileRef, SlackFileRef,
+};
 use trogonai_proto::files::imports::v1alpha1::{
-    __buffa::oneof::file_import_status::Kind as StatusKind, FetchFailureReason, FileImportFailedStatus,
-    FileImportPending, FileImportStatus, FileImportStoredStatus, GetFileImportRequest, GetFileImportResponse,
-    ImportFile, RetryFileImport,
+    __buffa::oneof::file_import_status::Kind as StatusKind, FileImportFailedStatus, FileImportPending,
+    FileImportStatus, FileImportStoredStatus, GetFileImportRequest, GetFileImportResponse, ImportFile, RetryFileImport,
 };
-use trogonai_proto::files::types_v1alpha1::__buffa::oneof::provider_file_ref::Kind;
-use trogonai_proto::files::types_v1alpha1::{
-    ClaimCheck, DeclaredFile, ProviderFileRef as ProtoProviderFileRef, SlackFileRef,
-};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use uuid::Uuid;
 
 use super::client::{
@@ -170,9 +169,11 @@ fn pending_status() -> FileImportStatus {
 
 fn response(file_import_id: &str, latest_attempt: u32, status: FileImportStatus) -> GetFileImportResponse {
     GetFileImportResponse {
-        file_import_id: MessageField::some(trogonai_proto::files::types_v1alpha1::FileImportId {
-            value: file_import_id.into(),
-        }),
+        file_import_id: MessageField::some(
+            trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId {
+                value: file_import_id.into(),
+            },
+        ),
         status: MessageField::some(status),
         latest_attempt,
     }
@@ -1428,7 +1429,7 @@ async fn board_commands_and_queries_interoperate_with_the_files_host() {
     let status = error.downcast_ref::<FilesStatusError>().unwrap();
     assert_eq!(
         status.status.code,
-        trogonai_proto::google::rpc::Code::PermissionDenied as i32
+        trogonai_base_proto::google::rpc::Code::PermissionDenied as i32
     );
     assert_eq!(status.error_info().unwrap().reason, "PRINCIPAL_UNAUTHORIZED");
 
@@ -1448,7 +1449,7 @@ async fn board_commands_and_queries_interoperate_with_the_files_host() {
     let status = error.downcast_ref::<FilesStatusError>().unwrap();
     assert_eq!(
         status.status.code,
-        trogonai_proto::google::rpc::Code::PermissionDenied as i32
+        trogonai_base_proto::google::rpc::Code::PermissionDenied as i32
     );
     assert_eq!(status.error_info().unwrap().reason, "PRINCIPAL_UNAUTHORIZED");
 }

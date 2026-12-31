@@ -11,7 +11,7 @@ use trogon_decider_runtime::{
     SnapshotTypeName,
 };
 
-pub use trogonai_proto::board::relationships::{RelationshipEventCase, state_v1, v1};
+pub use trogonai_board_proto::relationships::{RelationshipEventCase, state_v1, v1};
 
 pub type RelationshipEvent = v1::RelationshipEvent;
 
@@ -644,7 +644,7 @@ impl SnapshotPayloadEncode for IssueGraph {
 #[derive(Debug, Error)]
 pub enum IssueGraphSnapshotDecodeError {
     #[error(transparent)]
-    Protobuf(#[from] trogonai_proto::board::relationships::RelationshipStateSnapshotPayloadError),
+    Protobuf(#[from] trogonai_board_proto::relationships::RelationshipStateSnapshotPayloadError),
     #[error(transparent)]
     Hierarchy(#[from] InconsistentHierarchyError),
 }

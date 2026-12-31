@@ -47,7 +47,7 @@ fn view() -> projections_v1::ScheduleProjection {
             ),
         }),
         message: MessageField::some(projections_v1::Message {
-            content: MessageField::some(trogonai_proto::content::v1alpha1::Content {
+            content: MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
                 content_type: "text/plain".to_string(),
                 data: b"hello".to_vec(),
             }),
@@ -56,8 +56,8 @@ fn view() -> projections_v1::ScheduleProjection {
     }
 }
 
-fn timezone(id: &str) -> trogonai_proto::google::r#type::TimeZone {
-    trogonai_proto::google::r#type::TimeZone {
+fn timezone(id: &str) -> trogonai_base_proto::google::r#type::TimeZone {
+    trogonai_base_proto::google::r#type::TimeZone {
         id: id.to_string(),
         version: "2025b".to_string(),
     }
@@ -246,7 +246,7 @@ fn with_schedule_none() -> projections_v1::ScheduleProjection {
 fn rejects_non_utf8_message_content() {
     let mut view = view();
     view.message = MessageField::some(projections_v1::Message {
-        content: MessageField::some(trogonai_proto::content::v1alpha1::Content {
+        content: MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
             content_type: "application/octet-stream".to_string(),
             data: vec![0xff, 0xfe],
         }),

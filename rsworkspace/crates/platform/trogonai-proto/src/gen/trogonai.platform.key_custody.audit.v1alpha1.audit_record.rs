@@ -134,10 +134,8 @@ pub struct KeyOperationAuditRecord {
     /// Field 4: `tenant`
     #[serde(rename = "tenant")]
     pub tenant: ::buffa::MessageField<
-        super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<
-            super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        >,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 5: `key_ref`
     #[serde(rename = "keyRef", alias = "key_ref")]
@@ -627,9 +625,9 @@ impl<'de> ::serde::Deserialize<'de> for KeyOperationAuditRecord {
                 > = None;
                 let mut __f_tenant: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                         ::buffa::Inline<
-                            super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                         >,
                     >,
                 > = None;
@@ -717,9 +715,9 @@ impl<'de> ::serde::Deserialize<'de> for KeyOperationAuditRecord {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                             ::buffa::Inline<
-                                                super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                             >,
                                         >,
                                     >()?,

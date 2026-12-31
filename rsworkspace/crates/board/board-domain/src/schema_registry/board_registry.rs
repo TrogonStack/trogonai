@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-use trogonai_proto::board::schemas::{BoardSchemaEventCase, v1};
+use trogonai_board_threads_proto::schemas::{BoardSchemaEventCase, v1};
 
 use super::{
     BoardSchemaDecideError, SchemaEvolveError,

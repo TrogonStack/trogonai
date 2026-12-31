@@ -8,7 +8,7 @@ mod state;
 
 pub use proto_wire::CommandWireError;
 
-use trogonai_proto::scheduler::schedules::v1::ScheduleEvent;
+use trogonai_scheduler_proto::v1::ScheduleEvent;
 
 pub use create_schedule::CreateScheduleDecideError;
 pub use domain::generated::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule};

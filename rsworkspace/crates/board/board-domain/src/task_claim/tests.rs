@@ -1,5 +1,5 @@
 use super::*;
-use trogonai_proto::board::tasks::v1::{ClaimMissed, ClaimWon};
+use trogonai_board_coordination_proto::tasks::v1::{ClaimMissed, ClaimWon};
 
 fn apply(state: &TaskClaimState, transition: impl Into<Event>) -> Result<TaskClaimState, ClaimError> {
     let event = state.transition(&transition.into())?;

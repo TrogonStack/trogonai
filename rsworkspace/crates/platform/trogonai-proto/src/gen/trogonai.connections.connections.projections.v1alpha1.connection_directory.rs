@@ -32,8 +32,10 @@ pub struct ConnectionDirectoryEntry {
     /// Field 1: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
     pub connection_ref: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// The ConnectorId a ConnectionSelector's provider matches is inside
     /// connection_ref.connector_release_ref.resource_parent.connector_id.
@@ -41,8 +43,10 @@ pub struct ConnectionDirectoryEntry {
     /// Field 2: `owner`
     #[serde(rename = "owner")]
     pub owner: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ConnectionOwner,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ConnectionOwner>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionOwner,
+        >,
     >,
     /// Field 3: `provider_app_ref`
     #[serde(
@@ -51,8 +55,10 @@ pub struct ConnectionDirectoryEntry {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub provider_app_ref: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProviderAppRef,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProviderAppRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        >,
     >,
     /// Field 4: `actor_subject_kind`
     #[serde(
@@ -61,7 +67,7 @@ pub struct ConnectionDirectoryEntry {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub actor_subject_kind: ::buffa::EnumValue<
-        super::super::super::types::v1alpha1::ProviderSubjectKind,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderSubjectKind,
     >,
     /// Field 5: `lifecycle`
     #[serde(rename = "lifecycle", with = "::buffa::json_helpers::proto_enum")]
@@ -82,8 +88,10 @@ pub struct ConnectionDirectoryEntry {
     /// Field 7: `granted_authority`
     #[serde(rename = "grantedAuthority", alias = "granted_authority")]
     pub granted_authority: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::GrantedAuthority,
-        ::buffa::Inline<super::super::super::types::v1alpha1::GrantedAuthority>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
+        >,
     >,
     /// The held reasons. Only SCOPE_STEP_UP changes what an executor does on an
     /// Active connection; the rest are already reflected in lifecycle.
@@ -96,7 +104,9 @@ pub struct ConnectionDirectoryEntry {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec"
     )]
     pub health_reasons: ::buffa::alloc::vec::Vec<
-        ::buffa::EnumValue<super::super::super::types::v1alpha1::ConnectionHealthReason>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionHealthReason,
+        >,
     >,
     /// The scopes an insufficient_scope challenge named. Operations that need
     /// any of them fail with PROVIDER_INSUFFICIENT_SCOPE; others keep working
@@ -110,7 +120,7 @@ pub struct ConnectionDirectoryEntry {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub challenged_scopes: ::buffa::alloc::vec::Vec<
-        super::super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// The owner's labels, matched by exact equality by a ConnectionSelector.
     ///
@@ -134,8 +144,10 @@ pub struct ConnectionDirectoryEntry {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub mcp_resource_uri: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::CanonicalResourceUri,
-        ::buffa::Inline<super::super::super::types::v1alpha1::CanonicalResourceUri>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
+        >,
     >,
     /// The hosts the owner acknowledged: the endpoint origins of an MCP
     /// connection's pinned metadata, or the hosts successor releases added. The
@@ -150,7 +162,7 @@ pub struct ConnectionDirectoryEntry {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub acknowledged_egress_hosts: ::buffa::alloc::vec::Vec<
-        super::super::super::super::policy::egress_permissions::v1alpha1::EgressHost,
+        ::trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
     >,
     /// The stream revision this row reflects, so a denial can say what it saw.
     ///
@@ -164,8 +176,10 @@ pub struct ConnectionDirectoryEntry {
     /// Field 14: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectionDirectoryEntry {
@@ -647,8 +661,10 @@ pub struct ConnectionDirectoryHeartbeat {
     /// Field 2: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectionDirectoryHeartbeat {

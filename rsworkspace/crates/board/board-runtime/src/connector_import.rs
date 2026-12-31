@@ -19,8 +19,10 @@ use crate::{
     constants::{self, MAX_PROVIDER_FILE_MEDIA_TYPE, MAX_PROVIDER_FILE_NAME, MAX_PROVIDER_FILE_URL},
 };
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::board::threads::v1::{__buffa::oneof::attachment::Source, Attachment, AttachmentAvailability};
-use trogonai_proto::files::types_v1alpha1::__buffa::oneof::provider_file_ref::Kind;
+use trogonai_board_threads_proto::threads::v1::{
+    __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability,
+};
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::__buffa::oneof::provider_file_ref::Kind;
 
 pub struct ConnectorPostInput<'a> {
     pub channel: &'a ChannelPath,
@@ -460,10 +462,10 @@ impl Store {
             )
             .await?;
         content.attachments.extend(files);
-        let generated_key = || trogonai_proto::board::threads::v1::ConnectorKey {
+        let generated_key = || trogonai_board_threads_proto::threads::v1::ConnectorKey {
             value: key.as_str().to_owned(),
         };
-        let mut mentioned_actors = trogonai_proto::board::threads::v1::MentionedActors::default();
+        let mut mentioned_actors = trogonai_board_threads_proto::threads::v1::MentionedActors::default();
         mentioned_actors.extend(mentioned);
         let metadata = ConnectorImportMetadata {
             key: generated_key().into(),

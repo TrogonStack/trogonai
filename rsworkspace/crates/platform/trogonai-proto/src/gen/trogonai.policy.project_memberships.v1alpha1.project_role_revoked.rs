@@ -10,8 +10,10 @@ pub struct ProjectRoleRevoked {
     /// Field 1: `project_id`
     #[serde(rename = "projectId", alias = "project_id")]
     pub project_id: ::buffa::MessageField<
-        super::super::super::projects::projects::v1alpha1::ProjectId,
-        ::buffa::Inline<super::super::super::projects::projects::v1alpha1::ProjectId>,
+        ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        >,
     >,
     /// Field 2: `principal_id`
     #[serde(rename = "principalId", alias = "principal_id")]

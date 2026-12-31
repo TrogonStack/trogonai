@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use trogon_decider::Decider;
 use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DecisionError};
-use trogonai_proto::board::forms::v1;
+use trogonai_board_coordination_proto::forms::v1;
 
 fn form_id(board: &str, id: &str) -> Result<()> {
     crate::board_id(board)?;

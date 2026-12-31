@@ -8,7 +8,7 @@ use trogon_decider_nats::{
 use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DecisionError, Headers, ReplayError, StreamEvent,
 };
-use trogonai_proto::issues::v1;
+use trogonai_board_issues_proto::v1;
 
 use super::constants::STEP_RETRIES;
 use super::fence::{FenceDeletedIssue, IssueDeletionFenceOutcome};

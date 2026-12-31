@@ -397,14 +397,14 @@ impl<'de> ::serde::Deserialize<'de> for FindingTarget {
                         "platformComponent" | "platform_component" => {
                             let v: ::core::option::Option<
                                 ::buffa::EnumValue<
-                                    super::super::super::agents::agents::v1alpha1::PlatformComponent,
+                                    ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::PlatformComponent,
                                 >,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
                                             ::buffa::EnumValue<
-                                                super::super::super::agents::agents::v1alpha1::PlatformComponent,
+                                                ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::PlatformComponent,
                                             >,
                                         >::new(),
                                     ),

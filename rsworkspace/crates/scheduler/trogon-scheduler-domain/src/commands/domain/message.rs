@@ -1,6 +1,6 @@
 use buffa::MessageField;
-use trogonai_proto::content::v1alpha1 as content_v1alpha1;
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_base_proto::trogon::content::v1alpha1 as content_v1alpha1;
+use trogonai_scheduler_proto::v1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MessageHeadersError {

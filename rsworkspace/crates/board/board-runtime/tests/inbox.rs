@@ -121,7 +121,7 @@ fn permission_instance(epoch: u64, session: &str, tool_call: &str, request_id: &
         session: session.into(),
         tool_call: tool_call.into(),
         operation: None,
-        options: vec![trogonai_proto::board::threads::v1::TaskPermissionOption {
+        options: vec![trogonai_board_threads_proto::threads::v1::TaskPermissionOption {
             option_id: "allow".into(),
             label: "Allow once".into(),
             kind: "allow_once".into(),
@@ -239,7 +239,7 @@ async fn supervision_rollout_requires_writer_opt_in_and_keeps_readers_compatible
             command: TaskCommand::RecordLiveRun {
                 epoch,
                 session: "session-inbox".into(),
-                live_run: trogonai_proto::board::threads::v1::TaskLiveRun {
+                live_run: trogonai_board_threads_proto::threads::v1::TaskLiveRun {
                     checkout: Some("/workspace".into()),
                     agent: Some("worker".into()),
                     liveness: Some("running".into()),
@@ -696,7 +696,7 @@ async fn permission_clear_survives_concurrent_lease_and_live_run_updates() -> an
     let report = change(TaskCommand::RecordLiveRun {
         epoch,
         session: "session-inbox".into(),
-        live_run: trogonai_proto::board::threads::v1::TaskLiveRun {
+        live_run: trogonai_board_threads_proto::threads::v1::TaskLiveRun {
             checkout: Some("/workspace".into()),
             agent: Some("worker".into()),
             liveness: Some("running".into()),
@@ -752,7 +752,7 @@ async fn task_cancellation_survives_a_concurrent_live_report() -> anyhow::Result
     let report = change(TaskCommand::RecordLiveRun {
         epoch,
         session: "session-inbox".into(),
-        live_run: trogonai_proto::board::threads::v1::TaskLiveRun {
+        live_run: trogonai_board_threads_proto::threads::v1::TaskLiveRun {
             checkout: Some("/workspace".into()),
             agent: Some("worker".into()),
             liveness: Some("running".into()),
@@ -1374,7 +1374,7 @@ async fn permission_delivery_live_run_details_require_opt_in_before_persistence(
             command: TaskCommand::RecordLiveRun {
                 epoch,
                 session: "session-inbox".into(),
-                live_run: trogonai_proto::board::threads::v1::TaskLiveRun {
+                live_run: trogonai_board_threads_proto::threads::v1::TaskLiveRun {
                     checkout: Some("/workspace".into()),
                     agent: Some("worker".into()),
                     liveness: Some("running".into()),
@@ -1430,7 +1430,7 @@ async fn live_run_receipt_survives_details_policy_changes() -> anyhow::Result<()
         command: TaskCommand::RecordLiveRun {
             epoch,
             session: "session-inbox".into(),
-            live_run: trogonai_proto::board::threads::v1::TaskLiveRun {
+            live_run: trogonai_board_threads_proto::threads::v1::TaskLiveRun {
                 checkout: Some(checkout.into()),
                 agent: Some("worker".into()),
                 liveness: Some("running".into()),

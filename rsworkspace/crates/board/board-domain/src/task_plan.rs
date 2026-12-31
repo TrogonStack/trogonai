@@ -10,8 +10,8 @@
 use sha2::{Digest, Sha256};
 use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
 /// The winning receipt is also the outcome borrowed from the plan snapshot.
-pub use trogonai_proto::board::tasks::v1::TaskPlanRecorded as TaskPlanOutcome;
-use trogonai_proto::board::tasks::{
+pub use trogonai_board_coordination_proto::tasks::v1::TaskPlanRecorded as TaskPlanOutcome;
+use trogonai_board_coordination_proto::tasks::{
     state_v1::TaskPlanStateSnapshot,
     v1::{__buffa::oneof::task_plan_event::Event, TaskPlanEvent, TaskPlanRecorded},
 };

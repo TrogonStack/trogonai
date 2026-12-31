@@ -12,7 +12,7 @@
 //! fingerprint it reserved with, and that other write shares the key first with [`ShareReservation`].
 
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-use trogonai_proto::board::reservations::{ReservationEventCase, state_v1, v1};
+use trogonai_board_coordination_proto::reservations::{ReservationEventCase, state_v1, v1};
 
 mod provisional;
 mod shared;

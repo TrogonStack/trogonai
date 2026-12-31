@@ -3,7 +3,7 @@ use trogon_decider_runtime::{
     AdmissionLimit, AuthorizationDeniedError, EventId, Headers, OverloadedError, PreconditionConflictError,
     RevisionAheadOfStream, SnapshotAheadOfStreamError, StreamWritePrecondition, UnauthorizedError,
 };
-use trogonai_proto::google::rpc::{Code, DebugInfo, ErrorInfo};
+use trogonai_base_proto::google::rpc::{Code, DebugInfo, ErrorInfo};
 use uuid::Uuid;
 
 use super::*;

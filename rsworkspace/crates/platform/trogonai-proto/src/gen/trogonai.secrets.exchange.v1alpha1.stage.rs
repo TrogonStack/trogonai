@@ -11,9 +11,9 @@ pub struct GetStagedTokenBundleRequest {
     /// Field 1: `attempt_ref`
     #[serde(rename = "attemptRef", alias = "attempt_ref")]
     pub attempt_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuthorizationAttemptRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
         >,
     >,
     /// If supplied, an exact version match is required.
@@ -25,8 +25,10 @@ pub struct GetStagedTokenBundleRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub staged_bundle_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretVersionRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretVersionRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for GetStagedTokenBundleRequest {
@@ -520,8 +522,10 @@ pub struct StagedTokenBundle {
     /// Field 3: `live_secret_ref`
     #[serde(rename = "liveSecretRef", alias = "live_secret_ref")]
     pub live_secret_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 4: `live_bundle_generation`
     #[serde(
@@ -723,9 +727,9 @@ pub struct ProtectStagePromotionRequest {
     /// Field 1: `binding`
     #[serde(rename = "binding")]
     pub binding: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::StagePromotionBinding,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionBinding,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::StagePromotionBinding,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionBinding,
         >,
     >,
 }
@@ -1028,12 +1032,12 @@ impl<'de> ::serde::Deserialize<'de> for ProtectStagePromotionResponse {
                     match key.as_str() {
                         "protection" => {
                             let v: ::core::option::Option<
-                                super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
                                         >::new(),
                                     ),
                                 )?;
@@ -1124,9 +1128,9 @@ pub struct PromoteTokenBundleRequest {
     /// Field 1: `protection`
     #[serde(rename = "protection")]
     pub protection: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
         >,
     >,
 }
@@ -1518,16 +1522,18 @@ pub struct TokenBundlePromotion {
     /// Field 1: `protection`
     #[serde(rename = "protection")]
     pub protection: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
         >,
     >,
     /// Field 2: `live_bundle_ref`
     #[serde(rename = "liveBundleRef", alias = "live_bundle_ref")]
     pub live_bundle_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretVersionRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretVersionRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        >,
     >,
     /// Field 3: `live_bundle_generation`
     #[serde(
@@ -1941,12 +1947,12 @@ impl<'de> ::serde::Deserialize<'de> for CloseStageRequest {
                         }
                         "promotion" => {
                             let v: ::core::option::Option<
-                                super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::connections::types::v1alpha1::StagePromotionProtection,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
                                         >::new(),
                                     ),
                                 )?;
@@ -1967,12 +1973,12 @@ impl<'de> ::serde::Deserialize<'de> for CloseStageRequest {
                         }
                         "discard" => {
                             let v: ::core::option::Option<
-                                super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::connections::types::v1alpha1::StageDiscardEvidence,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StageDiscardEvidence,
                                         >::new(),
                                     ),
                                 )?;
