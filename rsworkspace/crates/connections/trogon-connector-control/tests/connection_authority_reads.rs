@@ -13,15 +13,15 @@ use trogon_decider::{EventData, EventDecode as _, EventEncode as _, EventType as
 use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{Event, EventId, Headers};
 use trogon_nats::test_support::JetStreamTestServer;
+use trogonai_policy_proto::connection_permissions::v1alpha1 as permissions_v1;
 use trogonai_proto::agents::agents::v1alpha1::AgentId;
 use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
 use trogonai_proto::connections::grants::v1alpha1 as grants_v1;
 use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::connection_permissions::v1alpha1 as permissions_v1;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 fn project(value: &str) -> types::ProjectResourceParent {
     types::ProjectResourceParent {

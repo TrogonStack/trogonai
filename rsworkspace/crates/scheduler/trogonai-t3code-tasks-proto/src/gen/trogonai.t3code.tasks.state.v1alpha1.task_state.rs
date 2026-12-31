@@ -12,13 +12,15 @@ pub struct TaskState {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub lifecycle: ::core::option::Option<::buffa::EnumValue<task_state::Lifecycle>>,
-    /// Field 2: `task_id`
+    /// Field 2: `identity`
     #[serde(
-        rename = "taskId",
-        alias = "task_id",
-        skip_serializing_if = "::core::option::Option::is_none"
+        rename = "identity",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
-    pub task_id: ::core::option::Option<::buffa::alloc::string::String>,
+    pub identity: ::buffa::MessageField<
+        super::super::v1alpha1::TaskIdentity,
+        ::buffa::Inline<super::super::v1alpha1::TaskIdentity>,
+    >,
     /// Field 3: `definition`
     #[serde(
         rename = "definition",
@@ -109,33 +111,12 @@ pub struct TaskState {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub run_count: ::core::option::Option<u64>,
-    /// What task_id was derived from.
-    ///
-    /// Field 13: `source_task_id`
-    #[serde(
-        rename = "sourceTaskId",
-        alias = "source_task_id",
-        skip_serializing_if = "::core::option::Option::is_none"
-    )]
-    pub source_task_id: ::core::option::Option<::buffa::alloc::string::String>,
-    /// The rule task_id was derived by. Absent means V1.
-    ///
-    /// Field 14: `identity_version`
-    #[serde(
-        rename = "identityVersion",
-        alias = "identity_version",
-        with = "::buffa::json_helpers::opt_enum",
-        skip_serializing_if = "::core::option::Option::is_none"
-    )]
-    pub identity_version: ::core::option::Option<
-        ::buffa::EnumValue<super::super::v1alpha1::TaskIdentityVersion>,
-    >,
 }
 impl ::core::fmt::Debug for TaskState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("TaskState")
             .field("lifecycle", &self.lifecycle)
-            .field("task_id", &self.task_id)
+            .field("identity", &self.identity)
             .field("definition", &self.definition)
             .field("enabled", &self.enabled)
             .field("timer_revision", &self.timer_revision)
@@ -146,8 +127,6 @@ impl ::core::fmt::Debug for TaskState {
             .field("active_run", &self.active_run)
             .field("last_run", &self.last_run)
             .field("run_count", &self.run_count)
-            .field("source_task_id", &self.source_task_id)
-            .field("identity_version", &self.identity_version)
             .finish()
     }
 }
@@ -167,16 +146,6 @@ impl TaskState {
         value: impl Into<::buffa::EnumValue<task_state::Lifecycle>>,
     ) -> Self {
         self.lifecycle = Some(value.into());
-        self
-    }
-    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
-    #[inline]
-    ///Sets [`Self::task_id`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_task_id(
-        mut self,
-        value: impl Into<::buffa::alloc::string::String>,
-    ) -> Self {
-        self.task_id = Some(value.into());
         self
     }
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
@@ -221,26 +190,6 @@ impl TaskState {
         self.run_count = Some(value);
         self
     }
-    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
-    #[inline]
-    ///Sets [`Self::source_task_id`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_source_task_id(
-        mut self,
-        value: impl Into<::buffa::alloc::string::String>,
-    ) -> Self {
-        self.source_task_id = Some(value.into());
-        self
-    }
-    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
-    #[inline]
-    ///Sets [`Self::identity_version`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_identity_version(
-        mut self,
-        value: impl Into<::buffa::EnumValue<super::super::v1alpha1::TaskIdentityVersion>>,
-    ) -> Self {
-        self.identity_version = Some(value.into());
-        self
-    }
 }
 ::buffa::impl_default_instance!(TaskState);
 impl ::buffa::MessageName for TaskState {
@@ -265,8 +214,13 @@ impl ::buffa::Message for TaskState {
         if let Some(ref v) = self.lifecycle {
             size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
         }
-        if let Some(ref v) = self.task_id {
-            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        if self.identity.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.identity.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
         }
         if self.definition.is_set() {
             let __slot = __cache.reserve();
@@ -318,12 +272,6 @@ impl ::buffa::Message for TaskState {
         if let Some(v) = self.run_count {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
-        if let Some(ref v) = self.source_task_id {
-            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
-        }
-        if let Some(ref v) = self.identity_version {
-            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
-        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -336,8 +284,13 @@ impl ::buffa::Message for TaskState {
         if let Some(ref v) = self.lifecycle {
             ::buffa::types::put_int32_field(1u32, v.to_i32(), buf);
         }
-        if let Some(ref v) = self.task_id {
-            ::buffa::types::put_string_field(2u32, v, buf);
+        if self.identity.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.identity.write_to(__cache, buf);
         }
         if self.definition.is_set() {
             ::buffa::types::put_len_delimited_header(
@@ -389,12 +342,6 @@ impl ::buffa::Message for TaskState {
         if let Some(v) = self.run_count {
             ::buffa::types::put_uint64_field(12u32, v, buf);
         }
-        if let Some(ref v) = self.source_task_id {
-            ::buffa::types::put_string_field(13u32, v, buf);
-        }
-        if let Some(ref v) = self.identity_version {
-            ::buffa::types::put_int32_field(14u32, v.to_i32(), buf);
-        }
     }
     fn merge_field(
         &mut self,
@@ -421,9 +368,10 @@ impl ::buffa::Message for TaskState {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(
-                    self.task_id.get_or_insert_with(::buffa::alloc::string::String::new),
+                ::buffa::Message::merge_length_delimited(
+                    self.identity.get_or_insert_default(),
                     buf,
+                    ctx,
                 )?;
             }
             3u32 => {
@@ -524,27 +472,6 @@ impl ::buffa::Message for TaskState {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
-            13u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(
-                    self
-                        .source_task_id
-                        .get_or_insert_with(::buffa::alloc::string::String::new),
-                    buf,
-                )?;
-            }
-            14u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                self.identity_version = ::core::option::Option::Some(
-                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
-                );
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -553,7 +480,7 @@ impl ::buffa::Message for TaskState {
     }
     fn clear(&mut self) {
         self.lifecycle = ::core::option::Option::None;
-        self.task_id = ::core::option::Option::None;
+        self.identity = ::buffa::MessageField::none();
         self.definition = ::buffa::MessageField::none();
         self.enabled = ::core::option::Option::None;
         self.timer_revision = ::core::option::Option::None;
@@ -564,8 +491,6 @@ impl ::buffa::Message for TaskState {
         self.active_run = ::buffa::MessageField::none();
         self.last_run = ::buffa::MessageField::none();
         self.run_count = ::core::option::Option::None;
-        self.source_task_id = ::core::option::Option::None;
-        self.identity_version = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskState {

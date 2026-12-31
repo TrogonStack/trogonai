@@ -943,7 +943,7 @@ impl<S: VaultStore> AgentVaultService<S> {
             .kind()
             .ok_or_else(|| ServiceError::Internal("item has no kind".into()))?;
         let use_kind = kind.use_kind();
-        let grant = self.grant_state(&GrantId::for_use(&item_id, &agent, use_kind)).await?;
+        let grant = self.grant_state(&GrantId::derive(&item_id, use_kind, &agent)).await?;
         let evidence =
             UseEvidence::from_streams(&vault, &grant, &item, &agent, use_kind).map_err(|e| ServiceError::from(&e))?;
         let charge = match (kind, amount) {

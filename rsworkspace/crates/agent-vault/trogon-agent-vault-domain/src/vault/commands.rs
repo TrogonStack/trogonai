@@ -28,7 +28,7 @@ pub struct OpenAgentVault {
 impl OpenAgentVault {
     pub fn new(project_id: ProjectId, owner: PrincipalId) -> Self {
         Self {
-            vault_id: VaultId::for_owner(&project_id, &owner),
+            vault_id: VaultId::derive(&project_id, &owner),
             project_id,
             owner,
         }

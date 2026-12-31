@@ -1,5 +1,5 @@
-use trogonai_proto::policy::model_ceilings::v1alpha1 as proto;
-use trogonai_proto::policy::model_ceilings::v1alpha1::__buffa::oneof::model_matcher::Matcher as Arm;
+use trogonai_policy_proto::model_ceilings::v1alpha1 as proto;
+use trogonai_policy_proto::model_ceilings::v1alpha1::__buffa::oneof::model_matcher::Matcher as Arm;
 
 use super::ProtoConversionError;
 use crate::model_id::ModelId;

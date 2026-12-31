@@ -1,4 +1,5 @@
 //! Integration tests for explicit bounded skill root discovery.
+#![allow(clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
 

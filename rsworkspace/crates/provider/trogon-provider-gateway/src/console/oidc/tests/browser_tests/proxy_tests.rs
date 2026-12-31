@@ -97,8 +97,9 @@ fn get(path: &str) -> Request<Body> {
 #[tokio::test]
 async fn proxy_publishes_external_authentication_and_only_a_verified_public_session() {
     let issuer = Issuer::new().await;
+    let tenant = tenant();
     let relay = Relay {
-        tenant: tenant(),
+        tenant: tenant.clone(),
         nats: NatsConfig::from_url("nats://localhost:4222"),
     };
     let claims = proxy_claims(&issuer);

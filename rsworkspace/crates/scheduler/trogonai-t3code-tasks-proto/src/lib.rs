@@ -19,6 +19,7 @@ pub use r#gen::trogonai::t3code::tasks::state::v1alpha1 as state_v1alpha1;
 pub use r#gen::trogonai::t3code::tasks::v1alpha1;
 
 pub use codec::{TaskEventPayloadError, TaskStateSnapshotPayloadError};
+pub use queries_v1alpha1::__buffa::oneof::get_task_request::Task as GetTaskRequestTask;
 pub use v1alpha1::__buffa::oneof::start_task_run::Source as StartTaskRunSource;
 pub use v1alpha1::__buffa::oneof::task_event::Event as TaskEventCase;
 pub use v1alpha1::__buffa::oneof::task_run_started::Source as TaskRunStartedSource;

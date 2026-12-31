@@ -1,9 +1,11 @@
 use trogon_decider_runtime::{
     AppendStreamRequest, AppendStreamResponse, ReadStreamResponse, TestCase, memory::InMemoryStore,
 };
-use trogonai_proto::agents::agents::v1alpha1::AgentId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressDestination as WireDestination, EgressHost};
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
+    EgressDestination as WireDestination, EgressHost,
+};
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId;
 
 use super::*;
 

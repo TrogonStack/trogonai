@@ -1,6 +1,6 @@
 use super::*;
 use crate::fixtures::*;
-use trogonai_proto::evaluation::bindings::v1alpha1 as v1;
+use trogonai_evaluation_proto::bindings::v1alpha1 as v1;
 
 fn envelope_without_event() -> EvaluationBindingEvent {
     EvaluationBindingEvent { event: None }

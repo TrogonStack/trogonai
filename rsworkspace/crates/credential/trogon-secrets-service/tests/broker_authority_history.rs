@@ -8,9 +8,9 @@ use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{Event, EventId, Headers};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secrets_service::broker::admission::{AdmissionError, ConnectionPermissionHistory, PermitHistory};
+use trogonai_policy_proto::connection_permissions::v1alpha1 as permissions;
 use trogonai_proto::connections::types::v1alpha1::ConnectionId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::connection_permissions::v1alpha1 as permissions;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
 
 async fn append_event<T: buffa::Message + MessageName>(js: &jetstream::Context, subject: &str, event: T) {

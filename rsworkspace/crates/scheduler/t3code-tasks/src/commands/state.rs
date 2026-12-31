@@ -2,7 +2,7 @@
 
 use std::ops::Deref;
 
-use buffa::{EnumValue, MessageField};
+use buffa::MessageField;
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_t3code_tasks_proto::{
     TaskEventCase, TaskRunStartedSource, TimerStatusKind, state_v1alpha1 as state, v1alpha1,
@@ -11,7 +11,7 @@ use trogonai_t3code_tasks_proto::{
 pub use state::task_state::Lifecycle;
 
 use super::TaskRefusalError;
-use super::domain::{DefinitionError, Occurrence, RunId, SourceTaskId, TaskDefinition, TaskId, TaskKey, Trigger};
+use super::domain::{DefinitionError, Occurrence, RunId, TaskDefinition, TaskId, TaskKey, TaskStreamId, Trigger};
 
 /// The task as its recorded events describe it.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
@@ -108,16 +108,16 @@ impl TryFrom<state::TaskState> for TaskStateView {
         if value == state::TaskState::default() {
             return Ok(Self::default());
         }
-        let task = TaskId::parse(value.task_id.as_deref().ok_or(EvolveError::MissingField("task_id"))?)
-            .map_err(|_| EvolveError::InvalidField("task_id"))?;
-        SourceTaskId::parse_for(
-            value
-                .source_task_id
-                .as_deref()
-                .ok_or(EvolveError::MissingField("source_task_id"))?,
-            &task,
-        )
-        .map_err(|_| EvolveError::InvalidField("source_task_id"))?;
+        let identity = value
+            .identity
+            .as_option()
+            .ok_or(EvolveError::MissingField("identity"))?;
+        if identity.version.as_known() != Some(v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_V1) {
+            return Err(EvolveError::UnknownIdentityVersion);
+        }
+        // Replay preserves the recorded id, even if the key would derive a different id today.
+        TaskId::parse(&identity.id).map_err(|_| EvolveError::InvalidField("identity.id"))?;
+        TaskKey::parse(&identity.key).map_err(|_| EvolveError::InvalidField("identity.key"))?;
         if value.enabled.is_none() {
             return Err(EvolveError::MissingField("enabled"));
         }
@@ -192,7 +192,123 @@ impl Evolve<v1alpha1::TaskEvent> for TaskStateView {
     type Error = EvolveError;
 
     fn evolve(self, event: &v1alpha1::TaskEvent) -> Result<Self, Self::Error> {
-        evolve(self, event)
+        let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
+        let lifecycle = self.lifecycle();
+        let Self(mut state, mut trigger) = self;
+        match case {
+            TaskEventCase::TaskCreated(created) => {
+                if lifecycle != Lifecycle::LIFECYCLE_UNSPECIFIED {
+                    return Err(EvolveError::AlreadyCreated);
+                }
+                return Self::try_from(state::TaskState {
+                    lifecycle: Some(Lifecycle::LIFECYCLE_PRESENT.into()),
+                    identity: created.identity.clone(),
+                    definition: created.definition.clone(),
+                    enabled: Some(created.enabled),
+                    timer_revision: Some(created.timer_revision),
+                    timer_status: pending(),
+                    ..Default::default()
+                });
+            }
+            _ if lifecycle != Lifecycle::LIFECYCLE_PRESENT => return Err(EvolveError::NotPresent),
+            TaskEventCase::TaskUpdated(updated) => {
+                trigger = Some(TaskDefinition::try_from(updated.definition.as_option())?.trigger);
+                state.definition = updated.definition.clone();
+                if updated.timing_changed {
+                    if !(1..u64::MAX).contains(&updated.timer_revision) {
+                        return Err(EvolveError::InvalidField("timer_revision"));
+                    }
+                    state.timer_revision = Some(updated.timer_revision);
+                    state.consumed_sequence = None;
+                    state.timer_status = pending();
+                }
+            }
+            TaskEventCase::TaskEnabled(_) | TaskEventCase::TaskDisabled(_) => {
+                state.enabled = Some(matches!(case, TaskEventCase::TaskEnabled(_)));
+                state.enablement_revision = Some(
+                    state
+                        .enablement_revision
+                        .unwrap_or_default()
+                        .checked_add(1)
+                        .ok_or(EvolveError::InvalidField("enablement_revision"))?,
+                );
+            }
+            TaskEventCase::TaskRemoved(_) => {
+                state.lifecycle = Some(Lifecycle::LIFECYCLE_REMOVED.into());
+                trigger = None;
+                state.definition = MessageField::none();
+                state.active_run = MessageField::none();
+                state.last_run = MessageField::none();
+            }
+            TaskEventCase::TaskThreadBound(bound) => {
+                super::domain::ThreadId::parse(&bound.thread_id).map_err(|_| EvolveError::InvalidField("thread_id"))?;
+                state
+                    .definition
+                    .as_option_mut()
+                    .ok_or(EvolveError::MissingField("definition"))?
+                    .thread_id = Some(bound.thread_id.clone());
+            }
+            TaskEventCase::TaskRunStarted(started) => {
+                RunId::parse(&started.run_id).map_err(|_| EvolveError::InvalidField("run_id"))?;
+                if state.active_run.is_set() {
+                    return Err(EvolveError::InvalidField("active_run"));
+                }
+                let occurrence = match &started.source {
+                    Some(TaskRunStartedSource::Occurrence(occurrence)) => {
+                        state.consumed_sequence = Some(occurrence.sequence);
+                        MessageField::some((**occurrence).clone())
+                    }
+                    Some(TaskRunStartedSource::Manual(_)) => MessageField::none(),
+                    None => return Err(EvolveError::MissingField("source")),
+                };
+                state.run_count = Some(
+                    state
+                        .run_count
+                        .unwrap_or_default()
+                        .checked_add(1)
+                        .ok_or(EvolveError::InvalidField("run_count"))?,
+                );
+                state.active_run = MessageField::some(v1alpha1::TaskRun {
+                    run_id: started.run_id.clone(),
+                    occurrence,
+                    started_at: started.started_at.clone(),
+                    ..Default::default()
+                });
+            }
+            TaskEventCase::TaskRunFinished(finished) => {
+                let mut run = state.active_run.take().ok_or(EvolveError::MissingField("active_run"))?;
+                if run.run_id != finished.run_id {
+                    return Err(EvolveError::InvalidField("run_id"));
+                }
+                run.outcome = Some(finished.outcome);
+                run.finished_at = finished.finished_at.clone();
+                run.error = finished.error.clone();
+                state.last_run = MessageField::some(run);
+            }
+            TaskEventCase::TaskOccurrenceSkipped(skipped) => {
+                state.consumed_sequence = Some(
+                    skipped
+                        .occurrence
+                        .as_option()
+                        .ok_or(EvolveError::MissingField("occurrence"))?
+                        .sequence,
+                );
+            }
+            TaskEventCase::TaskTimerStatusRecorded(recorded) => {
+                if recorded.timer_revision == state.timer_revision.unwrap_or_default() {
+                    let kind = recorded
+                        .status
+                        .as_option()
+                        .and_then(|status| status.kind.as_ref())
+                        .ok_or(EvolveError::MissingField("timer_status"))?;
+                    state.timer_status = recorded.status.clone();
+                    if matches!(kind, TimerStatusKind::Armed(_)) {
+                        state.settled_timer_revision = state.timer_revision;
+                    }
+                }
+            }
+        }
+        Ok(Self(state, trigger))
     }
 }
 
@@ -200,145 +316,6 @@ fn pending() -> MessageField<v1alpha1::TimerStatus, buffa::Inline<v1alpha1::Time
     MessageField::some(v1alpha1::TimerStatus {
         kind: Some(v1alpha1::timer_status::Pending {}.into()),
     })
-}
-
-/// The rule a task id was derived by. Records written before the field existed
-/// were derived under V1.
-fn recorded_identity_version(
-    recorded: Option<&EnumValue<v1alpha1::TaskIdentityVersion>>,
-) -> Result<v1alpha1::TaskIdentityVersion, EvolveError> {
-    let Some(recorded) = recorded else {
-        return Ok(v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_V1);
-    };
-    recorded
-        .as_known()
-        .filter(|version| *version != v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_UNSPECIFIED)
-        .ok_or(EvolveError::UnknownIdentityVersion)
-}
-
-fn evolve(current: TaskStateView, event: &v1alpha1::TaskEvent) -> Result<TaskStateView, EvolveError> {
-    let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
-    let lifecycle = current.lifecycle();
-    let TaskStateView(mut state, mut trigger) = current;
-    if let TaskEventCase::TaskCreated(created) = case {
-        if lifecycle != Lifecycle::LIFECYCLE_UNSPECIFIED {
-            return Err(EvolveError::AlreadyCreated);
-        }
-        return TaskStateView::try_from(state::TaskState {
-            lifecycle: Some(Lifecycle::LIFECYCLE_PRESENT.into()),
-            task_id: Some(created.task_id.clone()),
-            definition: created.definition.clone(),
-            enabled: Some(created.enabled),
-            timer_revision: Some(created.timer_revision),
-            timer_status: pending(),
-            source_task_id: Some(created.source_task_id.clone()),
-            identity_version: Some(recorded_identity_version(created.identity_version.as_ref())?.into()),
-            ..Default::default()
-        });
-    }
-    if lifecycle != Lifecycle::LIFECYCLE_PRESENT {
-        return Err(EvolveError::NotPresent);
-    }
-    match case {
-        TaskEventCase::TaskCreated(_) => return Err(EvolveError::AlreadyCreated),
-        TaskEventCase::TaskUpdated(updated) => {
-            trigger = Some(TaskDefinition::try_from(updated.definition.as_option())?.trigger);
-            state.definition = updated.definition.clone();
-            if updated.timing_changed {
-                if !(1..u64::MAX).contains(&updated.timer_revision) {
-                    return Err(EvolveError::InvalidField("timer_revision"));
-                }
-                state.timer_revision = Some(updated.timer_revision);
-                state.consumed_sequence = None;
-                state.timer_status = pending();
-            }
-        }
-        TaskEventCase::TaskEnabled(_) | TaskEventCase::TaskDisabled(_) => {
-            state.enabled = Some(matches!(case, TaskEventCase::TaskEnabled(_)));
-            state.enablement_revision = Some(
-                state
-                    .enablement_revision
-                    .unwrap_or_default()
-                    .checked_add(1)
-                    .ok_or(EvolveError::InvalidField("enablement_revision"))?,
-            );
-        }
-        TaskEventCase::TaskRemoved(_) => {
-            state.lifecycle = Some(Lifecycle::LIFECYCLE_REMOVED.into());
-            trigger = None;
-            state.definition = MessageField::none();
-            state.active_run = MessageField::none();
-            state.last_run = MessageField::none();
-        }
-        TaskEventCase::TaskThreadBound(bound) => {
-            super::domain::ThreadId::parse(&bound.thread_id).map_err(|_| EvolveError::InvalidField("thread_id"))?;
-            state
-                .definition
-                .as_option_mut()
-                .ok_or(EvolveError::MissingField("definition"))?
-                .thread_id = Some(bound.thread_id.clone());
-        }
-        TaskEventCase::TaskRunStarted(started) => {
-            RunId::parse(&started.run_id).map_err(|_| EvolveError::InvalidField("run_id"))?;
-            if state.active_run.is_set() {
-                return Err(EvolveError::InvalidField("active_run"));
-            }
-            let occurrence = match &started.source {
-                Some(TaskRunStartedSource::Occurrence(occurrence)) => {
-                    state.consumed_sequence = Some(occurrence.sequence);
-                    MessageField::some((**occurrence).clone())
-                }
-                Some(TaskRunStartedSource::Manual(_)) => MessageField::none(),
-                None => return Err(EvolveError::MissingField("source")),
-            };
-            state.run_count = Some(
-                state
-                    .run_count
-                    .unwrap_or_default()
-                    .checked_add(1)
-                    .ok_or(EvolveError::InvalidField("run_count"))?,
-            );
-            state.active_run = MessageField::some(v1alpha1::TaskRun {
-                run_id: started.run_id.clone(),
-                occurrence,
-                started_at: started.started_at.clone(),
-                ..Default::default()
-            });
-        }
-        TaskEventCase::TaskRunFinished(finished) => {
-            let mut run = state.active_run.take().ok_or(EvolveError::MissingField("active_run"))?;
-            if run.run_id != finished.run_id {
-                return Err(EvolveError::InvalidField("run_id"));
-            }
-            run.outcome = Some(finished.outcome);
-            run.finished_at = finished.finished_at.clone();
-            run.error = finished.error.clone();
-            state.last_run = MessageField::some(run);
-        }
-        TaskEventCase::TaskOccurrenceSkipped(skipped) => {
-            state.consumed_sequence = Some(
-                skipped
-                    .occurrence
-                    .as_option()
-                    .ok_or(EvolveError::MissingField("occurrence"))?
-                    .sequence,
-            );
-        }
-        TaskEventCase::TaskTimerStatusRecorded(recorded) => {
-            if recorded.timer_revision == state.timer_revision.unwrap_or_default() {
-                let kind = recorded
-                    .status
-                    .as_option()
-                    .and_then(|status| status.kind.as_ref())
-                    .ok_or(EvolveError::MissingField("timer_status"))?;
-                state.timer_status = recorded.status.clone();
-                if matches!(kind, TimerStatusKind::Armed(_)) {
-                    state.settled_timer_revision = state.timer_revision;
-                }
-            }
-        }
-    }
-    Ok(TaskStateView(state, trigger))
 }
 
 pub(super) fn event(case: impl Into<TaskEventCase>) -> v1alpha1::TaskEvent {
@@ -353,7 +330,11 @@ impl TaskStateView {
     }
 
     /// Whether `occurrence` is one the current timer can still claim.
-    pub(super) fn require_unconsumed(&self, key: &TaskKey, occurrence: &Occurrence) -> Result<(), TaskRefusalError> {
+    pub(super) fn require_unconsumed(
+        &self,
+        key: &TaskStreamId,
+        occurrence: &Occurrence,
+    ) -> Result<(), TaskRefusalError> {
         if occurrence.schedule_id != key.schedule_id(self.timer_revision()) {
             return Err(TaskRefusalError::StaleSchedule);
         }

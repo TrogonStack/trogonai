@@ -1,5 +1,5 @@
 use trogon_decider::testing::TestCase;
-use trogonai_proto::evaluation::bindings::v1alpha1 as v1;
+use trogonai_evaluation_proto::bindings::v1alpha1 as v1;
 
 use super::*;
 use crate::fixtures::*;
@@ -144,8 +144,8 @@ fn rejects_commands_that_miss_required_fields() {
     assert_eq!(build(Some(no_rubric)).unwrap_err().field, "binding.rubric_version_ref");
 
     let mut no_version = binding();
-    no_version.rubric_version_ref = trogonai_proto::evaluation::rubrics::v1alpha1::RubricVersionRef {
-        rubric_id: trogonai_proto::evaluation::rubrics::v1alpha1::RubricId { value: "r".into() }.into(),
+    no_version.rubric_version_ref = trogonai_evaluation_proto::rubrics::v1alpha1::RubricVersionRef {
+        rubric_id: trogonai_evaluation_proto::rubrics::v1alpha1::RubricId { value: "r".into() }.into(),
         version: String::new(),
     }
     .into();

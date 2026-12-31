@@ -32,7 +32,7 @@ use trogonai_t3code_tasks_proto::{StartTaskRunSource, v1alpha1 as wire};
 use uuid::Uuid;
 
 use crate::commands::domain::{
-    Instant, Occurrence, RunError, RunId, SourceTaskId, TaskDefinition, TaskId, TaskKey, ThreadId,
+    Instant, Occurrence, RunError, RunId, TaskDefinition, TaskId, TaskKey, TaskStreamId, ThreadId,
 };
 use crate::commands::state::{TaskOutcome, TaskStateView};
 use crate::commands::{
@@ -62,15 +62,15 @@ pub enum CommandHostError {
 /// A command acts only in the namespace of the principal that sent it.
 pub(crate) struct OwnerOnly;
 
-pub(crate) trait TaskCommand: Decider<StreamId = TaskKey> {
-    fn key(&self) -> &TaskKey;
+pub(crate) trait TaskCommand: Decider<StreamId = TaskStreamId> {
+    fn key(&self) -> &TaskStreamId;
 }
 
 macro_rules! task_commands {
     ($($command:ty),+) => {
         $(impl TaskCommand for $command {
-            fn key(&self) -> &TaskKey {
-                &self.key
+            fn key(&self) -> &TaskStreamId {
+                &self.stream
             }
         })+
     };
@@ -224,17 +224,17 @@ impl Handler {
             .into_iter()
             .filter_map(|name| headers?.get(name).map(|value| (name, value.as_str())));
         let metadata = Headers::from_entries(trace).map_err(invalid)?;
-        let key = |task_id: &str| {
+        let stream = |task_id: &str| {
             TaskId::parse(task_id)
-                .map(|task| TaskKey::new(principal.clone(), task))
+                .map(|task| TaskStreamId::new(principal.clone(), task))
                 .map_err(invalid)
         };
         let kind = input.command().type_.as_str();
         if is_command!(kind, wire::CreateTask) {
             let message: wire::CreateTask = decode(value)?;
-            let key = key(&message.task_id)?;
+            let key = TaskKey::parse(&message.task_key).map_err(invalid)?;
             let command = CreateTask {
-                source_task_id: SourceTaskId::parse_for(&message.source_task_id, key.task_id()).map_err(invalid)?,
+                stream: TaskStreamId::new(principal.clone(), key.task_id()),
                 key,
                 definition: TaskDefinition::try_from(message.definition.as_option()).map_err(invalid)?,
                 enabled: message.enabled,
@@ -243,32 +243,32 @@ impl Handler {
         } else if is_command!(kind, wire::UpdateTask) {
             let message: wire::UpdateTask = decode(value)?;
             let command = UpdateTask {
-                key: key(&message.task_id)?,
+                stream: stream(&message.task_id)?,
                 definition: TaskDefinition::try_from(message.definition.as_option()).map_err(invalid)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
         } else if is_command!(kind, wire::EnableTask) {
             let message: wire::EnableTask = decode(value)?;
             let command = EnableTask {
-                key: key(&message.task_id)?,
+                stream: stream(&message.task_id)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
         } else if is_command!(kind, wire::DisableTask) {
             let message: wire::DisableTask = decode(value)?;
             let command = DisableTask {
-                key: key(&message.task_id)?,
+                stream: stream(&message.task_id)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
         } else if is_command!(kind, wire::RemoveTask) {
             let message: wire::RemoveTask = decode(value)?;
             let command = RemoveTask {
-                key: key(&message.task_id)?,
+                stream: stream(&message.task_id)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
         } else if is_command!(kind, wire::BindTaskThread) {
             let message: wire::BindTaskThread = decode(value)?;
             let command = BindTaskThread {
-                key: key(&message.task_id)?,
+                stream: stream(&message.task_id)?,
                 thread_id: ThreadId::parse(&message.thread_id).map_err(invalid)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
@@ -282,7 +282,7 @@ impl Handler {
                 None => return Err(invalid(std::io::Error::other("run source is missing"))),
             };
             let command = StartTaskRun {
-                key: key(&message.task_id)?,
+                stream: stream(&message.task_id)?,
                 run_id: RunId::parse(&message.run_id).map_err(invalid)?,
                 source,
                 started_at: Instant::from_proto(message.started_at.as_option()).map_err(invalid)?,
@@ -296,7 +296,7 @@ impl Handler {
                 _ => return Err(invalid(std::io::Error::other("run outcome is unspecified"))),
             };
             let command = FinishTaskRun {
-                key: key(&message.task_id)?,
+                stream: stream(&message.task_id)?,
                 run_id: RunId::parse(&message.run_id).map_err(invalid)?,
                 succeeded,
                 error: message
@@ -311,7 +311,7 @@ impl Handler {
         } else if is_command!(kind, wire::SkipTaskOccurrence) {
             let message: wire::SkipTaskOccurrence = decode(value)?;
             let command = SkipTaskOccurrence {
-                key: key(&message.task_id)?,
+                stream: stream(&message.task_id)?,
                 occurrence: Occurrence::try_from(message.occurrence.as_option()).map_err(invalid)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
@@ -326,7 +326,7 @@ impl Handler {
     /// The acceptance this command already has, when this is a retry of it.
     async fn accepted(
         &self,
-        key: &TaskKey,
+        key: &TaskStreamId,
         command_id: CommandId,
         digest: &str,
     ) -> Result<Option<DecideResponse>, Status> {
@@ -420,7 +420,7 @@ impl Handler {
                         status::faulted(FaultClass::UnsatisfiablePrecondition, &error)
                     }
                     CommandError::Store(StoreError::Append(error))
-                        if <EventStore as StreamAppend<TaskKey>>::classify_append_failure(&self.store, &error)
+                        if <EventStore as StreamAppend<TaskStreamId>>::classify_append_failure(&self.store, &error)
                             == AppendFailure::WriteConflict =>
                     {
                         status::faulted(FaultClass::Conflict, &error)

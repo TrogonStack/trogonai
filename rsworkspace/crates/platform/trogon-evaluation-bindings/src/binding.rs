@@ -1,6 +1,6 @@
 use crate::error::CommandInvalidError;
-use trogonai_proto::evaluation::bindings::v1alpha1::EvaluationBinding;
-use trogonai_proto::policy::subjects::v1alpha1::__buffa::oneof::policy_subject::Subject;
+use trogonai_evaluation_proto::bindings::v1alpha1::EvaluationBinding;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::__buffa::oneof::policy_subject::Subject;
 
 pub(super) fn checked_binding_id(binding: &EvaluationBinding) -> Result<&str, CommandInvalidError> {
     let binding_id = binding

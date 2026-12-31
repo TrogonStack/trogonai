@@ -8,11 +8,11 @@ use trogon_decider_runtime::{
     EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom,
     ReadStreamRequest, StoreError, StreamAppend, StreamPosition, StreamRead, Terminal, WritePrecondition,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
     ClearEgressPermission, EgressPermissionCleared, EgressPermissionInitialized, EgressPermissionPolicy,
     EgressPermissionSet, InitializeEgressPermission, SetEgressPermission,
 };
-use trogonai_proto::policy::subjects::v1alpha1::PolicySubject;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject;
 
 use crate::{EgressDestination, Subject};
 

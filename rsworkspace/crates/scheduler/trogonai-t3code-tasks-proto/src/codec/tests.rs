@@ -44,7 +44,11 @@ fn an_empty_envelope_does_not_encode() {
 #[test]
 fn a_state_snapshot_round_trips() {
     let state = state_v1alpha1::TaskState {
-        task_id: Some("task-1".into()),
+        identity: buffa::MessageField::some(v1alpha1::TaskIdentity {
+            id: "tsk_0190b6a0-0000-7000-8000-000000000001".into(),
+            key: "scheduled-task:one".into(),
+            version: v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_V1.into(),
+        }),
         run_count: Some(3),
         ..Default::default()
     };

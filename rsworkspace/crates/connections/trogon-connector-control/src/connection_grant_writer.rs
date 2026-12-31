@@ -29,15 +29,15 @@ use trogon_decider_runtime::{
     EventPayloadError, EventType as _, ReadFrom, ReadStreamRequest, ReplayLimit, StoreError, StreamEvent,
     StreamPosition, StreamRead as _,
 };
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
 use trogonai_proto::connections::admission::v1alpha1::ResolvedConnectionUse;
 use trogonai_proto::connections::grants::state::v1alpha1 as state_v1;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use crate::connection_grants::workload::{
     self, WorkloadCaller, WorkloadGrantCommand, WorkloadGrantError, WorkloadGrantFacts, WorkloadGrantRenewal,

@@ -1,6 +1,6 @@
 use crate::binding::{checked_binding_id, judge_is_subject};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogonai_proto::evaluation::bindings::v1alpha1::{self as v1, EvaluationBinding};
+use trogonai_evaluation_proto::bindings::v1alpha1::{self as v1, EvaluationBinding};
 
 use crate::error::{CommandInvalidError, EvaluationBindingDecideError};
 use crate::facts::{JudgeScope, RubricVersionStanding};

@@ -8,9 +8,9 @@ use trogon_credential_domain::{
 };
 use trogon_std::time::SystemClock;
 use trogon_std::uuid::UuidV7Generator;
-use trogonai_proto::platform::audit::v1::audit_actor::{Kind, ServiceActor};
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
-use trogonai_proto::platform::audit::v1::{AuditDecision, CredentialUseKind, GatewaySurface};
+use trogonai_platform_audit_proto::v1::audit_actor::{Kind, ServiceActor};
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
+use trogonai_platform_audit_proto::v1::{AuditDecision, CredentialUseKind, GatewaySurface};
 
 use super::*;
 use crate::fixtures::{CORRELATION_ID, OWNER, RUNTIME_SERVICE, identity, request, tenant};

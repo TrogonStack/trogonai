@@ -3,13 +3,13 @@ edition = "2024";
 package trogonai.t3code.tasks.state.v1alpha1;
 
 import "trogonai/t3code/tasks/v1alpha1/task_definition.proto";
-import "trogonai/t3code/tasks/v1alpha1/task_identity_version.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_identity.proto";
 import "trogonai/t3code/tasks/v1alpha1/task_run.proto";
 import "trogonai/t3code/tasks/v1alpha1/timer_status.proto";
 
 message TaskState {
   Lifecycle lifecycle = 1;
-  string task_id = 2;
+  trogonai.t3code.tasks.v1alpha1.TaskIdentity identity = 2;
   trogonai.t3code.tasks.v1alpha1.TaskDefinition definition = 3;
   bool enabled = 4;
   // Increments when the timing changes. Names the current timer.
@@ -24,10 +24,6 @@ message TaskState {
   trogonai.t3code.tasks.v1alpha1.TaskRun active_run = 10;
   trogonai.t3code.tasks.v1alpha1.TaskRun last_run = 11;
   uint64 run_count = 12;
-  // What task_id was derived from.
-  string source_task_id = 13;
-  // The rule task_id was derived by. Absent means V1.
-  trogonai.t3code.tasks.v1alpha1.TaskIdentityVersion identity_version = 14;
 
   enum Lifecycle {
     LIFECYCLE_UNSPECIFIED = 0;

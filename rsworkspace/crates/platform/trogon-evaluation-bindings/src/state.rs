@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use trogon_decider::{Evolve, Terminal};
-use trogonai_proto::evaluation::bindings::v1alpha1::EvaluationBindingEvent;
-use trogonai_proto::evaluation::bindings::{EvaluationBindingEventCase, v1alpha1::EvaluationBinding};
+use trogonai_evaluation_proto::bindings::v1alpha1::EvaluationBindingEvent;
+use trogonai_evaluation_proto::bindings::{EvaluationBindingEventCase, v1alpha1::EvaluationBinding};
 
 use crate::binding::{checked_binding_id, judge_is_subject};
 use crate::error::EvaluationBindingEvolveError;

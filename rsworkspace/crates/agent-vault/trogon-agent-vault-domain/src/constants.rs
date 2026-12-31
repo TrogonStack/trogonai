@@ -1,14 +1,5 @@
 //! Crate-wide constants.
 
-use uuid::Uuid;
-
-/// Namespace of every derived `VaultId` and `GrantId` (ADR#0119, section 3).
-///
-/// Fixed forever: changing it would give every existing vault and grant a new
-/// id, so each owner would get a second vault and each live grant would be
-/// granted again on an empty stream.
-pub const AGENT_VAULT_ID_NAMESPACE: Uuid = Uuid::from_bytes(*b"trogonai-agentv1");
-
 /// The reason space Agent Vault owns, as `ErrorInfo.domain` next to each
 /// error's `reason_code()`. The proto package of the events.
 pub const AGENT_VAULT_ERROR_DOMAIN: &str = "trogonai.agent_vault.v1alpha1";

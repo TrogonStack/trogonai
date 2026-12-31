@@ -6,13 +6,16 @@
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct CreateTask {
-    /// Field 1: `task_id`
+    /// T3 Code's own name for the task. The service derives the task id from it and
+    /// returns both in TaskCreated.
+    ///
+    /// Field 1: `task_key`
     #[serde(
-        rename = "taskId",
-        alias = "task_id",
+        rename = "taskKey",
+        alias = "task_key",
         with = "::buffa::json_helpers::proto_string"
     )]
-    pub task_id: ::buffa::alloc::string::String,
+    pub task_key: ::buffa::alloc::string::String,
     /// Field 2: `definition`
     #[serde(rename = "definition")]
     pub definition: ::buffa::MessageField<
@@ -22,24 +25,13 @@ pub struct CreateTask {
     /// Field 3: `enabled`
     #[serde(rename = "enabled", with = "::buffa::json_helpers::proto_bool")]
     pub enabled: bool,
-    /// T3 Code's own id for the task. task_id must be `tsk_` followed by the
-    /// UUIDv5 of this value in the namespace a4e8d9f2-6c1b-4f0e-9b57-3d2a81c6e5f4.
-    ///
-    /// Field 4: `source_task_id`
-    #[serde(
-        rename = "sourceTaskId",
-        alias = "source_task_id",
-        with = "::buffa::json_helpers::proto_string"
-    )]
-    pub source_task_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for CreateTask {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("CreateTask")
-            .field("task_id", &self.task_id)
+            .field("task_key", &self.task_key)
             .field("definition", &self.definition)
             .field("enabled", &self.enabled)
-            .field("source_task_id", &self.source_task_id)
             .finish()
     }
 }
@@ -70,7 +62,7 @@ impl ::buffa::Message for CreateTask {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.task_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.task_key) as u64;
         if self.definition.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.definition.compute_size(__cache);
@@ -80,7 +72,6 @@ impl ::buffa::Message for CreateTask {
                     + inner_size as u64;
         }
         size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.source_task_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -90,7 +81,7 @@ impl ::buffa::Message for CreateTask {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.task_id, buf);
+        ::buffa::types::put_string_field(1u32, &self.task_key, buf);
         if self.definition.is_set() {
             ::buffa::types::put_len_delimited_header(
                 2u32,
@@ -100,7 +91,6 @@ impl ::buffa::Message for CreateTask {
             self.definition.write_to(__cache, buf);
         }
         ::buffa::types::put_bool_field(3u32, self.enabled, buf);
-        ::buffa::types::put_string_field(4u32, &self.source_task_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -118,7 +108,7 @@ impl ::buffa::Message for CreateTask {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.task_id, buf)?;
+                ::buffa::types::merge_string(&mut self.task_key, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -138,13 +128,6 @@ impl ::buffa::Message for CreateTask {
                 )?;
                 self.enabled = ::buffa::types::decode_bool(buf)?;
             }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.source_task_id, buf)?;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -152,10 +135,9 @@ impl ::buffa::Message for CreateTask {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.task_id.clear();
+        self.task_key.clear();
         self.definition = ::buffa::MessageField::none();
         self.enabled = false;
-        self.source_task_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for CreateTask {

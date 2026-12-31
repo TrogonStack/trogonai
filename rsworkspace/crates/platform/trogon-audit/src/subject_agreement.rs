@@ -7,9 +7,9 @@
 
 use crate::credential_activation_facts::CredentialActivationFacts;
 use crate::workload_peer_facts::WorkloadPeerEvidenceFacts;
-use trogonai_proto::platform::audit::v1::audit_actor::Kind;
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
-use trogonai_proto::platform::audit::v1::{
+use trogonai_platform_audit_proto::v1::audit_actor::Kind;
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
+use trogonai_platform_audit_proto::v1::{
     AuditClass, AuditDecision, AuditRecord, ChangeKind, CredentialUseKind, EnforcementMode, GatewaySurface,
     WriterLifecycleKind,
 };

@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 use buffa::Message;
 use trogon_audit::{AuditStream, JetStreamSink, ensure_audit_stream};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::platform::audit::v1::AuditRecord;
+use trogonai_platform_audit_proto::v1::AuditRecord;
 
 use super::{audit_over, denial, release};
 use crate::ReleaseAudit;

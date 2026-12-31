@@ -43,7 +43,7 @@ trogon-std = { workspace = true, features = ["signal", "tls", "uuid"] }
 trogon-telemetry = { workspace = true }
 trogon-workload-identity = { workspace = true }
 trogon-workload-registration = { workspace = true }
-trogonai-proto = { workspace = true, features = ["audit"] }
+trogonai-identity-proto = { workspace = true }
 x509-parser = { workspace = true }
 
 [dev-dependencies]
@@ -57,5 +57,5 @@ tracing-subscriber = { workspace = true }
 trogon-audit = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
-trogonai-proto = { workspace = true, features = ["audit"] }
+trogonai-platform-audit-proto = { workspace = true }
 trogon-workload-identity = { workspace = true, features = ["test-support"] }

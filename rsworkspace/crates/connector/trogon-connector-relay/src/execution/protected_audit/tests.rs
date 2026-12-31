@@ -18,6 +18,7 @@ use trogon_secrets_service::broker::admission::{
     InvocationQuery,
 };
 use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentRevisionRef};
 use trogonai_proto::connections::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, ModelInferenceUse, ProviderRequestAbsence, WorkloadUse,
@@ -34,9 +35,8 @@ use trogonai_proto::connections::types::v1alpha1::{
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::{ConnectionAuditWriterAdapter, RelayJournalCorrelation};
 use crate::execution::AcceptanceAcknowledgement;

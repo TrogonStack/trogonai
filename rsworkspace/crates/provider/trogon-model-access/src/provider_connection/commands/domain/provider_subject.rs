@@ -1,6 +1,6 @@
 use std::fmt;
 
-use trogonai_proto::model_access::provider_connections::v1alpha1;
+use trogonai_model_access_proto::provider_connections::v1alpha1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProviderSubject(String);

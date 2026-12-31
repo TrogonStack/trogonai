@@ -80,15 +80,29 @@ A task id is written `tsk_<uuid>` and a run id `run_<uuid>`, with the UUID in
 lowercase hyphenated form. Any other form is refused. Project and thread ids are
 T3 Code's own and can be any text.
 
-`CreateTask` also takes a `source_task_id`, T3 Code's own id for the task, such as
-`scheduled-task:<id>`. The task id must be the UUIDv5 of that value in the
-namespace `a4e8d9f2-6c1b-4f0e-9b57-3d2a81c6e5f4`, and any other pair is refused. The
-same source id therefore always gives the same task, so repeating a create or an import
-cannot duplicate one. The hash cannot be reversed, so the service records
-`source_task_id` with the task, never changes it and returns it from `GetTask` and
-`ListTasks`.
+`CreateTask` takes a `task_key`, T3 Code's own name for the task, such as
+`scheduled-task:<id>`. It can be any text and is unique within its owner. The service
+derives the task id from it and records both with the rule it used, following
+[ADR#0529748013](https://github.com/straw-hat-team/adr/blob/main/src/adrs/0529748013/README.md).
+`TaskCreated`, `GetTask` and `ListTasks` return them as the task's identity.
 
-Times, time zones, task ids and run ids come from the caller. `launch` is stored and
+```json
+{
+  "identity": {
+    "id": "tsk_0b84cdde-fedb-579c-8851-72e59ce00dab",
+    "key": "scheduled-task:one",
+    "version": 1
+  }
+}
+```
+
+The same key always gives the same id, so repeating a create or an import answers
+`TASK_ALREADY_EXISTS` instead of adding a second task. Later commands name the task by
+its id. `GetTask` also accepts the key. `TaskIdentityVersion` documents each rule. An
+identity never changes, and a new rule needs a way to find tasks created under the
+earlier ones by their key before it is used.
+
+Times, time zones, task keys and run ids come from the caller. `launch` is stored and
 returned as sent.
 
 Refusals are `FAILED_PRECONDITION` with `ErrorInfo.domain`
@@ -164,7 +178,7 @@ Removing a task's timer is retried until the scheduler accepts it.
 
 ## Limits
 
-- A source task id holds 1 KiB, a title 512 bytes, a prompt 64 KiB, `launch` 32 KiB encoded, a run
+- A task key holds 1 KiB, a title 512 bytes, a prompt 64 KiB, `launch` 32 KiB encoded, a run
   error 4 KiB, and a project or thread id 256 bytes. An interval is between 60 seconds and 366
   days.
 - `ListTasks` is not paged. A reply above the NATS payload limit answers

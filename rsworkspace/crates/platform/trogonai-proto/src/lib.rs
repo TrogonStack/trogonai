@@ -8,14 +8,7 @@
         reason = "buffa-codegen emits each message's view module beside the message it views, so the generated tree is cyclic by construction and is not edited here"
     )
 )]
-#[cfg(any(
-    feature = "domain-codegen",
-    feature = "policy",
-    feature = "model-access",
-    feature = "audit",
-    feature = "secrets-exchange",
-    feature = "evaluation"
-))]
+#[cfg(any(feature = "domain-codegen", feature = "secrets-exchange"))]
 mod r#gen;
 
 #[cfg(feature = "domain-codegen")]
@@ -56,41 +49,32 @@ pub use trogonai_base_proto::trogon::nats;
     feature = "schedules",
     feature = "decider",
     feature = "grpc-nats-micro",
-    feature = "policy"
+    feature = "secrets-exchange"
 ))]
 pub mod google;
 
-#[cfg(any(feature = "policy", feature = "evaluation"))]
+#[cfg(feature = "secrets-exchange")]
 pub mod policy;
 
-#[cfg(feature = "model-access")]
-pub use crate::r#gen::trogonai::model_access;
-
-#[cfg(any(feature = "audit", feature = "policy"))]
-pub mod platform;
-
-#[cfg(any(feature = "audit", feature = "credential-broker", feature = "evaluation"))]
-pub use crate::r#gen::trogonai::session;
+#[cfg(feature = "secrets-exchange")]
+pub use trogonai_identity_proto::trogonai::platform;
 
 #[cfg(feature = "secrets-exchange")]
 pub mod secrets;
 
-#[cfg(feature = "evaluation")]
-pub mod evaluation;
-
-#[cfg(any(feature = "policy", feature = "model-access"))]
+#[cfg(feature = "secrets-exchange")]
 pub mod connections;
 
 #[cfg(feature = "credential-broker")]
 pub use trogonai_identity_proto::trogonai::tools;
 
-#[cfg(any(feature = "policy", feature = "model-access"))]
+#[cfg(feature = "secrets-exchange")]
 pub use trogonai_identity_proto::trogonai::projects;
 
-#[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
+#[cfg(feature = "secrets-exchange")]
 pub use trogonai_base_proto::trogon::hierarchy;
 
-#[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
+#[cfg(feature = "secrets-exchange")]
 pub use trogonai_identity_proto::trogonai::agents;
 
 #[cfg(feature = "grpc-nats-micro")]
@@ -99,13 +83,5 @@ pub use trogonai_base_proto::trogonai::grpc_nats_micro;
 #[cfg(feature = "schedules")]
 pub use trogonai_scheduler_proto::{EventDecodeError, decode_event_to_json};
 
-#[cfg(all(
-    test,
-    any(
-        feature = "policy",
-        feature = "model-access",
-        feature = "audit",
-        feature = "secrets-exchange"
-    )
-))]
+#[cfg(all(test, feature = "secrets-exchange"))]
 mod codec_conformance_tests;

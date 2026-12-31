@@ -26,8 +26,10 @@ pub struct ResolveConnectionDeclarationsRequest {
     /// Field 2: `session_id`
     #[serde(rename = "sessionId", alias = "session_id")]
     pub session_id: ::buffa::MessageField<
-        super::super::super::session::sessions::v1alpha1::SessionId,
-        ::buffa::Inline<super::super::super::session::sessions::v1alpha1::SessionId>,
+        ::trogonai_session_references_proto::trogonai::session::sessions::v1alpha1::SessionId,
+        ::buffa::Inline<
+            ::trogonai_session_references_proto::trogonai::session::sessions::v1alpha1::SessionId,
+        >,
     >,
     /// The revision whose declarations these are and whose Agent is the permit
     /// subject.

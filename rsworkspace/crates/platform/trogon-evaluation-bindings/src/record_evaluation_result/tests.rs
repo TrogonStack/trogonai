@@ -1,6 +1,6 @@
 use trogon_decider::testing::TestCase;
-use trogonai_proto::agents::agents::v1alpha1::PlatformComponent;
-use trogonai_proto::evaluation::bindings::v1alpha1 as v1;
+use trogonai_evaluation_proto::bindings::v1alpha1 as v1;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::PlatformComponent;
 
 use super::*;
 use crate::facts::FindingEvidence;

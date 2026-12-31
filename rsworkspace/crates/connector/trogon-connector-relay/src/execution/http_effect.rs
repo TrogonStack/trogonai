@@ -14,11 +14,11 @@ use std::time::{Duration, SystemTime};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::connections::catalog::v1alpha1::{ProxyProfile, credential_injection::Placement};
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionGrantRef, CredentialRoleName, HttpRequestRestrictions, HttpTransportProfile, InvocationId, ProxyBinding,
 };
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use zeroize::Zeroizing;
 
 use super::http_admission::HttpAdmissionRequest;

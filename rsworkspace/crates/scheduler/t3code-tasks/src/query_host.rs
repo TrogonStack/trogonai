@@ -12,12 +12,13 @@ use trogon_decider_nats_server::{
 };
 use trogon_decider_runtime::CommandPrincipal;
 use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_t3code_tasks_proto::GetTaskRequestTask;
 use trogonai_t3code_tasks_proto::queries_v1alpha1::{
     GetTaskRequest, GetTaskResponse, ListTasksRequest, ListTasksResponse, TaskSummary, TaskView,
 };
 
 use crate::commands::TaskRefusalError;
-use crate::commands::domain::{TaskId, TaskKey};
+use crate::commands::domain::{TaskId, TaskKey, TaskStreamId};
 use crate::commands::state::TaskStateView;
 use crate::constants::{ERROR_DOMAIN, GET_TASK, LIST_TASKS, PREFIX, QUERY_CONCURRENCY, QUERY_SERVICE, QUEUE_GROUP};
 use crate::projection::{Tasks, row_state};
@@ -148,10 +149,19 @@ impl Handler {
             Ok(input) => input,
             Err(error) => return QueryReply::invalid_request(&error),
         };
-        let key = match TaskId::parse(&input.task_id) {
-            Ok(task) => TaskKey::new(principal.clone(), task),
-            Err(error) => return QueryReply::invalid_request(&error),
+        let task = match &input.task {
+            Some(GetTaskRequestTask::TaskId(id)) => match TaskId::parse(id) {
+                Ok(task) => task,
+                Err(error) => return QueryReply::invalid_request(&error),
+            },
+            // Only one rule has ever assigned ids, so the key still leads to its task.
+            Some(GetTaskRequestTask::TaskKey(key)) => match TaskKey::parse(key) {
+                Ok(key) => key.task_id(),
+                Err(error) => return QueryReply::invalid_request(&error),
+            },
+            None => return QueryReply::invalid_request(&std::io::Error::other("no task is named")),
         };
+        let key = TaskStreamId::new(principal.clone(), task);
         let row = match self.tasks.refresh(&key).await {
             Ok(row) => row,
             Err(error) => return unavailable(error),
@@ -187,9 +197,9 @@ impl Handler {
     }
 }
 
-fn view(key: &TaskKey, state: &TaskStateView, revision: u64) -> TaskView {
+fn view(key: &TaskStreamId, state: &TaskStateView, revision: u64) -> TaskView {
     TaskView {
-        task_id: key.task_id().to_string(),
+        identity: state.identity.clone(),
         definition: state.definition.clone(),
         enabled: state.enabled(),
         schedule_id: key.schedule_id(state.timer_revision()).to_string(),
@@ -198,14 +208,13 @@ fn view(key: &TaskKey, state: &TaskStateView, revision: u64) -> TaskView {
         last_run: state.last_run.clone(),
         run_count: state.run_count(),
         revision,
-        source_task_id: state.source_task_id.clone().unwrap_or_default(),
     }
 }
 
 fn summary(task: TaskView) -> TaskSummary {
     let definition = task.definition.as_option().cloned().unwrap_or_default();
     TaskSummary {
-        task_id: task.task_id,
+        identity: task.identity,
         title: definition.title,
         project_id: definition.project_id,
         thread_id: definition.thread_id,
@@ -217,7 +226,6 @@ fn summary(task: TaskView) -> TaskSummary {
         last_run: task.last_run,
         run_count: task.run_count,
         revision: task.revision,
-        source_task_id: task.source_task_id,
     }
 }
 

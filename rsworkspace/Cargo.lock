@@ -117,7 +117,7 @@ dependencies = [
  "trogon-semconv",
  "trogon-std",
  "trogon-telemetry",
- "trogonai-proto",
+ "trogonai-platform-audit-proto",
  "uuid",
 ]
 
@@ -9169,7 +9169,9 @@ dependencies = [
  "buffa-descriptor",
  "proc-macro2",
  "quote",
+ "trogonai-base-proto",
  "trogonai-proto",
+ "uuid",
 ]
 
 [[package]]
@@ -12810,7 +12812,10 @@ dependencies = [
  "tracing",
  "trogon-nats",
  "trogon-std",
- "trogonai-proto",
+ "trogonai-base-proto",
+ "trogonai-identity-proto",
+ "trogonai-platform-audit-proto",
+ "trogonai-session-references-proto",
  "uuid",
 ]
 
@@ -12891,7 +12896,9 @@ dependencies = [
  "trogon-decider-runtime",
  "trogon-nats",
  "trogonai-identity-proto",
+ "trogonai-policy-proto",
  "trogonai-proto",
+ "trogonai-session-references-proto",
 ]
 
 [[package]]
@@ -12924,7 +12931,9 @@ dependencies = [
  "trogon-policy-eval",
  "trogon-project-membership-domain",
  "trogon-proto-preflight",
+ "trogonai-policy-proto",
  "trogonai-proto",
+ "trogonai-session-references-proto",
  "url",
  "uuid",
  "zeroize",
@@ -12972,7 +12981,9 @@ dependencies = [
  "trogon-secrets-service",
  "trogon-std",
  "trogonai-identity-proto",
+ "trogonai-policy-proto",
  "trogonai-proto",
+ "trogonai-session-references-proto",
  "uuid",
  "zeroize",
 ]
@@ -13009,7 +13020,7 @@ dependencies = [
  "trogon-std",
  "trogonai-base-proto",
  "trogonai-nats-administration-proto",
- "trogonai-proto",
+ "trogonai-platform-audit-proto",
  "url",
 ]
 
@@ -13304,7 +13315,8 @@ dependencies = [
  "trogon-telemetry",
  "trogon-workload-identity",
  "trogon-workload-registration",
- "trogonai-proto",
+ "trogonai-identity-proto",
+ "trogonai-platform-audit-proto",
  "x509-parser",
 ]
 
@@ -13315,7 +13327,10 @@ dependencies = [
  "buffa",
  "thiserror 2.0.21",
  "trogon-decider",
- "trogonai-proto",
+ "trogonai-base-proto",
+ "trogonai-evaluation-proto",
+ "trogonai-identity-proto",
+ "trogonai-session-references-proto",
 ]
 
 [[package]]
@@ -13328,7 +13343,9 @@ dependencies = [
  "tokio",
  "trogon-decider-nats",
  "trogon-decider-runtime",
- "trogonai-proto",
+ "trogonai-evaluation-proto",
+ "trogonai-identity-proto",
+ "trogonai-session-references-proto",
  "uuid",
 ]
 
@@ -13656,6 +13673,8 @@ dependencies = [
  "trogonai-harness-session",
  "trogonai-harness-types",
  "trogonai-harness-wasmtime-host",
+ "trogonai-model-access-proto",
+ "trogonai-policy-proto",
  "trogonai-proto",
  "url",
  "uuid",
@@ -13824,7 +13843,10 @@ dependencies = [
  "thiserror 2.0.21",
  "trogon-decider-runtime",
  "trogon-std",
- "trogonai-proto",
+ "trogonai-base-proto",
+ "trogonai-connection-types-proto",
+ "trogonai-identity-proto",
+ "trogonai-policy-proto",
 ]
 
 [[package]]
@@ -13950,6 +13972,9 @@ dependencies = [
  "trogonai-harness-contracts",
  "trogonai-harness-gateway",
  "trogonai-harness-host",
+ "trogonai-model-access-proto",
+ "trogonai-platform-audit-proto",
+ "trogonai-policy-proto",
  "trogonai-proto",
  "url",
  "uuid",
@@ -14364,7 +14389,7 @@ dependencies = [
  "trogon-wag-issuer",
  "trogon-workload-identity",
  "trogon-workload-registration",
- "trogonai-proto",
+ "trogonai-identity-proto",
  "uuid",
 ]
 
@@ -16046,7 +16071,11 @@ dependencies = [
  "trogon-std",
  "trogonai-gateway-proto",
  "trogonai-key-custody-proto",
+ "trogonai-model-access-proto",
+ "trogonai-platform-audit-proto",
+ "trogonai-policy-proto",
  "trogonai-proto",
+ "trogonai-session-references-proto",
  "url",
  "uuid",
  "zeroize",
@@ -16406,7 +16435,8 @@ dependencies = [
  "trogon-nats",
  "trogon-std",
  "trogon-workload-identity",
- "trogonai-proto",
+ "trogonai-identity-proto",
+ "trogonai-platform-audit-proto",
 ]
 
 [[package]]
@@ -16550,8 +16580,20 @@ dependencies = [
  "buffa",
  "buffa-types",
  "serde",
+ "serde_json",
  "trogonai-base-proto",
  "trogonai-identity-proto",
+]
+
+[[package]]
+name = "trogonai-evaluation-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "serde",
+ "trogonai-identity-proto",
+ "trogonai-session-references-proto",
 ]
 
 [[package]]
@@ -18067,6 +18109,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-model-access-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "serde",
+ "serde_json",
+ "trogonai-base-proto",
+ "trogonai-connection-types-proto",
+ "trogonai-identity-proto",
+ "trogonai-session-references-proto",
+]
+
+[[package]]
 name = "trogonai-nats-administration-proto"
 version = "0.1.0"
 dependencies = [
@@ -18084,6 +18140,31 @@ dependencies = [
  "serde_json",
  "trogon-decider-codec",
  "trogon-decider-runtime",
+]
+
+[[package]]
+name = "trogonai-platform-audit-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "serde",
+ "serde_json",
+ "trogonai-base-proto",
+ "trogonai-identity-proto",
+ "trogonai-session-references-proto",
+]
+
+[[package]]
+name = "trogonai-policy-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "serde",
+ "trogonai-base-proto",
+ "trogonai-connection-types-proto",
+ "trogonai-identity-proto",
 ]
 
 [[package]]
@@ -18112,7 +18193,9 @@ dependencies = [
  "trogonai-connection-types-proto",
  "trogonai-identity-proto",
  "trogonai-key-custody-proto",
+ "trogonai-policy-proto",
  "trogonai-scheduler-proto",
+ "trogonai-session-references-proto",
 ]
 
 [[package]]
@@ -18135,6 +18218,14 @@ dependencies = [
  "thiserror 2.0.21",
  "trogon-decider-codec",
  "trogonai-base-proto",
+]
+
+[[package]]
+name = "trogonai-session-references-proto"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "serde",
 ]
 
 [[package]]

@@ -27,7 +27,7 @@ pub struct GrantVaultUse {
 impl GrantVaultUse {
     pub fn new(evidence: GrantEvidence, agent_id: AgentId, use_kind: UseKind) -> Self {
         Self {
-            grant_id: GrantId::for_use(evidence.item_id(), &agent_id, use_kind),
+            grant_id: GrantId::derive(evidence.item_id(), use_kind, &agent_id),
             evidence,
             agent_id,
             use_kind,

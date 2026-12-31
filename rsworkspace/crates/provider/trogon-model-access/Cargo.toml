@@ -10,7 +10,7 @@ publish = false
 workspace = true
 
 [features]
-test-support = []
+test-support = ["dep:trogonai-policy-proto"]
 
 [dependencies]
 async-nats = { workspace = true }
@@ -56,7 +56,9 @@ trogonai-harness-host = { workspace = true }
 trogonai-harness-types = { workspace = true }
 trogonai-harness-session = { workspace = true }
 trogonai-harness-wasmtime-host = { workspace = true }
-trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro", "model-access", "secrets-exchange"] }
+trogonai-model-access-proto = { workspace = true }
+trogonai-policy-proto = { workspace = true, optional = true }
+trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro", "secrets-exchange"] }
 url = { workspace = true }
 uuid = { workspace = true }
 webpki-roots = { workspace = true }
@@ -77,3 +79,4 @@ trogon-secrets-client = { workspace = true, features = ["test-support"] }
 trogon-secrets-service = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
 trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-policy-proto = { workspace = true }

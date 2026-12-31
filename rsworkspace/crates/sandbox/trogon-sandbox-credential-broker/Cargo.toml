@@ -48,7 +48,7 @@ uuid = { workspace = true }
 [dev-dependencies]
 buffa = { workspace = true }
 buffa-types = { workspace = true }
-trogonai-proto = { workspace = true, features = ["audit"] }
+trogonai-identity-proto = { workspace = true }
 trogon-key-management = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "process", "io-util", "net"] }
 trogon-nats = { workspace = true, features = ["test-support"] }

@@ -1,13 +1,13 @@
 use std::num::NonZeroU32;
 
-use trogonai_proto::agents::agents::v1alpha1::{AgentId, PlatformComponent};
-use trogonai_proto::evaluation::bindings::v1alpha1::{
+use trogonai_evaluation_proto::bindings::v1alpha1::{
     EvaluationBinding, EvaluationBindingEvent, EvaluationBindingId, EvaluationResultId, EvaluationResultRecorded,
     Finding, FindingTarget, RubricBound, RubricUnbound,
 };
-use trogonai_proto::evaluation::bindings::{EvaluationBindingEventCase, FindingTargetCase};
-use trogonai_proto::evaluation::rubrics::v1alpha1::{RubricId, RubricVersionRef};
-use trogonai_proto::session::sessions::v1alpha1::{SessionId, SessionPositionRef};
+use trogonai_evaluation_proto::bindings::{EvaluationBindingEventCase, FindingTargetCase};
+use trogonai_evaluation_proto::rubrics::v1alpha1::{RubricId, RubricVersionRef};
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::{AgentId, PlatformComponent};
+use trogonai_session_references_proto::sessions::v1alpha1::{SessionId, SessionPositionRef};
 
 use super::{FindingRecurrenceProjection, RecurrenceTarget};
 use crate::rubric_key::RubricKey;

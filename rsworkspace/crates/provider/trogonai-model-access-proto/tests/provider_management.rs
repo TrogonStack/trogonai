@@ -1,18 +1,16 @@
-#![cfg(feature = "model-access")]
-
 use buffa::{Message, MessageField};
-use trogonai_proto::agents::agents::v1alpha1::Digest;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionId, ConnectionRef, ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef,
     Digest as ConnectionDigest, ProjectResourceParent,
 };
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     BearerCredentialPresentation, CredentialPresentation, ManagedOAuth2Authentication,
     ProviderAuthenticationSpecification, ProviderConfigurationArtifact, ProviderConfigurationFeatureId,
     ProviderConfigurationSpecification, credential_presentation::Presentation,
     provider_authentication_specification::Method,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
 const BASELINE_FEATURE: &str = "provider_management.specification.v1";
 const CURRENT_CONFIGURATION: &[u8] = b"\x0a\x01\x31\x62\x26\x0a\x24provider_management.specification.v1";

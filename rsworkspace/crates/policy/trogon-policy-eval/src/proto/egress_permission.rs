@@ -1,4 +1,4 @@
-use trogonai_proto::policy::egress_permissions::v1alpha1 as proto;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1 as proto;
 
 use super::ProtoConversionError;
 use crate::egress_destination::EgressDestination;

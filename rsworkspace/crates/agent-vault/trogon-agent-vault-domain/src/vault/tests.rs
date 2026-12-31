@@ -351,7 +351,7 @@ fn evolve_rejects_impossible_histories() {
 
 #[test]
 fn evolve_rejects_events_of_another_vault_and_a_changed_identity() {
-    let other_vault = crate::domain::VaultId::for_owner(&project(), &stranger());
+    let other_vault = crate::domain::VaultId::derive(&project(), &stranger());
     let foreign = v1alpha1::AgentVaultEvent {
         event: Some(
             v1alpha1::AgentVaultClosed {

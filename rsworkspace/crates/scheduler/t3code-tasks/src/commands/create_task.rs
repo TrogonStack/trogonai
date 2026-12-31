@@ -2,27 +2,28 @@ use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_t3code_tasks_proto::v1alpha1;
 
 use super::TaskRefusalError;
-use super::domain::{SourceTaskId, TaskDefinition, TaskKey};
+use super::domain::{TaskDefinition, TaskKey, TaskStreamId};
 use super::state::{TaskStateView, event};
 
 /// A task created disabled never fires until it is enabled.
 #[derive(Debug, Clone)]
 pub struct CreateTask {
+    pub stream: TaskStreamId,
+    /// What `stream` was derived from.
     pub key: TaskKey,
-    pub source_task_id: SourceTaskId,
     pub definition: TaskDefinition,
     pub enabled: bool,
 }
 
 impl Decider for CreateTask {
-    type StreamId = TaskKey;
+    type StreamId = TaskStreamId;
     type State = TaskStateView;
     type Event = v1alpha1::TaskEvent;
     type DecideError = TaskRefusalError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        &self.key
+        &self.stream
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -31,12 +32,10 @@ impl Decider for CreateTask {
         }
 
         Ok(Decision::event(event(v1alpha1::TaskCreated {
-            task_id: command.key.task_id().to_string(),
+            identity: buffa::MessageField::some(command.key.identity()),
             definition: buffa::MessageField::some((&command.definition).into()),
             enabled: command.enabled,
             timer_revision: 1,
-            source_task_id: command.source_task_id.as_str().to_owned(),
-            identity_version: Some(SourceTaskId::IDENTITY_VERSION.into()),
         })))
     }
 }

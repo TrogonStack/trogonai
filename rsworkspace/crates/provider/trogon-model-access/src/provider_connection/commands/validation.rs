@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use buffa::Message;
+use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 use trogonai_proto::agents::agents::v1alpha1 as agents_v1alpha1;
-use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest, Sha256DigestError};
 use super::wire::{ConfigurationWireError, validate_wire};
