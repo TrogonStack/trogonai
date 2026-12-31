@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "producer_revision": "56ef4b162948ece2ae97cf8bcde7ec261cb7bd3d",
+  "fixtures": [
+    {
+      "kind": "success",
+      "command": [
+        ".config/mise/tasks/tla/check",
+        "tlaworkspace/decider-journal/Guarded.cfg"
+      ],
+      "provenance": {
+        "model": "tlaworkspace/decider-journal/JournalRecovery.tla",
+        "expectation": "original"
+      },
+      "exit": 0,
+      "output": "pass",
+      "interpretation": "bounded success"
+    },
+    {
+      "kind": "named-violation",
+      "command": [
+        ".config/mise/tasks/tla/check",
+        "tlaworkspace/decider-journal/RefreshGuard.cfg"
+      ],
+      "provenance": {
+        "model": "tlaworkspace/decider-journal/JournalRecovery.tla",
+        "expectation": "original"
+      },
+      "exit": 0,
+      "output": "violation AtMostOnce",
+      "interpretation": "expected counterexample"
+    },
+    {
+      "kind": "wrong-violation",
+      "command": [
+        ".config/mise/tasks/tla/check",
+        "tlaworkspace/decider-journal/RefreshGuard.cfg"
+      ],
+      "provenance": {
+        "model": "tlaworkspace/decider-journal/JournalRecovery.tla",
+        "expectation": "replace first line with violation JournalBeforeSend"
+      },
+      "exit": 1,
+      "output": "expected 'violation JournalBeforeSend', TLC found 'violation AtMostOnce'",
+      "interpretation": "reject control mismatch"
+    },
+    {
+      "kind": "missing-theorem",
+      "command": [
+        "mise",
+        "exec",
+        "github:leanprover/lean4@4.35.0-rc4",
+        "--",
+        "lean",
+        "--json",
+        "-DwarningAsError=true",
+        "projects/verification-platform/fixtures/controls/Missing.lean"
+      ],
+      "provenance": {
+        "sha256": "0bbcd3029bc86271d742b51697690a4def75aa008af848e986f630c1f7165ff1"
+      },
+      "exit": 1,
+      "output": "Unknown constant `verificationMissing`",
+      "interpretation": "reject proof"
+    },
+    {
+      "kind": "failed-compile",
+      "command": [
+        "mise",
+        "exec",
+        "github:leanprover/lean4@4.35.0-rc4",
+        "--",
+        "lean",
+        "--json",
+        "-DwarningAsError=true",
+        "projects/verification-platform/fixtures/controls/Compile.lean"
+      ],
+      "provenance": {
+        "sha256": "b2251fac86f9cc3a4b6f7234a388f69f8ba3f1db302ccff059aef3fef5b70cc4"
+      },
+      "exit": 1,
+      "output": "Type mismatch",
+      "interpretation": "reject proof"
+    },
+    {
+      "kind": "interrupted",
+      "command": [
+        "mise",
+        "exec",
+        "github:leanprover/lean4@4.35.0-rc4",
+        "--",
+        "lean",
+        "--run",
+        "projects/verification-platform/fixtures/controls/Interrupt.lean"
+      ],
+      "provenance": {
+        "sha256": "42f4ca469214aec9339b880f1bfbdddcfcd617ff960717512b434829ecf9de7b"
+      },
+      "exit": -2,
+      "output": "control started",
+      "interpretation": "incomplete after SIGINT"
+    },
+    {
+      "kind": "zero-scenarios",
+      "command": [
+        "mise",
+        "run",
+        "--skip-tools",
+        "verification:hydro",
+        "--",
+        "--exact",
+        "no_such_control_scenario"
+      ],
+      "provenance": {
+        "source": "projects/hydro-verification/tests/decisions.rs"
+      },
+      "exit": 0,
+      "output": "running 0 tests",
+      "interpretation": "inconclusive despite successful process exit"
+    }
+  ]
+}
