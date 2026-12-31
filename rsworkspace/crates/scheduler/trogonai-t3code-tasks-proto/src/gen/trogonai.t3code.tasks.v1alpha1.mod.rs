@@ -2,6 +2,7 @@
 
 include!("trogonai.t3code.tasks.v1alpha1.trigger.rs");
 include!("trogonai.t3code.tasks.v1alpha1.task_definition.rs");
+include!("trogonai.t3code.tasks.v1alpha1.task_identity_version.rs");
 include!("trogonai.t3code.tasks.v1alpha1.occurrence.rs");
 include!("trogonai.t3code.tasks.v1alpha1.run_outcome.rs");
 include!("trogonai.t3code.tasks.v1alpha1.task_run.rs");

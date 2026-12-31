@@ -14,6 +14,7 @@ include!("trogonai.peers.v1alpha1.peer_attachment.rs");
 include!("trogonai.peers.v1alpha1.peer_availability.rs");
 include!("trogonai.peers.v1alpha1.peer_batch.rs");
 include!("trogonai.peers.v1alpha1.peer_condition.rs");
+include!("trogonai.peers.v1alpha1.peer_identity_version.rs");
 include!("trogonai.peers.v1alpha1.peer_enrollment.rs");
 include!("trogonai.peers.v1alpha1.acknowledge_batch_request.rs");
 include!("trogonai.peers.v1alpha1.acknowledge_batch_response.rs");

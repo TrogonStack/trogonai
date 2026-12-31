@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.t3code.tasks.state.v1alpha1;
 
 import "trogonai/t3code/tasks/v1alpha1/task_definition.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_identity_version.proto";
 import "trogonai/t3code/tasks/v1alpha1/task_run.proto";
 import "trogonai/t3code/tasks/v1alpha1/timer_status.proto";
 
@@ -25,6 +26,8 @@ message TaskState {
   uint64 run_count = 12;
   // What task_id was derived from.
   string source_task_id = 13;
+  // The rule task_id was derived by. Absent means V1.
+  trogonai.t3code.tasks.v1alpha1.TaskIdentityVersion identity_version = 14;
 
   enum Lifecycle {
     LIFECYCLE_UNSPECIFIED = 0;

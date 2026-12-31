@@ -30,6 +30,8 @@ pub enum EvolveError {
     },
     #[error("peer timestamp '{field}' is outside the protobuf range")]
     TimestampRange { field: &'static str },
+    #[error("peer id was derived by an unknown identity version")]
+    UnknownIdentityVersion,
     #[error("peer identity does not match its enrollment tuple")]
     IdentityMismatch,
     #[error("peer attachment generation, status, or lease is invalid")]

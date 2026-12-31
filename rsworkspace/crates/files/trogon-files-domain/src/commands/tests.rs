@@ -102,6 +102,7 @@ pub(crate) fn requested(requester_name: &str, connection_id: &str) -> v1alpha1::
         connection: connection(connection_id).to_proto().into(),
         requester_ref: requester(requester_name).to_proto().into(),
         max_bytes: MAX_IMPORT_BYTES,
+        identity_version: Some(FileImportId::IDENTITY_VERSION.into()),
     })
 }
 

@@ -93,6 +93,7 @@ pub fn opened() -> v1alpha1::AgentVaultEvent {
         vault_id: vault().to_proto().into(),
         project_id: project().to_proto().into(),
         owner_principal_id: owner().to_proto().into(),
+        identity_version: Some(VaultId::IDENTITY_VERSION.into()),
     })
 }
 
@@ -313,6 +314,7 @@ pub fn granted(item_id: &ItemId, kind: UseKind) -> v1alpha1::VaultUseGrantEvent 
         item_id: item_id.to_proto().into(),
         agent_id: agent().to_proto().into(),
         use_kind: kind.to_proto(),
+        identity_version: Some(GrantId::IDENTITY_VERSION.into()),
     })
 }
 
