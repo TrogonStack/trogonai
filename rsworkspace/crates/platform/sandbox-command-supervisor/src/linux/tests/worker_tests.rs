@@ -152,6 +152,13 @@ impl Custody {
 }
 
 impl Drop for Custody {
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            debug_remnants,
+            reason = "a drop cannot return the failure, and the test output is where it is read"
+        )
+    )]
     fn drop(&mut self) {
         if !self.restored
             && let Err(error) = self.settle()
