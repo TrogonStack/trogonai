@@ -80,7 +80,7 @@ fn reservation_outcome(phase: Option<ControlRequestPhase>) -> Option<&'static St
     match phase? {
         ControlRequestPhase::Committed => Some(&StaticCredentialReservationOutcome::Committed),
         ControlRequestPhase::Failed => Some(&StaticCredentialReservationOutcome::Failed),
-        _ => None,
+        ControlRequestPhase::Unspecified | ControlRequestPhase::Accepted | ControlRequestPhase::OutcomeUnknown => None,
     }
 }
 
@@ -176,7 +176,6 @@ impl ReservationTransition {
                     return Err(LifecycleError::InvalidTransition);
                 }
                 match &snapshot.state {
-                    ReservationState::Settled => Err(LifecycleError::Settled),
                     ReservationState::InProgress {
                         owner: incumbent,
                         expires_at,
@@ -207,6 +206,9 @@ impl ReservationTransition {
         self.validate(snapshot)?;
         match self {
             Self::Claim { owner, expires_at, .. } => {
+                if snapshot.state == ReservationState::Settled {
+                    return Err(LifecycleError::Settled);
+                }
                 snapshot.state = ReservationState::InProgress {
                     owner: owner.clone(),
                     expires_at: *expires_at,

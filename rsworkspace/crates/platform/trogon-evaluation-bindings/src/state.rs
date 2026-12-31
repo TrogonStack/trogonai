@@ -43,7 +43,10 @@ impl Terminal for EvaluationBindingState {
     type Outcome = EvaluationBindingOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.status == BindingStatus::Unbound).then_some(&EvaluationBindingOutcome::Unbound)
+        match self.status {
+            BindingStatus::Unbound => Some(&EvaluationBindingOutcome::Unbound),
+            BindingStatus::Missing | BindingStatus::Bound(_) => None,
+        }
     }
 }
 

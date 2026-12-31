@@ -21,16 +21,13 @@ impl Decider for RemoveSchedule {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle() {
-            Lifecycle::Missing | Lifecycle::Deleted => {
-                Err(RemoveScheduleError::ScheduleNotFound { id: command.id.clone() })
-            }
-            Lifecycle::PresentEnabled | Lifecycle::PresentDisabled => {
-                Ok(Decision::event(ScheduleEvent::from(ScheduleRemoved {
-                    id: command.id.clone(),
-                })))
-            }
+        if state.lifecycle() == Lifecycle::Missing {
+            return Err(RemoveScheduleError::ScheduleNotFound { id: command.id.clone() });
         }
+
+        Ok(Decision::event(ScheduleEvent::from(ScheduleRemoved {
+            id: command.id.clone(),
+        })))
     }
 }
 

@@ -75,7 +75,7 @@ pub enum DirectUploadError {
 
 impl Store {
     /// Appends to one upload stream. Domain rejections come back in the inner result.
-    async fn run_upload(&self, command: &UploadCommand) -> Result<Result<UploadState, UploadError>> {
+    async fn run_upload(&self, command: &UploadCommand) -> Result<Result<(), UploadError>> {
         let store = self.uploads.store()?;
         let result = Box::pin(
             CommandExecution::new(&store, command)
@@ -84,15 +84,13 @@ impl Store {
         )
         .await;
         match result {
-            Ok(out) => Ok(Ok(out.into_state())),
-            Err(CommandError::Decision(DecisionError::Terminal(outcome))) => Ok(Err(match &command.action {
-                UploadAction::Start(_) => UploadError::AlreadyStarted,
-                UploadAction::Select { .. } => UploadError::AlreadyUploaded,
-                UploadAction::Finish { object_key } if *object_key == outcome.object_key => {
-                    UploadError::AlreadyFinished
-                }
-                UploadAction::Finish { .. } => UploadError::OtherObject,
-            })),
+            Ok(_) => Ok(Ok(())),
+            Err(CommandError::Decision(DecisionError::Terminal(outcome))) => Ok(match &command.action {
+                UploadAction::Start(_) => Err(UploadError::AlreadyStarted),
+                UploadAction::Select { .. } => Err(UploadError::AlreadyUploaded),
+                UploadAction::Finish { object_key } if *object_key == outcome.object_key => Ok(()),
+                UploadAction::Finish { .. } => Err(UploadError::OtherObject),
+            }),
             Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
@@ -144,7 +142,7 @@ impl Store {
                 }),
             };
             match self.run_upload(&command).await? {
-                Ok(_) => {
+                Ok(()) => {
                     return Ok(DirectUpload {
                         id,
                         content_type,
@@ -235,7 +233,7 @@ impl Store {
             },
         };
         match self.run_upload(&command).await {
-            Ok(Ok(_)) => Ok(()),
+            Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => {
                 let _ = store.delete(&object_key).await;
                 Err(direct_error(error))
@@ -283,10 +281,8 @@ impl Store {
                 object_key: object_key.clone(),
             },
         };
-        match self.run_upload(&command).await? {
-            Ok(_) | Err(UploadError::AlreadyFinished) => Ok(ticket.attachment.clone()),
-            Err(error) => Err(direct_error(error)),
-        }
+        self.run_upload(&command).await?.map_err(direct_error)?;
+        Ok(ticket.attachment.clone())
     }
 
     pub(super) async fn finished_attachment_key(&self, board: &str, id: &str) -> Result<Option<String>> {

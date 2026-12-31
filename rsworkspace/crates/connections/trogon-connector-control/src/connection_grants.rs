@@ -317,7 +317,9 @@ impl Terminal for ConnectionGrantState {
         match self.present()?.lifecycle.as_known()? {
             v1::ConnectionGrantLifecycle::Revoked => Some(&ConnectionGrantOutcome::Revoked),
             v1::ConnectionGrantLifecycle::Expired => Some(&ConnectionGrantOutcome::Expired),
-            _ => None,
+            v1::ConnectionGrantLifecycle::Unspecified
+            | v1::ConnectionGrantLifecycle::Prepared
+            | v1::ConnectionGrantLifecycle::Activated => None,
         }
     }
 }

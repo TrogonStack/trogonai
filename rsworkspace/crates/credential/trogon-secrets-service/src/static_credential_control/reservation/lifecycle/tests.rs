@@ -1,9 +1,11 @@
-use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, InMemoryStore, Terminal as _};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, DecisionError, Evolve as _, InMemoryStore, Terminal as _,
+};
 
 use super::{
     AcceptReservation, ControlRequestPhase, ControlRequestRecord, ImportLegacyReservation, LifecycleError,
-    ReservationSnapshot, ReservationState, ReservationTransition, SecretRef, StaticCredentialReservationOutcome,
-    UpdateReservation,
+    LifecycleEvent, ReservationSnapshot, ReservationState, ReservationTransition, SecretRef,
+    StaticCredentialReservationOutcome, UpdateReservation,
 };
 
 fn snapshot(phase: ControlRequestPhase, state: ReservationState) -> ReservationSnapshot {
@@ -109,13 +111,14 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
         recorded.state().terminal_outcome(),
         Some(&StaticCredentialReservationOutcome::Committed)
     );
+    let reclaim = claim(stream_id, b"later-owner", 100);
     assert!(matches!(
-        CommandExecution::new(&store, &claim(stream_id, b"later-owner", 100))
-            .execute()
-            .await,
+        CommandExecution::new(&store, &reclaim).execute().await,
         Err(CommandError::Decision(DecisionError::Terminal(
             StaticCredentialReservationOutcome::Committed
         )))
     ));
+    let event = LifecycleEvent::Updated(Box::new(reclaim.transition));
+    assert_eq!(recorded.into_state().evolve(&event), Err(LifecycleError::Settled));
     assert!(CommandExecution::new(&store, &import).execute().await.is_err());
 }

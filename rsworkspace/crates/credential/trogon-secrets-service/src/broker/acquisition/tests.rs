@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use buffa_types::google::protobuf::Empty;
-use trogon_decider::Evolve;
+use trogon_decider::{DecisionError, Evolve, evaluate_decision};
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionGrantRef, CredentialOperationId, ProjectResourceParent, ProxyBindingRef,
 };
@@ -158,21 +158,54 @@ fn an_unknown_publication_outcome_ends_the_acquisition() {
         stream_id: "acquisition".to_owned(),
         acquisition_ref: acquisition_ref(),
     };
-    let (state, _) = trogon_decider::evaluate_decision(state, &reserve).expect("reserve reply");
+    let (state, _) = evaluate_decision(state, &reserve).expect("reserve reply");
     let unknown = RecordReplyOutcomeUnknown {
         stream_id: reserve.stream_id.clone(),
         acquisition_ref: reserve.acquisition_ref.clone(),
     };
-    let (state, _) = trogon_decider::evaluate_decision(state, &unknown).expect("record unknown publication");
+    let (state, _) = evaluate_decision(state, &unknown).expect("record unknown publication");
     assert_eq!(
         state.terminal_outcome(),
         Some(&BrokerAcquisitionOutcome::ReplyOutcomeUnknown)
     );
     assert!(matches!(
-        trogon_decider::evaluate_decision(state, &reserve),
-        Err(trogon_decider::DecisionError::Terminal(
-            BrokerAcquisitionOutcome::ReplyOutcomeUnknown
-        ))
+        evaluate_decision(state, &reserve),
+        Err(DecisionError::Terminal(BrokerAcquisitionOutcome::ReplyOutcomeUnknown))
+    ));
+}
+
+#[test]
+fn only_the_publisher_can_withhold_a_reserved_reply_and_only_once() {
+    let state = AcquisitionState::default()
+        .evolve(&accepted())
+        .expect("accepted")
+        .evolve(&dispatched())
+        .expect("dispatched")
+        .evolve(&succeeded())
+        .expect("succeeded");
+    let reserve = ReserveReply {
+        stream_id: "acquisition".to_owned(),
+        acquisition_ref: acquisition_ref(),
+    };
+    let (state, _) = evaluate_decision(state, &reserve).expect("reserve reply");
+    let recovery = WithholdAwaitingReply {
+        stream_id: reserve.stream_id,
+        acquisition_ref: reserve.acquisition_ref,
+        reason: ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_AUTHORITY_CHANGED,
+    };
+    assert!(matches!(
+        evaluate_decision(state.clone(), &recovery),
+        Err(DecisionError::Rejected(AcquisitionCommandError::WrongPhase))
+    ));
+    let publish = RecordReplyWithheld {
+        stream_id: recovery.stream_id,
+        acquisition_ref: recovery.acquisition_ref,
+        reason: recovery.reason,
+    };
+    let (state, _) = evaluate_decision(state, &publish).expect("withhold");
+    assert!(matches!(
+        evaluate_decision(state, &publish),
+        Err(DecisionError::Terminal(BrokerAcquisitionOutcome::ReplyWithheld))
     ));
 }
 

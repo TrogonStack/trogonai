@@ -376,6 +376,33 @@ fn callback_binding_and_exchange_fence_are_enforced() {
 }
 
 #[test]
+fn expiry_distinguishes_an_ended_attempt_from_an_exchange_in_flight() {
+    let (state, _) = begin();
+    let attempt_id = state.present().expect("present").attempt_id.clone();
+    let expire = AttemptTransition::Expire(attempts_v1::ExpireAuthorization {
+        attempt_id: attempt_id.clone(),
+        resource_parent: parent().into(),
+    });
+    let (expired, _) = trogon_decider::evaluate_decision(state.clone(), &expire).expect("expire before exchange");
+    assert_eq!(
+        trogon_decider::evaluate_decision(expired, &expire).unwrap_err(),
+        trogon_decider::DecisionError::Terminal(authorization_attempts::AuthorizationAttemptOutcome::Expired)
+    );
+
+    let (claimed, _) = trogon_decider::evaluate_decision(state, &claim()).expect("claim");
+    let (sent, _) = trogon_decider::evaluate_decision(claimed, &start_exchange()).expect("exchange");
+    let unknown = AttemptTransition::RecordExchangeUnknown(attempts_v1::RecordExchangeUnknown {
+        attempt_id,
+        resource_parent: parent().into(),
+    });
+    let (pending, _) = trogon_decider::evaluate_decision(sent, &unknown).expect("record unknown exchange result");
+    assert_eq!(
+        trogon_decider::evaluate_decision(pending, &expire).unwrap_err(),
+        trogon_decider::DecisionError::Rejected(authorization_attempts::AuthorizationAttemptCommandError::ExchangeSent)
+    );
+}
+
+#[test]
 fn capture_decides_scope_and_account_failures() {
     let (state, _) = begin();
     let (state, _) = trogon_decider::evaluate_decision(state, &claim()).expect("claim");

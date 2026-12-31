@@ -25,18 +25,19 @@ impl Decider for ResumeSchedule {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle() {
-            Lifecycle::Missing | Lifecycle::Deleted => {
-                Err(ResumeScheduleError::ScheduleNotFound { id: command.id.clone() })
-            }
-            Lifecycle::PresentEnabled => Err(ResumeScheduleError::AlreadyActive { id: command.id.clone() }),
-            Lifecycle::PresentDisabled if state.is_completed() => {
-                Err(ResumeScheduleError::AlreadyCompleted { id: command.id.clone() })
-            }
-            Lifecycle::PresentDisabled => Ok(Decision::event(ScheduleEvent::from(ScheduleResumed {
-                id: command.id.clone(),
-            }))),
+        if state.lifecycle() == Lifecycle::Missing {
+            return Err(ResumeScheduleError::ScheduleNotFound { id: command.id.clone() });
         }
+        if state.lifecycle() == Lifecycle::PresentEnabled {
+            return Err(ResumeScheduleError::AlreadyActive { id: command.id.clone() });
+        }
+        if state.is_completed() {
+            return Err(ResumeScheduleError::AlreadyCompleted { id: command.id.clone() });
+        }
+
+        Ok(Decision::event(ScheduleEvent::from(ScheduleResumed {
+            id: command.id.clone(),
+        })))
     }
 }
 

@@ -23,15 +23,16 @@ impl Decider for PauseSchedule {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle() {
-            Lifecycle::Missing | Lifecycle::Deleted => {
-                Err(PauseScheduleError::ScheduleNotFound { id: command.id.clone() })
-            }
-            Lifecycle::PresentDisabled => Err(PauseScheduleError::AlreadyPaused { id: command.id.clone() }),
-            Lifecycle::PresentEnabled => Ok(Decision::event(ScheduleEvent::from(SchedulePaused {
-                id: command.id.clone(),
-            }))),
+        if state.lifecycle() == Lifecycle::Missing {
+            return Err(PauseScheduleError::ScheduleNotFound { id: command.id.clone() });
         }
+        if state.lifecycle() == Lifecycle::PresentDisabled {
+            return Err(PauseScheduleError::AlreadyPaused { id: command.id.clone() });
+        }
+
+        Ok(Decision::event(ScheduleEvent::from(SchedulePaused {
+            id: command.id.clone(),
+        })))
     }
 }
 

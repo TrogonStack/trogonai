@@ -51,7 +51,10 @@ impl Terminal for ScheduleState {
     type Outcome = ScheduleOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        matches!(self.lifecycle(), Lifecycle::Deleted).then_some(&ScheduleOutcome::Removed)
+        match self.lifecycle() {
+            Lifecycle::Deleted => Some(&ScheduleOutcome::Removed),
+            Lifecycle::Missing | Lifecycle::PresentEnabled | Lifecycle::PresentDisabled => None,
+        }
     }
 }
 

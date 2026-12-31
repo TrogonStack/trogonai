@@ -35,6 +35,22 @@ impl CustodyOperationState {
         }
     }
 
+    fn require_operation(
+        &self,
+        operation: &CustodyOperationRef,
+    ) -> Result<&CustodyOperation, CustodyOperationCommandError> {
+        let current = self.present().ok_or(CustodyOperationCommandError::Missing)?;
+        let receipt = current
+            .receipt
+            .as_option()
+            .filter(|receipt| receipt.operation.as_option() == Some(operation))
+            .ok_or(CustodyOperationCommandError::ScopeMismatch)?;
+        if receipt.settlement.is_none() {
+            return Err(CustodyOperationCommandError::WrongState);
+        }
+        Ok(current)
+    }
+
     /// Returns the operation reference fixed at claim time.
     pub fn operation_ref(&self) -> Option<&CustodyOperationRef> {
         self.present()?.receipt.as_option()?.operation.as_option()
@@ -79,7 +95,8 @@ impl Terminal for CustodyOperationState {
         match self.present()?.receipt.as_option()?.settlement.as_ref()? {
             custody_operation_receipt::Settlement::Succeeded(_) => Some(&CustodyOperationOutcome::Succeeded),
             custody_operation_receipt::Settlement::Failed(_) => Some(&CustodyOperationOutcome::Failed),
-            _ => None,
+            custody_operation_receipt::Settlement::Pending(_)
+            | custody_operation_receipt::Settlement::OutcomeUnknown(_) => None,
         }
     }
 }
@@ -238,21 +255,6 @@ pub enum CustodyOperationCommandError {
     ScopeMismatch,
 }
 
-fn present(state: &CustodyOperationState) -> Result<&CustodyOperation, CustodyOperationCommandError> {
-    state.present().ok_or(CustodyOperationCommandError::Missing)
-}
-
-fn require_ref(
-    state: &CustodyOperationState,
-    operation: &CustodyOperationRef,
-) -> Result<(), CustodyOperationCommandError> {
-    if state.operation_ref() == Some(operation) {
-        Ok(())
-    } else {
-        Err(CustodyOperationCommandError::ScopeMismatch)
-    }
-}
-
 fn pending(state: &CustodyOperation) -> Result<(), CustodyOperationCommandError> {
     match state
         .receipt
@@ -318,9 +320,7 @@ impl Decider for LinkCustodyRefresh {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let state = state.into_state();
-        let current = present(state)?;
-        require_ref(state, &command.operation)?;
+        let current = state.require_operation(&command.operation)?;
         pending(current)?;
         if !valid_recovery_inputs(&command.refresh) {
             return Err(CustodyOperationCommandError::MissingField);
@@ -374,9 +374,7 @@ impl Decider for ReserveConsumptiveExchange {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let state = state.into_state();
-        let current = present(state)?;
-        require_ref(state, &command.operation)?;
+        let current = state.require_operation(&command.operation)?;
         pending(current)?;
         if current.consumptive_exchange_reserved {
             return Err(CustodyOperationCommandError::WrongState);
@@ -408,9 +406,7 @@ impl Decider for RecordCustodyOutcomeUnknown {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let state = state.into_state();
-        let current = present(state)?;
-        require_ref(state, &command.operation)?;
+        let current = state.require_operation(&command.operation)?;
         pending(current)?;
         Ok(Decision::event(CustodyOperationEvent::from_parts(
             command.operation.clone(),
@@ -440,20 +436,7 @@ impl Decider for RecordCustodySucceeded {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let state = state.into_state();
-        let current = present(state)?;
-        require_ref(state, &command.operation)?;
-        match current
-            .receipt
-            .as_option()
-            .and_then(|receipt| receipt.settlement.as_ref())
-        {
-            Some(
-                custody_operation_receipt::Settlement::Pending(_)
-                | custody_operation_receipt::Settlement::OutcomeUnknown(_),
-            ) => {}
-            _ => return Err(CustodyOperationCommandError::WrongState),
-        }
+        state.require_operation(&command.operation)?;
         Ok(Decision::event(CustodyOperationEvent::from_parts(
             command.operation.clone(),
             custody_operation_event::Event::Succeeded(Box::new(command.access_metadata.clone())),
@@ -482,20 +465,7 @@ impl Decider for RecordCustodyFailed {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let state = state.into_state();
-        let current = present(state)?;
-        require_ref(state, &command.operation)?;
-        match current
-            .receipt
-            .as_option()
-            .and_then(|receipt| receipt.settlement.as_ref())
-        {
-            Some(
-                custody_operation_receipt::Settlement::Pending(_)
-                | custody_operation_receipt::Settlement::OutcomeUnknown(_),
-            ) => {}
-            _ => return Err(CustodyOperationCommandError::WrongState),
-        }
+        state.require_operation(&command.operation)?;
         Ok(Decision::event(CustodyOperationEvent::from_parts(
             command.operation.clone(),
             custody_operation_event::Event::Failed(Box::new(command.failure.clone())),

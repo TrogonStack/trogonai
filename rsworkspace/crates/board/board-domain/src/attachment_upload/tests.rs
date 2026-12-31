@@ -71,7 +71,7 @@ fn an_unknown_ticket_admits_no_payload() {
 }
 
 #[test]
-fn finishing_publishes_only_the_selected_object_once() {
+fn finishing_requires_the_selected_object() {
     TestCase::<UploadCommand>::new()
         .given([started(&ticket())])
         .when(finish(OBJECT))
@@ -84,12 +84,24 @@ fn finishing_publishes_only_the_selected_object_once() {
         .given([started(&ticket()), selected(OBJECT)])
         .when(finish("brd/direct/att/two"))
         .then_error(UploadError::OtherObject);
-    TestCase::<UploadCommand>::new()
-        .given([started(&ticket()), selected(OBJECT), finished(OBJECT)])
-        .when(finish(OBJECT))
-        .then_terminal(AttachmentUploadOutcome {
-            object_key: OBJECT.into(),
-        });
+}
+
+#[test]
+fn every_command_after_finish_receives_the_published_object() {
+    let other = "brd/direct/att/two";
+    for next in [
+        command(UploadAction::Start(ticket())),
+        select(other),
+        finish(OBJECT),
+        finish(other),
+    ] {
+        TestCase::<UploadCommand>::new()
+            .given([started(&ticket()), selected(OBJECT), finished(OBJECT)])
+            .when(next)
+            .then_terminal(AttachmentUploadOutcome {
+                object_key: OBJECT.into(),
+            });
+    }
 }
 
 #[test]

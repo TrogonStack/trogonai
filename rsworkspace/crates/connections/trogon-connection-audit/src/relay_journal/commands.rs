@@ -4,7 +4,7 @@ use trogonai_proto::connections::audit::v1alpha1::{ModelInferenceUse, WorkloadUs
 use super::acknowledgement::RelayAuditAcknowledgement;
 use super::event::{AcceptanceRecorded, Claimed, OwnerFenced, RelayInvocationEvent, SendIntent, Terminal};
 use super::key::{RelayAuditEvent, RelayInvocationKey};
-use super::state::{RelayEvolveError, RelayInvocationOutcome, RelayInvocationState, RelayPhase};
+use super::state::{RelayInvocationOutcome, RelayInvocationState, RelayPhase};
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RelayCommandError {
@@ -22,8 +22,6 @@ pub enum RelayCommandError {
     OwnerFenceMismatch,
     #[error("restore epoch does not match the current authority")]
     RestoreEpochMismatch,
-    #[error("journal state is invalid: {0}")]
-    State(#[from] RelayEvolveError),
     #[error("command is not valid in the current phase")]
     InvalidPhase,
 }
@@ -345,10 +343,7 @@ impl Decider for FenceOwner {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if !matches!(
-            state.phase(),
-            RelayPhase::Claimed | RelayPhase::Audited | RelayPhase::SendIntent
-        ) {
+        if state.phase() == RelayPhase::Missing {
             return Err(RelayCommandError::InvalidPhase);
         }
         if command.owner_fence == 0 {

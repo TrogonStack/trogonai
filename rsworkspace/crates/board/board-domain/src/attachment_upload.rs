@@ -28,8 +28,6 @@ pub enum UploadError {
     AlreadyUploaded,
     #[error("no bytes have been uploaded yet")]
     NotUploaded,
-    #[error("the upload already finished")]
-    AlreadyFinished,
     #[error("the upload selected another object")]
     OtherObject,
     #[error("invalid {0}")]

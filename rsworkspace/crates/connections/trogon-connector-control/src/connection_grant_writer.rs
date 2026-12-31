@@ -1879,13 +1879,7 @@ fn decide_revoke(
     state: &ConnectionGrantState,
     command: &RevokeConnectionGrant,
 ) -> Result<Decision<RevokeConnectionGrant>, ConnectionGrantCommandError> {
-    let grant = current_grant(state, command.grant_id(), command.0.resource_parent.as_option())?;
-    if !matches!(
-        grant.lifecycle.as_known(),
-        Some(v1::ConnectionGrantLifecycle::Prepared | v1::ConnectionGrantLifecycle::Activated)
-    ) {
-        return Err(ConnectionGrantCommandError::LifecycleConflict);
-    }
+    current_grant(state, command.grant_id(), command.0.resource_parent.as_option())?;
     let reason = validate_revoke_reason(command)?;
     Ok(Decision::event(ConnectionGrantEvent(v1::ConnectionGrantEvent {
         event: Some(v1::connection_grant_event::Event::Revoked(Box::new(
@@ -1918,13 +1912,7 @@ fn decide_expire(
     state: &ConnectionGrantState,
     command: &ExpireConnectionGrant,
 ) -> Result<Decision<ExpireConnectionGrant>, ConnectionGrantCommandError> {
-    let grant = current_grant(state, command.grant_id(), command.0.resource_parent.as_option())?;
-    if !matches!(
-        grant.lifecycle.as_known(),
-        Some(v1::ConnectionGrantLifecycle::Prepared | v1::ConnectionGrantLifecycle::Activated)
-    ) {
-        return Err(ConnectionGrantCommandError::LifecycleConflict);
-    }
+    current_grant(state, command.grant_id(), command.0.resource_parent.as_option())?;
     Ok(Decision::event(ConnectionGrantEvent(v1::ConnectionGrantEvent {
         event: Some(v1::connection_grant_event::Event::Expired(Box::new(
             v1::ConnectionGrantExpired {

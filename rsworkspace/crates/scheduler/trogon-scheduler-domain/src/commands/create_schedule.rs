@@ -28,19 +28,18 @@ impl Decider for CreateSchedule {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle() {
-            Lifecycle::Missing => Ok(Decision::event(ScheduleEvent::try_from(ScheduleCreated {
-                id: &command.id,
-                status: command.status,
-                schedule: &command.schedule,
-                catchup_window: command.catchup_window.as_ref(),
-                delivery: &command.delivery,
-                message: &command.message,
-            })?)),
-            Lifecycle::PresentEnabled | Lifecycle::PresentDisabled | Lifecycle::Deleted => {
-                Err(CreateScheduleDecideError::AlreadyExists { id: command.id.clone() })
-            }
+        if state.lifecycle() != Lifecycle::Missing {
+            return Err(CreateScheduleDecideError::AlreadyExists { id: command.id.clone() });
         }
+
+        Ok(Decision::event(ScheduleEvent::try_from(ScheduleCreated {
+            id: &command.id,
+            status: command.status,
+            schedule: &command.schedule,
+            catchup_window: command.catchup_window.as_ref(),
+            delivery: &command.delivery,
+            message: &command.message,
+        })?))
     }
 }
 

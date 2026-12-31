@@ -3,7 +3,7 @@ use trogonai_t3code_tasks_proto::v1alpha1;
 
 use super::TaskRefusalError;
 use super::domain::{SourceTaskId, TaskDefinition, TaskKey};
-use super::state::{Lifecycle, TaskStateView, event};
+use super::state::{TaskStateView, event};
 
 /// A task created disabled never fires until it is enabled.
 #[derive(Debug, Clone)]
@@ -26,16 +26,17 @@ impl Decider for CreateTask {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle() {
-            Lifecycle::LIFECYCLE_UNSPECIFIED => Ok(Decision::event(event(v1alpha1::TaskCreated {
-                task_id: command.key.task_id().to_string(),
-                definition: buffa::MessageField::some((&command.definition).into()),
-                enabled: command.enabled,
-                timer_revision: 1,
-                source_task_id: command.source_task_id.as_str().to_owned(),
-                identity_version: Some(SourceTaskId::IDENTITY_VERSION.into()),
-            }))),
-            Lifecycle::LIFECYCLE_PRESENT | Lifecycle::LIFECYCLE_REMOVED => Err(TaskRefusalError::AlreadyExists),
+        if state.is_present() {
+            return Err(TaskRefusalError::AlreadyExists);
         }
+
+        Ok(Decision::event(event(v1alpha1::TaskCreated {
+            task_id: command.key.task_id().to_string(),
+            definition: buffa::MessageField::some((&command.definition).into()),
+            enabled: command.enabled,
+            timer_revision: 1,
+            source_task_id: command.source_task_id.as_str().to_owned(),
+            identity_version: Some(SourceTaskId::IDENTITY_VERSION.into()),
+        })))
     }
 }

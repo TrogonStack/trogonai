@@ -23,7 +23,7 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
 use super::*;
-use crate::connection_grants::ConnectionGrantReader;
+use crate::connection_grants::{ConnectionGrantOutcome, ConnectionGrantReader};
 
 const PREFIX: &str = "connections.grants.events.v1alpha1";
 const NOW: i64 = 1_000_000;
@@ -619,11 +619,23 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
         revoked.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Revoked)
     );
+    assert_eq!(
+        evaluate_decision(revoked, &expire_command("grant-1")).unwrap_err(),
+        DecisionError::Terminal(ConnectionGrantOutcome::Revoked)
+    );
 
     let expired = apply(prepared.clone(), &expire_command("grant-1"));
     assert_eq!(
         expired.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Expired)
+    );
+    assert_eq!(
+        evaluate_decision(
+            expired,
+            &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::ConnectionRevoked)
+        )
+        .unwrap_err(),
+        DecisionError::Terminal(ConnectionGrantOutcome::Expired)
     );
 
     let orphaned = apply(prepared.clone(), &orphan_command("grant-1"));

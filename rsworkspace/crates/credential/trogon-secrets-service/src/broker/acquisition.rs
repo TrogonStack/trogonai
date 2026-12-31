@@ -172,9 +172,9 @@ impl Terminal for AcquisitionState {
                 Reply::ReplyPublished(_) => Some(&BrokerAcquisitionOutcome::ReplyPublished),
                 Reply::ReplyWithheld(_) => Some(&BrokerAcquisitionOutcome::ReplyWithheld),
                 Reply::ReplyOutcomeUnknown(_) => Some(&BrokerAcquisitionOutcome::ReplyOutcomeUnknown),
-                _ => None,
+                Reply::AwaitingReply(_) | Reply::ReplyReserved(_) => None,
             },
-            _ => None,
+            Phase::Accepted(_) | Phase::Dispatched(_) | Phase::OutcomeUnknown(_) => None,
         }
     }
 }
@@ -820,10 +820,8 @@ impl Decider for RecordReplyWithheld {
         if command.reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
             return Err(AcquisitionCommandError::MissingField);
         }
-        match &acquisition.phase {
-            Some(Phase::Succeeded(success))
-                if matches!(success.reply, Some(Reply::AwaitingReply(_) | Reply::ReplyReserved(_))) => {}
-            _ => return Err(AcquisitionCommandError::WrongPhase),
+        if !matches!(&acquisition.phase, Some(Phase::Succeeded(success)) if success.reply.is_some()) {
+            return Err(AcquisitionCommandError::WrongPhase);
         }
         Ok(Decision::event(AcquisitionEvent::from_event(
             acquisition_event::Event::ReplyWithheld(Box::new(AcquisitionReplyWithheld {

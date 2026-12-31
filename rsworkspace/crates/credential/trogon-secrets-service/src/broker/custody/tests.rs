@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::Evolve;
+use trogon_decider::{DecisionError, Evolve, evaluate_decision};
 use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, CredentialOperationId};
 use trogonai_proto::secrets::broker::custody::v1alpha1::{
     CustodyOperationClaimed, CustodyOperationRef, custody_operation_event, custody_operation_receipt,
@@ -69,6 +69,34 @@ fn folds_claim_links_reservation_and_success() {
     assert!(matches!(
         receipt.settlement,
         Some(custody_operation_receipt::Settlement::Succeeded(_))
+    ));
+}
+
+#[test]
+fn unknown_custody_can_settle_once_but_cannot_reserve_an_exchange() {
+    let state = CustodyOperationState::default().evolve(&claimed()).expect("claimed");
+    let unknown = RecordCustodyOutcomeUnknown {
+        stream_id: "custody".to_owned(),
+        operation: operation(),
+    };
+    let (state, _) = evaluate_decision(state, &unknown).expect("unknown");
+    let reserve = ReserveConsumptiveExchange {
+        stream_id: unknown.stream_id.clone(),
+        operation: operation(),
+    };
+    assert!(matches!(
+        evaluate_decision(state.clone(), &reserve),
+        Err(DecisionError::Rejected(CustodyOperationCommandError::WrongState))
+    ));
+    let settle = RecordCustodySucceeded {
+        stream_id: unknown.stream_id,
+        operation: operation(),
+        access_metadata: AcquiredAccessMetadata::default(),
+    };
+    let (state, _) = evaluate_decision(state, &settle).expect("settled");
+    assert!(matches!(
+        evaluate_decision(state, &settle),
+        Err(DecisionError::Terminal(CustodyOperationOutcome::Succeeded))
     ));
 }
 

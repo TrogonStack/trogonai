@@ -103,6 +103,12 @@ It checks `terminal_outcome()` once at the start of each attempt. Only
 `Decider::decide` requires. This keeps tests and command recovery on the
 same admission path as normal execution.
 
+In `decide`, check only the rules that can reject an admitted command.
+For example, `RemoveSchedule` rejects `Lifecycle::Missing` because there is
+no schedule to remove. Admission already handles `Lifecycle::Deleted`.
+Replay still needs to handle deletion because it rebuilds state without
+running command admission.
+
 - When removal succeeds, the caller receives the events and resulting state.
   Read `success.state().terminal_outcome()` on the native `CommandSuccess`.
 - When a later command encounters that state, domain logic never runs.

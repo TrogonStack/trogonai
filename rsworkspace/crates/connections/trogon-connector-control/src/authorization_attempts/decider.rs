@@ -598,7 +598,11 @@ fn terminal_phase(phase: v1::AuthorizationAttemptPhase) -> Option<&'static Autho
         v1::AuthorizationAttemptPhase::Failed => Some(&AuthorizationAttemptOutcome::Failed),
         v1::AuthorizationAttemptPhase::Expired => Some(&AuthorizationAttemptOutcome::Expired),
         v1::AuthorizationAttemptPhase::Cancelled => Some(&AuthorizationAttemptOutcome::Cancelled),
-        _ => None,
+        v1::AuthorizationAttemptPhase::Unspecified
+        | v1::AuthorizationAttemptPhase::AwaitingConsent
+        | v1::AuthorizationAttemptPhase::CallbackClaimed
+        | v1::AuthorizationAttemptPhase::Exchanging
+        | v1::AuthorizationAttemptPhase::OutcomeUnknown => None,
     }
 }
 
@@ -1104,8 +1108,22 @@ impl Decider for AttemptTransition {
             Self::CaptureAuthority(capture) => decide_capture(attempt, phase, capture),
             Self::Complete(complete) => decide_complete(attempt, phase, complete),
             Self::Fail(fail) => decide_fail(attempt, phase, fail),
-            Self::Cancel(cancel) => decide_cancel(phase, cancel),
-            Self::Expire(expire) => decide_expire(phase, expire),
+            Self::Cancel(_) | Self::Expire(_)
+                if matches!(
+                    phase,
+                    v1::AuthorizationAttemptPhase::Exchanging | v1::AuthorizationAttemptPhase::OutcomeUnknown
+                ) =>
+            {
+                Err(AuthorizationAttemptCommandError::ExchangeSent)
+            }
+            Self::Cancel(cancel) => Ok(Decision::event(v1::AuthorizationCancelled {
+                attempt_id: cancel.attempt_id.clone(),
+                resource_parent: cancel.resource_parent.clone(),
+            })),
+            Self::Expire(expire) => Ok(Decision::event(v1::AuthorizationExpired {
+                attempt_id: expire.attempt_id.clone(),
+                resource_parent: expire.resource_parent.clone(),
+            })),
         }
     }
 }
@@ -1339,42 +1357,6 @@ fn decide_fail(
         failure: failure(reason, provider_error.flatten()).into(),
         resource_parent: fail.resource_parent.clone(),
     }))
-}
-
-fn decide_cancel(
-    phase: v1::AuthorizationAttemptPhase,
-    command: &v1::CancelAuthorization,
-) -> Result<Decision<AttemptTransition>, AuthorizationAttemptCommandError> {
-    match phase {
-        v1::AuthorizationAttemptPhase::AwaitingConsent | v1::AuthorizationAttemptPhase::CallbackClaimed => {
-            Ok(Decision::event(v1::AuthorizationCancelled {
-                attempt_id: command.attempt_id.clone(),
-                resource_parent: command.resource_parent.clone(),
-            }))
-        }
-        v1::AuthorizationAttemptPhase::Exchanging | v1::AuthorizationAttemptPhase::OutcomeUnknown => {
-            Err(AuthorizationAttemptCommandError::ExchangeSent)
-        }
-        _ => Err(AuthorizationAttemptCommandError::LifecycleConflict),
-    }
-}
-
-fn decide_expire(
-    phase: v1::AuthorizationAttemptPhase,
-    command: &v1::ExpireAuthorization,
-) -> Result<Decision<AttemptTransition>, AuthorizationAttemptCommandError> {
-    match phase {
-        v1::AuthorizationAttemptPhase::AwaitingConsent | v1::AuthorizationAttemptPhase::CallbackClaimed => {
-            Ok(Decision::event(v1::AuthorizationExpired {
-                attempt_id: command.attempt_id.clone(),
-                resource_parent: command.resource_parent.clone(),
-            }))
-        }
-        v1::AuthorizationAttemptPhase::Exchanging | v1::AuthorizationAttemptPhase::OutcomeUnknown => {
-            Err(AuthorizationAttemptCommandError::ExchangeSent)
-        }
-        _ => Err(AuthorizationAttemptCommandError::LifecycleConflict),
-    }
 }
 
 pub fn authorization_status(

@@ -34,7 +34,10 @@ impl Terminal for TaskStateView {
     type Outcome = TaskOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.is_removed().then_some(&TaskOutcome::Removed)
+        match self.lifecycle() {
+            Lifecycle::LIFECYCLE_REMOVED => Some(&TaskOutcome::Removed),
+            Lifecycle::LIFECYCLE_UNSPECIFIED | Lifecycle::LIFECYCLE_PRESENT => None,
+        }
     }
 }
 
@@ -55,7 +58,7 @@ impl TaskStateView {
     }
 
     pub fn is_removed(&self) -> bool {
-        self.lifecycle() == Lifecycle::LIFECYCLE_REMOVED
+        self.terminal_outcome() == Some(&TaskOutcome::Removed)
     }
 
     pub fn enabled(&self) -> bool {
@@ -346,10 +349,7 @@ pub(super) fn event(case: impl Into<TaskEventCase>) -> v1alpha1::TaskEvent {
 
 impl TaskStateView {
     pub(super) fn require_present(&self) -> Result<(), TaskRefusalError> {
-        match self.lifecycle() {
-            Lifecycle::LIFECYCLE_PRESENT => Ok(()),
-            Lifecycle::LIFECYCLE_REMOVED | Lifecycle::LIFECYCLE_UNSPECIFIED => Err(TaskRefusalError::NotFound),
-        }
+        self.is_present().then_some(()).ok_or(TaskRefusalError::NotFound)
     }
 
     /// Whether `occurrence` is one the current timer can still claim.
