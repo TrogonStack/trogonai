@@ -195,6 +195,37 @@ sh_test(
     ],
 )
 
+_AGENT_VAULT_DOMAIN = "rsworkspace/crates/agent-vault/trogon-agent-vault-domain"
+
+sh_test(
+    name = "agent_vault_domain_ids_generated_test",
+    srcs = ["buf_test.sh"],
+    args = [
+        "$(rootpath //.config/bazel:buf)",
+        "$(rootpath :buf_cache)",
+        "agent-vault-domain-ids",
+        _AGENT_VAULT_DOMAIN + "/src/domain/ids/generated.rs",
+        "$(rootpath //rsworkspace/cli/protoc-gen-trogon-domain)",
+        "$(rootpath @mise_rust//:bin/rustfmt)",
+        "$(rootpath //rsworkspace:rustfmt.toml)",
+        "--",
+        "$(rootpaths //.config/buf:buf.domain-ids.gen.yaml)",
+        "$(rootpaths :buf.lock)",
+        "$(rootpaths :buf.yaml)",
+        "$(rootpaths :sources)",
+    ],
+    data = _WORKSPACE + [
+        ":buf_cache",
+        "//.config/bazel:buf",
+        "//.config/buf:buf.domain-ids.gen.yaml",
+        "//%s:generated" % _AGENT_VAULT_DOMAIN,
+        "//rsworkspace:rustfmt.toml",
+        "//rsworkspace/cli/protoc-gen-trogon-domain",
+        "@mise_rust//:bin/rustfmt",
+        "@mise_rust//:rustc_lib",
+    ],
+)
+
 _TROGONAI_PROTO = "rsworkspace/crates/platform/trogonai-proto"
 
 # The crates .config/buf/proto-crates.toml lists.
