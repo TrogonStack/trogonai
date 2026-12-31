@@ -7,6 +7,7 @@
 //! digest, or destination is read from callback query parameters.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use trogonai_proto::connections::types::v1alpha1 as types;
@@ -16,6 +17,7 @@ use super::super::callback::{
     CallbackError, CallbackReply, CallbackRequest, CallbackService, CallbackSession, CallbackStateVerifier,
     ClaimedCallback, VerifiedCallbackState,
 };
+use super::super::post_exchange::PostExchangeRequest;
 use super::binding::{BROWSER_COOKIE_MAX_AGE_SECONDS, BrowserCookie};
 use super::directory::AttemptProjectDirectory;
 use super::state::CallbackStateAuthority;
@@ -252,10 +254,44 @@ pub enum CallbackServicePoolError {
     DuplicateProject(String),
 }
 
+/// Continues setup for a callback that won the durable claim and staged a
+/// credential. The session carries the initiating principal verified by that
+/// claim. Implementations must preserve attempt-scoped authority at every step.
+pub trait StagedCallbackContinuation: Send + Sync {
+    fn continue_staged<'a>(
+        &'a self,
+        session: &'a VerifiedGatewaySession,
+        request: PostExchangeRequest,
+    ) -> BoxFuture<'a, Result<(), CallbackError>>;
+}
+
+struct ProjectCallback {
+    service: Box<dyn ErasedDispatch>,
+    continuation: Option<Arc<dyn StagedCallbackContinuation>>,
+}
+
+impl ProjectCallback {
+    async fn dispatch(
+        &self,
+        verified: VerifiedCallbackState,
+        request: CallbackRequest,
+        session: &VerifiedGatewaySession,
+    ) -> Result<CallbackReply, CallbackError> {
+        let reply = self.service.dispatch(verified, request).await?;
+        if let Some(continuation) = &self.continuation
+            && let CallbackReply::Claimed(claimed) = &reply
+            && let Some(request) = PostExchangeRequest::from_claimed(claimed)
+        {
+            continuation.continue_staged(session, request).await?;
+        }
+        Ok(reply)
+    }
+}
+
 /// Project-scoped callback services keyed by their custody project.
 #[derive(Default)]
 pub struct CallbackServicePool {
-    services: BTreeMap<String, Box<dyn ErasedDispatch>>,
+    services: BTreeMap<String, ProjectCallback>,
 }
 
 impl CallbackServicePool {
@@ -286,13 +322,37 @@ impl CallbackServicePool {
         if self.services.contains_key(&project) {
             return Err(CallbackServicePoolError::DuplicateProject(project));
         }
-        self.services.insert(project, Box::new(service));
+        self.services.insert(
+            project,
+            ProjectCallback {
+                service: Box::new(service),
+                continuation: None,
+            },
+        );
         Ok(())
     }
 
-    fn get(&self, parent: &types::ProjectResourceParent) -> Option<&dyn ErasedDispatch> {
+    /// Binds a continuation to an existing project callback service.
+    pub fn with_continuation(
+        mut self,
+        parent: &types::ProjectResourceParent,
+        continuation: Arc<dyn StagedCallbackContinuation>,
+    ) -> Result<Self, CallbackServicePoolError> {
+        let project = parent
+            .project_id
+            .as_option()
+            .ok_or(CallbackServicePoolError::InvalidProject)?;
+        let registered = self
+            .services
+            .get_mut(&project.value)
+            .ok_or(CallbackServicePoolError::InvalidProject)?;
+        registered.continuation = Some(continuation);
+        Ok(self)
+    }
+
+    fn get(&self, parent: &types::ProjectResourceParent) -> Option<&ProjectCallback> {
         let project = parent.project_id.as_option()?.value.as_str();
-        self.services.get(project).map(Box::as_ref)
+        self.services.get(project)
     }
 }
 
@@ -367,9 +427,9 @@ where
             response_issuer: query.response_issuer,
             response_client_id: query.response_client_id,
             browser_cookie: Some(cookie.value().to_owned()),
-            session: session.into_callback(),
+            session: session.clone().into_callback(),
         };
-        let reply = service.dispatch(verified, callback_request).await?;
+        let reply = service.dispatch(verified, callback_request, &session).await?;
         Ok(match reply {
             CallbackReply::Neutral => CallbackIngressReply::Neutral,
             CallbackReply::Claimed(claimed) => CallbackIngressReply::Claimed(claimed),
