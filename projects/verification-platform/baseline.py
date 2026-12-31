@@ -1,241 +1,294 @@
-"""Capture reproducible, phase-labelled verification workload measurements."""
-
-from __future__ import annotations
+"""Measure fixed local verification workloads without issuing proof receipts."""
 
 import argparse
-import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
-import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
+import catalog
 import evidence
+import owner_evidence as owner
 
-ROOT = Path(__file__).resolve().parents[2]
-PHASES = ("discovery", "build", "solver", "reporting")
-SCHEMA = 1
-WORKLOADS = ("journal-tlc", "journal-lean", "hydro", "scheduler-proof")
-EXPECTED = {
-    "journal-tlc": {
-        "scope": "tlc-model",
-        "inventory": [name for name, outcome in evidence.TLC.items() if outcome == "pass"],
-        "controls": [name for name, outcome in evidence.TLC.items() if outcome != "pass"],
-    },
-    "journal-lean": {"scope": "lean-model", "inventory": list(evidence.LAWS), "controls": ["fresh-append"]},
-    "hydro": {"scope": "hydro-scenarios", "inventory": list(evidence.SCENARIOS.values()), "controls": ["typed-refusals"]},
-    "scheduler-proof": {
-        "scope": "lean-source",
-        "inventory": [
-            "removalPreventsResume", "pausedReplayWireBytes", "resumedWireBytes", "resumedIsEnabled",
-            "completionMarksDisabledSchedule", "completedRejectsResume", "missingRejectsResume", "enabledRejectsResume",
-        ],
-        "controls": ["accept_deleted", "revive_on_replay", "reject_every_resume", "change_protobuf_field"],
-    },
-}
+ROOT = catalog.ROOT
+SCHEMA = 2
+WORKLOADS = ("journal-tlc", "store-lean", "scheduler-proof", "hydro")
+STORE_FILE = "projects/decider-store-contract/StoreLaws.lean"
+SCHEDULER = "scheduler-proof"
+TIMEOUT = 1800
 
 
-def fail(message: str) -> None:
-    raise ValueError(message)
-
-
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def revision(root: Path) -> str:
-    value = subprocess.check_output(
-        ("git", "-C", str(root), "rev-parse", "HEAD"),
-        text=True,
-        stderr=subprocess.STDOUT,
+def revision():
+    return subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
-    if len(value) != 40 or any(char not in "0123456789abcdef" for char in value):
-        fail("expected a full Git revision")
-    return value
 
 
-def _command(value, label: str) -> list[str]:
-    if not isinstance(value, list) or not value or any(
-        not isinstance(item, str) or not item or "\x00" in item for item in value
-    ):
-        fail(f"{label}: expected a nonempty command list")
-    return value
-
-
-def _phase(value, label: str) -> dict:
-    if not isinstance(value, dict) or set(value) not in ({"command"}, {"unavailable"}):
-        fail(f"{label}: use command or unavailable")
-    if "command" in value:
-        return {"command": _command(value["command"], label)}
-    reason = value["unavailable"]
-    if not isinstance(reason, str) or not reason.strip() or not reason.isprintable():
-        fail(f"{label}: provide a printable unavailable reason")
-    return {"unavailable": reason}
-
-
-def validate(manifest: dict) -> dict:
-    if not isinstance(manifest, dict) or set(manifest) != {"schema", "revision", "hardware", "workloads"}:
-        fail("manifest requires schema, revision, hardware and workloads")
-    if manifest["schema"] != SCHEMA:
-        fail("unsupported baseline schema")
-    commit = manifest["revision"]
-    if not isinstance(commit, str) or len(commit) != 40 or any(
-        char not in "0123456789abcdef" for char in commit
-    ):
-        fail("revision must be a full lowercase Git SHA")
-    hardware = manifest["hardware"]
-    if not isinstance(hardware, dict) or set(hardware) != {"platform", "python"}:
-        fail("hardware requires platform and python")
-    if any(
-        not isinstance(hardware[key], str) or not hardware[key].strip()
-        for key in ("platform", "python")
-    ):
-        fail("hardware values must be nonempty strings")
-    workloads = manifest["workloads"]
-    if not isinstance(workloads, list) or not 1 <= len(workloads) <= len(WORKLOADS):
-        fail("workloads must contain one to four entries")
-    seen = set()
-    for workload in workloads:
-        if not isinstance(workload, dict) or set(workload) != {
-            "id", "prerequisites", "expected", "exclusions", "phases"
-        }:
-            fail("each workload requires id, prerequisites, expected, exclusions and phases")
-        name = workload["id"]
-        if name not in WORKLOADS or name in seen:
-            fail(f"unknown or repeated workload {name!r}")
-        seen.add(name)
-        for key in ("prerequisites", "exclusions"):
-            values = workload[key]
-            if not isinstance(values, list) or any(
-                not isinstance(item, str) or not item.strip() for item in values
-            ):
-                fail(f"{name}: {key} must be a list of nonempty strings")
-        if not isinstance(workload["expected"], dict) or not workload["expected"]:
-            fail(f"{name}: expected must be a nonempty object")
-        phases = workload["phases"]
-        if not isinstance(phases, dict) or set(phases) != set(PHASES):
-            fail(f"{name}: provide all phases {', '.join(PHASES)}")
-        for phase in PHASES:
-            _phase(phases[phase], f"{name}.{phase}")
-    return manifest
-
-
-def _program(name: str) -> list[str]:
-    if name == "scheduler-proof":
-        return ["mise", "run", "--skip-tools", "verification:scheduler-proof"]
+def workloads():
+    entries = catalog.load_catalog()
     programs = evidence.programs()
-    try:
-        return list(programs[name].argv)
-    except KeyError:
-        fail(f"no repository producer for {name}")
-
-
-def starter(root: Path) -> dict:
-    return {
-        "schema": SCHEMA,
-        "revision": revision(root),
-        "hardware": {"platform": platform.platform(), "python": platform.python_version()},
-        "workloads": [
-            {
-                "id": name,
-                "prerequisites": ["fresh checkout", "pinned repository tools"],
-                "expected": EXPECTED[name],
-                "exclusions": ["external effects", "production authority"],
-                "phases": {
-                    "discovery": {"unavailable": "The producer does not expose a separate discovery command"},
-                    "build": {"unavailable": "The producer launcher combines build setup with execution"},
-                    "solver": {"command": _program(name)},
-                    "reporting": {"unavailable": "The evidence parser runs inside the producer wrapper"},
-                },
-            }
-            for name in WORKLOADS
-        ],
-    }
-
-
-def _run(command: list[str], root: Path) -> dict:
-    started = time.monotonic_ns()
-    completed = subprocess.run(
-        command,
-        cwd=root,
-        env={
-            key: value
-            for key, value in os.environ.items()
-            if not key.startswith(("NATS_", "SSH_"))
-        },
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        check=False,
+    theorems = re.findall(
+        r"^theorem (\w+)",
+        (ROOT / owner.SOURCES[SCHEDULER] / "Properties.lean").read_text(),
+        re.MULTILINE,
     )
-    elapsed = time.monotonic_ns() - started
+    if not theorems:
+        raise ValueError("missing scheduler theorem inventory")
+    return [
+        {
+            "id": "journal-tlc",
+            "command": entries["tla-check"]["command"].split(),
+            "prerequisites": entries["tla-check"]["requires"],
+            "expected": {
+                "scope": "tlc-model",
+                "inventory": [
+                    cfg
+                    for cfg, outcome in catalog.TLA_PAIR.items()
+                    if outcome == "pass"
+                ],
+                "controls": {
+                    cfg: outcome
+                    for cfg, outcome in catalog.TLA_PAIR.items()
+                    if outcome != "pass"
+                },
+            },
+            "exclusions": entries["tla-check"]["limits"],
+        },
+        {
+            "id": "store-lean",
+            "command": [
+                "mise",
+                "exec",
+                evidence.TOOLCHAIN,
+                "--",
+                "lean",
+                "-DwarningAsError=true",
+                STORE_FILE,
+            ],
+            "prerequisites": evidence.TOOLCHAIN,
+            "expected": {
+                "scope": "lean-model",
+                "inventory": owner.LAWS[owner.STORE][1],
+                "controls": ["axiom-free"],
+            },
+            "exclusions": "Store laws only, excluding Rust and trace conformance.",
+        },
+        {
+            "id": SCHEDULER,
+            "command": ["mise", "run", "verification:scheduler-proof", "--timings"],
+            "prerequisites": entries[SCHEDULER]["requires"],
+            "expected": {
+                "scope": "lean-source",
+                "inventory": sorted(theorems),
+                "controls": sorted(owner.SCHEDULER_CONTROLS),
+            },
+            "exclusions": entries[SCHEDULER]["limits"],
+        },
+        {
+            "id": "hydro",
+            "build": [
+                "mise",
+                "-C",
+                "projects/hydro-verification",
+                "exec",
+                "--",
+                "cargo",
+                "test",
+                "--locked",
+                "--test",
+                "decisions",
+                "--no-run",
+            ],
+            "command": list(programs["hydro"].argv),
+            "prerequisites": entries["hydro"]["requires"],
+            "expected": {
+                "scope": "hydro-scenarios",
+                "inventory": list(evidence.SCENARIOS.values()),
+                "controls": ["typed-refusals"],
+                "counts": evidence.ORDERS,
+            },
+            "exclusions": entries["hydro"]["limits"],
+        },
+    ]
+
+
+def clean_revision():
+    head = revision()
+    if subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=normal"], cwd=ROOT
+    ):
+        raise ValueError("baseline requires a clean checkout")
+    return head
+
+
+def starter():
     return {
-        "status": "passed" if completed.returncode == 0 else "failed",
-        "elapsed_ns": elapsed,
-        "exit_code": completed.returncode,
-        "output_sha256": sha256(completed.stdout),
+        "schema": SCHEMA,
+        "revision": clean_revision(),
+        "hardware": {
+            "platform": platform.platform(),
+            "python": platform.python_version(),
+        },
+        "workloads": workloads(),
     }
 
 
-def capture(manifest: dict, root: Path, repeats: int) -> dict:
+def load(path):
+    return json.loads(path.read_bytes(), object_pairs_hook=catalog.unique_fields)
+
+
+def validate(manifest):
+    current = starter()
+    if not isinstance(manifest, dict) or set(manifest) != set(current):
+        raise ValueError("invalid baseline fields")
+    for key in current:
+        if evidence.encode(manifest[key]) != evidence.encode(current[key]):
+            raise ValueError(
+                f"{key} differs from this checkout or the reviewed workload definition"
+            )
+
+
+def observe(name, text, phases):
+    if name == "journal-tlc":
+        counts = {}
+        for config, expected in catalog.TLA_PAIR.items():
+            prefix = re.escape(f"{config}: {expected}")
+            count = evidence.single(
+                rf"^ok +{prefix} \(([0-9,]+) distinct states found\)$", text
+            )
+            counts[config] = int(count.replace(",", ""))
+        if min(counts.values()) < 1 or len(
+            re.findall(r"^(?:ok|FAIL) +.*\.cfg:", text, re.MULTILINE)
+        ) != len(counts):
+            raise ValueError("wrong TLC inventory")
+        return {"counts": counts}
+    if name == "store-lean":
+        return {"inventory": owner.proofs(owner.STORE, text)}
+    if name == "hydro":
+        return evidence.observe("hydro", text)
+    timings = json.loads(
+        evidence.single(r"^phase_ns (.+)$", text),
+        object_pairs_hook=catalog.unique_fields,
+    )
+    if (
+        not isinstance(timings, dict)
+        or set(timings) != {"build", "solver"}
+        or any(type(n) is not int or n <= 0 for n in timings.values())
+        or sum(timings.values()) > phases["combined"]
+    ):
+        raise ValueError("invalid scheduler phase durations")
+    receipt = evidence.artifact(owner.source_receipt(name))
+    if owner.decoded(receipt)["inputs"]["revision"] != revision():
+        raise ValueError("wrong scheduler revision")
+    checked = owner.freshness(name, text, receipt)
+    phases["overhead"] = phases.pop("combined") - sum(timings.values())
+    phases.update(timings)
+    return {key: checked[key] for key in ("inventory", "controls", "tools")}
+
+
+def attempt(name, number):
+    phases = {}
+    row = {"id": name, "attempt": number, "elapsed_ns": phases, "status": "failed"}
+    start = time.monotonic_ns()
+    phase = "discovery"
+    try:
+        workload = next(item for item in workloads() if item["id"] == name)
+        env = os.environ.copy()
+        env.pop(owner.EXPORT, None)
+        env.pop("BUILD_WORKSPACE_DIRECTORY", None)
+        if name == "hydro":
+            if evidence.blocked(evidence.programs()["hydro"]):
+                row["status"] = "unexecuted"
+                row["reason"] = "Hydro requires a local environment with mise"
+                return row
+            env.pop("RUSTUP_TOOLCHAIN", None)
+        if "build" in workload:
+            phases[phase] = time.monotonic_ns() - start
+            phase, start = "build", time.monotonic_ns()
+            evidence.run_bounded(workload["build"], TIMEOUT, env)
+        phases[phase] = time.monotonic_ns() - start
+        phase = "solver" if name == "store-lean" else "combined"
+        start = time.monotonic_ns()
+        output = evidence.run_bounded(workload["command"], TIMEOUT, env)
+        phases[phase] = time.monotonic_ns() - start
+        phase, start = "reporting", time.monotonic_ns()
+        row["output_sha256"] = evidence.digest(output)
+        row["observation"] = observe(name, output.decode(), phases)
+        row["status"] = "passed"
+    except (
+        ValueError,
+        OSError,
+        KeyError,
+        TypeError,
+        subprocess.SubprocessError,
+    ) as error:
+        row["failed_phase"] = phase
+        row["reason"] = type(error).__name__
+        if isinstance(error, ValueError) and re.fullmatch(
+            r"producer (?:timed out|output too large|exited with status -?[0-9]+, expected 0)",
+            str(error),
+        ):
+            row["reason"] = str(error)
+    finally:
+        phases[phase] = time.monotonic_ns() - start
+    return row
+
+
+def capture(manifest, repeats, cache):
     validate(manifest)
-    if revision(root) != manifest["revision"]:
-        fail("manifest revision does not match the checkout")
     if type(repeats) is not int or not 1 <= repeats <= 20:
-        fail("repeats must be between one and twenty")
+        raise ValueError("repeats must be between one and twenty")
     rows = []
-    for workload in manifest["workloads"]:
-        for attempt in range(1, repeats + 1):
-            phases = {}
-            for phase in PHASES:
-                spec = workload["phases"][phase]
-                phases[phase] = (
-                    _run(spec["command"], root)
-                    if "command" in spec
-                    else {"status": "unavailable", "reason": spec["unavailable"]}
-                )
-            rows.append({"id": workload["id"], "attempt": attempt, "phases": phases})
+    for number in range(1, repeats + 1):
+        for name in WORKLOADS:
+            if clean_revision() != manifest["revision"]:
+                raise ValueError("checkout changed during capture")
+            row = attempt(name, number)
+            row["cache"] = cache if number == 1 else "repeat"
+            rows.append(row)
+    if clean_revision() != manifest["revision"]:
+        raise ValueError("checkout changed during capture")
     return {
-        "schema": SCHEMA,
-        "revision": manifest["revision"],
-        "captured_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "hardware": manifest["hardware"],
-        "workloads": manifest["workloads"],
+        **manifest,
+        "captured_at": datetime.now(UTC).isoformat(),
         "runs": rows,
     }
 
 
 def write_new(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(data, sort_keys=True, indent=2) + "\n"
-    with path.open("x", encoding="utf-8") as output:
-        os.chmod(path, 0o600)
-        output.write(payload)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(
+        path, "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)
+    ) as output:
+        json.dump(data, output, sort_keys=True, indent=2)
+        output.write("\n")
 
 
-def main(argv=None) -> int:
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    subparsers = parser.add_subparsers(dest="action", required=True)
-    init = subparsers.add_parser("init")
+    commands = parser.add_subparsers(dest="action", required=True)
+    init = commands.add_parser("init")
     init.add_argument("--output", type=Path, required=True)
-    run = subparsers.add_parser("run")
+    run = commands.add_parser("run")
     run.add_argument("--manifest", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)
+    run.add_argument("--cache", choices=["cold", "warm", "mixed"], required=True)
     run.add_argument("--repeats", type=int, default=1)
     args = parser.parse_args(argv)
-    root = ROOT
     if args.action == "init":
-        write_new(args.output, starter(root))
+        write_new(args.output, starter())
         return 0
-    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-    write_new(args.output, capture(manifest, root, args.repeats))
-    return 0
+    report = capture(load(args.manifest), args.repeats, args.cache)
+    write_new(args.output, report)
+    return int(any(row["status"] != "passed" for row in report["runs"]))
 
 
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, subprocess.SubprocessError, ValueError, json.JSONDecodeError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
         raise SystemExit(f"Baseline capture stopped. {error}") from None

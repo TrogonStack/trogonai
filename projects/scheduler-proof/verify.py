@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
@@ -174,12 +175,18 @@ def validate(identity, directory=OUTPUT):
     print(f"Evidence matches current inputs in {directory}")
 
 
-def verify(tools, root):
+def verify(tools, root, durations):
+    def measure(phase, operation, *args):
+        start = time.monotonic_ns()
+        result = operation(*args)
+        durations[phase] += time.monotonic_ns() - start
+        return result
+
     workspace = root / "rsworkspace"
     domain, wire = root / "domain.llbc", root / "wire.llbc"
-    extract(tools, workspace, DOMAIN, domain)
-    extract(tools, workspace, WIRE, wire)
-    axioms = prove(root, domain, wire)
+    measure("build", extract, tools, workspace, DOMAIN, domain)
+    measure("build", extract, tools, workspace, WIRE, wire)
+    axioms = measure("solver", prove, root, domain, wire)
     print(f"Lean accepted {len(axioms)} scheduler theorems", flush=True)
     controls = {}
     for control, (files, _, _) in CONTROLS.items():
@@ -195,11 +202,11 @@ def verify(tools, root):
                 originals[path] = path.read_bytes()
                 path.write_text(mutation(path, control))
             if files == (ENCODER,):
-                extract(tools, workspace, WIRE, changed)
-                controls[control] = prove(directory, domain, changed, control)
+                measure("build", extract, tools, workspace, WIRE, changed)
+                controls[control] = measure("solver", prove, directory, domain, changed, control)
             else:
-                extract(tools, workspace, DOMAIN, changed)
-                controls[control] = prove(directory, changed, wire, control)
+                measure("build", extract, tools, workspace, DOMAIN, changed)
+                controls[control] = measure("solver", prove, directory, changed, wire, control)
         finally:
             for path, original in originals.items():
                 path.write_bytes(original)
@@ -209,6 +216,7 @@ def verify(tools, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check evidence freshness without re-proving")
+    parser.add_argument("--timings", action="store_true", help="Print extraction and proof durations")
     args = parser.parse_args()
     tools = check()
     identity = inputs(tools)
@@ -224,7 +232,8 @@ def main():
         snapshot = inputs(tools, root)
         if snapshot != identity:
             raise SystemExit("Proof snapshot differs from the checkout")
-        axioms, controls = verify(tools, root)
+        durations = {"build": 0, "solver": 0}
+        axioms, controls = verify(tools, root, durations)
         if inputs(tools, root) != snapshot or inputs(tools) != snapshot:
             raise SystemExit("Proof snapshot or checkout changed while checking")
         report = result(snapshot, axioms, controls, root)
@@ -234,6 +243,8 @@ def main():
         tmp.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         tmp.replace(RECEIPT)
     validate(identity)
+    if args.timings:
+        print("phase_ns " + json.dumps(durations, sort_keys=True))
 
 
 if __name__ == "__main__":
