@@ -472,6 +472,3 @@ impl Decider for RecordCustodyFailed {
         )))
     }
 }
-
-#[cfg(test)]
-mod tests;

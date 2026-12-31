@@ -1,6 +1,13 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 use buffa::MessageField;
 use buffa_types::google::protobuf::Empty;
-use trogon_decider::{DecisionError, Evolve, evaluate_decision};
+use trogon_decider::{DecisionError, Evolve, Terminal, evaluate_decision};
+use trogon_secrets_service::broker::acquisition::{
+    AcquisitionCommandError, AcquisitionEvolveError, AcquisitionState, BrokerAcquisitionOutcome,
+    RecordReplyOutcomeUnknown, RecordReplyWithheld, ReserveReply, WithholdAwaitingReply,
+};
+use trogon_secrets_service::broker::codec::AcquisitionEvent;
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionGrantRef, CredentialOperationId, ProjectResourceParent, ProxyBindingRef,
 };
@@ -10,11 +17,10 @@ use trogonai_proto::secrets::broker::state::v1alpha1::acquisition::Phase;
 use trogonai_proto::secrets::broker::v1alpha1::{
     AcquiredAccessMetadata, AcquisitionAcceptance, AcquisitionAccepted, AcquisitionDispatched, AcquisitionFailed,
     AcquisitionFailure, AcquisitionFailureReason, AcquisitionFailureRecord, AcquisitionId, AcquisitionPurpose,
-    AcquisitionRef, AcquisitionReplyPublished, AcquisitionReplyReserved, AcquisitionSucceeded, ConnectorCredentialUse,
-    acquisition_event, acquisition_failure_record, acquisition_purpose, connector_credential_use,
+    AcquisitionRef, AcquisitionReplyPublished, AcquisitionReplyReserved, AcquisitionReplyWithheld,
+    AcquisitionSucceeded, ConnectorCredentialUse, ReplyWithholdingReason, acquisition_event,
+    acquisition_failure_record, acquisition_purpose, connector_credential_use,
 };
-
-use super::*;
 
 fn project(value: &str) -> ProjectResourceParent {
     ProjectResourceParent {

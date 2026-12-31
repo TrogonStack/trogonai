@@ -910,6 +910,3 @@ impl Decider for RecordReplyOutcomeUnknown {
         )))
     }
 }
-
-#[cfg(test)]
-mod tests;
