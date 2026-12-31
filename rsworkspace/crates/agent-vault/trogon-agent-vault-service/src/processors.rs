@@ -61,7 +61,7 @@ macro_rules! complete_attempt {
             outcome: $outcome,
         };
         let result = store::run(&$service.0.store, &command, $principal, None).await?;
-        $service.fold(|p, at| p.apply_attempts($vault, $agent_id, result.events().as_slice(), at))
+        $service.fold(|p, at| p.apply_attempts($vault, $agent_id, result.events.as_slice(), at))
     }};
 }
 

@@ -27,11 +27,11 @@ async fn registered() -> Fixture {
     let command =
         RegisterKeyBackendCommand::new("backend-1", tenant_configuration("tenant-a")).expect("valid registration");
     let result = repository.register(&command).await.expect("register");
-    apply_events(&projection, result.events()).await.expect("project");
+    apply_events(&projection, &result.events).await.expect("project");
     Fixture {
         repository,
         projection,
-        position: result.stream_position(),
+        position: result.stream_position,
     }
 }
 
@@ -43,10 +43,10 @@ async fn active() -> Fixture {
         .execute(&command, fixture.position)
         .await
         .expect("validate");
-    apply_events(&fixture.projection, result.events())
+    apply_events(&fixture.projection, &result.events)
         .await
         .expect("project");
-    fixture.position = result.stream_position();
+    fixture.position = result.stream_position;
     fixture
 }
 
@@ -66,10 +66,10 @@ async fn bound() -> Fixture {
         .execute(&command, fixture.position)
         .await
         .expect("bind");
-    apply_events(&fixture.projection, result.events())
+    apply_events(&fixture.projection, &result.events)
         .await
         .expect("project");
-    fixture.position = result.stream_position();
+    fixture.position = result.stream_position;
     fixture
 }
 
@@ -125,7 +125,7 @@ async fn a_committed_pause_is_observed_even_when_the_projection_is_stale() {
         .execute(&pause, fixture.position)
         .await
         .expect("pause commits");
-    fixture.position = result.stream_position();
+    fixture.position = result.stream_position;
 
     // Deliberately do not apply the pause event to the projection. The
     // authoritative read must still refuse the key use.
@@ -277,7 +277,7 @@ async fn retired_registration_blocks_use() {
         .execute(&retire, fixture.position)
         .await
         .expect("retire");
-    apply_events(&fixture.projection, result.events())
+    apply_events(&fixture.projection, &result.events)
         .await
         .expect("project");
     let view = view(&fixture);

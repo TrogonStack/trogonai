@@ -93,7 +93,7 @@ impl Store {
         )
         .await;
         match result {
-            Ok(out) => out.state().binding().cloned().context("missing request binding"),
+            Ok(out) => out.state.binding().cloned().context("missing request binding"),
             Err(CommandError::Decision(DecisionError::Terminal(RequestBindingOutcome::Bound(binding)))) => Ok(binding),
             Err(error) => Err(error.into()),
         }

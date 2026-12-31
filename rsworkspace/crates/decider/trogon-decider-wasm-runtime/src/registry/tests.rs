@@ -358,7 +358,7 @@ async fn activating_a_new_module_version_starts_cold_and_keeps_the_prior_snapsho
         .await
         .expect("pause against v2 replays from the beginning instead of resuming a v1 snapshot");
 
-    assert_eq!(result.stream_position(), position(2));
+    assert_eq!(result.stream_position, position(2));
     assert_eq!(
         event_store.reads_from(),
         vec![ReadFrom::Beginning],
@@ -420,7 +420,7 @@ async fn activate_under_live_jetstream_keeps_in_flight_dispatch_pinned_to_its_re
         .execute()
         .await
         .expect("the next dispatch resolves and executes against the swapped-in v2 module");
-    assert_eq!(result.stream_position(), position(2));
+    assert_eq!(result.stream_position, position(2));
 
     let replay = store
         .read_stream(ReadStreamRequest {

@@ -33,7 +33,7 @@ macro_rules! execute_stage {
             .execute()
             .await;
         match result {
-            Ok(result) => Ok(result.stream_position().as_u64()),
+            Ok(result) => Ok(result.stream_position.as_u64()),
             Err(CommandError::Decision(DecisionError::Terminal(_))) => {
                 Err(StageStoreError::Command(StageCommandError::NotStaged))
             }
@@ -57,7 +57,7 @@ macro_rules! execute_live {
             .execute()
             .await;
         match result {
-            Ok(result) => Ok(result.stream_position().as_u64()),
+            Ok(result) => Ok(result.stream_position.as_u64()),
             Err(CommandError::Decision(DecisionError::Rejected(error))) => {
                 Err(StageStoreError::LiveHistory(error.to_string()))
             }

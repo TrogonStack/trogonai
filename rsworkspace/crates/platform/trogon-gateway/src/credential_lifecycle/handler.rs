@@ -240,8 +240,7 @@ pub(crate) struct CredentialHandlerOutcome {
 
 impl From<CommandSuccess<CredentialState, v1::CredentialEvent>> for CredentialHandlerOutcome {
     fn from(result: CommandSuccess<CredentialState, v1::CredentialEvent>) -> Self {
-        let (stream_position, _, state) = result.into_parts();
-        Self::new(state, stream_position)
+        Self::new(result.state, result.stream_position)
     }
 }
 

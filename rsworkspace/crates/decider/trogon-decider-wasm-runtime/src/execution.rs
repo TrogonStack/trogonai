@@ -143,26 +143,12 @@ fn trap_classification(error: &wasmtime::Error) -> attribute::TrapClassification
 
 /// The appended events and stream position returned by [`WasmCommandExecution::execute`] on success.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct WasmCommandSuccess {
-    stream_position: StreamPosition,
-    events: Vec<Event>,
-}
-
-impl WasmCommandSuccess {
-    /// The stream high-watermark after the append.
-    pub fn stream_position(&self) -> StreamPosition {
-        self.stream_position
-    }
-
-    /// The appended events, including the ids minted by the host.
-    pub fn events(&self) -> &[Event] {
-        &self.events
-    }
-
-    /// Transfers ownership of the appended batch and its position to the caller.
-    pub fn into_parts(self) -> (StreamPosition, Vec<Event>) {
-        (self.stream_position, self.events)
-    }
+    /// The stream position after the append.
+    pub stream_position: StreamPosition,
+    /// The appended events, including the IDs minted by the host.
+    pub events: Vec<Event>,
 }
 
 /// Error taxonomy for a WASM command execution attempt.

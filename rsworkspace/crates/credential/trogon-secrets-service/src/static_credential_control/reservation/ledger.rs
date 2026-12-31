@@ -97,7 +97,7 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
             CommandExecution::new(history, &command).execute().await
         };
         match executed {
-            Ok(result) => entry_from_state(&proof.reservation, result.state(), Some(result.stream_position()))?
+            Ok(result) => entry_from_state(&proof.reservation, &result.state, Some(result.stream_position))?
                 .ok_or(StaticReservationStoreError::Codec),
             // A concurrent acceptance or a lost acknowledgement is usable only after replay.
             Err(_) => self
@@ -129,12 +129,8 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
             .await
         {
             Ok(result) => {
-                let claimed = entry_from_state(
-                    &entry.record.reservation,
-                    result.state(),
-                    Some(result.stream_position()),
-                )?
-                .ok_or(StaticReservationStoreError::Codec)?;
+                let claimed = entry_from_state(&entry.record.reservation, &result.state, Some(result.stream_position))?
+                    .ok_or(StaticReservationStoreError::Codec)?;
                 Ok(ReservationClaim::Claimed(Box::new(claimed)))
             }
             Err(error) => {

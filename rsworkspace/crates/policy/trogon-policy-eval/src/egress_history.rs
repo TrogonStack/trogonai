@@ -187,7 +187,7 @@ impl InitializeEgressHistory {
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position()),
+            Ok(result) => Ok(result.stream_position),
             Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(EgressPermissionDispatchError::Execution(Box::new(error))),
         }
@@ -261,7 +261,7 @@ impl ChangeEgressHistory {
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position()),
+            Ok(result) => Ok(result.stream_position),
             Err(CommandError::Decision(DecisionError::Rejected(EgressPermissionError::Unchanged))) => {
                 // An unchanged decision has no append on which to enforce the original revision.
                 let read = store

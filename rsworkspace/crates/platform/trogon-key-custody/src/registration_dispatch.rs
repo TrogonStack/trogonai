@@ -504,20 +504,20 @@ where
         let committed = CommittedBinding {
             key_ref: key_ref.clone(),
             key_backend_id: request.key_backend_id.clone(),
-            stream_position: result.stream_position(),
+            stream_position: result.stream_position,
         };
 
         // The append is authoritative. A projection failure is reported with
         // the committed position so the caller can repair the derived index,
         // but it never turns the durable append into a failed command.
-        if let Err(source) = apply_events(&projection, result.events()).await {
+        if let Err(source) = apply_events(&projection, &result.events).await {
             return Err(Self::projection_error(source, committed));
         }
 
         Ok(BoundExternalKey {
             key_ref,
             key_backend_id: request.key_backend_id,
-            stream_position: result.stream_position(),
+            stream_position: result.stream_position,
             already_committed: false,
         })
     }

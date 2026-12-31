@@ -534,11 +534,11 @@ impl Store {
             Ok(result) => Ok(WriteReceipt::from_event(
                 board,
                 result
-                    .events()
+                    .events
                     .as_slice()
                     .last()
                     .context("connector import has no event")?,
-                result.stream_position().as_u64(),
+                result.stream_position.as_u64(),
             )),
             Err(error) => {
                 if let Some(receipt_key) = &command.idempotency_key

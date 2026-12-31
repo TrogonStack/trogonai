@@ -167,7 +167,7 @@ impl Store {
             .with_headers(Headers::from_entries([("actor", caller.actor())])?)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
         let out = Box::pin(execution.execute()).await?;
-        let Some(event) = super::proto::decode_catalog(out.events().first())? else {
+        let Some(event) = super::proto::decode_catalog(out.events.first())? else {
             unreachable!("catalog command emitted issue event")
         };
         Ok(event)

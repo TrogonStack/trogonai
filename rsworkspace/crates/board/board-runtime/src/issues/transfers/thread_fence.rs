@@ -109,7 +109,7 @@ impl Store {
             .await
         {
             Ok(result) => match result
-                .state()
+                .state
                 .declined_transfer_fences
                 .iter()
                 .find(|prior| prior.transfer_id == owner.as_str())

@@ -58,10 +58,10 @@ async fn tenant_permission_bootstraps_the_principal_and_role_changes_cap_existin
     assert!(store.board_state(board).await.unwrap().name().is_none());
     caller.can_create_board = true;
     let result = store.mutate_board(board, &caller, create.clone()).await.unwrap();
-    assert_eq!(result.events().as_slice().len(), 2);
-    assert_eq!(result.state().grants().count(), 1);
-    let granted = serde_json::to_vec(&(result.stream_position().as_u64(), result.state())).unwrap();
-    let ahead = serde_json::to_vec(&(1_000, result.state())).unwrap();
+    assert_eq!(result.events.as_slice().len(), 2);
+    assert_eq!(result.state.grants().count(), 1);
+    let granted = serde_json::to_vec(&(result.stream_position.as_u64(), &result.state)).unwrap();
+    let ahead = serde_json::to_vec(&(1_000, &result.state)).unwrap();
     assert!(store.mutate_board(board, &caller, create).await.is_err());
     let post = ThreadAction::Post {
         channel: "ops/eu".into(),
@@ -140,7 +140,7 @@ async fn tenant_permission_bootstraps_the_principal_and_role_changes_cap_existin
     caller.access.role_cap.insert(Permission::Post);
     assert!(
         result
-            .state()
+            .state
             .resolve(&caller.access, &path)
             .permissions
             .contains(&Permission::Post)
@@ -216,7 +216,7 @@ async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_i
             )
             .await
             .unwrap()
-            .stream_position()
+            .stream_position
             .as_u64();
     }
     for revision in 1..64 {
@@ -225,7 +225,7 @@ async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_i
                 .thread(board, &edit(revision))
                 .await
                 .unwrap()
-                .stream_position()
+                .stream_position
                 .as_u64();
         }
     }
@@ -247,7 +247,7 @@ async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_i
         assert_eq!(state.channel, Some(format!("team-{index}")));
         // Removing the creation event from this disposable fixture forces the next command to resume.
         events.delete_message(first[index]).await.unwrap();
-        let next = store.thread(board, &edit(64)).await.unwrap().into_state();
+        let next = store.thread(board, &edit(64)).await.unwrap().state;
         assert_eq!(next.channel, state.channel);
         assert_eq!(next.root().unwrap().revision, 65);
         assert_eq!(store.thread_state(board, thread).await.unwrap(), next);
@@ -300,7 +300,7 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
     js.get_stream("BOARD_EVENTS")
         .await
         .unwrap()
-        .delete_message(created.stream_position().as_u64())
+        .delete_message(created.stream_position.as_u64())
         .await
         .unwrap();
     store
@@ -339,7 +339,7 @@ async fn invalid_board_snapshot_replays_history_for_reads_and_commands() {
         channels: vec![channel.clone(), channel],
         ..Default::default()
     };
-    let snapshot = encode_snapshot(&Snapshot::new(created.stream_position(), corrupt)).unwrap();
+    let snapshot = encode_snapshot(&Snapshot::new(created.stream_position, corrupt)).unwrap();
     js.get_key_value("board-snapshots")
         .await
         .unwrap()
@@ -350,14 +350,14 @@ async fn invalid_board_snapshot_replays_history_for_reads_and_commands() {
         .await
         .unwrap();
 
-    assert_eq!(store.board_state(board).await.unwrap(), created.into_state());
+    assert_eq!(store.board_state(board).await.unwrap(), created.state);
     let added = store
         .board(&cmd(BoardAction::CreateChannel {
             path: "ops".parse().unwrap(),
         }))
         .await
         .unwrap();
-    assert_eq!(added.state().name(), Some("Operations"));
-    assert_eq!(added.state().channels(), &BTreeSet::from(["ops".parse().unwrap()]));
-    assert_eq!(store.board_state(board).await.unwrap(), added.into_state());
+    assert_eq!(added.state.name(), Some("Operations"));
+    assert_eq!(added.state.channels(), &BTreeSet::from(["ops".parse().unwrap()]));
+    assert_eq!(store.board_state(board).await.unwrap(), added.state);
 }

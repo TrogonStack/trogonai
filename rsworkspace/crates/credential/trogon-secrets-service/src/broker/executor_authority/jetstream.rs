@@ -120,7 +120,7 @@ impl JetStreamExecutorRegistrationOwner {
             .await
             .map_err(|error| ExecutorRegistrationStoreError::Command(Box::new(error)))?;
         self.require_current_fence(fence).await?;
-        Ok(result.stream_position())
+        Ok(result.stream_position)
     }
 
     async fn require_current_fence(&self, fence: u64) -> Result<(), ExecutorRegistrationStoreError> {

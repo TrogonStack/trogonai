@@ -1539,7 +1539,7 @@ impl ConnectionGrantWriter {
         }
         match execution.execute().await {
             Ok(result) => Ok(ConnectionGrantWrite {
-                stream_revision: result.stream_position().as_u64(),
+                stream_revision: result.stream_position.as_u64(),
                 event_id: Some(scoped_command_id.event_id(0)),
                 outcome: ConnectionGrantWriteOutcome::Appended,
             }),

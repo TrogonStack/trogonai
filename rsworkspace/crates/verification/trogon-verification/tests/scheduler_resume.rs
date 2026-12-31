@@ -107,14 +107,13 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
     let resume = ResumeSchedule::new(id.clone());
     let positive = CommandExecution::new(&first, &resume).execute().await?;
     assert_eq!(
-        positive.state().state.as_ref().and_then(|v| v.as_known()),
+        positive.state.state.as_ref().and_then(|v| v.as_known()),
         Some(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED)
     );
     let paused = CommandExecution::new(&first, &PauseSchedule::new(id.clone()))
         .execute()
         .await?;
-    let (paused_position, _, paused_state) = paused.into_parts();
-    let snapshot: Snapshot<state_v1::State> = Snapshot::new(paused_position, paused_state.into());
+    let snapshot: Snapshot<state_v1::State> = Snapshot::new(paused.stream_position, paused.state.into());
     first
         .write_snapshot(WriteSnapshotRequest {
             snapshot_id: &id,
@@ -124,7 +123,7 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
 
     let held = HeldAppend {
         store: &second,
-        paused: paused_position,
+        paused: paused.stream_position,
         decided: Notify::new(),
         release: Notify::new(),
     };
@@ -137,22 +136,21 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
     let removed = CommandExecution::new(&first, &RemoveSchedule::new(id.clone()))
         .execute()
         .await?;
-    let (removed_position, _, removed_state) = removed.into_parts();
-    assert!(removed_position > paused_position);
+    assert!(removed.stream_position > paused.stream_position);
     assert_eq!(
-        removed_state.state.as_ref().and_then(|v| v.as_known()),
+        removed.state.state.as_ref().and_then(|v| v.as_known()),
         Some(state_v1::StateValue::STATE_VALUE_DELETED)
     );
     held.release.notify_one();
     let attempted = stale.await;
-    assert_eq!(attempted.observed, Some(paused_position));
+    assert_eq!(attempted.observed, Some(paused.stream_position));
     assert!(matches!(
         attempted.result,
         Err(CommandError::Store(StoreError::Append(SchedulerError::OptimisticConcurrencyConflict {
             id: stream_id,
             expected: StreamWritePrecondition::At(previous),
             current_position: Some(current),
-        }))) if stream_id == id.to_string() && previous == paused_position && current == removed_position
+        }))) if stream_id == id.to_string() && previous == paused.stream_position && current == removed.stream_position
     ));
 
     let fresh = connect_store(server.client().await).await?.event_store;
@@ -172,16 +170,16 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
             from: ReadFrom::after(persisted.position)?,
         })
         .await?;
-    assert_eq!(history.current_position, Some(removed_position));
+    assert_eq!(history.current_position, Some(removed.stream_position));
     assert_eq!(history.events.len(), 4);
     assert_eq!(suffix.events.len(), 1);
     let removal = suffix.events[0]
         .decode::<v1::ScheduleEvent>()?
         .context("missing removal")?;
     assert!(matches!(removal.event, Some(ScheduleEventCase::ScheduleRemoved(_))));
-    assert_eq!(suffix.events[0].stream_position, removed_position);
+    assert_eq!(suffix.events[0].stream_position, removed.stream_position);
     assert!(agrees_with_history(&persisted, &suffix, &history)?);
-    assert_eq!(replay(ScheduleState::default(), &history.events)?, removed_state);
+    assert_eq!(replay(ScheduleState::default(), &history.events)?, removed.state);
     let omitted = ReadStreamResponse {
         events: Vec::new(),
         ..suffix
@@ -193,7 +191,7 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute_observed()
         .await;
-    assert_eq!(recovered.observed, Some(removed_position));
+    assert_eq!(recovered.observed, Some(removed.stream_position));
     assert!(matches!(
         recovered.result,
         Err(CommandError::Decision(DecisionError::Terminal(

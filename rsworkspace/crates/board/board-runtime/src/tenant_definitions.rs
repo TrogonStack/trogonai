@@ -230,7 +230,7 @@ impl Store {
         .await;
         match result {
             Ok(out) => {
-                let Some(TenantDefinitionsEventCase::DefinitionChanged(change)) = &out.events().first().event else {
+                let Some(TenantDefinitionsEventCase::DefinitionChanged(change)) = &out.events.first().event else {
                     return Err(IssueError::Invalid("tenant definition event").into());
                 };
                 Ok(DefinitionEvent::try_from(change.as_ref())?)

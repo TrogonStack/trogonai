@@ -245,8 +245,8 @@ impl Store {
         let result = Box::pin(execution.execute()).await;
         let (number, revision) = match result {
             Ok(result) => {
-                let (_, events, _) = result.into_parts();
-                return events
+                return result
+                    .events
                     .into_iter()
                     .next()
                     .and_then(|event| event.outcome.into_option())

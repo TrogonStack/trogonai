@@ -58,14 +58,14 @@ async fn assert_storage_absent(js: &async_nats::jetstream::Context, config: &Key
 async fn commit_registration_and_default(stores: &KeyCustodyStores) -> Result<(), Box<dyn std::error::Error>> {
     let register = RegisterKeyBackendCommand::new("backend-1", tenant_configuration("tenant-a"))?;
     let registered = stores.registration.register(&register).await?;
-    apply_events(&stores.projection, registered.events()).await?;
+    apply_events(&stores.projection, &registered.events).await?;
 
     let validate = ValidateKeyBackendCommand::new("backend-1", connected_validation(1))?;
     let validated = stores
         .registration
-        .execute(&validate, registered.stream_position())
+        .execute(&validate, registered.stream_position)
         .await?;
-    apply_events(&stores.projection, validated.events()).await?;
+    apply_events(&stores.projection, &validated.events).await?;
 
     let bind = BindExternalKeyCommand::new(
         "backend-1",
@@ -75,8 +75,8 @@ async fn commit_registration_and_default(stores: &KeyCustodyStores) -> Result<()
         vec![pb::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )?;
-    let bound = stores.registration.execute(&bind, validated.stream_position()).await?;
-    apply_events(&stores.projection, bound.events()).await?;
+    let bound = stores.registration.execute(&bind, validated.stream_position).await?;
+    apply_events(&stores.projection, &bound.events).await?;
 
     let admission = AdmissionView::new(
         stores.projection.clone(),

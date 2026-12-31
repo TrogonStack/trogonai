@@ -53,7 +53,7 @@ impl Handles {
         )
         .await;
         match result {
-            Ok(out) => Ok(Ok(out.into_state())),
+            Ok(out) => Ok(Ok(out.state)),
             Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }

@@ -63,15 +63,15 @@ async fn fixture(endpoint: &str) -> Fixture {
     configuration.access = MessageField::some(access);
     let register = RegisterKeyBackendCommand::new("backend-1", configuration).expect("register");
     let registered = repository.register(&register).await.expect("registered");
-    apply_events(&projection, registered.events())
+    apply_events(&projection, &registered.events)
         .await
         .expect("project registration");
     let validate = ValidateKeyBackendCommand::new("backend-1", connected_validation(1)).expect("validate");
     let validated = repository
-        .execute(&validate, registered.stream_position())
+        .execute(&validate, registered.stream_position)
         .await
         .expect("validated");
-    apply_events(&projection, validated.events())
+    apply_events(&projection, &validated.events)
         .await
         .expect("project validation");
 
@@ -87,12 +87,10 @@ async fn fixture(endpoint: &str) -> Fixture {
     )
     .expect("bind");
     let bound = repository
-        .execute(&bind, validated.stream_position())
+        .execute(&bind, validated.stream_position)
         .await
         .expect("bound");
-    apply_events(&projection, bound.events())
-        .await
-        .expect("project binding");
+    apply_events(&projection, &bound.events).await.expect("project binding");
 
     let records = InMemoryProtectedBindingRecords::default();
     write_locator(&records, &key_ref, &locator, "tenant-a").await;
@@ -146,7 +144,7 @@ async fn bind_additional_key(fixture: &Fixture, key_ref: &str) {
     )
     .expect("bind");
     let bound = fixture.repository.execute(&bind, position).await.expect("bound");
-    apply_events(&fixture.projection, bound.events())
+    apply_events(&fixture.projection, &bound.events)
         .await
         .expect("project binding");
     let key_ref = KeyRef::new(key_ref).expect("key ref");
@@ -405,7 +403,7 @@ async fn a_paused_registration_is_not_polled() {
         .expect("position");
     let pause = PauseKeyBackendCommand::new("backend-1").expect("pause");
     let paused = fixture.repository.execute(&pause, position).await.expect("paused");
-    apply_events(&fixture.projection, paused.events())
+    apply_events(&fixture.projection, &paused.events)
         .await
         .expect("project pause");
     fixture.clock.set(10);
@@ -429,7 +427,7 @@ async fn a_retired_registration_is_not_polled() {
         .expect("position");
     let retire = RetireKeyBackendCommand::new("backend-1").expect("retire");
     let retired = fixture.repository.execute(&retire, position).await.expect("retired");
-    apply_events(&fixture.projection, retired.events())
+    apply_events(&fixture.projection, &retired.events)
         .await
         .expect("project retirement");
     fixture.clock.set(10);

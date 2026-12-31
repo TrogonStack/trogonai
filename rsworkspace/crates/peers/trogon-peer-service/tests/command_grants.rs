@@ -472,7 +472,7 @@ async fn public_fixture_shared_enrollment_and_resume_reject_other_collaborations
         .with_replay_limit(ReplayLimit::try_new(4096)?)
         .execute()
         .await?
-        .into_state();
+        .state;
     assert_eq!(
         enrolled.enrollment.peer_id.as_deref(),
         Some(identity.peer_id().as_str())
@@ -506,7 +506,7 @@ async fn public_fixture_shared_enrollment_and_resume_reject_other_collaborations
         .with_replay_limit(ReplayLimit::try_new(4096)?)
         .execute()
         .await?
-        .into_state();
+        .state;
     assert_eq!(resumed.enrollment, enrolled.enrollment);
     assert_eq!(resumed.attachment.attachment_ref.generation, Some(2));
     assert_eq!(
@@ -633,7 +633,7 @@ async fn public_fixture_owner_grant_rejects_another_peers_heartbeat_before_stora
         .with_replay_limit(ReplayLimit::try_new(4096)?)
         .execute()
         .await?
-        .into_state();
+        .state;
     assert_eq!(
         updated.availability.and_then(|value| value.as_known()),
         Some(proto::PeerAvailability::PEER_AVAILABILITY_READY)

@@ -42,8 +42,7 @@ enum ReplyBody {
 impl CommandReply {
     /// The command was decided and its events appended.
     pub fn decided(result: WasmCommandSuccess) -> Self {
-        let (position, events) = result.into_parts();
-        Self::decided_batch(position, events)
+        Self::decided_batch(result.stream_position, result.events)
     }
 
     fn decided_batch(position: StreamPosition, events: Vec<Event>) -> Self {

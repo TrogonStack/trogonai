@@ -199,8 +199,8 @@ async fn restores_payload_and_replays_suffix_before_persisting_the_next_payload(
         assert_send(&execution);
         let result = execution.await.unwrap();
 
-        assert_eq!(result.state().as_ref().total, expected_total);
-        assert_eq!(result.stream_position().as_u64(), expected_position);
+        assert_eq!(result.state.as_ref().total, expected_total);
+        assert_eq!(result.stream_position.as_u64(), expected_position);
         let response: ReadSnapshotResponse<CounterPayload> = store
             .read_snapshot(ReadSnapshotRequest {
                 snapshot_id: "counter-1",
@@ -208,10 +208,10 @@ async fn restores_payload_and_replays_suffix_before_persisting_the_next_payload(
             .await
             .unwrap();
         let snapshot = response.snapshot.unwrap();
-        assert_eq!(snapshot.position, result.stream_position());
-        assert_eq!(&snapshot.payload, result.state().as_ref());
+        assert_eq!(snapshot.position, result.stream_position);
+        assert_eq!(&snapshot.payload, result.state.as_ref());
 
-        let returned_payload: CounterPayload = result.into_state().into();
+        let returned_payload: CounterPayload = result.state.into();
         assert_eq!(returned_payload.total, expected_total);
     }
 }
@@ -267,12 +267,12 @@ async fn invalid_snapshot_at_stream_head_fails_before_append_and_can_be_rebuilt(
         .execute()
         .await
         .unwrap();
-    assert_eq!(recovered.stream_position().as_u64(), 2);
-    assert_eq!(recovered.state().as_ref().total, 35);
+    assert_eq!(recovered.stream_position.as_u64(), 2);
+    assert_eq!(recovered.state.as_ref().total, 35);
 
     let repaired = read_counter_snapshot(&store).await;
-    assert_eq!(repaired.position, recovered.stream_position());
-    assert_eq!(&repaired.payload, recovered.state().as_ref());
+    assert_eq!(repaired.position, recovered.stream_position);
+    assert_eq!(&repaired.payload, recovered.state.as_ref());
 }
 
 #[tokio::test]
@@ -287,8 +287,8 @@ async fn never_cadence_allows_recovery_without_repairing_an_invalid_snapshot() {
         .await
         .unwrap();
 
-    assert_eq!(recovered.stream_position().as_u64(), 2);
-    assert_eq!(recovered.state().as_ref().total, 35);
+    assert_eq!(recovered.stream_position.as_u64(), 2);
+    assert_eq!(recovered.state.as_ref().total, 35);
     assert_eq!(read_counter_snapshot(&store).await, before);
 }
 

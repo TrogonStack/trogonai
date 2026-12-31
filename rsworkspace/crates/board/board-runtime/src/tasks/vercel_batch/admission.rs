@@ -491,8 +491,7 @@ impl Store {
             .await
         {
             Ok(result) => {
-                let (position, _, state) = result.into_parts();
-                progress.put(key, position.as_u64(), std::sync::Arc::new(state));
+                progress.put(key, result.stream_position.as_u64(), std::sync::Arc::new(result.state));
                 Ok(())
             }
             Err(CommandError::Decision(DecisionError::Terminal(TaskBatchAdmissionOutcome { manifest }))) => {

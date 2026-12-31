@@ -68,16 +68,16 @@ async fn active_fixture(endpoint: &str) -> Fixture {
 
     let register = RegisterKeyBackendCommand::new("backend-1", configuration).expect("register");
     let registered = repository.register(&register).await.expect("registered");
-    apply_events(&projection, registered.events())
+    apply_events(&projection, &registered.events)
         .await
         .expect("project registration");
 
     let validate = ValidateKeyBackendCommand::new("backend-1", connected_validation(1)).expect("validate");
     let validated = repository
-        .execute(&validate, registered.stream_position())
+        .execute(&validate, registered.stream_position)
         .await
         .expect("validated");
-    apply_events(&projection, validated.events())
+    apply_events(&projection, &validated.events)
         .await
         .expect("project validation");
 
@@ -342,7 +342,7 @@ async fn validates_authenticates_and_reads_back_only_for_the_owner() {
         .execute(&command, registration.position.expect("position"))
         .await
         .expect("commit binding");
-    apply_events(fixture.admission.projection(), bound.events())
+    apply_events(fixture.admission.projection(), &bound.events)
         .await
         .expect("project binding");
 

@@ -777,7 +777,7 @@ async fn historical_replay_preserves_completed_dependent_and_its_proof() {
             .thread(BOARD, &task_action(WORK, command))
             .await
             .unwrap()
-            .stream_position()
+            .stream_position
             .as_u64();
     }
     let mut dependent = create(REVIEW);
@@ -799,7 +799,7 @@ async fn historical_replay_preserves_completed_dependent_and_its_proof() {
         .thread(BOARD, &task_action(REVIEW, TaskCommand::Complete { epoch: 1 }))
         .await
         .unwrap();
-    let proof = made.state().task().unwrap().completion.clone();
+    let proof = made.state.task().unwrap().completion.clone();
     assert!(proof.is_set());
     let queue = TaskQueue::open(&store).await.unwrap();
     queue.tick(BOARD).await.unwrap();
@@ -807,7 +807,7 @@ async fn historical_replay_preserves_completed_dependent_and_its_proof() {
     let thread = format!("trogonai.board.v1.events.{BOARD}.thread.{REVIEW}");
     assert_eq!(
         stream.get_last_raw_message_by_subject(&thread).await.unwrap().sequence,
-        made.stream_position().as_u64()
+        made.stream_position.as_u64()
     );
     assert_eq!(
         store
@@ -849,13 +849,13 @@ async fn equal_observation_fences_an_older_opposite_dependency_value() {
         .thread(BOARD, &create(WORK))
         .await
         .unwrap()
-        .stream_position()
+        .stream_position
         .as_u64();
     let newer = store
         .thread(BOARD, &task_action(WORK, TaskCommand::Claim { lease_ms: 60000 }))
         .await
         .unwrap()
-        .stream_position()
+        .stream_position
         .as_u64();
     let mut dependent = create(REVIEW);
     if let ThreadAction::CreateTask { needs, .. } = &mut dependent.action {
@@ -865,7 +865,7 @@ async fn equal_observation_fences_an_older_opposite_dependency_value() {
     TaskQueue::open(&store).await.unwrap().tick(BOARD).await.unwrap();
     let state = store.thread_state(BOARD, REVIEW).await.unwrap();
     assert_eq!(state.task().unwrap().observed_positions.get(WORK), Some(&newer));
-    assert_eq!(state.root().unwrap().revision, created.state().root().unwrap().revision);
+    assert_eq!(state.root().unwrap().revision, created.state.root().unwrap().revision);
     let stale = task_action(
         REVIEW,
         TaskCommand::DependencyChanged {
@@ -954,7 +954,7 @@ async fn reactor_starts_from_the_beginning_and_checkpoints_empty_ranges() {
         .thread(BOARD, &create(REVIEW))
         .await
         .unwrap()
-        .stream_position()
+        .stream_position
         .as_u64();
     queue.tick(BOARD).await.unwrap();
     queue.tick(BOARD).await.unwrap();
@@ -1080,7 +1080,7 @@ async fn fanout_plans_settle_every_dependent_across_pages() -> anyhow::Result<()
                 },
             )
             .await?
-            .stream_position()
+            .stream_position
             .as_u64();
     }
     queue.tick(BOARD).await?;

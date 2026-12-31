@@ -88,11 +88,11 @@ async fn expired_claim_cannot_settle_after_takeover() {
         .await
         .expect("settle");
     assert_eq!(
-        execution.state().terminal_outcome(),
+        execution.state.terminal_outcome(),
         Some(&StaticCredentialReservationOutcome::Committed)
     );
     assert_eq!(
-        execution.state().present().expect("present").state,
+        execution.state.present().expect("present").state,
         ReservationState::Settled
     );
 }
@@ -106,9 +106,9 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
         snapshot: snapshot(ControlRequestPhase::Committed, ReservationState::Settled),
     };
     let recorded = CommandExecution::new(&store, &import).execute().await.expect("import");
-    assert_eq!(recorded.state().present(), Some(&import.snapshot));
+    assert_eq!(recorded.state.present(), Some(&import.snapshot));
     assert_eq!(
-        recorded.state().terminal_outcome(),
+        recorded.state.terminal_outcome(),
         Some(&StaticCredentialReservationOutcome::Committed)
     );
     let reclaim = claim(stream_id, b"later-owner", 100);
@@ -119,6 +119,6 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
         )))
     ));
     let event = LifecycleEvent::Updated(Box::new(reclaim.transition));
-    assert_eq!(recorded.into_state().evolve(&event), Err(LifecycleError::Settled));
+    assert_eq!(recorded.state.evolve(&event), Err(LifecycleError::Settled));
     assert!(CommandExecution::new(&store, &import).execute().await.is_err());
 }

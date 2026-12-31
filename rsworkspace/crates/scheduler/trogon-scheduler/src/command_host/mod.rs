@@ -308,7 +308,7 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
             Err(error) => return Err(status::faulted(FaultClass::Internal, &error)),
         };
         let mut events = Vec::new();
-        for (index, event) in result.events().iter().enumerate() {
+        for (index, event) in result.events.iter().enumerate() {
             let event_type = event
                 .event_type()
                 .map_err(|error| status::faulted(FaultClass::Internal, &error))?;
@@ -316,7 +316,7 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
             events.push(decided(history.command_id.event_id(index), event_type, content));
         }
         Ok(DecideResponse {
-            stream_position: result.stream_position().as_u64(),
+            stream_position: result.stream_position.as_u64(),
             events,
         })
     }

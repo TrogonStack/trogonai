@@ -160,10 +160,7 @@ impl Store {
                 ("actor", command.command.actor.as_str()),
             ])?);
         match Box::pin(execution.execute()).await {
-            Ok(result) => {
-                let (_, events, _) = result.into_parts();
-                Ok(events.into_iter().next())
-            }
+            Ok(result) => Ok(result.events.into_iter().next()),
             Err(CommandError::Store(StoreError::Append(error)))
                 if StreamAppend::<str>::classify_append_failure(&adapter, &error) == AppendFailure::WriteConflict =>
             {

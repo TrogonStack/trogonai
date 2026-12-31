@@ -97,7 +97,7 @@ where
             break result.map_err(PeerApplicationError::Heartbeat)?;
         };
         Ok(proto::HeartbeatResponse {
-            attachment: state_v1alpha1::PeerState::from(result.into_state()).attachment,
+            attachment: state_v1alpha1::PeerState::from(result.state).attachment,
         })
     }
     pub async fn detach(

@@ -309,23 +309,27 @@ impl SnapshotTaskScheduler for ImmediateSnapshotTaskScheduler {
     }
 }
 
-/// The success value of [`CommandResult`].
+/// The position, domain events and resulting state of an acknowledged append.
 ///
-/// The state, events and position describe the same append. A caller cannot
-/// replace one of them while retaining the result.
+/// Callers can move out each field. Constructing a result from recorded events
+/// requires [`CommandSuccess::recover`] to replay the batch.
 ///
-/// ```compile_fail,E0616
-/// use trogon_decider_runtime::CommandSuccess;
+/// ```compile_fail,E0639
+/// use trogon_decider_runtime::{CommandSuccess, Events, StreamPosition};
 ///
-/// fn rewrite(mut result: CommandSuccess<u64, u64>) {
-///     result.state = 42;
+/// fn fabricate(stream_position: StreamPosition, events: Events<u64>) -> CommandSuccess<u64, u64> {
+///     CommandSuccess { stream_position, events, state: 42 }
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CommandSuccess<State, Event> {
-    stream_position: StreamPosition,
-    events: Events<Event>,
-    state: State,
+    /// The stream position after the append.
+    pub stream_position: StreamPosition,
+    /// The domain events acknowledged by the store.
+    pub events: Events<Event>,
+    /// The state after applying the acknowledged events.
+    pub state: State,
 }
 
 impl<State, Event> CommandSuccess<State, Event> {
@@ -353,31 +357,6 @@ impl<State, Event> CommandSuccess<State, Event> {
             events,
             state,
         })
-    }
-
-    /// Returns the stream high-watermark after the append.
-    pub fn stream_position(&self) -> StreamPosition {
-        self.stream_position
-    }
-
-    /// Borrows the domain events acknowledged by the store.
-    pub fn events(&self) -> &Events<Event> {
-        &self.events
-    }
-
-    /// Borrows the state after applying the acknowledged events.
-    pub fn state(&self) -> &State {
-        &self.state
-    }
-
-    /// Consumes the result and returns the state without copying it.
-    pub fn into_state(self) -> State {
-        self.state
-    }
-
-    /// Consumes the result and returns all three values without copying them.
-    pub fn into_parts(self) -> (StreamPosition, Events<Event>, State) {
-        (self.stream_position, self.events, self.state)
     }
 }
 

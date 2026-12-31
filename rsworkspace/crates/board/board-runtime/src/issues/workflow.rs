@@ -304,7 +304,7 @@ impl Store {
             .with_headers(Headers::from_entries([("actor", caller.actor())])?)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
         match Box::pin(execution.execute()).await {
-            Ok(result) => Ok(result.into_state().workflow),
+            Ok(result) => Ok(result.state.workflow),
             Err(CommandError::Decision(DecisionError::Rejected(WorkflowMutationError::Workflow(error)))) => {
                 Err(error.into())
             }

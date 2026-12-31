@@ -1492,7 +1492,7 @@ impl Store {
                 .await
                 .map_err(anyhow::Error::from)
                 .and_then(|written| {
-                    let event = written.events().first();
+                    let event = written.events.first();
                     Ok(proto::decode_issue(event)?
                         .context("issue command emitted non-issue event")?
                         .issue)

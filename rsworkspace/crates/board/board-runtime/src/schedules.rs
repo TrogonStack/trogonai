@@ -168,7 +168,7 @@ impl Schedules {
         let cmd = ScheduleCommand { id: id.into(), event };
         let execution = CommandExecution::new(&adapter, &cmd).with_headers(Headers::from_entries([("actor", actor)])?);
         match Box::pin(execution.execute()).await {
-            Ok(written) => written.into_state().into_view().context("missing schedule after write"),
+            Ok(written) => written.state.into_view().context("missing schedule after write"),
             Err(CommandError::Decision(DecisionError::Terminal(_))) => Err(match cmd.event {
                 ScheduleEvent::Created { .. } => ScheduleError::Exists,
                 _ => ScheduleError::Inactive,
@@ -948,10 +948,7 @@ impl Schedules {
         .await;
         match result {
             Ok(written) => Ok(Applied::Taken(
-                written
-                    .into_state()
-                    .into_view()
-                    .context("missing schedule after write")?,
+                written.state.into_view().context("missing schedule after write")?,
             )),
             Err(CommandError::Decision(
                 DecisionError::Rejected(ScheduleError::Inactive) | DecisionError::Terminal(_),

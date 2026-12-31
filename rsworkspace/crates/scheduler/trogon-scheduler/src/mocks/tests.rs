@@ -679,7 +679,7 @@ async fn lifecycle_commands_share_the_scheduler_snapshot_cadence() {
         .unwrap();
     let snapshot = read().unwrap();
     assert_eq!(snapshot.position, position(32));
-    assert_eq!(&snapshot.payload, paused.state().as_ref());
+    assert_eq!(&snapshot.payload, paused.state.as_ref());
 }
 
 #[tokio::test]

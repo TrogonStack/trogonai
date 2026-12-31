@@ -93,7 +93,7 @@ async fn commands_survive_reconnect_and_scope_concurrent_claims_to_one_thread() 
         })
         .await
         .unwrap();
-    assert_eq!(board.state().name(), Some("Coordination"));
+    assert_eq!(board.state.name(), Some("Coordination"));
     let task = command(
         "ada",
         "create",
@@ -109,8 +109,8 @@ async fn commands_survive_reconnect_and_scope_concurrent_claims_to_one_thread() 
         },
     );
     let posted = store.thread(BOARD, &task).await.unwrap();
-    assert!(posted.stream_position() > board.stream_position());
-    assert!(posted.state().task().is_some_and(|task| task.status().is_ready()));
+    assert!(posted.stream_position > board.stream_position);
+    assert!(posted.state.task().is_some_and(|task| task.status().is_ready()));
     drop(store);
     let store = Store::open(js.clone()).await.unwrap();
     assert_eq!(store.board_state(BOARD).await.unwrap().name(), Some("Coordination"));
@@ -147,8 +147,8 @@ async fn commands_survive_reconnect_and_scope_concurrent_claims_to_one_thread() 
         (Err(_), Ok(won)) => ("bea", won),
         _ => panic!("exactly one racing claimant must win"),
     };
-    assert_eq!(won.events().first().change.kind(), "task.claimed");
-    assert!(won.stream_position() > posted.stream_position());
+    assert_eq!(won.events.first().change.kind(), "task.claimed");
+    assert!(won.stream_position > posted.stream_position);
     let replay = store.thread_state(BOARD, THREAD).await.unwrap();
     let task = replay.task().unwrap();
     let Some(TaskStatusCase::Claimed(claimed)) = task.status().case() else {
@@ -168,7 +168,7 @@ async fn commands_survive_reconnect_and_scope_concurrent_claims_to_one_thread() 
     let released = store.thread(BOARD, &release).await.unwrap();
     assert_eq!(
         released
-            .events()
+            .events
             .iter()
             .map(|event| event.change.kind())
             .collect::<Vec<_>>(),

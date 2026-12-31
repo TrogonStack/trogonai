@@ -1092,8 +1092,8 @@ impl Store {
         let thread = command.thread_id.as_str();
         let result = match Box::pin(self.thread(board, &command)).await {
             Ok(result) => {
-                let event = result.events().as_slice().last().context("missing thread event")?;
-                WriteReceipt::from_event(board, event, result.stream_position().as_u64())
+                let event = result.events.as_slice().last().context("missing thread event")?;
+                WriteReceipt::from_event(board, event, result.stream_position.as_u64())
             }
             Err(error) => {
                 let Some(key) = key.as_deref() else {
@@ -1157,7 +1157,7 @@ impl Store {
 }
 
 fn ensure_change_completed(result: &CommandSuccess<Board, BoardEvent>) -> Result<(), BoardError> {
-    for event in result.events().iter() {
+    for event in result.events.iter() {
         if let Some(BoardEventCase::AuthorizationChangePending(change)) = &event.event {
             return Err(BoardError::AuthorizationChangePending(change.change_id));
         }

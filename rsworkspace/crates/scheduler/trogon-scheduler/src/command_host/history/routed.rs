@@ -149,7 +149,7 @@ impl CommandHistory<'_> {
             .await
         {
             Ok(outcome) => Ok(AppendStreamResponse {
-                stream_position: outcome.stream_position(),
+                stream_position: outcome.stream_position,
             }),
             Err(WasmCommandError::Append(error) | WasmCommandError::ReadStream(error)) => Err(error),
             Err(_) => Err(HistoryError::Mismatch),

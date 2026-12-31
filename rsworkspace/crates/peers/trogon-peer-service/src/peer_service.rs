@@ -88,7 +88,7 @@ where
             .execute()
             .await;
         let state = match result {
-            Ok(result) => result.into_state(),
+            Ok(result) => result.state,
             Err(error)
                 if matches!(
                     &error,
@@ -121,7 +121,7 @@ where
                     .execute()
                     .await
                 {
-                    Ok(result) => result.into_state(),
+                    Ok(result) => result.state,
                     Err(CommandError::Decision(DecisionError::Rejected(AttachError::AlreadyAttached))) => {
                         let current = crate::history::load(&self.store, command.identity().peer_id())
                             .await

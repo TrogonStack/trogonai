@@ -638,7 +638,7 @@ where
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position().as_u64()),
+            Ok(result) => Ok(result.stream_position.as_u64()),
             Err(error) => {
                 if let Some(revision) = self.recover_command(&stream_id, command_id, &command, None).await? {
                     return Ok(revision);
@@ -699,7 +699,7 @@ where
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position().as_u64()),
+            Ok(result) => Ok(result.stream_position.as_u64()),
             Err(error) => {
                 if let Some(revision) = self
                     .recover_command(&stream_id, command_id, &command, Some(expected_revision))
@@ -762,7 +762,7 @@ where
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position().as_u64()),
+            Ok(result) => Ok(result.stream_position.as_u64()),
             Err(error) => {
                 if let Some(revision) = self
                     .recover_command(&stream_id, command_id, &command, Some(expected_revision))

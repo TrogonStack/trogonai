@@ -197,12 +197,12 @@ async fn repository_creates_then_updates_at_the_expected_revision() {
     let first = repository.set_default_key(&first_command).await.expect("first default");
 
     let loaded = repository.load("tenant-a", "purpose-1").await.expect("load");
-    assert_eq!(loaded.position, Some(first.stream_position()));
+    assert_eq!(loaded.position, Some(first.stream_position));
     assert_eq!(loaded.state.current().expect("current").key_ref, "key-ref-1");
 
     let second_command = set_command("tenant-a", "purpose-1", "key-ref-2");
     let second = repository
-        .execute(&second_command, first.stream_position())
+        .execute(&second_command, first.stream_position)
         .await
         .expect("second default");
     assert_eq!(
@@ -216,14 +216,14 @@ async fn repository_creates_then_updates_at_the_expected_revision() {
     );
 
     let stale = repository
-        .execute(&first_command, first.stream_position())
+        .execute(&first_command, first.stream_position)
         .await
         .expect_err("stale revision must conflict");
     assert!(matches!(
         stale,
         CommandError::Store(StoreError::Append(StreamAppendError::WriteConflict { .. }))
     ));
-    assert_ne!(first.stream_position(), second.stream_position());
+    assert_ne!(first.stream_position, second.stream_position);
 }
 
 #[tokio::test]
@@ -313,13 +313,13 @@ async fn registered_fixture() -> Fixture {
     let projection = InMemoryProjection::new();
     let register = RegisterKeyBackendCommand::new("backend-1", tenant_configuration("tenant-a")).expect("register");
     let registered = custody.register(&register).await.expect("registered");
-    apply_events(&projection, registered.events())
+    apply_events(&projection, &registered.events)
         .await
         .expect("project registration");
     Fixture {
         custody,
         projection,
-        position: registered.stream_position(),
+        position: registered.stream_position,
     }
 }
 
@@ -331,10 +331,10 @@ async fn active_fixture() -> Fixture {
         .execute(&validate, fixture.position)
         .await
         .expect("validated");
-    apply_events(&fixture.projection, validated.events())
+    apply_events(&fixture.projection, &validated.events)
         .await
         .expect("project validation");
-    fixture.position = validated.stream_position();
+    fixture.position = validated.stream_position;
     fixture
 }
 
@@ -349,10 +349,10 @@ async fn bind_key(fixture: &mut Fixture, key_ref_value: &str) {
     )
     .expect("bind");
     let bound = fixture.custody.execute(&bind, fixture.position).await.expect("bound");
-    apply_events(&fixture.projection, bound.events())
+    apply_events(&fixture.projection, &bound.events)
         .await
         .expect("project binding");
-    fixture.position = bound.stream_position();
+    fixture.position = bound.stream_position;
 }
 
 async fn bound_fixture() -> Fixture {
@@ -472,10 +472,10 @@ async fn dispatch_rejects_a_paused_backend() {
         .execute(&pause, fixture.position)
         .await
         .expect("pause commits");
-    apply_events(&fixture.projection, paused.events())
+    apply_events(&fixture.projection, &paused.events)
         .await
         .expect("project pause");
-    fixture.position = paused.stream_position();
+    fixture.position = paused.stream_position;
 
     let dispatch = dispatch(&fixture);
     let caller = AuthenticatedTenantAdmin::new(tenant("tenant-a"));
@@ -670,11 +670,11 @@ async fn jetstream_default_key_stream_is_protected_and_revisioned() {
     let second = repository
         .execute(
             &set_command("tenant-a", "purpose-1", "key-ref-2"),
-            first.stream_position(),
+            first.stream_position,
         )
         .await
         .expect("second default");
-    assert_ne!(first.stream_position(), second.stream_position());
+    assert_ne!(first.stream_position, second.stream_position);
 
     assert_eq!(
         repository
@@ -696,7 +696,7 @@ async fn jetstream_default_key_stream_is_protected_and_revisioned() {
     let stale = repository
         .execute(
             &set_command("tenant-a", "purpose-1", "key-ref-3"),
-            first.stream_position(),
+            first.stream_position,
         )
         .await
         .expect_err("stale revision");
@@ -782,7 +782,7 @@ async fn dispatch_rejects_a_paused_backend_even_when_the_projection_is_stale() {
         .execute(&pause, fixture.position)
         .await
         .expect("pause commits");
-    fixture.position = paused.stream_position();
+    fixture.position = paused.stream_position;
     // Deliberately leave the projection at the pre-pause admission.
 
     let dispatch = dispatch(&fixture);

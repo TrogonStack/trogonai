@@ -212,7 +212,7 @@ async fn create_command_event_is_processed_into_a_live_execution_schedule() {
         .execute()
         .await
         .expect("create command writes event");
-    assert_eq!(result.events().len(), 1);
+    assert_eq!(result.events.len(), 1);
 
     let read = store
         .read_stream(ReadStreamRequest {
@@ -300,7 +300,7 @@ async fn rrule_command_event_is_processed_and_continued_against_live_nats() {
         .execute()
         .await
         .expect("create command writes event");
-    assert_eq!(result.events().len(), 1);
+    assert_eq!(result.events.len(), 1);
 
     let read = store
         .read_stream(ReadStreamRequest {

@@ -155,7 +155,7 @@ where
         CommandExecution::new(&self.store, command)
             .execute()
             .await
-            .map(|result| result.stream_position())
+            .map(|result| result.stream_position)
             .map_err(|error| RelayJournalError::Command(Box::new(error)))
     }
 }

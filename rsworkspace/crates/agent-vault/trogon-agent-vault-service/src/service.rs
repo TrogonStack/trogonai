@@ -281,7 +281,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         crate::authorization::VaultAuthorizer: trogon_decider_runtime::CommandAuthorizer<C>,
     {
         let result = store::run(&self.0.store, command, principal, None).await?;
-        self.fold(|p, at| p.apply_vault(vault_id.as_str(), result.events().as_slice(), at))
+        self.fold(|p, at| p.apply_vault(vault_id.as_str(), result.events.as_slice(), at))
     }
 
     pub(crate) async fn run_item<C>(&self, command: &C, principal: &CommandPrincipal) -> Result<(), ServiceError>
@@ -296,7 +296,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         crate::authorization::VaultAuthorizer: trogon_decider_runtime::CommandAuthorizer<C>,
     {
         let result = store::run(&self.0.store, command, principal, None).await?;
-        self.fold(|p, at| p.apply_items(result.events().as_slice(), at))
+        self.fold(|p, at| p.apply_items(result.events.as_slice(), at))
     }
 
     /// Opens the owner's vault in `project_id` and returns its id.
@@ -812,7 +812,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         let command = GrantVaultUse::new(evidence, agent, use_kind);
         let grant_id = command.grant_id().clone();
         let result = store::run(&self.0.store, &command, caller, None).await?;
-        self.fold(|p, at| p.apply_grants(vault_id.as_str(), result.events().as_slice(), at))?;
+        self.fold(|p, at| p.apply_grants(vault_id.as_str(), result.events.as_slice(), at))?;
         Ok(grant_id)
     }
 
@@ -842,7 +842,7 @@ impl<S: VaultStore> AgentVaultService<S> {
             ));
         }
         let result = store::run(&self.0.store, &RevokeVaultUseGrant { grant_id }, caller, None).await?;
-        self.fold(|p, at| p.apply_grants(vault_id.as_str(), result.events().as_slice(), at))
+        self.fold(|p, at| p.apply_grants(vault_id.as_str(), result.events.as_slice(), at))
     }
 
     async fn require_owner_or_administrator(
@@ -965,7 +965,7 @@ impl<S: VaultStore> AgentVaultService<S> {
             submit: scope.submit,
         };
         let result = store::run(&self.0.store, &command, caller, None).await?;
-        self.fold(|p, at| p.apply_attempts(vault_id.as_str(), agent.as_str(), result.events().as_slice(), at))?;
+        self.fold(|p, at| p.apply_attempts(vault_id.as_str(), agent.as_str(), result.events.as_slice(), at))?;
         Ok(attempt_id)
     }
 }

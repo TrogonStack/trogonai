@@ -133,7 +133,7 @@ impl TaskQueue<'_> {
                 board,
                 v1::TaskNeedsCommitted {
                     proposal: p.proposal.clone(),
-                    thread_position: applied.stream_position().as_u64(),
+                    thread_position: applied.stream_position.as_u64(),
                 },
             )
             .await?;

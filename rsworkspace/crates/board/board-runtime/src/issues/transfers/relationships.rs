@@ -484,7 +484,7 @@ async fn execute_graph_step(
         .execute()
         .await
     {
-        Ok(result) => match result.events().first().event.as_ref() {
+        Ok(result) => match result.events.first().event.as_ref() {
             Some(RelationshipEventCase::TransferDecided(receipt)) => Ok((**receipt).clone()),
             _ => anyhow::bail!("missing transfer graph decision"),
         },
@@ -538,7 +538,7 @@ async fn depart_and_capture(
         .execute()
         .await
     {
-        Ok(result) => result.stream_position().as_u64(),
+        Ok(result) => result.stream_position.as_u64(),
         Err(CommandError::Decision(DecisionError::Rejected(TransferGraphError::Recorded(_)))) => {
             let subject = format!("trogonai.board.v1.events.{board}.issue_relationships.relationships");
             let mut next = 1;
@@ -668,7 +668,7 @@ pub(super) async fn relocate(source: &Store, target: &Store, transfer: &Transfer
         .execute()
         .await
     {
-        Ok(result) => match result.events().first().event.as_ref() {
+        Ok(result) => match result.events.first().event.as_ref() {
             Some(RelationshipEventCase::TransferDecided(receipt)) => (**receipt).clone(),
             _ => anyhow::bail!("missing relationship copy receipt"),
         },

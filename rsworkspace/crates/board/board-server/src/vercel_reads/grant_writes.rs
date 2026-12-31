@@ -461,7 +461,7 @@ async fn apply(
     };
     Ok(GrantOutcome::Completed(committed.map(|result| {
         result
-            .events()
+            .events
             .iter()
             .filter_map(|event| {
                 let (grant, at) = match event.event.as_ref()? {

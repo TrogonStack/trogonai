@@ -437,13 +437,13 @@ impl Handler {
             tracing::warn!(%error, task = %key, "could not project an accepted task command");
         }
         let mut events = Vec::new();
-        for (index, event) in result.events().iter().enumerate() {
+        for (index, event) in result.events.iter().enumerate() {
             let event_type = event.event_type().map_err(internal)?;
             let content = EventEncode::encode(event).map_err(internal)?;
             events.push(decided(command_id.event_id(index), event_type, content));
         }
         Ok(DecideResponse {
-            stream_position: result.stream_position().as_u64(),
+            stream_position: result.stream_position.as_u64(),
             events,
         })
     }

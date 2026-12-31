@@ -90,8 +90,8 @@ impl Store {
             .await;
         match result {
             Ok(result) => {
-                let (_, events, _) = result.into_parts();
-                let receipt = events
+                let receipt = result
+                    .events
                     .into_iter()
                     .next_back()
                     .and_then(|event| event.task_outputs.into_option())

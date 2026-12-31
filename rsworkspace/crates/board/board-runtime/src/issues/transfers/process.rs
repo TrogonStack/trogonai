@@ -72,7 +72,7 @@ impl Store {
         {
             Ok(committed) => {
                 committed
-                    .state()
+                    .state
                     .source_admission(lock.id.as_str())
                     .context("source admission missing")?
                     .outcome

@@ -1597,7 +1597,7 @@ async fn public_preparation_receipts_drive_status_and_preserve_the_exact_present
     .with_authorizer(&f.policy)
     .execute()
     .await?
-    .into_state();
+    .state;
     let batch = prepared.batches.first().ok_or(PeerPortError::Integrity)?.clone();
     let record = PreparedPresentation::from_port(batch.clone(), messages.clone(), frame.as_str().to_owned());
     let key = PresentationKey::new(f.bob.tenant().clone(), recipient.clone(), batch_id.clone());
