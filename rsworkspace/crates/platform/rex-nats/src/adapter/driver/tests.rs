@@ -8,7 +8,7 @@ use futures_util::stream;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
-use trogonai_proto::rex::v1::{HostSnapshot, Principal, ScreenInvalidated, event_envelope};
+use trogonai_rex_proto::v1::{HostSnapshot, Principal, ScreenInvalidated, event_envelope};
 
 use super::*;
 use crate::event_sink::{EventSinkError, NormalizedEvent, PublishReceipt};
@@ -333,7 +333,7 @@ fn reset_reasons(sink: &FakeSink) -> Vec<String> {
     sink.events()
         .iter()
         .filter_map(|event| match &event.envelope.data {
-            Some(trogonai_proto::rex::v1::event_envelope::Data::AdapterStateReset(reset)) => reset.reason.clone(),
+            Some(trogonai_rex_proto::v1::event_envelope::Data::AdapterStateReset(reset)) => reset.reason.clone(),
             _ => None,
         })
         .collect()
@@ -823,7 +823,7 @@ async fn reconnect_to_a_restarted_rex_publishes_its_new_identity() {
     let started = rebuilt
         .iter()
         .find_map(|event| match &event.envelope.data {
-            Some(trogonai_proto::rex::v1::event_envelope::Data::AdapterStarted(started)) => Some(started.clone()),
+            Some(trogonai_rex_proto::v1::event_envelope::Data::AdapterStarted(started)) => Some(started.clone()),
             _ => None,
         })
         .expect("adapter.started in the new epoch");
@@ -1049,7 +1049,7 @@ async fn round2_reconnect_refreshes_the_server_release() {
         .events()
         .into_iter()
         .filter_map(|event| match event.envelope.data {
-            Some(trogonai_proto::rex::v1::event_envelope::Data::AdapterStarted(started)) => started.rex_version,
+            Some(trogonai_rex_proto::v1::event_envelope::Data::AdapterStarted(started)) => started.rex_version,
             _ => None,
         })
         .collect();

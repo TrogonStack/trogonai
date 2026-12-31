@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogonai_proto::t3code_tasks::v1alpha1;
+use trogonai_t3code_tasks_proto::v1alpha1;
 
 use super::{
     IdError, LaunchError, LaunchSettings, ProjectId, TaskPrompt, TaskTitle, TextError, ThreadId, Trigger, TriggerError,

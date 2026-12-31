@@ -16,8 +16,8 @@ use trogon_secret_store::{InMemorySecretStore, SecretStorePut, SecretStoreRevoke
 use trogon_std::SecretString;
 use trogon_std::log_capture::{CapturedEvent, CapturedEvents, LevelFilter};
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::gateway::credentials::CredentialStateSnapshotCase;
-use trogonai_proto::gateway::credentials::state_v1::{self, CredentialStateSnapshot};
+use trogonai_gateway_proto::credentials::CredentialStateSnapshotCase;
+use trogonai_gateway_proto::credentials::state_v1::{self, CredentialStateSnapshot};
 
 use super::*;
 use crate::fixtures::{CORRELATION_ID, HEADER, HOST, OWNER, RUNTIME_SERVICE, identity, request, tenant};

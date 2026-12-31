@@ -37,7 +37,7 @@ trogon-agent-vault-service = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-secret-store = { workspace = true }
 trogon-std = { workspace = true }
-trogonai-proto = { workspace = true, features = ["agent-vault"] }
+trogonai-agent-vault-proto = { workspace = true }
 url = { workspace = true }
 zeroize = { workspace = true }
 

@@ -1,5 +1,5 @@
 use super::PeerValueError;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentSemanticFingerprint([u8; 32]);

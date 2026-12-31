@@ -50,7 +50,8 @@ trogon-nats = { workspace = true }
 trogon-project-membership-domain = { workspace = true }
 trogon-secret-store = { workspace = true }
 trogon-std = { workspace = true, features = ["signal"] }
-trogonai-proto = { workspace = true, features = ["decider", "agent-vault"] }
+trogonai-agent-vault-proto = { workspace = true }
+trogonai-base-proto = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }
 zeroize = { workspace = true }
@@ -62,5 +63,5 @@ trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-project-membership-service = { workspace = true }
 trogon-secret-store = { workspace = true, features = ["test-support"] }
-trogonai-proto = { workspace = true, features = ["decider", "agent-vault", "project-memberships"] }
+trogonai-proto = { workspace = true, features = ["project-memberships"] }
 wiremock = { workspace = true }

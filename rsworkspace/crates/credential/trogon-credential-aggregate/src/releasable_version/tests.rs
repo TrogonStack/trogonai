@@ -3,7 +3,7 @@ use trogon_credential_domain::{
     CredentialDestroyReason, CredentialFailureReason, CredentialFingerprint, CredentialIdentity, CredentialKind,
     CredentialOwnerId, CredentialScope, CredentialVersion, CredentialVersionError, SourceKind,
 };
-use trogonai_proto::gateway::credentials::CredentialStateSnapshotCase;
+use trogonai_gateway_proto::credentials::CredentialStateSnapshotCase;
 
 use super::*;
 use crate::CredentialFieldInvalidError;

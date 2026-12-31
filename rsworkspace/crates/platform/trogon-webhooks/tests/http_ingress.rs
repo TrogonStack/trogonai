@@ -22,7 +22,7 @@ use trogon_webhooks::{
     EndpointStatus, ProjectId, RegisteredEndpoint, RegistryError, SecretWebhookVerifier, TimestampTolerance,
     WebhookBodySize, WebhookSecretLookup, WebhookVerifier, router,
 };
-use trogonai_proto::gateway::webhooks::v1;
+use trogonai_gateway_proto::webhooks::v1;
 
 const ENDPOINT: &str = "67b82e3f-5c99-486b-b8a0-acdad9548e3d";
 const OTHER_ENDPOINT: &str = "2296254b-3f32-40fa-9158-733e5cb6fb94";

@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU64;
 
-use trogonai_proto::agent_vault::types_v1alpha1 as types;
+use trogonai_agent_vault_proto::types_v1alpha1 as types;
 
 use crate::constants::{CARD_EXPIRY_MAX_YEAR, CARD_EXPIRY_MIN_YEAR};
 

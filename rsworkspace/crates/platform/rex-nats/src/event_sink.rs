@@ -6,7 +6,7 @@
 //! revision used for snapshot stitching.
 
 use async_trait::async_trait;
-use trogonai_proto::rex::v1::{EventEnvelope, event_envelope::Data};
+use trogonai_rex_proto::v1::{EventEnvelope, event_envelope::Data};
 
 use crate::subjects::{EventKind, EventSubject};
 

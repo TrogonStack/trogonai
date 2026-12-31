@@ -21,10 +21,10 @@ use trogon_agent_vault_trusted_fill_worker::cdp::CdpClient;
 use trogon_agent_vault_trusted_fill_worker::directory::TemplateDirectory;
 use trogon_agent_vault_trusted_fill_worker::driver::FillConfig;
 use trogon_std::env::{ReadEnv as _, SystemEnv};
-use trogonai_proto::agent_vault::TrustedFillReplyCase;
-use trogonai_proto::agent_vault::TrustedFillRequestCase;
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
-use trogonai_proto::agent_vault::types_v1alpha1::VaultUseFailureReason;
+use trogonai_agent_vault_proto::TrustedFillReplyCase;
+use trogonai_agent_vault_proto::TrustedFillRequestCase;
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::types_v1alpha1::VaultUseFailureReason;
 
 const LOGIN_PAGE: &str = r#"<!doctype html><html><body>
 <form method="post" action="/login">

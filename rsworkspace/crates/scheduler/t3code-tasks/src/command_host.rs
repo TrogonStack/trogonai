@@ -26,9 +26,9 @@ use trogon_decider_runtime::{
     CommandPrincipal, ConflictRetryLimit, Decider, EventEncode, EventId, EventType, Headers, NoSnapshot, Snapshots,
     StreamAppend, StreamPosition, TokioSnapshotTaskScheduler,
 };
-use trogonai_proto::decider::v1::{DecideResponse, DecidedEvent};
-use trogonai_proto::google::rpc::Status;
-use trogonai_proto::t3code_tasks::{StartTaskRunSource, v1alpha1 as wire};
+use trogonai_base_proto::google::rpc::Status;
+use trogonai_base_proto::trogonai::decider::v1::{DecideResponse, DecidedEvent};
+use trogonai_t3code_tasks_proto::{StartTaskRunSource, v1alpha1 as wire};
 use uuid::Uuid;
 
 use crate::commands::domain::{

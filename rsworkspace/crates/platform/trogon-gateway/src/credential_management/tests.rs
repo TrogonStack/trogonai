@@ -26,7 +26,7 @@ use crate::credential_lifecycle::recovery_worker::{
 use crate::credential_runtime_projection::{RuntimeCredentialError, RuntimeIntegrationKey};
 use trogon_credential_domain::{CredentialDestroyReason, CredentialFailureReason};
 use trogon_secret_store::MockOpenBaoSecretStore;
-use trogonai_proto::gateway::credentials::v1;
+use trogonai_gateway_proto::credentials::v1;
 
 #[derive(Clone, Default)]
 struct ManagementTestStreamStore {

@@ -1,4 +1,4 @@
-use trogonai_proto::teams::AgentId;
+use trogonai_teams_proto::AgentId;
 
 use super::super::TeamError;
 

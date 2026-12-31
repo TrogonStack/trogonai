@@ -1,6 +1,6 @@
 use super::domain::{MessageId, TrustedContent};
 use chrono::{DateTime, Utc};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 #[derive(Debug, Clone)]
 pub struct IntakenMessage {

@@ -2,7 +2,7 @@ use std::num::NonZeroU64;
 
 use buffa::MessageField;
 use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_proto::teams::{MemberRemoved, TeamEvent};
+use trogonai_teams_proto::{MemberRemoved, TeamEvent};
 
 use super::{MemberId, TeamError, TeamState, TeamStreamId};
 

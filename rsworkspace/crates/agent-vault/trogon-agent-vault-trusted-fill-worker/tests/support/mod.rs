@@ -17,8 +17,8 @@ use trogon_agent_vault_trusted_fill_worker::driver::FillConfig;
 use trogon_agent_vault_trusted_fill_worker::ledger::MemoryLedger;
 use trogon_agent_vault_trusted_fill_worker::passwords::{PasswordError, PasswordStore};
 use trogon_std::SecretString;
-use trogonai_proto::agent_vault::TrustedFillRequestCase;
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::TrustedFillRequestCase;
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
 
 /// The password every test uses. It is test data, not a credential.
 pub const PASSWORD: &str = "correct-horse-battery-staple-4711";
@@ -385,15 +385,13 @@ pub fn contact_request(key: &str, session: &str, origin: &str, submit: bool) -> 
                 full_name: Some(FULL_NAME.into()),
                 email: Some(EMAIL.into()),
                 phone: Some(PHONE.into()),
-                postal_address: buffa::MessageField::some(
-                    trogonai_proto::agent_vault::types_v1alpha1::ContactAddress {
-                        address_lines: vec![LINE1.into(), LINE2.into()],
-                        locality: Some(CITY.into()),
-                        region: Some(REGION.into()),
-                        postal_code: Some(POSTAL_CODE.into()),
-                        country_code: Some(COUNTRY.into()),
-                    },
-                ),
+                postal_address: buffa::MessageField::some(trogonai_agent_vault_proto::types_v1alpha1::ContactAddress {
+                    address_lines: vec![LINE1.into(), LINE2.into()],
+                    locality: Some(CITY.into()),
+                    region: Some(REGION.into()),
+                    postal_code: Some(POSTAL_CODE.into()),
+                    country_code: Some(COUNTRY.into()),
+                }),
                 session_id: session.into(),
                 idempotency_key: key.into(),
                 allowed_origin: Some(origin.into()),

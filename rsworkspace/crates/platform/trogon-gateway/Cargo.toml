@@ -55,7 +55,7 @@ twilight-model = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-webhooks = { workspace = true }
 trogon-semconv = { workspace = true }
-trogonai-proto = { workspace = true, features = ["gateway"] }
+trogonai-gateway-proto = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-service-config = { workspace = true }

@@ -5,7 +5,7 @@ use support::*;
 use trogon_decider::{Decider, evaluate_decision};
 use trogon_peer::PeerState;
 use trogon_peer::*;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 fn execute<C>(mut history: PeerHistory, command: &C) -> PeerHistory
 where

@@ -14,4 +14,4 @@ buffa-types = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 trogon-peer = { path = "../trogon-peer" }
-trogonai-proto = { path = "../../platform/trogonai-proto", features = ["peers"] }
+trogonai-peers-proto = { workspace = true }
