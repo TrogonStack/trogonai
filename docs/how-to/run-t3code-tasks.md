@@ -109,12 +109,20 @@ the task again before sending an `expected_revision`.
 
 ## Handle a due message
 
-Send `StartTaskRun` with an occurrence built from the delivery's headers. No local
-database is needed.
+Run one live client for each owner. A run does not record which client started it,
+so a second client would end the first one's work. No local database is needed.
 
-Leave out `expected_revision` on this command and on `SkipTaskOccurrence`. A revision
-that has gone stale fails every identical retry, and the occurrence already protects
-against a second run.
+Settle each task's deliveries in sequence order, and hold a later one until the
+earlier one is acknowledged. Consuming an occurrence also consumes every earlier
+one of that timer, so a delivery handled out of order loses its run.
+
+For each delivery, choose a random run id and a random `command_id` and keep both
+in memory until the message is acknowledged. If the message is redelivered
+meanwhile, keep using them. Never derive them from the schedule id and sequence. A
+client that restarts would then receive the original acceptance again and run the
+task twice.
+
+Send `StartTaskRun` with an occurrence built from the delivery's headers.
 
 | `Occurrence` field | Header |
 | --- | --- |
@@ -122,31 +130,21 @@ against a second run.
 | `sequence` | `Trogon-Schedule-Occurrence-Sequence` |
 | `at` | `Trogon-Schedule-Occurrence-At`, parsed as RFC 3339 |
 
-Acknowledge the message only after one of these outcomes.
+Leave out `expected_revision` here and on `SkipTaskOccurrence`. A revision that has
+gone stale fails every identical retry, and the occurrence already protects against
+a second run.
 
-- Accepted: acknowledge, do the work, then send `FinishTaskRun`.
-- `OCCURRENCE_ALREADY_CONSUMED`, `OCCURRENCE_STALE_SCHEDULE` or `TASK_REMOVED`:
-  acknowledge and do nothing. A delivery can outlive its task or timer.
-- `RUN_ALREADY_ACTIVE` or `TASK_DISABLED`: send `SkipTaskOccurrence` and
-  acknowledge once it is accepted or answers one of the three reasons above.
-
-On a timeout, `UNAVAILABLE` or `ABORTED`, the command may or may not have been
-recorded. Leave the message unacknowledged and resend the same bytes with the same
-`command_id` until you get one of the outcomes above. A recorded command then
-returns its original acceptance. If the message is redelivered meanwhile, keep
-using the attempt you already have. A new `command_id` would answer
-`OCCURRENCE_ALREADY_CONSUMED` for a run you own but never started.
-
-Give each delivery you handle a random `command_id` and keep it only in memory.
-Never derive it from the schedule id and sequence. A client that restarts would
-then receive the original acceptance for a redelivered message and run the task
-twice. With a new id it receives `OCCURRENCE_ALREADY_CONSUMED`.
-
-Run only one live client for each owner. A run does not record which client
-started it, so a second client would end the first one's work.
+| Answer | What to do |
+| --- | --- |
+| Accepted | Acknowledge, do the work, then send `FinishTaskRun` |
+| `OCCURRENCE_ALREADY_CONSUMED` | Read the task. If `active_run` has your run id, an earlier attempt was accepted, so continue as accepted. Otherwise acknowledge and do nothing. |
+| `OCCURRENCE_STALE_SCHEDULE`, `TASK_REMOVED` | Acknowledge and do nothing. A delivery can outlive its timer or task. |
+| `RUN_ALREADY_ACTIVE`, `TASK_DISABLED` | Send `SkipTaskOccurrence`. Acknowledge once it is accepted or answers `OCCURRENCE_ALREADY_CONSUMED`, `OCCURRENCE_STALE_SCHEDULE` or `TASK_REMOVED`. |
+| Timeout, `UNAVAILABLE`, `ABORTED` | The command may have been recorded. Do not acknowledge. Resend the same bytes with the same `command_id`. |
 
 A run stays active until it is finished. When a client starts, it should read
-`active_run` for each task and finish any run it no longer has as failed.
+`active_run` for each task and finish any run it finds as failed, before it handles
+deliveries.
 
 ## Read tasks
 
