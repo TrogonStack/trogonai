@@ -1,4 +1,5 @@
 //! Integration tests for descriptor-scoped local skill directory loading.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

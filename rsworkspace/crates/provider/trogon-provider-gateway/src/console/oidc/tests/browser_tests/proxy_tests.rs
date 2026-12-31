@@ -97,8 +97,9 @@ fn get(path: &str) -> Request<Body> {
 #[tokio::test]
 async fn proxy_publishes_external_authentication_and_only_a_verified_public_session() {
     let issuer = Issuer::new().await;
+    let tenant = tenant();
     let relay = Relay {
-        tenant: tenant(),
+        tenant: tenant.clone(),
         nats: NatsConfig::from_url("nats://localhost:4222"),
     };
     let app = proxy_app(&issuer, relay, None);
@@ -165,7 +166,13 @@ async fn proxy_publishes_external_authentication_and_only_a_verified_public_sess
     assert_eq!(value["external"], true);
     assert_eq!(value["issuer"], issuer.issuer);
     assert_eq!(value["subject"], claims["sub"]);
-    assert_eq!(value["principal"], "alice");
+    let member = a2a_auth_callout::TenantMembership::for_oidc_subject(
+        a2a_auth_callout::TenantAccount::parse(tenant.as_str()).unwrap(),
+        &OidcIssuerUrl::parse(&issuer.issuer).unwrap(),
+        &a2a_auth_callout::jwt::ExternalSubject::new(claims["sub"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(value["principal"], member.principal().id().as_str());
     assert_eq!(value["displayName"], "Reader");
     assert_eq!(value["expiresAtMs"], claims["exp"].as_u64().unwrap() * 1000);
     let tag = value["sessionTag"].as_str().unwrap();

@@ -8,6 +8,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[path = "support/agent_binary.rs"]
 mod agent_binary;
@@ -34,6 +35,10 @@ fn command(component: &Path, home: &Path, port: u16) -> Command {
             .to_string(),
         )
         .env("TROGONAI_HOSTED_PROXY_KEY", "secret-proxy-key");
+    // Without it a coverage build writes its profile into the home under test.
+    if let Some(profile) = SystemEnv.var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
     command
 }
 
