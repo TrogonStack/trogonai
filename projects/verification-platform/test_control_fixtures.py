@@ -2,17 +2,51 @@
 
 import json
 import os
+import runpy
 import signal
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import catalog
 import control_fixtures as fixtures
 from test_repository_project import RepositoryCase
 
 
 class ProducerRevisionTests(RepositoryCase):
+    def test_catalog_cannot_hide_a_changed_hydro_source(self):
+        manifest = self.root / catalog.CATALOG.relative_to(catalog.ROOT)
+        manifest.parent.mkdir(parents=True)
+        manifest.write_bytes(catalog.CATALOG.read_bytes())
+        helper = "projects/hydro-verification/src/lib.rs"
+        source = self.root / helper
+        source.parent.mkdir(parents=True)
+        source.write_text("recorded")
+        self.commit()
+        revision = self.git("rev-parse", "HEAD").decode().strip()
+
+        source.write_text("changed")
+        rows = json.loads(manifest.read_bytes())
+        hydro = next(row for row in rows if row["id"] == "hydro")
+        hydro["sources"].remove(helper)
+        manifest.write_text(json.dumps(rows))
+        self.commit()
+
+        with (
+            patch.object(fixtures, "ROOT", self.root),
+            patch.object(fixtures, "REVISION", revision),
+            patch.object(
+                fixtures.ev, "load_catalog", return_value=catalog.load_catalog(manifest)
+            ),
+            patch.object(fixtures.ev, "blocked", return_value=None),
+            patch.object(
+                fixtures, "controls", side_effect=AssertionError("reached controls")
+            ),
+            self.assertRaisesRegex(ValueError, "revision"),
+        ):
+            fixtures.replay_all()
+
     def test_committed_and_local_inputs_must_both_match_the_recording(self):
         source = self.root / "producer"
         source.write_text("recorded")
@@ -39,6 +73,18 @@ class ProducerRevisionTests(RepositoryCase):
 class ControlFixtureTests(unittest.TestCase):
     def setUp(self):
         self.cases = {case["kind"]: case for case in fixtures.controls()}
+
+    def test_cli_rejects_missing_lean_fixture_without_exposing_checkout(self):
+        with (
+            TemporaryDirectory() as checkout,
+            patch.object(catalog, "ROOT", Path(checkout)),
+            patch("sys.argv", ["control_fixtures.py"]),
+            self.assertRaises(SystemExit) as error,
+        ):
+            runpy.run_module("control_fixtures", run_name="__main__")
+        self.assertEqual(
+            error.exception.code, "Control fixtures rejected. Filesystem error."
+        )
 
     def test_manifest_has_the_complete_reviewed_inventory(self):
         fixtures.validate()

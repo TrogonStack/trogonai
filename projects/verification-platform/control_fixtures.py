@@ -197,6 +197,7 @@ def replay_all():
         TLC,
         JOURNAL,
         ev.RUNNER,
+        "projects/verification-platform/catalog.json",
         *hydro.inputs,
     ]
     check_revision(inputs)
@@ -231,5 +232,7 @@ if __name__ == "__main__":
             replay_all()
         else:
             print("Control fixture manifest matches the reviewed inventory.")
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+    except OSError:
+        raise SystemExit("Control fixtures rejected. Filesystem error.") from None
+    except (ValueError, subprocess.TimeoutExpired) as error:
         raise SystemExit(f"Control fixtures rejected. {error}") from None
