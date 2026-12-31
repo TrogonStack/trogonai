@@ -1,6 +1,7 @@
 pub mod activation;
 pub mod cli;
 mod constants;
+pub mod decider;
 pub mod host;
 pub mod journal;
 mod mapping;

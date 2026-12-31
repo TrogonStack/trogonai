@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 async-nats = { workspace = true, features = ["jetstream", "server_2_10"] }
+buffa.workspace = true
 futures-util.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 trogon-nats.workspace = true
@@ -24,6 +25,11 @@ serde_json.workspace = true
 serde_yaml_ng.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
+thiserror = { workspace = true }
+trogon-decider = { workspace = true }
+trogon-decider-wasm-runtime = { workspace = true }
+trogon-decider-wit = { workspace = true, features = ["host"] }
+trogon-workflow-domain = { workspace = true }
 
 [dev-dependencies]
 trogon-nats = { workspace = true, features = ["test-support"] }

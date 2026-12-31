@@ -85,14 +85,14 @@ fn metrics() -> &'static WasmExecutionMetrics {
 /// Module, version, and command type shared by every guest phase span and
 /// metric recorded for one command execution.
 #[derive(Debug, Clone)]
-struct GuestPhaseContext {
+pub(crate) struct GuestPhaseContext {
     module_name: String,
     module_version: String,
     command_type: String,
 }
 
 impl GuestPhaseContext {
-    fn new(module: &WasmDeciderModule, command: &CommandEnvelope) -> Self {
+    pub(crate) fn new(module: &WasmDeciderModule, command: &CommandEnvelope) -> Self {
         Self {
             module_name: module.name().to_string(),
             module_version: module.version().to_string(),
@@ -1235,7 +1235,7 @@ fn is_epoch_deadline_exceeded(error: &wasmtime::Error) -> bool {
 /// Classifies a wasmtime call failure, surfacing an epoch-deadline interrupt
 /// as [`WasmCommandError::DeadlineExceeded`] and delegating every other
 /// failure to `fallback`.
-fn map_trap<ReadSnapshotError, ReadStreamError, AppendStreamError>(
+pub(crate) fn map_trap<ReadSnapshotError, ReadStreamError, AppendStreamError>(
     error: wasmtime::Error,
     fallback: impl FnOnce(wasmtime::Error) -> WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>,
 ) -> WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError> {
@@ -1246,7 +1246,7 @@ fn map_trap<ReadSnapshotError, ReadStreamError, AppendStreamError>(
     }
 }
 
-fn instantiate<ReadSnapshotError, ReadStreamError, AppendStreamError>(
+pub(crate) fn instantiate<ReadSnapshotError, ReadStreamError, AppendStreamError>(
     store: &mut Store<crate::engine::GuestState>,
     decider_pre: &host::DeciderPre<crate::engine::GuestState>,
     engine: &WasmDeciderEngine,
@@ -1297,7 +1297,7 @@ fn call_stream_id<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
         .map_err(|error| WasmCommandError::StreamId(error.into()))
 }
 
-fn create_session<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
+pub(crate) fn create_session<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
     store: &mut Store<T>,
     bindings: &host::Decider,
     engine: &WasmDeciderEngine,
@@ -1331,7 +1331,7 @@ fn create_session<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
     })
 }
 
-fn replay_events<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
+pub(crate) fn replay_events<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
     store: &mut Store<T>,
     bindings: &host::Decider,
     engine: &WasmDeciderEngine,
@@ -1397,7 +1397,7 @@ fn replay_epoch_ticks(epoch_ticks_per_call: u64, event_count: usize) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-fn decide<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
+pub(crate) fn decide<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
     store: &mut Store<T>,
     bindings: &host::Decider,
     engine: &WasmDeciderEngine,
@@ -1456,7 +1456,7 @@ fn map_decide_error<ReadSnapshotError, ReadStreamError, AppendStreamError>(
 /// Enforces the WIT `decide` contract's non-empty invariant (see `world.wit`)
 /// on the host side, rejecting a guest's `Ok([])` before it can reach
 /// [`fold_decided_events`] or the stream append.
-fn ensure_decided_events_are_non_empty<ReadSnapshotError, ReadStreamError, AppendStreamError>(
+pub(crate) fn ensure_decided_events_are_non_empty<ReadSnapshotError, ReadStreamError, AppendStreamError>(
     decided_envelopes: Vec<AnyEnvelope>,
 ) -> Result<Vec<AnyEnvelope>, WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>> {
     if decided_envelopes.is_empty() {
@@ -1589,7 +1589,7 @@ async fn discard_session(guest: GuestSession, engine: WasmDeciderEngine, context
 /// already trapped: a trapped component instance cannot be reentered, so
 /// attempting the destructor would only re-count the same trap under the
 /// `drop` phase.
-fn conclude_session<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
+pub(crate) fn conclude_session<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
     store: &mut Store<T>,
     bindings: &host::Decider,
     engine: &WasmDeciderEngine,

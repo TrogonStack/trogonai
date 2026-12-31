@@ -282,28 +282,49 @@ pub struct WorkflowStatePayload {
     pub repeats: Vec<RepeatCount>,
 }
 
+/// Protobuf field number carrying the JSON-encoded `AdvanceWorkflow` payload.
+///
+/// `AdvanceWorkflow` is not proto-backed: its wire form is a single length-delimited
+/// field whose bytes are the JSON document. The field header is required so the
+/// generic `buffa::Message::decode_from_slice` loop (used by the WASM guest bridge)
+/// parses it as a field instead of mistaking the first JSON byte for a tag.
+const ADVANCE_WORKFLOW_JSON_FIELD: u32 = 1;
+
+/// Size of one length-delimited JSON field carrying `encoded_len` payload bytes.
+fn json_field_size(encoded_len: usize) -> u32 {
+    // Field number 1 is a single-byte tag; the length prefix is a varint.
+    let len_varint = buffa::encoding::varint_len(encoded_len as u64);
+    u32::try_from(1usize + len_varint + encoded_len).unwrap_or(u32::MAX)
+}
+
 buffa::impl_default_instance!(AdvanceWorkflow);
 
 impl buffa::Message for AdvanceWorkflow {
     fn compute_size(&self, _cache: &mut buffa::SizeCache) -> u32 {
         let encoded = serde_json::to_vec(self).unwrap_or_default();
-        u32::try_from(encoded.len()).unwrap_or(u32::MAX)
+        json_field_size(encoded.len())
     }
 
     fn write_to(&self, _cache: &mut buffa::SizeCache, buf: &mut impl buffa::EncodeSink) {
         let encoded = serde_json::to_vec(self).unwrap_or_default();
+        buffa::types::put_len_delimited_header(ADVANCE_WORKFLOW_JSON_FIELD, encoded.len() as u64, buf);
         buf.put_slice(&encoded);
     }
 
     fn merge_field(
         &mut self,
-        _tag: buffa::encoding::Tag,
+        tag: buffa::encoding::Tag,
         buf: &mut impl buffa::bytes::Buf,
-        _ctx: buffa::DecodeContext<'_>,
+        ctx: buffa::DecodeContext<'_>,
     ) -> Result<(), buffa::DecodeError> {
-        let bytes = buf.copy_to_bytes(buf.remaining());
-        if let Ok(value) = serde_json::from_slice::<AdvanceWorkflow>(&bytes) {
-            *self = value;
+        match tag.field_number() {
+            ADVANCE_WORKFLOW_JSON_FIELD => {
+                buffa::encoding::check_wire_type(tag, buffa::encoding::WireType::LengthDelimited)?;
+                let mut bytes = Vec::new();
+                buffa::types::merge_bytes(&mut bytes, buf)?;
+                *self = serde_json::from_slice(&bytes).map_err(|_| buffa::DecodeError::InvalidUtf8)?;
+            }
+            _ => buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?,
         }
         Ok(())
     }
@@ -321,26 +342,35 @@ impl AsRef<WorkflowStatePayload> for WorkflowStatePayload {
     }
 }
 
+/// Protobuf field number carrying the JSON-encoded `WorkflowStatePayload` payload.
+const WORKFLOW_STATE_JSON_FIELD: u32 = 1;
+
 impl buffa::Message for WorkflowStatePayload {
     fn compute_size(&self, _cache: &mut buffa::SizeCache) -> u32 {
         let encoded = serde_json::to_vec(self).unwrap_or_default();
-        u32::try_from(encoded.len()).unwrap_or(u32::MAX)
+        json_field_size(encoded.len())
     }
 
     fn write_to(&self, _cache: &mut buffa::SizeCache, buf: &mut impl buffa::EncodeSink) {
         let encoded = serde_json::to_vec(self).unwrap_or_default();
+        buffa::types::put_len_delimited_header(WORKFLOW_STATE_JSON_FIELD, encoded.len() as u64, buf);
         buf.put_slice(&encoded);
     }
 
     fn merge_field(
         &mut self,
-        _tag: buffa::encoding::Tag,
+        tag: buffa::encoding::Tag,
         buf: &mut impl buffa::bytes::Buf,
-        _ctx: buffa::DecodeContext<'_>,
+        ctx: buffa::DecodeContext<'_>,
     ) -> Result<(), buffa::DecodeError> {
-        let bytes = buf.copy_to_bytes(buf.remaining());
-        if let Ok(value) = serde_json::from_slice::<WorkflowStatePayload>(&bytes) {
-            *self = value;
+        match tag.field_number() {
+            WORKFLOW_STATE_JSON_FIELD => {
+                buffa::encoding::check_wire_type(tag, buffa::encoding::WireType::LengthDelimited)?;
+                let mut bytes = Vec::new();
+                buffa::types::merge_bytes(&mut bytes, buf)?;
+                *self = serde_json::from_slice(&bytes).map_err(|_| buffa::DecodeError::InvalidUtf8)?;
+            }
+            _ => buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?,
         }
         Ok(())
     }

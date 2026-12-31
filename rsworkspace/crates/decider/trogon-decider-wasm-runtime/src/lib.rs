@@ -77,6 +77,7 @@ mod module_version;
 mod opaque_snapshot;
 mod registry;
 mod snapshot_id;
+mod stateless;
 
 #[cfg(test)]
 mod test_doubles;
@@ -106,3 +107,4 @@ pub use registry::{
     RouteInfo, UnknownCommandTypeError,
 };
 pub use snapshot_id::WasmSnapshotId;
+pub use stateless::StatelessDecisionError;
