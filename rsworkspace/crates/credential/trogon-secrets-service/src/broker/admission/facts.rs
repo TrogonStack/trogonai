@@ -6,6 +6,8 @@
 
 use std::time::SystemTime;
 
+use trogonai_policy_proto::connection_permissions::state::v1alpha1::InitializedConnectionPermission;
+use trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionPermissionPolicy;
 use trogonai_proto::connections::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
 use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, DelegatedUse, GrantedUse, ModelInferenceUse};
 use trogonai_proto::connections::catalog::v1alpha1::{ConnectorDefinition, ConnectorReleaseStanding};
@@ -21,11 +23,9 @@ use trogonai_proto::connections::types::v1alpha1::{
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadPrincipal;
-use trogonai_proto::policy::connection_permissions::state::v1alpha1::InitializedConnectionPermission;
-use trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionPermissionPolicy;
 use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressHost, EgressPermissionPolicy};
 use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 /// Why admission could not produce authority.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

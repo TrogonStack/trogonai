@@ -1,7 +1,7 @@
 use buffa::{EnumValue, Message, MessageField};
 use nkeys::{KeyPair, XKey};
 use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     ProviderAuthenticationSpecification, ProviderFederationConfiguration,
     provider_authentication_specification::Method as AuthenticationMethod,
     provider_federation_configuration::Target as FederationTarget,

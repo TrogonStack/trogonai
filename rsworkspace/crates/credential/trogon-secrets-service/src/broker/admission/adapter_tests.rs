@@ -1,6 +1,8 @@
 use std::time::{Duration, SystemTime};
 
 use buffa::MessageField;
+use trogonai_policy_proto::connection_permissions::state::v1alpha1::InitializedConnectionPermission;
+use trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionPermissionParent;
 use trogonai_proto::connections::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
 use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, connection_audit_fact};
 use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
@@ -8,8 +10,6 @@ use trogonai_proto::connections::grants::v1alpha1::ConnectionGrantLifecycle;
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionId, ConnectionUseMode, PrincipalId, ProviderAccount, ProviderAccountClaimId, ProviderAccountFingerprint,
 };
-use trogonai_proto::policy::connection_permissions::state::v1alpha1::InitializedConnectionPermission;
-use trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionPermissionParent;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressPermissionPolicy;
 use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef;
 
@@ -380,7 +380,7 @@ async fn an_egress_evaluation_for_another_session_or_connection_is_refused() {
     };
 
     let mut record = egress_record();
-    record.scope.holder = EgressHolder::Session(trogonai_proto::session::sessions::v1alpha1::SessionId {
+    record.scope.holder = EgressHolder::Session(trogonai_session_references_proto::sessions::v1alpha1::SessionId {
         value: "other-session".to_owned(),
     });
     assert!(
@@ -592,9 +592,9 @@ async fn a_permit_policy_admits_when_any_permit_matches() {
 
     let mut other = facts.state.lock().unwrap().permit.policy.permitted[0].clone();
     other.target = MessageField::some(
-        trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionTarget {
+        trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionTarget {
             target: Some(
-                trogonai_proto::policy::connection_permissions::v1alpha1::connection_target::Target::ConnectionId(
+                trogonai_policy_proto::connection_permissions::v1alpha1::connection_target::Target::ConnectionId(
                     Box::new(ConnectionId {
                         value: "other-connection".to_owned(),
                     }),
@@ -677,9 +677,10 @@ async fn egress_scope_changes_are_stale_after_admission() {
     let admitted = admission.admit(&context, &request).await.unwrap();
 
     facts.update(|state| {
-        state.egress.scope.holder = EgressHolder::Session(trogonai_proto::session::sessions::v1alpha1::SessionId {
-            value: "other-session".to_owned(),
-        })
+        state.egress.scope.holder =
+            EgressHolder::Session(trogonai_session_references_proto::sessions::v1alpha1::SessionId {
+                value: "other-session".to_owned(),
+            })
     });
     assert!(
         admission

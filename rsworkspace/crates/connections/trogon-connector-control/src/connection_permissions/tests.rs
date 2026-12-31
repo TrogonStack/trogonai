@@ -1,9 +1,9 @@
 use buffa::MessageField;
 use trogon_decider::{EventData, EventDecode as _, EventDecodeOutcome, EventEncode as _, EventType as _, Evolve as _};
+use trogonai_policy_proto::connection_permissions::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1::ConnectionId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1 as v1;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
 
 use super::{

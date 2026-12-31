@@ -4,13 +4,13 @@ use super::{egress, issuance::Issuance};
 use async_nats::jetstream;
 use std::sync::Arc;
 use trogon_connector_control::connection_grants::ConnectionGrantReader;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::{
     connections::{
         audit::v1alpha1::{DelegatedUse, ModelInferenceUse},
         grants::state::v1alpha1::ConnectionGrant,
         types::v1alpha1::{PrincipalId, ProviderAppId},
     },
-    policy::connection_permissions::v1alpha1::WorkloadPurpose,
     secrets::broker::v1alpha1::{AcquisitionEvidence, acquisition_method::Method},
 };
 

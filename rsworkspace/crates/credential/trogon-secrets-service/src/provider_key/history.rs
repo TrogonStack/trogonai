@@ -17,7 +17,7 @@ use trogon_decider_runtime::{CommandId, Event, StreamEvent, StreamPosition};
 use trogon_nats::jetstream::JetStreamPublishMessage;
 use trogon_secret_store::StaticSecretStore;
 use trogon_std::SecretString;
-use trogonai_proto::model_access::provider_credentials::v1alpha1::{
+use trogonai_model_access_proto::provider_credentials::v1alpha1::{
     ProviderCredentialActivated, ProviderCredentialWriteRequested,
 };
 

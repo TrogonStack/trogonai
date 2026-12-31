@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId};
 use trogon_decider_nats::require_protected_history;
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
+use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use self::constants::MAX_TENANT_ENTRIES;

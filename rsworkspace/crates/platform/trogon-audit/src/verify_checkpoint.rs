@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use buffa::Message;
 use ed25519_dalek::Signature;
 use trogon_nats::NatsToken;
-use trogonai_proto::platform::audit::v1::{AuditCheckpoint, CheckpointStatement};
+use trogonai_platform_audit_proto::v1::{AuditCheckpoint, CheckpointStatement};
 
 use crate::chain_id::ChainId;
 use crate::checkpoint_id::CheckpointId;

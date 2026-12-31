@@ -4,6 +4,7 @@
 //! the activated grant must agree on the replica and its scope.
 
 use buffa::MessageField;
+use trogonai_policy_proto::connection_permissions::v1alpha1::{ConnectionPermit, WorkloadPurpose};
 use trogonai_proto::connections::audit::v1alpha1::ModelInferenceUse;
 use trogonai_proto::connections::catalog::v1alpha1::{ApiDestination, ProxyProfile, credential_injection};
 use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
@@ -13,7 +14,6 @@ use trogonai_proto::connections::types::v1alpha1::{
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionPermit, WorkloadPurpose};
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleRef, policy_subject};
 use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionEvidence, acquisition_method, connector_credential_use};

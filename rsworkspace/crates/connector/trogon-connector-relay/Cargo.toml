@@ -48,6 +48,7 @@ trogon-nats = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
 trogon-std = { workspace = true, features = ["signal", "tls"] }
 trogonai-identity-proto = { workspace = true }
+trogonai-policy-proto = { workspace = true }
 trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro"] }
 trogon-secrets-service = { workspace = true }
 uuid = { workspace = true }
@@ -61,3 +62,4 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "time"] }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogonai-session-references-proto = { workspace = true }

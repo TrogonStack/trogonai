@@ -19,13 +19,13 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use sha2::{Digest as _, Sha256};
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::connections::catalog::v1alpha1::{
     ApiDestination, ProxyLimits, ProxyProfile, api_destination::Authentication as ApiDestinationAuthentication,
 };
 use trogonai_proto::connections::types::v1alpha1::{
     HttpMethod, HttpRequestRestrictions, HttpTransportProfile, ProxyBinding,
 };
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
 use super::http_admission::{HttpAdmissionRequest, ResponseMode, StreamSender};

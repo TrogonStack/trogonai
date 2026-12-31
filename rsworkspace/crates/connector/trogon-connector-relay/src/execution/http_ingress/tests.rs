@@ -29,7 +29,7 @@ use trogonai_proto::secrets::broker::v1alpha1::{
     ConnectorCredentialUse, CredentialReply, SealedCredentialReply, acquisition_purpose, connector_credential_use,
     credential_reply,
 };
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::*;
 use crate::acquisition::{AcquisitionOutcome, BrokerServiceXkey, ExecutorXkey, RequestDigest, VerifiedCredential};

@@ -6,6 +6,10 @@ use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
+use trogonai_policy_proto::connection_permissions::v1alpha1::{
+    ConnectionCeiling, ConnectionPermissionPolicy, ConnectionPermit, ConnectionTarget, ConnectionsUnder,
+    connection_target,
+};
 use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
 use trogonai_proto::connections::catalog::v1alpha1::{
     ApiDestination, AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, CredentialRoleDefinition,
@@ -27,10 +31,6 @@ use trogonai_proto::connections::types::v1alpha1::{
     ProxyBindingId, ScopeEvidence, connection_owner,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{
-    ConnectionCeiling, ConnectionPermissionPolicy, ConnectionPermit, ConnectionTarget, ConnectionsUnder,
-    connection_target,
-};
 use trogonai_proto::policy::egress_permissions::v1alpha1::{
     EgressDestination, EgressHost, EgressPermissionPolicy, egress_destination,
 };
@@ -39,7 +39,7 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::v1alpha1::{
     AcquireCredentialRequest, AcquisitionPurpose, ConnectorCredentialUse, acquisition_purpose, connector_credential_use,
 };
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::*;
 use crate::broker::ports::BrokerAdmission;

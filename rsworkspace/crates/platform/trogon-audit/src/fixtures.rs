@@ -12,7 +12,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use trogon_nats::NatsToken;
 use trogon_std::NowV7;
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::platform::audit::v1::AuditRecord;
+use trogonai_platform_audit_proto::v1::AuditRecord;
 use uuid::{Builder, Uuid};
 
 use crate::actor::Actor;

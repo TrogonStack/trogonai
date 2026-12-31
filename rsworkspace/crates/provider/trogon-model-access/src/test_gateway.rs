@@ -6,6 +6,7 @@ use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 use trogon_secrets_client::TenantAccount;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::connections::{
     connections::{
         state::v1alpha1::Connection,
@@ -15,7 +16,6 @@ use trogonai_proto::connections::{
     types::v1alpha1 as types,
 };
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
 
 mod constants;

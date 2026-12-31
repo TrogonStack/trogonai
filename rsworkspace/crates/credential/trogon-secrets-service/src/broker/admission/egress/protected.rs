@@ -9,7 +9,7 @@ use trogonai_proto::connections::types::v1alpha1::{Digest, ProjectResourceParent
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressHost, egress_destination};
 use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject};
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::{AdmissionError, EgressPolicyRecord, EgressPolicyRecordSource, EgressQuery, EgressScope};
 

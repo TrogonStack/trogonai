@@ -2,7 +2,7 @@ use async_nats::jetstream::stream::Config;
 use buffa::EnumValue;
 use trogon_credential_domain::CredentialOwnerId;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::model_access::provider_credentials::v1alpha1::ProviderCredentialIdentityVersion;
+use trogonai_model_access_proto::provider_credentials::v1alpha1::ProviderCredentialIdentityVersion;
 
 use super::*;
 use crate::fixtures::{OWNER, tenant};

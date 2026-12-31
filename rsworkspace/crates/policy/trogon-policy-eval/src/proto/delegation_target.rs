@@ -1,5 +1,5 @@
-use trogonai_proto::policy::delegation_permissions::v1alpha1 as proto;
-use trogonai_proto::policy::delegation_permissions::v1alpha1::__buffa::oneof::delegation_target::Target as Arm;
+use trogonai_policy_proto::delegation_permissions::v1alpha1 as proto;
+use trogonai_policy_proto::delegation_permissions::v1alpha1::__buffa::oneof::delegation_target::Target as Arm;
 
 use super::ProtoConversionError;
 use crate::agent_id::AgentId;

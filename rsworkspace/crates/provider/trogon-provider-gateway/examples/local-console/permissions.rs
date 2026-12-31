@@ -18,10 +18,10 @@ use trogon_connector_control::{
     },
 };
 use trogon_decider_runtime::CommandId;
+use trogonai_policy_proto::connection_permissions::v1alpha1 as v1;
 use trogonai_proto::{
     connections::{connections::v1alpha1::ConnectionLifecycle, types::v1alpha1 as types},
     policy::{
-        connection_permissions::v1alpha1 as v1,
         egress_permissions::v1alpha1::EgressHost,
         subjects::v1alpha1::{PolicySubject, policy_subject},
     },

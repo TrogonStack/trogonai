@@ -1,7 +1,7 @@
 use async_nats::HeaderName;
 use buffa::{EnumValue, MessageField};
 use bytes::Bytes;
-use trogonai_proto::platform::audit::v1::{WriterLifecycle, WriterLifecycleKind};
+use trogonai_platform_audit_proto::v1::{WriterLifecycle, WriterLifecycleKind};
 
 use super::*;
 use crate::chain_id::ChainId;

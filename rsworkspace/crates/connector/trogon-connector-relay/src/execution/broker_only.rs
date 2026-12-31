@@ -1,4 +1,4 @@
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionFailure, AcquisitionStatus};
 
 use super::{AcquisitionPort, AdmissionError, AdmittedHttpBinding, AdmittedInvocation};
