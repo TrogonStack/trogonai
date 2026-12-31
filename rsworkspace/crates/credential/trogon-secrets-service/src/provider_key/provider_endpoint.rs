@@ -17,12 +17,13 @@ pub enum ProviderEndpoint {
     #[value(name = "anthropic-messages")]
     AnthropicMessages,
     /// Gemini generateContent over the reviewed public Generative Language endpoint.
-    /// Vertex `GoogleGenerateContent` and `GoogleRawPredict` are intentionally
-    /// absent until their project, location, model and credential contracts are
-    /// approved.
     #[serde(rename = "google-gemini")]
     #[value(name = "google-gemini")]
     GoogleGemini,
+    /// Gemini generateContent over the reviewed staging Vertex regional endpoint.
+    #[serde(rename = "google-vertex")]
+    #[value(name = "google-vertex")]
+    GoogleVertex,
 }
 
 impl ProviderEndpoint {
@@ -32,6 +33,7 @@ impl ProviderEndpoint {
             Self::BedrockUsEast1 => "bedrock",
             Self::AnthropicMessages => "anthropic",
             Self::GoogleGemini => "google-gemini",
+            Self::GoogleVertex => "google-vertex",
         }
     }
 
@@ -56,6 +58,9 @@ impl ProviderEndpoint {
             Self::OpenAi | Self::BedrockUsEast1 => {
                 crate::release_policy_wire::ReleasePolicyWire::for_static_bearer(key, self.host(), runtime_services)
             }
+            Self::GoogleVertex => {
+                crate::release_policy_wire::ReleasePolicyWire::for_static_bearer(key, self.host(), runtime_services)
+            }
         }
     }
 
@@ -64,7 +69,7 @@ impl ProviderEndpoint {
         match self {
             Self::AnthropicMessages => "x-api-key",
             Self::GoogleGemini => "x-goog-api-key",
-            Self::OpenAi | Self::BedrockUsEast1 => "authorization",
+            Self::OpenAi | Self::BedrockUsEast1 | Self::GoogleVertex => "authorization",
         }
     }
 
@@ -74,6 +79,7 @@ impl ProviderEndpoint {
             Self::BedrockUsEast1 => "bedrock-runtime.us-east-1.amazonaws.com",
             Self::AnthropicMessages => "api.anthropic.com",
             Self::GoogleGemini => "generativelanguage.googleapis.com",
+            Self::GoogleVertex => "us-central1-aiplatform.googleapis.com",
         }
     }
 
@@ -82,6 +88,7 @@ impl ProviderEndpoint {
             Self::OpenAi => "/v1",
             Self::BedrockUsEast1 | Self::AnthropicMessages => "",
             Self::GoogleGemini => "/v1beta",
+            Self::GoogleVertex => "/v1/projects/straw-hat-platform-staging/locations/us-central1/publishers/google",
         };
         format!("https://{}{path}", self.host())
     }

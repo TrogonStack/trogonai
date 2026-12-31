@@ -62,6 +62,7 @@ pub(super) fn driver_name(protocol: ProviderProtocol) -> &'static str {
         ProviderProtocol::OpenaiChatCompletions => "chat-completions",
         ProviderProtocol::AnthropicMessages => "messages",
         ProviderProtocol::GeminiGenerateContent => "generate-content",
+        ProviderProtocol::GoogleGenerateContent => "vertex-generate-content",
         ProviderProtocol::BedrockConverse => "converse",
         ProviderProtocol::BedrockModelInvoke => "invoke-model",
         other => panic!("no reviewed driver for {other:?}"),

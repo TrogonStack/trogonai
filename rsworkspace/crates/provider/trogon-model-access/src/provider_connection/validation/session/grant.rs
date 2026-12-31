@@ -285,6 +285,7 @@ where
                 invocation.check_messages(&self.route.identity.primary().route.provider_model.value)?
             }
             PrimaryTarget::GoogleGemini(_) => invocation.check_google()?,
+            PrimaryTarget::GoogleVertex(_) => invocation.check_google_vertex()?,
             PrimaryTarget::OAuth(protocol) | PrimaryTarget::OAuthStream(protocol) => invocation.check_oauth(
                 &self.route.identity.primary().route.provider_model.value,
                 protocol,

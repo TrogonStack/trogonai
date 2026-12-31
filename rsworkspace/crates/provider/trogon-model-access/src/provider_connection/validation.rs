@@ -31,7 +31,7 @@ use super::commands::{
     },
 };
 use super::managed_route::managed_route_supports_scheme;
-use super::{anthropic, chat_completions, google};
+use super::{anthropic, chat_completions, google, google_vertex};
 
 mod constants;
 pub mod issuer;
@@ -232,6 +232,9 @@ enum ValidationKind {
     AnthropicMessagesXApiKeyActivationV3,
     GeminiGenerateContentXGoogApiKeyActivationV2,
     GeminiGenerateContentXGoogApiKeyActivationV3,
+    GoogleGenerateContentBearerActivationV1,
+    GoogleGenerateContentBearerActivationV2,
+    GoogleGenerateContentBearerActivationV3,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
@@ -315,6 +318,15 @@ impl ReceiptRecord {
                 version: CredentialVersion::new(pin.version).map_err(|_| Error::Malformed)?,
                 credential_digest: parse_sha256(&pin.credential_sha256)?,
             })),
+            (ValidationKind::GoogleGenerateContentBearerActivationV1, None) => Ok(None),
+            (
+                ValidationKind::GoogleGenerateContentBearerActivationV2
+                | ValidationKind::GoogleGenerateContentBearerActivationV3,
+                Some(pin),
+            ) => Ok(Some(ValidatedCredentialPin {
+                version: CredentialVersion::new(pin.version).map_err(|_| Error::Malformed)?,
+                credential_digest: parse_sha256(&pin.credential_sha256)?,
+            })),
             _ => Err(Error::Malformed),
         }
     }
@@ -350,6 +362,7 @@ fn receipt_record(
             | ValidationKind::BedrockInvokeModelBearerActivationV2
             | ValidationKind::AnthropicMessagesXApiKeyActivationV3
             | ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV3
+            | ValidationKind::GoogleGenerateContentBearerActivationV3
     ) != record.command_id.is_some()
     {
         return Err(Error::Malformed);
@@ -488,6 +501,11 @@ impl ResponsesRoute<'_> {
             | ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV3 => {
                 self.provider == "google-gemini" && self.protocol == v1alpha1::ProviderProtocol::GeminiGenerateContent
             }
+            ValidationKind::GoogleGenerateContentBearerActivationV1
+            | ValidationKind::GoogleGenerateContentBearerActivationV2
+            | ValidationKind::GoogleGenerateContentBearerActivationV3 => {
+                self.provider == "google-vertex" && self.protocol == v1alpha1::ProviderProtocol::GoogleGenerateContent
+            }
         };
         provider_matches
             && self.base_url == record.base_url
@@ -566,11 +584,12 @@ fn responses_route(
             ("google-gemini", v1alpha1::ProviderProtocol::GeminiGenerateContent) => {
                 google::generate_content_uri(&endpoint.base_url, &offering.identifier.as_option()?.value).is_some()
             }
-            // These protocol enum values have no approved Google endpoint or
-            // credential contract. Keep them out of validation admission even
-            // when a caller supplies a plausible-looking URL and model.
-            ("google", v1alpha1::ProviderProtocol::GoogleGenerateContent)
-            | ("google", v1alpha1::ProviderProtocol::GoogleRawPredict) => false,
+            ("google-vertex", v1alpha1::ProviderProtocol::GoogleGenerateContent) => {
+                google_vertex::generate_content_uri(&endpoint.base_url, &offering.identifier.as_option()?.value)
+                    .is_some()
+            }
+            // rawPredict has no approved endpoint or credential contract.
+            ("google", v1alpha1::ProviderProtocol::GoogleRawPredict) => false,
             _ => false,
         }
         || !managed_route_supports_scheme(provider, protocol, authentication.authorization.as_known())

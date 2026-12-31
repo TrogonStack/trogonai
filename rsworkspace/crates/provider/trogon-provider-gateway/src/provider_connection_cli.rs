@@ -355,6 +355,12 @@ async fn validate(
             settings.catalog_version,
             catalog_digest,
         ),
+        Endpoint::GoogleVertex => ApprovedModel::google_vertex(
+            settings.served_model,
+            settings.catalog_model_id,
+            settings.catalog_version,
+            catalog_digest,
+        ),
     }
     .map_err(|_| ProviderConnectionCliError::InvalidControlRecord)?;
     let snapshot = management.read(&route.tenant, &route.connection_id).await?;

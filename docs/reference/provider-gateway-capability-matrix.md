@@ -35,6 +35,7 @@ table are refused until they receive their own driver and evidence.
 | OpenAI | Chat Completions | `https://api.openai.com/v1`, reviewed catalog pin | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, output-limit selection, SSE and usage validation, and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance and broader Chat Completions features remain open |
 | Anthropic | Messages | `https://api.anthropic.com`, reviewed catalog pin | Stored credential | `x-api-key` | `MVP runtime` | Typed release, validation, activation, required version header, streaming dispatch and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance and broader Messages features remain open |
 | Google Gemini | Gemini `generateContent` | `https://generativelanguage.googleapis.com/v1beta`, reviewed catalog pin | Stored credential | `x-goog-api-key` | `MVP runtime` | Typed release, validation, activation, bounded request/response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
+| Google Vertex | Google `generateContent` | `https://us-central1-aiplatform.googleapis.com/v1/projects/straw-hat-platform-staging/locations/us-central1/publishers/google`, `us-central1`, `gemini-2.5-flash` | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, finite JSON request/response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Workload-identity enrollment and hosted provider acceptance remain open |
 | Bedrock | Converse | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, Nova Micro, Nova Lite or Nova Pro (`amazon.nova-{micro,lite,pro}-v1:0`) | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation, finite response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
 | Bedrock | `InvokeModel` | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, Nova Micro, Nova Lite or Nova Pro (`amazon.nova-{micro,lite,pro}-v1:0`) with the Nova `messages-v1` body | Stored credential (Bedrock API key) | Bearer token | `MVP runtime` | Typed release, validation, activation, finite response decoding and the [local managed Session grant lifecycle](#managed-session-grant-evidence). Hosted provider acceptance remains open |
 
@@ -43,8 +44,9 @@ grants.
 
 ### Managed Session grant evidence
 
-OpenAI Chat Completions, Anthropic Messages, Gemini `generateContent`, Bedrock
-Converse and Bedrock `InvokeModel` run the same managed Session scenario. It
+OpenAI Chat Completions, Anthropic Messages, Gemini `generateContent`, Google
+Vertex `generateContent`, Bedrock Converse and Bedrock `InvokeModel` run the
+same managed Session scenario. It
 uses a real JetStream server, the credential release service with an in-memory
 secret store and a local TLS server in place of the provider. It runs in one
 test process. It is not evidence for OpenBao, a deployed gateway or a hosted
@@ -52,7 +54,7 @@ provider.
 
 | Behavior | Proven for each of these rows |
 | --- | --- |
-| Plan admission | Session creation and Ready accept the protocol only when the independent plan owner approves the same route and model. Google `generateContent`, Google `rawPredict` and an unspecified protocol are refused even when the owner approves them. An unknown protocol value fails plan decoding |
+| Plan admission | Session creation and Ready accept the protocol only when the independent plan owner approves the same route and model. Google `rawPredict` and an unspecified protocol are refused even when the owner approves them. An unknown protocol value fails plan decoding |
 | Route admission | An active connection admits only its own protocol, its own pinned model and the reviewed provider URI. A model name the driver does not accept is refused even when the connection allows it |
 | Request admission | A signed body for another row, another model, other text or an unrecorded invocation is refused before custody is asked for the key, and does not consume the invocation |
 | Dispatch | The key is sent once, in the row's own header. A complete reply is recorded once in the Session, and a lost or interrupted reply is never sent to the provider again |
@@ -110,7 +112,7 @@ JetStream server, OpenBao KV under the checked-in custody writer, login and
 release-read policies, and the release policies that `provider-key policy`
 prints.
 
-For each of those keys the service releases to `model-access` and
+For each of those keys, including the reviewed Google Vertex bearer route, the service releases to `model-access` and
 `model-validator`, refuses another header, host or runtime service, releases
 again after a restart, and refuses a deleted or replaced KV version. Releases
 are audited and neither the audit records nor the service log carries a key.
@@ -141,9 +143,10 @@ models. Every other value is refused until an owner makes the choice below.
 | The operator `model-request` command with either Bedrock API | Refused | The command serves streaming routes only. The managed Session is the only typed dispatch path for Bedrock |
 
 The current managed implementation accepts stored API keys with bearer
-authorization for OpenAI Responses, OpenAI Chat Completions, Bedrock Converse
-and Bedrock `InvokeModel`, `x-api-key` for the reviewed Anthropic Messages route and
-`x-goog-api-key` for the reviewed Gemini route. Provider-specific compatibility
+authorization for OpenAI Responses, OpenAI Chat Completions, Google Vertex
+`generateContent`, Bedrock Converse and Bedrock `InvokeModel`, `x-api-key` for
+the reviewed Anthropic Messages route and `x-goog-api-key` for the reviewed
+Gemini route. Provider-specific compatibility
 beyond those rows, process acceptance and hosted provider evidence remain open.
 The bearer path
 requires managed access scope and injects an `Authorization: Bearer` header
@@ -151,14 +154,15 @@ through `stored_api_key`, `CredentialPresentation` and `authorize_for` in
 `rsworkspace/crates/provider/trogon-model-access/src/provider_connection/credential_release.rs`.
 Managed route dispatch currently accepts OpenAI Responses, OpenAI Chat
 Completions, Bedrock Converse, Bedrock `InvokeModel`, the reviewed Anthropic
-Messages route and the reviewed Gemini `generateContent` route in
+Messages route, the reviewed public Gemini `generateContent` route and the
+reviewed Google Vertex `generateContent` route in
 `rsworkspace/crates/provider/trogon-model-access/src/provider_connection/validation/session.rs:445-523`.
 
 ## Authentication methods
 
 | Authentication method | Current status | Current runtime scope | Work required |
 | --- | --- | --- | --- |
-| Stored credential | `MVP runtime` | Stored API keys with bearer authorization for OpenAI Responses, OpenAI Chat Completions, Bedrock Converse and Bedrock `InvokeModel`, `x-api-key` for Anthropic Messages and `x-goog-api-key` for Gemini `generateContent` | Add the remaining authorization schemes, provider drivers, rotation and revocation evidence |
+| Stored credential | `MVP runtime` | Stored API keys with bearer authorization for OpenAI Responses, OpenAI Chat Completions, Google Vertex `generateContent`, Bedrock Converse and Bedrock `InvokeModel`, `x-api-key` for Anthropic Messages and `x-goog-api-key` for Gemini `generateContent` | Add the remaining authorization schemes, provider drivers, rotation and revocation evidence |
 | Subscription | `Authoring only` | Provider-management authoring preserves a client-owned subscription choice. No credential binding can express it | Add a binding contract and an ingress for the client credential, then define provider-specific subscription identity and refresh ownership without platform-token fallback |
 | Passthrough | `Authoring only` | A gateway-only binding can record it. Managed execution [refuses it by name](#refused-binding-authentication) | Add an ingress that authenticates the caller and accepts its provider credential, forward only the permitted credential and prove omission, mismatch and revocation behavior |
 | No authentication | `Authoring only` | A binding can record it for a deployment-local endpoint or a gateway-only connection. Managed execution [refuses both by name](#refused-binding-authentication) | Resolve `endpoint_id` through deployment authority, review a provider and protocol for that endpoint, add a validation probe and receipt, then prove egress and no-injection behavior |
@@ -189,7 +193,7 @@ The rule is in
 
 | Authorization scheme | Current status | Current managed use | Work required |
 | --- | --- | --- | --- |
-| Bearer token | `MVP runtime` | Stored API key release for OpenAI Responses, OpenAI Chat Completions, Bedrock Converse and Bedrock `InvokeModel` | Generalize to every applicable auth method and protocol, then add rotation, revocation and hosted evidence |
+| Bearer token | `MVP runtime` | Stored API key release for OpenAI Responses, OpenAI Chat Completions, Google Vertex `generateContent`, Bedrock Converse and Bedrock `InvokeModel` | Generalize to every applicable auth method and protocol, then add rotation, revocation and hosted evidence |
 | `x-api-key` | `MVP runtime` | Anthropic Messages uses a sensitive `x-api-key` release, reviewed static enrollment policy and managed route admission | Add process and hosted lifecycle evidence, then extend to other compatible providers |
 | `x-goog-api-key` | `MVP runtime` | Gemini `generateContent` uses a sensitive `x-goog-api-key` release, reviewed static enrollment policy and managed route admission | Add process and hosted lifecycle evidence. Google `generateContent` and `rawPredict` remain refused until their provider compatibility is approved |
 | HEC token | `Not applicable`, refused | None. HEC ingests event envelopes or raw telemetry and has no model protocol, model catalog or Session response contract. Credential release and managed model admission refuse it | Keep HEC in a separate event-ingestion integration. Do not add it to the managed model matrix without a distinct product contract |
@@ -277,7 +281,7 @@ and [credential precedence](https://developers.cloudflare.com/ai-gateway/feature
 | Gemini `generateContent` | `MVP runtime` | None recorded | Complete process and hosted acceptance, then add streaming semantics and OAuth compatibility |
 | Bedrock `InvokeModel` | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, the reviewed Nova Micro/Lite/Pro catalog, one text turn, a finite response and the bearer release path. Add hosted acceptance, workload identity and further model body schemas |
 | Bedrock Converse | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, the reviewed Nova Micro/Lite/Pro catalog and the qualified bearer release path. Generalize region and applicable credential support |
-| Google `generateContent` | `Not applicable` | None recorded | This is the separate Vertex AI protocol enum. An [endpoint and model contract](#vertex-ai-contract-and-blockers) now defines the URL shape, but no route, enrollment, validation receipt or credential release admits it. The public Gemini row targets the Generative Language API and is not a fallback for this protocol |
+| Google `generateContent` | `MVP runtime` | None recorded | Managed route is limited to the reviewed regional Vertex endpoint, `straw-hat-platform-staging`, `us-central1`, `gemini-2.5-flash`, finite JSON responses and bearer custody. Workload identity and hosted provider acceptance remain open. The public Gemini row targets the Generative Language API and is not a fallback for this protocol |
 | Google `rawPredict` | `Not applicable` | None recorded | No approved Vertex endpoint shape, project or location binding, model catalog pin, body/response contract or credential compatibility exists. The route is refused rather than inferred from the public Gemini driver |
 
 The protocol vocabulary in
@@ -289,35 +293,27 @@ credential compatibility and acceptance evidence exist.
 ### Vertex AI contract and blockers
 
 `rsworkspace/crates/provider/trogon-model-access/src/provider_connection/google_vertex.rs`
-defines the only base URL a future Vertex `generateContent` connection could
-carry in `NetworkEndpoint.base_url`:
+defines the reviewed Vertex `generateContent` connection:
 
 ```text
-https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/google
-https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/publishers/google
+https://us-central1-aiplatform.googleapis.com/v1/projects/straw-hat-platform-staging/locations/us-central1/publishers/google
 ```
 
-These checks are syntactic. The project must have the form of a project ID, the
-location must be `global` or have the form of one region and the host must serve
-the location in the path. The `us` and `eu` multi-regions are refused. The model
-must have the form of a Gemini model name that does not end in `-latest`.
+The route pins the project `straw-hat-platform-staging`, location `us-central1`,
+model `gemini-2.5-flash`, OAuth bearer presentation and the finite JSON
+`generateContent` request and response shape. The validator requires the
+response `modelVersion`, model candidate, `STOP` finish reason, non-empty text,
+token counts and output budget. `GoogleRawPredict` remains refused.
 
-Nothing proves that the project, location or model exists, so a well-formed
-invented value passes. Only the `-latest` suffix is refused. Other names that
-Google can repoint, such as a versionless auto-updated alias, pass too. A route
-needs exact reviewed values and stays refused until it has them. The
-contract is endpoint validation only. It does not add a protobuf field, admit a
-route, release a credential or reuse the public Gemini request and response
-driver.
-
-The row stays refused until these are settled:
+The remaining evidence is:
 
 | Blocker | Why |
 | --- | --- |
-| Credential | Google documents OAuth access tokens and API-key variants with different endpoint and lifetime rules. Static custody currently fences a secret to its first version, so a reviewed Vertex credential mode and a live probe are required before enrollment |
-| Project, location and model | An owner has to choose them and decide whether they live in source or deployment configuration. Custody enrollment currently pins a fixed host and base URL for each endpoint |
-| Request, response and stream | Vertex adds response, finish-reason and block-reason fields that are not defined by the public Gemini driver. No Vertex request, response or stream boundary is approved |
-| Hosted acceptance | A Google Cloud project and approved credential are required |
+| Credential | The route uses a short-lived OAuth bearer token. Workload-identity minting and deployed custody enrollment remain outside this repository |
+| Project, location and model | The source contract is fixed to `straw-hat-platform-staging`, `us-central1` and `gemini-2.5-flash`; the deployment must provision and authorize them |
+| Request, response and stream | The managed route is finite JSON. Streaming is intentionally not part of this row |
+| Policy rollout | Registration and validation workers must be upgraded before a Vertex approval is added to a shared policy file. Older workers reject the new endpoint variant while loading the file, so mixed-version workers and approval files must remain compatible during rollout |
+| Hosted acceptance | A Google Cloud project, workload identity and approved credential are required for live acceptance |
 
 `rawPredict` also needs a publisher choice and its own request contract. It
 cannot inherit the `generateContent` endpoint or model rules.
@@ -328,11 +324,12 @@ cannot inherit the `generateContent` endpoint or model rules.
 | --- | --- | --- | --- |
 | OpenAI | `MVP runtime` | `https://api.openai.com/v1` | Add the remaining protocols and credential modes, then qualify the live managed route |
 | Anthropic | `MVP runtime` | `https://api.anthropic.com`, reviewed static `x-api-key` enrollment policy | Add hosted evidence and broader Messages features |
-| Google Gemini | `MVP runtime` | `https://generativelanguage.googleapis.com/v1beta`, reviewed static `x-goog-api-key` enrollment policy | Add hosted evidence. Separate Google protocol rows require an approved endpoint inventory before enrollment can expand |
+| Google Gemini | `MVP runtime` | `https://generativelanguage.googleapis.com/v1beta`, reviewed static `x-goog-api-key` enrollment policy | Add hosted evidence. The separate `rawPredict` row remains refused until its endpoint, model and request contract are approved |
+| Google Vertex | `MVP runtime` | `https://us-central1-aiplatform.googleapis.com/v1/projects/straw-hat-platform-staging/locations/us-central1/publishers/google`, `us-central1`, `gemini-2.5-flash`, reviewed bearer enrollment policy | Add workload-identity deployment, hosted evidence and broader model or region coverage |
 | Bedrock `us-east-1` | `MVP runtime` | `https://bedrock-runtime.us-east-1.amazonaws.com`, Nova Micro/Lite/Pro Converse and `InvokeModel` | Add hosted evidence, additional reviewed models or regions and applicable identity paths |
 | Other declared or future providers | `Not implemented` | No enrolled endpoint in the current provider-key inventory | Add reviewed endpoint inventory, model catalog pins, egress policy and provider-specific drivers |
 
-The current enrollment inventory contains OpenAI, Anthropic Messages, Google Gemini and Bedrock `us-east-1`
+The current enrollment inventory contains OpenAI, Anthropic Messages, Google Gemini, Google Vertex and Bedrock `us-east-1`
 in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provider_endpoint.rs:5-61`.
 
 ## Ordered implementation backlog
@@ -341,7 +338,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 
 - [x] Keep this matrix aligned with the protobuf enums and provider-management authoring contract.
 - [ ] Add a row for each provider, protocol, authentication method, authorization scheme, endpoint, region and model combination that the product intends to support.
-- [x] Mark Google `generateContent` and `rawPredict` as `not applicable` until their endpoint, catalog and credential contracts are approved, and make them fail closed. Do not silently fall back to the public Gemini driver or another credential mode.
+- [x] Approve and implement the reviewed Google Vertex `generateContent` row with a fixed endpoint, model, finite JSON contract and bearer custody. Keep `rawPredict` refused and do not silently fall back to the public Gemini driver or another credential mode.
 - [x] Define row-level evidence fields for driver, release location, tests, process acceptance, hosted acceptance and lifecycle behavior.
 
 ### Typed credential release
@@ -354,7 +351,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [x] Admit `x-api-key` and `x-goog-api-key` through compatible custody inventory, enrollment and provider drivers.
 - [x] Keep HEC outside managed model-route admission and refuse it at credential release before custody is contacted.
 - [ ] Decide whether to build the two-key Cloudflare AI Gateway mode described under [Cloudflare AI Gateway boundary](#cloudflare-ai-gateway-boundary).
-- [x] Keep managed route admission fail-closed for the reviewed OpenAI Responses, Anthropic Messages, Gemini `generateContent`, Bedrock Converse and Bedrock `InvokeModel` driver pairs.
+- [x] Keep managed route admission fail-closed for the reviewed OpenAI Responses, Anthropic Messages, Gemini and Vertex `generateContent`, Bedrock Converse and Bedrock `InvokeModel` driver pairs.
 - [ ] Prove `x-api-key` and `x-goog-api-key` against approved provider routes with process and hosted evidence.
 - [x] Enforce provider and protocol compatibility, destination pinning, header conflict checks, redaction, revocation and version pins at credential release for bearer, `x-api-key` and `x-goog-api-key`.
 - [x] Add release tests with a fake secrets service for wrong scheme, wrong host, wrong protocol, missing material, expired material and revoked bindings under those three schemes.
@@ -379,7 +376,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [x] Add Gemini `generateContent`.
 - [x] Add Bedrock `InvokeModel`.
 - [x] Generalize Bedrock Converse and `InvokeModel` to the reviewed Nova Micro, Nova Lite and Nova Pro catalog in `us-east-1`.
-- [x] Record Google `generateContent` as not applicable pending an approved endpoint, model, request/response and credential contract. Validation, Session and gateway route admission refuse it.
+- [x] Admit Google Vertex `generateContent` for the reviewed regional endpoint, model, finite JSON request/response and bearer custody. Keep workload identity and hosted provider acceptance explicit.
 - [x] Record Google `rawPredict` as not applicable pending an approved endpoint, model, request/response and credential contract. Validation, Session and gateway route admission refuse it.
 - [ ] Extend managed route dispatch and model catalog validation for every supported protocol.
 - [ ] Expand provider endpoint enrollment, model catalog pins and reviewed egress policy.

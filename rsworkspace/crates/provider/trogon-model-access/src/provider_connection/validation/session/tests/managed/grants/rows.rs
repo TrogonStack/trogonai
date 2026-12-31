@@ -92,6 +92,7 @@ impl Scenario<'_> {
                 .filter(move |other| *other != row.0)
                 .map(ProviderWire)
         };
+        let other_bodies = || others().filter(|other| other.body("test") != row.body("test"));
         for other in others() {
             let mut other_driver = policy.clone();
             other_driver.driver.driver_id = Some(plan::driver_name(other.protocol()).into());
@@ -101,7 +102,7 @@ impl Scenario<'_> {
         let grant = self.issue(policy).await;
         let id = grant.primary_invocation_id("same-grant").unwrap();
         // A signature over another row's exact body cannot spend this grant.
-        for other in others() {
+        for other in other_bodies() {
             assert!(matches!(
                 self.sign_and_admit(&grant, policy, id, &other.body("test")).await,
                 Err(GrantError::Request)

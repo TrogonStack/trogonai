@@ -5,11 +5,12 @@ use trogonai_proto::session_contracts::trogonai::model_access::provider_connecti
 
 use super::*;
 
-const REVIEWED: [(ProviderProtocol, &str); 6] = [
+const REVIEWED: [(ProviderProtocol, &str); 7] = [
     (ProviderProtocol::OpenaiResponses, "openai"),
     (ProviderProtocol::OpenaiChatCompletions, "openai"),
     (ProviderProtocol::AnthropicMessages, "anthropic"),
     (ProviderProtocol::GeminiGenerateContent, "google-gemini"),
+    (ProviderProtocol::GoogleGenerateContent, "google-vertex"),
     (ProviderProtocol::BedrockConverse, "bedrock"),
     (ProviderProtocol::BedrockModelInvoke, "bedrock"),
 ];
@@ -195,11 +196,7 @@ async fn managed_create_and_ready_hold_each_reviewed_protocol_to_its_approved_ro
 
 #[tokio::test]
 async fn managed_create_and_ready_refuse_unreviewed_protocols_even_when_the_owner_approves_them() {
-    for protocol in [
-        ProviderProtocol::Unspecified,
-        ProviderProtocol::GoogleGenerateContent,
-        ProviderProtocol::GoogleRawPredict,
-    ] {
+    for protocol in [ProviderProtocol::Unspecified, ProviderProtocol::GoogleRawPredict] {
         let (mut source, original, _live) = fixture_material();
         source.primary_protocol = protocol;
         let command = managed_command(&original, primary_for(protocol));

@@ -16,6 +16,7 @@ fn derives_the_regional_and_global_endpoints_from_project_and_location() {
         );
         assert_eq!(endpoint.base_url(), base_url);
         assert_eq!(GenerateContentEndpoint::parse(base_url), Ok(endpoint.clone()));
+        assert!(!endpoint.is_reviewed());
         assert_eq!(
             endpoint.uri(&model).unwrap().to_string(),
             format!("{base_url}/models/gemini-2.5-flash:generateContent")
@@ -23,6 +24,22 @@ fn derives_the_regional_and_global_endpoints_from_project_and_location() {
     }
     for region in ["europe-west4", "northamerica-northeast2", "me-central2"] {
         assert!(Location::parse(region).is_ok(), "{region}");
+    }
+}
+
+#[test]
+fn admits_only_the_reviewed_staging_generate_content_route() {
+    let uri = generate_content_uri(BASE_URL, MODEL).unwrap();
+    assert_eq!(uri.to_string(), format!("{BASE_URL}/models/{MODEL}:generateContent"));
+    let reviewed = GenerateContentEndpoint::parse(BASE_URL).unwrap();
+    assert!(reviewed.is_reviewed());
+    for (base_url, model) in [
+        (REGIONAL, MODEL),
+        (GLOBAL, MODEL),
+        (BASE_URL, "gemini-2.5-pro"),
+        (BASE_URL, "gemini-2.5-flash:rawPredict"),
+    ] {
+        assert!(generate_content_uri(base_url, model).is_none(), "{base_url} {model}");
     }
 }
 
@@ -104,6 +121,42 @@ fn refuses_unreviewable_projects_locations_and_models() {
         "",
     ] {
         assert_eq!(ModelId::parse(model), Err(ModelIdError), "{model}");
+    }
+}
+
+#[test]
+fn validates_the_finite_vertex_request_and_response_contract() {
+    let request = request_body("hello", PRIMARY_MAX_OUTPUT_TOKENS).unwrap();
+    assert!(validate_request(&request));
+    let response = serde_json::json!({
+        "modelVersion": "gemini-2.5-flash-001",
+        "candidates": [{"content": {"role": "model", "parts": [{"text": "OK"}]}, "finishReason": "STOP"}],
+        "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1, "thoughtsTokenCount": 2}
+    });
+    let reply = decode_response(&serde_json::to_vec(&response).unwrap(), MODEL, 3).unwrap();
+    assert_eq!(reply.text, "OK");
+    assert_eq!(reply.input_tokens, 3);
+    assert_eq!(reply.output_tokens, 3);
+
+    for invalid in [
+        serde_json::json!({"candidates": [], "usageMetadata": {}, "modelVersion": MODEL}),
+        serde_json::json!({
+            "modelVersion": "gemini-2.5-pro",
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "OK"}]}, "finishReason": "STOP"}],
+            "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1}
+        }),
+        serde_json::json!({
+            "modelVersion": "gemini-2.5-flash-lite",
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "OK"}]}, "finishReason": "STOP"}],
+            "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1}
+        }),
+        serde_json::json!({
+            "modelVersion": MODEL,
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "OK"}]}, "finishReason": "MAX_TOKENS"}],
+            "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1}
+        }),
+    ] {
+        assert!(decode_response(&serde_json::to_vec(&invalid).unwrap(), MODEL, PRIMARY_MAX_OUTPUT_TOKENS).is_none());
     }
 }
 

@@ -7,15 +7,21 @@ import { renderApp } from '@/test/render-app';
 describe('registration form', () => {
   it.each([
     { key: 'crusoe', providerId: 'crusoe', endpoint: 'https://api.inference.crusoecloud.com/v1' },
-    { key: 'gemini-enterprise', providerId: 'google-vertex', endpoint: '' },
+    {
+      key: 'gemini-enterprise',
+      providerId: 'google-vertex',
+      endpoint:
+        'https://us-central1-aiplatform.googleapis.com/v1/projects/straw-hat-platform-staging/locations/us-central1/publishers/google',
+      model: 'gemini-2.5-flash',
+    },
     { key: 'mistral', providerId: 'mistral', endpoint: 'https://api.mistral.ai/v1' },
     { key: 'ollama-cloud', providerId: 'ollama-cloud', endpoint: 'https://ollama.com/v1' },
     { key: 'openrouter', providerId: 'openrouter', endpoint: 'https://openrouter.ai/api/v1' },
     { key: 'test-harness', providerId: 'test-harness', endpoint: '' },
     { key: 'vercel-ai-gateway', providerId: 'vercel-ai-gateway', endpoint: 'https://ai-gateway.vercel.sh/v1' },
   ])(
-    'prefills the $key connection without inventing model identifiers or credentials',
-    async ({ key, providerId, endpoint }) => {
+    'prefills the $key connection with its reviewed values without inventing credentials',
+    async ({ key, providerId, endpoint, model = '' }) => {
       renderApp(`/providers/new?preset=${key}`);
       await screen.findByRole('form', { name: 'Register provider connection' });
 
@@ -23,7 +29,7 @@ describe('registration form', () => {
       expect(screen.getByLabelText(key === 'test-harness' ? 'Deployment endpoint id' : 'Base URL')).toHaveValue(
         endpoint,
       );
-      expect(screen.getByLabelText('Model 1 Identifier')).toHaveValue('');
+      expect(screen.getByLabelText('Model 1 Identifier')).toHaveValue(model);
       if (key === 'test-harness') {
         expect(screen.queryByLabelText('Secret reference')).not.toBeInTheDocument();
       } else {

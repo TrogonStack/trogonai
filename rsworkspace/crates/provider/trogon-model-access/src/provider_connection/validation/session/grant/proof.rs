@@ -25,6 +25,7 @@ pub(super) fn message(ticket: &PrimaryGrantTicket, invocation: &PrimaryInvocatio
             crate::provider_connection::anthropic::VERSION
         ),
         PrimaryTarget::GoogleGemini(uri) => format!("GOOGLE_GEMINI\0POST\0{uri}\0finite\0"),
+        PrimaryTarget::GoogleVertex(uri) => format!("GOOGLE_VERTEX\0POST\0{uri}\0finite\0"),
         PrimaryTarget::Converse(uri) => format!("BEDROCK_CONVERSE\0POST\0{uri}\0non-streaming\0"),
         PrimaryTarget::InvokeModel(uri) => format!("BEDROCK_INVOKE_MODEL\0POST\0{uri}\0non-streaming\0"),
     };

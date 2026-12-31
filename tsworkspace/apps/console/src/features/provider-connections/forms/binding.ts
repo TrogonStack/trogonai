@@ -34,12 +34,12 @@ export const emptyBindingValues: BindingFormValues = {
 };
 
 // Where each provider API expects a stored API key. Anthropic reads x-api-key;
-// Google reads x-goog-api-key and treats Authorization: Bearer as an OAuth
-// access token. Other protocols take the key as a bearer token.
+// public Gemini reads x-goog-api-key; Vertex uses Authorization: Bearer for an
+// OAuth access token. Other protocols take the key as a bearer token.
 const protocolAuthorization: Partial<Record<ProviderProtocol, AuthorizationScheme>> = {
   [ProviderProtocol.ANTHROPIC_MESSAGES]: AuthorizationScheme.X_API_KEY,
   [ProviderProtocol.GEMINI_GENERATE_CONTENT]: AuthorizationScheme.X_GOOG_API_KEY,
-  [ProviderProtocol.GOOGLE_GENERATE_CONTENT]: AuthorizationScheme.X_GOOG_API_KEY,
+  [ProviderProtocol.GOOGLE_GENERATE_CONTENT]: AuthorizationScheme.BEARER_TOKEN,
 };
 
 // The scheme the selected protocols agree on, or undefined when none are

@@ -1,5 +1,5 @@
 use nkeys::KeyPair;
-use trogon_model_access::provider_connection::bedrock;
+use trogon_model_access::provider_connection::{bedrock, google_vertex};
 
 use super::*;
 use crate::test_registration::digest_for;
@@ -64,6 +64,30 @@ catalog_definition_sha256 = "{}"
 "#,
         KeyPair::new_account().public_key(),
         URL_SAFE_NO_PAD.encode([255u8; 32]),
+        hex::encode(digest_for(b"catalog definition").value)
+    )
+}
+
+fn vertex_policy_row() -> String {
+    format!(
+        r#"
+tenant = "{}"
+person = "alice"
+project = "project-a"
+connection_id = "google-vertex-main"
+binding_id = "binding-google-vertex"
+secret_ref = "{}"
+served_model = "{}"
+endpoint = "google-vertex"
+display_name = "Google Vertex staging"
+catalog_model_id = "{}"
+catalog_version = "v1"
+catalog_definition_sha256 = "{}"
+"#,
+        KeyPair::new_account().public_key(),
+        URL_SAFE_NO_PAD.encode([255u8; 32]),
+        google_vertex::MODEL,
+        google_vertex::MODEL,
         hex::encode(digest_for(b"catalog definition").value)
     )
 }
@@ -308,6 +332,36 @@ fn google_approval_emits_generate_content_and_x_goog_api_key_static_fields() {
     assert_eq!(
         auth.authorization.as_known(),
         Some(wire::AuthorizationScheme::XGoogApiKey)
+    );
+    assert_eq!(auth.secret_ref.value, approval.secret_ref);
+}
+
+#[test]
+fn google_vertex_approval_emits_bearer_generate_content_for_the_fixed_route() {
+    let approval: Approval = toml::from_str(&vertex_policy_row()).unwrap();
+    approval.validate().unwrap();
+    let command = approval.command().unwrap();
+    let registration = command.registration();
+    assert_eq!(registration.profile.display_name.as_deref(), Some("Google Vertex"));
+    assert_eq!(registration.configuration.provider.value, "google-vertex");
+    assert_eq!(
+        registration.configuration.supported_protocols[0].as_known(),
+        Some(wire::ProviderProtocol::GoogleGenerateContent)
+    );
+    let Some(wire::provider_endpoint::Endpoint::Network(endpoint)) =
+        registration.configuration.endpoint.endpoint.as_ref()
+    else {
+        panic!("expected a network endpoint")
+    };
+    assert_eq!(endpoint.base_url, google_vertex::BASE_URL);
+    let Some(wire::credential_binding_configuration::Authentication::StoredApiKey(auth)) =
+        registration.initial_binding.configuration.authentication.as_ref()
+    else {
+        panic!("expected a stored API key")
+    };
+    assert_eq!(
+        auth.authorization.as_known(),
+        Some(wire::AuthorizationScheme::BearerToken)
     );
     assert_eq!(auth.secret_ref.value, approval.secret_ref);
 }

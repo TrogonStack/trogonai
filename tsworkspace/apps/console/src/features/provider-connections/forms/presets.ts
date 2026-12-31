@@ -174,19 +174,20 @@ export const defaultProviderPresets: readonly Preset[] = [
   {
     key: 'gemini-enterprise',
     label: 'Gemini Enterprise Agent Platform',
-    setupHint: 'Configure your Google Cloud project and location endpoint',
+    setupHint: 'This managed route is fixed to Google Cloud project straw-hat-platform-staging in us-central1',
     values: {
       providerId: 'google-vertex',
       endpointKind: 'network',
-      baseUrl: '',
+      baseUrl:
+        'https://us-central1-aiplatform.googleapis.com/v1/projects/straw-hat-platform-staging/locations/us-central1/publishers/google',
       accessScope: ProviderAccessScope.MANAGED,
-      models: [{ ...emptyModelRow }],
-      protocols: [ProviderProtocol.GEMINI_GENERATE_CONTENT],
+      models: [managedModel('gemini-2.5-flash')],
+      protocols: [ProviderProtocol.GOOGLE_GENERATE_CONTENT],
       outputLimit: OpenAiOutputLimitField.UNSPECIFIED,
       binding: {
         ...emptyBindingValues,
         authenticationKind: 'stored-api-key',
-        authorization: AuthorizationScheme.X_GOOG_API_KEY,
+        authorization: AuthorizationScheme.BEARER_TOKEN,
       },
     },
   },
