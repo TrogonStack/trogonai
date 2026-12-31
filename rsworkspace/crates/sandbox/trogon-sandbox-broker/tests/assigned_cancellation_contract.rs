@@ -834,15 +834,7 @@ async fn withdrawing_new_admission_preserves_exact_pending_launch_cancellation()
 }
 
 #[path = "assigned_cancellation_contract/retained_authority.rs"]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
-)]
 mod retained_authority;
 
 #[path = "assigned_cancellation_contract/authority_store.rs"]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
-)]
 mod authority_store;

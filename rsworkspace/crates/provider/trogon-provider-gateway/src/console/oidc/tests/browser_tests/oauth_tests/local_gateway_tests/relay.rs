@@ -1,3 +1,10 @@
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "this is test support that the local-console example also compiles, so the lint's test exemption misses it"
+    )
+)]
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
