@@ -1,26 +1,44 @@
 use super::*;
+use crate::permission_ladder::TurnCallPermission;
+use crate::step_run::{CallChange, CallPermission};
+use crate::subagent_adapter::tools::UnpropagatedGrants;
 use crate::subagent_execution::tool_host_runtime::harness::{Harness, defaults, session, store_holding};
 use crate::subagent_execution::tool_host_runtime::managed::{
     ManagedChildStart, ManagedExecutionPersistence, NativeManagedExecutionPersistence,
 };
-use crate::subagent_execution::tool_host_runtime::runtime::RuntimeBackend;
+use crate::subagent_execution::tool_host_runtime::runtime::{ChildSessionStart, RuntimeBackend};
+use crate::tool_preparation::NoClassification;
+use crate::tool_preparation::tests::{call, configured, workspace};
 use std::future::Future as _;
 use std::task::{Context, Poll, Waker};
+use trogonai_harness_contracts::PermissionMode;
+use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_permissions::PromptAnswer;
+use trogonai_harness_permissions::approval_policy::{ApprovalContext, ApprovalDecisionPolicy, ApprovalPolicyDecision};
+use trogonai_harness_permissions::{PermissionRuleSet, SessionGrants};
 use trogonai_harness_session::store::SessionStore;
+use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_subagent::approval_persistence::DurableRegistry;
 use trogonai_harness_subagent::approval_registry::{PendingRoute, Registry};
 use trogonai_harness_subagent::authority::{HostAuthority, HostAuthorityInput, HostResolveError, HostResolver};
 use trogonai_harness_subagent::communication::ApprovalStatus;
 use trogonai_harness_subagent::communication::Ledger;
 use trogonai_harness_subagent::scheduler_persistence::{SchedulerPersistence, SchedulerTransaction};
+use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, ToolExecutionAuthority};
+use trogonai_harness_tooling::mutation_apply::ApplyResult;
+use trogonai_harness_tooling::mutation_commit::{ApplyEnvironment, apply};
+use trogonai_harness_tooling::{AutomaticReview, HostSandboxDefault, prepare_file_mutation_call};
 use trogonai_harness_types::ToolName;
+use trogonai_harness_workspace::AccessScope;
 
 struct Authority;
 impl HostResolver for Authority {
     fn resolve(&self, _: &SessionId) -> Result<HostAuthority, HostResolveError> {
         Ok(HostAuthority::capture(HostAuthorityInput {
-            tools: vec![ToolName::new("read_file").unwrap()],
+            tools: vec![
+                ToolName::new("read_file").unwrap(),
+                ToolName::new("write_file").unwrap(),
+            ],
             integrations: Vec::new(),
             rules: trogonai_harness_permissions::PermissionRuleSet::new(Vec::new()),
             grants: trogonai_harness_permissions::SessionGrants::new(),
@@ -67,6 +85,7 @@ impl SchedulerPersistence for ForwardScheduler<'_> {
 struct Parent<'a> {
     scheduler: &'a ForwardScheduler<'a>,
     precommit: Option<&'a trogonai_harness_session::writable::SessionHost<'a>>,
+    expected_call: &'a str,
     calls: Cell<usize>,
     answer: Option<PromptAnswer>,
     cancel: &'a CancelToken,
@@ -81,7 +100,7 @@ impl Prompter for Parent<'_> {
         _: &[SessionGrant],
     ) -> Result<PromptResponse, PromptFailed> {
         self.calls.set(self.calls.get() + 1);
-        assert_eq!(call.id.as_str(), "sensitive-read");
+        assert_eq!(call.id.as_str(), self.expected_call);
         let record = self.scheduler.read_control(&session("child")).await.unwrap().unwrap();
         assert_eq!(
             record.state,
@@ -127,6 +146,146 @@ fn host_precommitted_child_answers_continue_once_without_reasking() {
     forwarding_answers(true);
 }
 
+async fn running_child<'a>(
+    sessions: &'a SessionStore,
+    host: &SessionHost<'_>,
+    start: &ChildSessionStart,
+) -> ForwardScheduler<'a> {
+    let defaults = defaults();
+    let request = trogonai_harness_subagent::model_contract::ModelRequest::Run {
+        task: "use one approved file".to_owned(),
+        model: None,
+        effort: None,
+        access: trogonai_harness_subagent::ChildAccess::Full,
+        isolation: trogonai_harness_subagent::ChildIsolation::Shared,
+    };
+    NativeManagedExecutionPersistence::new(sessions, start)
+        .ensure_child(
+            host,
+            ManagedChildStart {
+                root_id: &session("root"),
+                child_id: &session("child"),
+                work_id: "work",
+                defaults: &defaults,
+                timestamp_ms: UnixMillis::new(1),
+                request: &request,
+                permission_mode: trogonai_harness_contracts::PermissionMode::Ask,
+                worktree: None,
+            },
+        )
+        .await
+        .unwrap();
+    let scheduler = ForwardScheduler {
+        sessions,
+        locks: Cell::new(0),
+    };
+    {
+        let mut held = scheduler.lock(host, &session("child")).await.unwrap();
+        let mut record = held.control().load().await.unwrap();
+        trogonai_harness_subagent::execution::work::admit_work(&mut record, 0, UnixMillis::new(2)).unwrap();
+        held.control().save(&record).await.unwrap();
+    }
+
+    scheduler
+}
+
+struct Escalate;
+
+impl ApprovalDecisionPolicy for Escalate {
+    fn decide(&self, _: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        ApprovalPolicyDecision::Escalate
+    }
+}
+
+#[test]
+fn escalated_ask_child_write_commits_once_with_one_durable_approval() {
+    let harness = Harness::new();
+    let sessions = store_holding(&["root"], &harness);
+    let host = harness.host();
+    let files = workspace();
+    let write = call(
+        "write_file",
+        &serde_json::json!({"path": "/w/note.txt", "content": "after"}),
+    );
+    configured(&files, &[], &NoClassification, host.cancel, |preparation| {
+        futures_executor::block_on(async {
+            let start = harness.child_session_start();
+            let scheduler = running_child(&sessions, &host, &start).await;
+            let mut backend = RuntimeBackend::native(&sessions, &start);
+            backend.scheduler = &scheduler;
+            let runtime = Runtime::with_backend(backend, &host, session("root"), &Authority);
+            let parent = Parent {
+                scheduler: &scheduler,
+                precommit: None,
+                expected_call: write.id.as_str(),
+                calls: Cell::new(0),
+                answer: Some(PromptAnswer::Once),
+                cancel: host.cancel,
+            };
+            let prompter =
+                runtime.permission_prompter(&parent, session("child"), WorkId::new("work").unwrap(), host.cancel);
+            let judgement = preparation.judgement;
+            let root = judgement.command.workspace_root;
+            let prepared = prepare_file_mutation_call(judgement.registry, preparation.mutations, root, &write)
+                .await
+                .unwrap();
+            let change = CallChange::of(Some(Box::new(prepared)));
+            let rules = PermissionRuleSet::new(Vec::new());
+            let scope = AccessScope::primary_only(root.clone());
+            let review = AutomaticReview {
+                reviewer: None,
+                tracer: host.tracer,
+            };
+            let inner = TurnCallPermission::new(
+                judgement,
+                &rules,
+                &scope,
+                None,
+                &review,
+                HostSandboxDefault::None,
+                PermissionMode::Ask,
+                SessionGrants::new(),
+                &UnpropagatedGrants,
+                host.tracer,
+                TraceContext::default(),
+            )
+            .with_approval_policy(&Escalate);
+            let permission = ChildCallPermission {
+                inner: &inner,
+                judgement,
+                prompter: Some(&prompter),
+                next_request: Cell::new(1),
+            };
+            let outcome = permission.decide(&write, &change, None, None, None).await.unwrap();
+            assert_eq!(outcome.human_approval(), HumanApprovalProvenance::Once);
+            let Some(ToolExecutionAuthority::FileMutation(authorization)) = outcome.execution_authority() else {
+                panic!("the child's approved write must retain its exact authority");
+            };
+            let replay = permission.decide(&write, &change, None, None, None).await.unwrap();
+            assert!(
+                replay.execution_authority().is_none(),
+                "a duplicate request must not reuse Once"
+            );
+            assert_eq!(parent.calls.get(), 1);
+            let ledger = scheduler.read_ledger(&session("child")).await.unwrap();
+            assert_eq!(ledger.approvals().len(), 1);
+            assert_eq!(ledger.approvals()[0].status(), ApprovalStatus::AllowedOnce);
+            let environment = ApplyEnvironment {
+                directories: &files,
+                entropy: host.entropy,
+                clock: host.clock.as_ref(),
+                cancel: host.cancel,
+            };
+            assert!(matches!(
+                apply(&environment, &write, authorization).await.unwrap(),
+                ApplyResult::Committed(_)
+            ));
+            assert_eq!(files.snapshot("/w/note.txt").as_deref(), Some("after"));
+            assert!(apply(&environment, &write, authorization).await.is_err());
+        });
+    });
+}
+
 fn forwarding_answers(precommit: bool) {
     for answer in [
         Some(PromptAnswer::Once),
@@ -139,40 +298,7 @@ fn forwarding_answers(precommit: bool) {
         futures_executor::block_on(async {
             let host = harness.host();
             let start = harness.child_session_start();
-            let defaults = defaults();
-            let request = trogonai_harness_subagent::model_contract::ModelRequest::Run {
-                task: "read one approved file".to_owned(),
-                model: None,
-                effort: None,
-                access: trogonai_harness_subagent::ChildAccess::Full,
-                isolation: trogonai_harness_subagent::ChildIsolation::Shared,
-            };
-            NativeManagedExecutionPersistence::new(&sessions, &start)
-                .ensure_child(
-                    &host,
-                    ManagedChildStart {
-                        root_id: &session("root"),
-                        child_id: &session("child"),
-                        work_id: "work",
-                        defaults: &defaults,
-                        timestamp_ms: UnixMillis::new(1),
-                        request: &request,
-                        permission_mode: trogonai_harness_contracts::PermissionMode::Ask,
-                        worktree: None,
-                    },
-                )
-                .await
-                .unwrap();
-            let scheduler = ForwardScheduler {
-                sessions: &sessions,
-                locks: Cell::new(0),
-            };
-            {
-                let mut held = scheduler.lock(&host, &session("child")).await.unwrap();
-                let mut record = held.control().load().await.unwrap();
-                trogonai_harness_subagent::execution::work::admit_work(&mut record, 0, UnixMillis::new(2)).unwrap();
-                held.control().save(&record).await.unwrap();
-            }
+            let scheduler = running_child(&sessions, &host, &start).await;
             let mut backend = RuntimeBackend::native(&sessions, &start);
             backend.scheduler = &scheduler;
             let runtime = Runtime::with_backend(backend, &host, session("root"), &Authority);
@@ -180,6 +306,7 @@ fn forwarding_answers(precommit: bool) {
             let parent = Parent {
                 scheduler: &scheduler,
                 precommit: precommit.then_some(&host),
+                expected_call: "sensitive-read",
                 calls: Cell::new(0),
                 answer,
                 cancel: &cancel,

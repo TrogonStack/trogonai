@@ -366,6 +366,13 @@ impl TurnCallPermission<'_> {
         });
         let decision = match (decision, revalidated) {
             (ApprovalPolicyDecision::Revalidate, true) => ApprovalPolicyDecision::Accept,
+            (ApprovalPolicyDecision::Escalate, _)
+                if human_approval != HumanApprovalProvenance::None
+                    && matches!(&authority, ToolExecutionAuthority::FileMutation(file)
+                        if file.change().is_some() && file.grant_offer().is_some()) =>
+            {
+                ApprovalPolicyDecision::Accept
+            }
             (decision, _) => decision,
         };
         match decision {

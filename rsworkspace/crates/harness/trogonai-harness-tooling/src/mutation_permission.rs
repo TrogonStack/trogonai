@@ -187,7 +187,7 @@ pub async fn prepared_file_mutation_permission_asking<'c>(
         }
     };
     Ok(match answered {
-        Some(answer) => stamped(outcome, answer.human_approval),
+        Some(answer) => stamped(outcome, answer),
         None => outcome,
     })
 }
@@ -248,26 +248,54 @@ fn refused<'c>(failure: &SemanticError) -> PermissionOutcome<'c> {
     PermissionOutcome::tool_failure(failure.message())
 }
 
-/// The outcome with the person's own answer recorded on it.
-///
-/// The same stamping the ordinary re-reading does, for the one authority it
-/// never reaches.
-fn stamped<'c>(outcome: PermissionOutcome<'c>, answered: HumanApprovalProvenance) -> PermissionOutcome<'c> {
-    if answered == HumanApprovalProvenance::None {
+fn stamped<'c>(outcome: PermissionOutcome<'c>, answer: &AnsweredChange<'_>) -> PermissionOutcome<'c> {
+    if answer.human_approval == HumanApprovalProvenance::None {
         return outcome;
     }
+    let ToolExecutionAuthority::FileMutation(previous) = answer.authority else {
+        return outcome;
+    };
     let PermissionOutcome::Admitted {
-        authority,
+        authority: ToolExecutionAuthority::FileMutation(current),
+        human_approval: HumanApprovalProvenance::None,
         feedback,
         auto_review,
-        ..
     } = outcome
     else {
         return outcome;
     };
+    let same_change = match (previous.change(), current.change()) {
+        (Some(AuthorizedChange::Retained(left)), Some(AuthorizedChange::Retained(right))) => left == right,
+        (Some(AuthorizedChange::Prepared(left)), Some(AuthorizedChange::Prepared(right))) => {
+            left.binding() == right.binding()
+                && left.operation() == right.operation()
+                && left.target_path() == right.target_path()
+                && left.policy_targets().anchor() == right.policy_targets().anchor()
+                && left.policy_targets().traversal_directories() == right.policy_targets().traversal_directories()
+                && left
+                    .policy_targets()
+                    .items()
+                    .iter()
+                    .map(|item| item.expected_identity)
+                    .eq(right.policy_targets().items().iter().map(|item| item.expected_identity))
+                && left.preimage() == right.preimage()
+                && left.after_content() == right.after_content()
+        }
+        _ => false,
+    };
+    if !same_change {
+        return PermissionOutcome::tool_failure(crate::mutation_prepare::TARGET_MISMATCH);
+    }
+    let mut authorization = *current;
+    if let Some(offer) = previous.grant_offer() {
+        authorization = authorization.with_grant_offer(offer.clone());
+    }
+    if let Some(intent) = previous.approval_intent() {
+        authorization = authorization.with_approval_intent(intent);
+    }
     PermissionOutcome::Admitted {
-        authority,
-        human_approval: answered,
+        authority: ToolExecutionAuthority::FileMutation(Box::new(authorization)),
+        human_approval: answer.human_approval,
         feedback,
         auto_review,
     }

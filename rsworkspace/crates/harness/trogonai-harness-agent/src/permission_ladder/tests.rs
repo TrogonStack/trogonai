@@ -1244,3 +1244,95 @@ fn a_policy_escalation_asks_about_the_prepared_write_before_allowing_it_once() {
         assert!(matches!(broken, Err(PermissionRequestFailedError::Unavailable(reason)) if reason.contains("approval channel closed")));
     });
 }
+
+#[derive(Default)]
+struct RememberWrite(std::cell::OnceCell<Vec<SessionGrant>>);
+
+#[async_trait::async_trait(?Send)]
+impl Prompter for RememberWrite {
+    async fn request(
+        &self,
+        request: PermissionRequest,
+        _call: &ToolCall,
+        review: Option<&trogonai_harness_text::FileReview<'_>>,
+        grant_offer: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailedError> {
+        assert_eq!(request.id(), 42);
+        assert!(review.is_some());
+        assert!(!grant_offer.is_empty());
+        self.0.set(grant_offer.to_vec()).expect("ask only once");
+        Ok(PromptResponse::new(PromptAnswer::Always, Some("remember".into())))
+    }
+}
+
+#[test]
+fn revalidating_an_always_answer_keeps_only_the_grants_shown_for_the_write() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .unwrap();
+    let change = CallChange::of(Some(Box::new(prepared)));
+    bench.with_policy(PermissionMode::Ask, None, Some(&RevalidateAll), |seam| {
+        let prompt = RememberWrite::default();
+        let outcome =
+            futures_executor::block_on(seam.decide_asking(&call, &change, None, None, None, Some((&prompt, 42))))
+                .expect("the approved write must retain the offer through revalidation");
+        assert_eq!(outcome.human_approval(), HumanApprovalProvenance::Always);
+        assert_eq!(outcome.feedback(), Some("remember"));
+        let Some(ToolExecutionAuthority::FileMutation(authorization)) = outcome.execution_authority() else {
+            panic!("the reviewed write must be admitted");
+        };
+        let offered = prompt.0.get().unwrap().as_slice();
+        assert_eq!(authorization.grant_offer().unwrap().grants(), offered);
+        assert_eq!(seam.kept_grants().grants(), offered);
+        let prepared = authorization.prepared().unwrap();
+        assert_eq!(prepared.after_content(), "bye");
+        assert!(prepared.binding().matches(call.id.as_str(), &call.arguments_json));
+
+        let answer = trogonai_harness_tooling::AnsweredChange {
+            authority: outcome.execution_authority().unwrap(),
+            human_approval: outcome.human_approval(),
+        };
+        let grants = SessionGrants::new();
+        let deny = PermissionRuleSet::new(vec![PermissionRule::new("*", "*", PermissionAction::Deny)]);
+        let denied = futures_executor::block_on(prepared_file_mutation_permission(
+            &ResolvedAdmission {
+                rules: &deny,
+                ..admission_for(seam, &grants)
+            },
+            &call,
+            change.prepared().unwrap().clone(),
+            change.held(),
+            None,
+            Some(&answer),
+        ))
+        .unwrap();
+        assert_eq!(denied.denial_reason(), Some(DenialReason::PolicyDenied));
+        assert!(denied.execution_authority().is_none());
+
+        let other = a_call("write_file", r#"{"path":"/w/a","content":"different"}"#);
+        let different = futures_executor::block_on(prepare_file_mutation_call(
+            &bench.registry,
+            &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+            &bench.root,
+            &other,
+        ))
+        .unwrap();
+        let mismatch = futures_executor::block_on(prepared_file_mutation_permission(
+            &admission_for(seam, &grants),
+            &other,
+            different,
+            change.held(),
+            None,
+            Some(&answer),
+        ))
+        .unwrap();
+        assert_eq!(mismatch.denial_reason(), Some(DenialReason::PolicyDenied));
+        assert!(mismatch.execution_authority().is_none());
+    });
+}
