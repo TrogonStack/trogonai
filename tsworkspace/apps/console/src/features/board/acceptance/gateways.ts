@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import dns from 'node:dns';
 
 import { createClient } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
@@ -7,6 +8,14 @@ import { board } from '@trogonai/proto';
 import type { BoardClient } from '../client';
 import { boardRestPath } from '../rest';
 import type { Person, Stack } from './stack';
+
+// Has this process find the hosted Console on this host, as an ingress and public DNS would in a deployment.
+export function resolveHosted({ hosted }: Stack) {
+  const { hostname } = new URL(hosted);
+  const lookup = dns.lookup;
+  dns.lookup = ((name: string, ...rest: unknown[]) =>
+    Reflect.apply(lookup, dns, [name === hostname ? '127.0.0.1' : name, ...rest])) as typeof dns.lookup;
+}
 
 // One browser profile: the cookies it holds for one origin.
 export class Browser {
@@ -103,21 +112,23 @@ function signedIn(origin: string, tag: string, identity: Identity, send: typeof 
   };
 }
 
-// The Console's direct sign-in: the relay holds the session and gives Board the person's own token.
+// Direct sign-in at the Console `browser` is on: the relay holds the session and gives Board the person's own token.
 export async function throughConsole(
   stack: Stack,
   person: Person,
   browser = new Browser(stack.console),
 ): Promise<SignIn> {
-  const login = await browser.fetch(`${stack.console}/auth/login`, { method: 'POST' });
+  const login = await browser.fetch(`${browser.origin}/auth/login`, { method: 'POST' });
   const authorize = redirect(login, `${stack.issuer}/authorize?`);
-  const callback = await approve(authorize, person, `${stack.console}/auth/callback`);
+  const callback = await approve(authorize, person, `${browser.origin}/auth/callback`);
   redirect(await browser.fetch(callback), '/');
   const status = await json<{ credentials: string; terminal: boolean; identity: Identity; sessionTag: string }>(
-    await browser.fetch(`${stack.console}/board/status`),
+    await browser.fetch(`${browser.origin}/board/status`),
   );
   if (status.credentials !== 'session') throw new Error(`unexpected Board credentials ${status.credentials}`);
-  return signedIn(stack.console, status.sessionTag, status.identity, (url, init) => browser.fetch(url as string, init));
+  return signedIn(browser.origin, status.sessionTag, status.identity, (url, init) =>
+    browser.fetch(url as string, init),
+  );
 }
 
 // The Console behind an ingress. This plays the ingress: it signs the person in and puts their token on each request.
@@ -157,6 +168,17 @@ export async function throughIngress(stack: Stack, person: Person): Promise<Sign
   if (status.credentials !== 'proxy') throw new Error(`unexpected Board credentials ${status.credentials}`);
   const session = await json<Identity & { sessionTag: string }>(await send(`${stack.proxied}/auth/session`));
   return signedIn(stack.proxied, session.sessionTag, session, send);
+}
+
+// A script that calls the hosted Console with an API token, from `browser` when it also holds a session there.
+export function withApiToken(stack: Stack, token: string, browser?: Browser): BoardClient {
+  const send: typeof fetch = (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set('Authorization', `Bearer ${token}`);
+    return browser ? browser.fetch(url as string, { ...init, headers }) : fetch(url, { ...init, headers });
+  };
+  const transport = createConnectTransport({ baseUrl: stack.hosted, useBinaryFormat: true, fetch: send });
+  return createClient(board.BoardService, transport);
 }
 
 export const gateways = [

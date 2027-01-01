@@ -115,7 +115,7 @@ fn object_at_the_cap_is_stored() {
         .given([requested("board:thread-1", "connection-a")])
         .when(command);
     let mut expected = stored(1);
-    if let Some(trogonai_proto::files::imports::FileImportEventCase::FileStored(event)) = &mut expected.event {
+    if let Some(trogonai_files_proto::imports::FileImportEventCase::FileStored(event)) = &mut expected.event {
         event.size = MAX_IMPORT_BYTES;
     }
     result.then([expected]);

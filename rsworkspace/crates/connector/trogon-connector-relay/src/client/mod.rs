@@ -40,10 +40,10 @@ mod transport;
 pub use signing::{RelayConfirmationKey, RelayRequestError, SignedRelayRequest};
 pub use transport::{HttpsRelayTransport, RelayFetchResponse, RelayTransport, RelayTransportError};
 
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionGrantRef, InvocationId, ProviderAccountRef, ProxyBindingId,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
 
 /// One provider request to send through the relay under a workload grant.
 #[derive(Clone, Debug, PartialEq)]

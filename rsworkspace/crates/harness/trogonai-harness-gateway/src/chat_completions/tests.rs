@@ -1,8 +1,13 @@
 use std::num::NonZeroU32;
 
-use trogonai_harness_contracts::provider::{RequestData, RequestOptions, ToolChoice, ToolDescriptions, ToolSelection};
+use bytes::Bytes;
+use futures_util::FutureExt;
+use trogonai_harness_contracts::provider::{
+    ProviderError, RequestData, RequestOptions, ToolChoice, ToolDescriptions, ToolSelection,
+};
 use trogonai_harness_contracts::schema::{DESCRIPTION_MAX_BYTES, TRUNCATION_MARKER};
 use trogonai_harness_contracts::tool::{PermissionTarget, ToolRisk, ToolSpec};
+use trogonai_harness_host::memory::{FixedClock, ScriptedReply, ScriptedTransport};
 use trogonai_harness_types::ToolName;
 use trogonai_harness_types::chat::Message;
 
@@ -33,6 +38,63 @@ fn local_spec_with_binding(base_url: &str, binding_identity: [u8; 32]) -> Config
         reviewer_model: None,
         binding_identity,
         model_metadata: Vec::new(),
+    }
+}
+
+struct PendingTimer;
+
+#[async_trait::async_trait]
+impl trogonai_harness_host::Timer for PendingTimer {
+    async fn sleep(&self, _: Duration) {
+        std::future::pending().await
+    }
+}
+
+fn configured_refusal(spec: &ConfiguredProviderSpec, reply: ScriptedReply) -> ChatStreamFailure {
+    let transport = ScriptedTransport::new().answering(reply);
+    let timing = ConfiguredStreamTiming::new(Arc::new(FixedClock::new()), Arc::new(PendingTimer));
+    let input = catalog_request("Look up a value", &serde_json::json!({"type":"object"}));
+    let opened = bundle(spec)
+        .open(&transport, &timing, &input, None, None, &CancelToken::new(), None)
+        .now_or_never()
+        .expect("scripted refusal must settle without a wait")
+        .expect("configured request");
+    let OpenChatStream::Refused(failure) = opened else {
+        panic!("a 429 cannot open a stream");
+    };
+    failure
+}
+
+#[test]
+fn oversized_configured_refusals_keep_the_status_and_retry_hint_without_trusting_a_quota_prefix() {
+    let quota = ProviderError::QUOTA_EXHAUSTED_BODY;
+    let mut body = quota.as_bytes().to_vec();
+    body.resize(64 * 1024, b' ');
+    let prefix = Bytes::from(body);
+    let refusal = ScriptedReply::new(429).header("retry-after", "7");
+    let mut spec = local_spec("https://provider.example/v1");
+    for (identity, protocol) in [
+        (101, spec.protocol.clone()),
+        (102, ConfiguredProtocol::OpenaiResponses { list_models: false }),
+        (
+            103,
+            ConfiguredProtocol::AnthropicMessages(AnthropicMessagesOptions::default()),
+        ),
+    ] {
+        spec.protocol = protocol;
+        spec.binding_identity = [identity; 32];
+        let complete = configured_refusal(&spec, refusal.clone().chunks([prefix.clone()]));
+        assert_eq!(complete.kind, StreamFailureKind::QuotaExhausted);
+        assert_eq!(complete.detail.trim_end(), quota);
+
+        let oversized = configured_refusal(
+            &spec,
+            refusal.clone().chunks([prefix.clone(), Bytes::from_static(b" ")]),
+        );
+        assert_eq!(oversized.refused_with, Some(HttpStatus::new(429)));
+        assert_eq!(oversized.retry_after_seconds, Some(7));
+        assert_eq!(oversized.kind, StreamFailureKind::RateLimited);
+        assert!(oversized.detail.is_empty());
     }
 }
 

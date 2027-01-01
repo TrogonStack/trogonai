@@ -11,8 +11,8 @@ use grpc_nats_micro::{
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::validate_published_subject;
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::google::rpc::{Code, Status};
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as WireType, ServiceOptions};
+use trogonai_base_proto::google::rpc::{Code, Status};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as WireType, ServiceOptions};
 
 pub use super::constants::{MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT};
 

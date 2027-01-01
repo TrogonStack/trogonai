@@ -3,6 +3,8 @@
 /// The terminal bell: the one byte a guest can put into the room.
 pub(crate) const BELL: &[u8] = b"\x07";
 
+pub(crate) const MAX_PROGRESS_EVENTS: usize = 64;
+
 pub(crate) const MAX_STORED_HISTORY_TURNS: usize = 100_000;
 
 pub(crate) const MAX_MODEL_NAME_BYTES: usize = 256;

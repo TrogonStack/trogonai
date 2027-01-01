@@ -26,22 +26,24 @@ use trogon_secrets_service::broker::store::{RESTORE_FENCE_BUCKET, RestoreFence};
 use trogon_secrets_service::broker::{BrokerStoreConfig, BrokerStores, CommittedCustody, CustodyRuntime};
 use trogon_secrets_service::broker_nats::serve;
 use trogon_secrets_service::{AdmissionLimit, TenantAccount};
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::access_expiry::Evidence;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, ConnectionId, ConnectionRef,
     ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef, CredentialRoleName, Digest, InvocationId,
     PrincipalId, ProjectResourceParent, ProxyBindingId, ProxyBindingRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionEvidence, AcquisitionMethod, AcquisitionPurpose,
     AcquisitionRecipient, ConnectorCredentialUse, CredentialReply, SealedCredentialReply, StaticCredentialAcquisition,
     StaticCredentialKind, acquisition_method, acquisition_purpose, connector_credential_use, credential_reply,
 };
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{
+    PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject,
+};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 const SERVICE: &str = "connection-relay";
 const PROJECT: &str = "execution";
@@ -133,7 +135,7 @@ fn acceptance(
             .into(),
             definition_digest: digest().into(),
             resource_parent: ConnectorReleaseParent {
-                connector_id: trogonai_proto::connections::types::v1alpha1::ConnectorId {
+                connector_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId {
                     value: "linear".to_owned(),
                 }
                 .into(),

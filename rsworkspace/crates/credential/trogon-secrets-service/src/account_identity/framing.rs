@@ -2,7 +2,7 @@ use std::fmt;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionOwner, ConnectorReleaseRef, ProviderAccount, ProviderAccountFingerprint, ProviderAccountIdentityInput,
     ProviderAppRef, ProviderIdentityComponent, ProviderSubjectKind, connection_owner, provider_app_parent,
 };

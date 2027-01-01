@@ -1,0 +1,23 @@
+[package]
+name = "trogonai-model-access-proto"
+version = "0.1.0"
+edition = "2024"
+description = "Generated model provider connection, credential and management protobuf types"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+serde = { workspace = true }
+trogonai-base-proto = { workspace = true }
+trogonai-connection-types-proto = { workspace = true }
+trogonai-identity-proto = { workspace = true }
+trogonai-session-references-proto = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+trogonai-base-proto = { workspace = true, features = ["test-support"] }

@@ -5,7 +5,7 @@
 
 use buffa::{MessageField, ProtoBox};
 use chrono::{TimeZone as _, Utc};
-use trogonai_proto::google::r#type::TimeZone;
+use trogonai_base_proto::google::r#type::TimeZone;
 
 use crate::{error::SchedulerError, projections_v1};
 
@@ -51,7 +51,7 @@ pub(crate) fn schedule_from_view(view: &projections_v1::ScheduleProjection) -> R
         catchup_window: schedule
             .catchup_window
             .as_option()
-            .map(trogonai_proto::convert::std_from_duration)
+            .map(trogonai_base_proto::convert::std_from_duration)
             .transpose()
             .map_err(|_| malformed("invalid catch-up window"))?,
         // The aggregate can still record an in-flight wakeup while paused.

@@ -4,9 +4,9 @@ use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
-use trogonai_proto::connections::account_claims::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::account_claims::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::account_claims::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::account_claims::v1alpha1 as v1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProviderAccountClaimEvolveError {

@@ -2069,7 +2069,8 @@ pub(crate) async fn process_queued_prompt_default<T: HttpTransport + Clone + 'st
 }
 
 /// [`process_queued_prompt_default`], running `model_call` around each model
-/// call of this turn. Subagents the turn starts do not receive it.
+/// call of this turn. Subagents the turn starts receive a child hook from
+/// [`AskContext::model_call_plugin`].
 pub(crate) async fn process_queued_prompt_with_model_call<T: HttpTransport + Clone + 'static>(
     ctx: &AskContext<'_, T>,
     semantic: Option<Rc<dyn SemanticPresentationSink>>,

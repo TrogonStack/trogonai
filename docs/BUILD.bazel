@@ -50,6 +50,8 @@ js_run_binary(
         "//rsworkspace/crates/sandbox/trogon-sandbox-ws-gateway:terminal_tools_source",
         "//rsworkspace/crates/provider/trogon-model-access:readme",
         "//rsworkspace/crates/provider/trogon-provider-gateway:readme",
+        "//rsworkspace/crates/workflows/trogon-workflow-server:readme",
+        "//proto:workflow_management_source",
         "//.github:release_please_config",
         "//:linked_skills",
     ],

@@ -78,7 +78,7 @@ def inputs(tools, snapshot=None):
     hashes.update(extraction_hashes(workspace))
     return {
         "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
-        "extraction": {"trogon-scheduler-domain": ["default"], "trogonai-proto": ["schedules"]},
+        "extraction": {"trogon-scheduler-domain": ["default"], "trogonai-scheduler-proto": []},
         "files_sha256": hashes,
         "tools_sha256": {
             "charon": digest(tools / "charon"),

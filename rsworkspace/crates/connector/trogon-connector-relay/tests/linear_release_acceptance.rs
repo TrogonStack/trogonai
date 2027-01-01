@@ -31,25 +31,25 @@ use trogon_secrets_service::broker::ports::{
 };
 use trogon_secrets_service::broker::runtime::{BrokerRuntime, LiveCustodyDispatch};
 use trogon_secrets_service::broker_nats::serve;
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::access_expiry::Evidence;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, ApiDestinationId, AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName,
     Digest, HttpTransportProfile, InvocationId, ProjectResourceParent, ProxyBinding, ProxyBindingId, ProxyBindingRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CustodyOperationRef, CustodyRequestFailure, LiveCustodyResult,
 };
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionEvidence, AcquisitionMethod, AcquisitionPurpose,
     AcquisitionRecipient, AcquisitionRef, CredentialReply, ReplaceRejectedAccess, SealedCredentialReply,
     StaticCredentialAcquisition, StaticCredentialKind, acquisition_method, acquisition_purpose,
     connector_credential_use, credential_reply,
 };
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 const SERVICE: &str = "connection-relay";
 const PROJECT: &str = "execution";
@@ -141,7 +141,7 @@ fn admitted_invocation(invocation: &str, purpose: AcquisitionPurpose) -> Admitte
         .into(),
         grant_ref: grant_ref().into(),
     };
-    let credential_use = trogonai_proto::secrets::broker::v1alpha1::ConnectorCredentialUse {
+    let credential_use = trogonai_credential_broker_proto::v1alpha1::ConnectorCredentialUse {
         binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
             ProxyBindingRef {
                 grant_ref: grant_ref().into(),
@@ -256,7 +256,7 @@ impl BrokerAdmission for FixtureAdmission {
             }
             .into(),
             recipient: AcquisitionRecipient {
-                principal_id: trogonai_proto::connections::types::v1alpha1::PrincipalId {
+                principal_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId {
                     value: SERVICE.to_owned(),
                 }
                 .into(),

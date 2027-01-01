@@ -37,7 +37,7 @@ trogon-std = { optional = true, workspace = true }
 trogon-decider-runtime = { optional = true, workspace = true }
 trogon-decider-nats = { optional = true, workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
-trogonai-proto = { workspace = true, features = ["session-contracts"] }
+trogonai-session-contracts-proto = { workspace = true }
 
 [dev-dependencies]
 serde = { workspace = true }

@@ -12,7 +12,7 @@ use sha2::{Digest as _, Sha256};
 use trogon_session_plan::{
     PlanError, RegisteredPlanDecoder, RegisteredPlanInputs, RuntimePlanInterpreter,
 };
-use trogonai_proto::session_contracts::trogonai::{
+use trogonai_session_contracts_proto::trogonai::{
     agents::agents::v1alpha1 as agent,
     projects::projects::v1alpha1::ProjectId,
     session::{plans::v1alpha1 as plan, sessions::v1alpha1 as session},

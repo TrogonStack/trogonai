@@ -1,6 +1,6 @@
 use buffa::{MessageField, MessageName};
 use trogon_decider_runtime::{Event, EventEncode, EventId, EventType, Headers, StreamEvent, StreamPosition};
-use trogonai_proto::scheduler::schedules::v1::schedule;
+use trogonai_scheduler_proto::v1::schedule;
 use uuid::Uuid;
 
 use super::*;
@@ -225,7 +225,7 @@ fn schedule_rrule_missing_dtstart_is_rejected() {
 
 #[test]
 fn timezone_with_version_round_trips() {
-    let timezone = trogonai_proto::google::r#type::TimeZone {
+    let timezone = trogonai_base_proto::google::r#type::TimeZone {
         id: "America/New_York".to_string(),
         version: "2025b".to_string(),
     };
@@ -460,8 +460,10 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: Some(2),
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at)),
-                recorded_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at)),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                    &occurrence_at,
+                )),
+                recorded_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at)),
             }
             .into(),
         ),
@@ -504,8 +506,10 @@ fn occurrence_lifecycle_events_decode_into_schedule_changes() {
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: Some(3),
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at)),
-                scheduled_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at)),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                    &occurrence_at,
+                )),
+                scheduled_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at)),
             }
             .into(),
         ),
@@ -532,8 +536,8 @@ fn scheduled_occurrence_requires_valid_sequence() {
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: None,
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&at_instant())),
-                scheduled_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&at_instant())),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&at_instant())),
+                scheduled_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&at_instant())),
             }
             .into(),
         ),
@@ -552,8 +556,8 @@ fn scheduled_occurrence_requires_valid_sequence() {
                     .unwrap()
                     .to_string(),
                 occurrence_sequence: Some(0),
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&at_instant())),
-                scheduled_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&at_instant())),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&at_instant())),
+                scheduled_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&at_instant())),
             }
             .into(),
         ),

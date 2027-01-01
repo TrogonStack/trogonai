@@ -6,6 +6,10 @@ use std::time::Duration;
 use super::*;
 
 pub(super) fn exchange(listener: &TcpListener, path: &str, media: &str, answer: &str) -> Value {
+    exchange_with_status(listener, path, media, 200, answer)
+}
+
+fn exchange_with_status(listener: &TcpListener, path: &str, media: &str, status: u16, answer: &str) -> Value {
     let deadline = Instant::now() + FRAME_WAIT;
     let mut stream = loop {
         match listener.accept() {
@@ -44,7 +48,7 @@ pub(super) fn exchange(listener: &TcpListener, path: &str, media: &str, answer: 
     reader.read_exact(&mut body).expect("complete request");
     write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: {media}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+        "HTTP/1.1 {status} Fixture\r\nContent-Type: {media}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
         answer.len()
     )
     .expect("write reply");
@@ -52,6 +56,13 @@ pub(super) fn exchange(listener: &TcpListener, path: &str, media: &str, answer: 
 }
 
 pub(super) fn fixture(replies: Vec<Value>) -> (Command, tempfile::TempDir, thread::JoinHandle<Vec<Value>>) {
+    fixture_with_status(200, replies)
+}
+
+fn fixture_with_status(
+    status: u16,
+    replies: Vec<Value>,
+) -> (Command, tempfile::TempDir, thread::JoinHandle<Vec<Value>>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("local Responses proxy");
     listener.set_nonblocking(true).expect("bounded accepts");
     let url = format!("http://{}/v1", listener.local_addr().expect("proxy address"));
@@ -66,7 +77,8 @@ pub(super) fn fixture(replies: Vec<Value>) -> (Command, tempfile::TempDir, threa
         replies
             .into_iter()
             .map(|reply| {
-                let request = exchange(&listener, "responses", "application/json", &reply.to_string());
+                let request =
+                    exchange_with_status(&listener, "responses", "application/json", status, &reply.to_string());
                 assert_eq!(request["stream"], false);
                 request
             })
@@ -81,18 +93,25 @@ fn lookup() -> Value {
 
 fn json_session(client: &mut AcpClient) -> String {
     let mut init = initialize(&["lookup"], 2);
-    init["clientCapabilities"]["_meta"]["libtrogonai"]["hosted"]["jsonResponses"] = json!(true);
+    let options = &mut init["clientCapabilities"]["_meta"]["libtrogonai"]["hosted"];
+    options["jsonResponses"] = json!(true);
+    options["callUsage"] = json!(true);
     session(client, init)
 }
 
 #[test]
 fn json_responses_send_one_tool_and_replay_its_result_without_storage() {
     let (command, _home, server) = fixture(vec![
-        json!({"id":"resp_first","status":"completed","store":false,"output":[
+        json!({"id":"resp_first","status":"completed","store":false,
+            "usage":{"input_tokens":24,"output_tokens":6,"total_tokens":30},
+            "output":[
             {"type":"message","id":"msg_lead","role":"assistant","content":[{"type":"output_text","text":"Checking now."}]},
             lookup()
         ]}),
-        json!({"id":"resp_answer","status":"completed","output":[
+        json!({"id":"resp_answer","status":"completed",
+            "usage":{"input_tokens":53,"output_tokens":8,"total_tokens":61,
+                "input_tokens_details":{"cached_tokens":17},"output_tokens_details":{"reasoning_tokens":2}},
+            "output":[
             {"type":"message","id":"msg_answer","role":"assistant","content":[{"type":"output_text","text":"The result is ready."}]}
         ]}),
     ]);
@@ -111,6 +130,17 @@ fn json_responses_send_one_tool_and_replay_its_result_without_storage() {
     });
     assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
     assert_eq!(dispatched, 1);
+    let calls = response["result"]["_meta"]["libtrogonai"]["hosted"]["calls"]
+        .as_array()
+        .expect("one receipt per response");
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["usage"]["input_tokens"], 24);
+    assert!(calls[0]["usage"]["cache_read_tokens"].is_null());
+    assert!(calls[0]["usage"]["reasoning_tokens"].is_null());
+    assert_eq!(calls[1]["usage"]["input_tokens"], 53);
+    assert_eq!(calls[1]["usage"]["cache_read_tokens"], 17);
+    assert_eq!(calls[1]["usage"]["output_tokens"], 8);
+    assert_eq!(calls[1]["usage"]["reasoning_tokens"], 2);
     let requests = server.join().expect("served two calls");
     assert_eq!(requests[1]["input"].to_string().matches("Checking now.").count(), 1);
     for request in &requests {
@@ -166,5 +196,81 @@ fn partial_refused_or_malformed_json_responses_never_ask_for_permission() {
             assert!(response.get("error").is_some(), "{response}");
         }
         assert_eq!(server.join().expect("only the initial call").len(), 1);
+    }
+}
+
+fn expect_failure(version: u8, status: u16, reply: Value, expected: &str) {
+    let (command, _home, server) = fixture_with_status(status, vec![reply]);
+    let mut client = AcpClient::start(command);
+    let mut init = initialize(&["lookup"], 2);
+    init["clientCapabilities"]["_meta"]["libtrogonai"]["hosted"]["jsonResponses"] = json!(true);
+    if version == 2 {
+        init =
+            json!({"protocolVersion":2,"info":{"name":"host","version":"1"},"capabilities":init["clientCapabilities"]});
+    }
+    let id = session(&mut client, init);
+    let request = client.begin_prompt(&id, "Test");
+    let deadline = Instant::now() + FRAME_WAIT;
+    let mut approved = false;
+    loop {
+        let frame = client
+            .frames
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("terminal error");
+        assert!(!frame.to_string().contains("private detail"));
+        if frame.get("method").is_none() {
+            assert_eq!(frame["id"], request);
+            if version == 1 {
+                assert_eq!(frame["error"]["data"]["code"], expected, "{frame}");
+                break;
+            }
+            assert!(frame["result"]["messageId"].is_string(), "{frame}");
+        } else if frame["method"] == "session/update" {
+            let update = &frame["params"]["update"];
+            if update["state"] == "idle" {
+                assert_eq!(version, 2);
+                assert_eq!(update["stopReason"], "error");
+                assert_eq!(update["error"]["data"]["code"], expected, "{frame}");
+                break;
+            }
+        } else {
+            assert_eq!(frame["method"], "_libtrogonai/before_model_call");
+            assert!(!approved, "a refusal cannot authorize a retry");
+            approved = true;
+            client.send(&json!({"jsonrpc":"2.0","id":frame["id"],"result":{"messages":[]}}));
+        }
+    }
+    assert!(approved);
+    assert_eq!(server.join().expect("one request").len(), 1);
+}
+
+#[test]
+fn hosted_recovery_distinguishes_context_and_quota_from_ordinary_http_refusals() {
+    for (version, status, code, expected) in [
+        (1, 400, "context_length_exceeded", "CONTEXT_CAPACITY_EXCEEDED"),
+        (2, 422, "context_length_exceeded", "CONTEXT_CAPACITY_EXCEEDED"),
+        (1, 400, "invalid_value", "PROVIDER_INVALID_REQUEST"),
+        (2, 429, "insufficient_quota", "PROVIDER_QUOTA_EXHAUSTED"),
+        (1, 429, "rate_limit_exceeded", "PROVIDER_RATE_LIMITED"),
+        (1, 408, "request_timeout", "PROVIDER_TIMEOUT"),
+        (2, 504, "gateway_timeout", "PROVIDER_TIMEOUT"),
+    ] {
+        let reply =
+            json!({"error":{"code":code,"message":"private detail context_length_exceeded insufficient_quota"}});
+        expect_failure(version, status, reply, expected);
+    }
+}
+
+#[test]
+fn hosted_recovery_keeps_reported_json_failures_distinct_from_uncertain_results() {
+    for (version, code, expected) in [
+        (1, "context_length_exceeded", "CONTEXT_CAPACITY_EXCEEDED"),
+        (2, "insufficient_quota", "PROVIDER_QUOTA_EXHAUSTED"),
+        (1, "server_error", "PROVIDER_ERROR"),
+        (2, "rate_limit_exceeded", "PROVIDER_RATE_LIMITED"),
+        (1, "", "PROVIDER_OUTCOME_UNKNOWN"),
+    ] {
+        let reply = json!({"id":"resp_failed","status":"failed","output":[lookup()],"error":{"code":code,"message":"private detail"}});
+        expect_failure(version, 200, reply, expected);
     }
 }

@@ -1,6 +1,6 @@
 //! A fault an endpoint reports on the micro error channel (ADR 0016 §3).
 
-use trogonai_proto::google::rpc::Status;
+use trogonai_base_proto::google::rpc::Status;
 
 use crate::service_error_code::{ServiceErrorCode, ServiceErrorCodeError};
 

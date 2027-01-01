@@ -1,6 +1,6 @@
 use tokio::sync::watch;
 use trogon_peer::{AttachmentRef, ConnectorId, NativeSessionId, PeerId};
-use trogonai_proto::peers::v1alpha1 as v1;
+use trogonai_peers_proto::v1alpha1 as v1;
 
 use crate::PeerMcpError;
 use crate::connector_config::ConnectorConfig;

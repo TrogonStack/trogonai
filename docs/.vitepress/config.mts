@@ -294,7 +294,11 @@ export default async () => {
             items: [
               {
                 text: "Explanation",
-                items: [{ text: "A2A, ACP & MCP", link: "/architecture/agent-protocols" }],
+                items: [
+                  { text: "A2A, ACP & MCP", link: "/architecture/agent-protocols" },
+                  { text: "MCP Gateway Research", link: "/research/mcp-gateway/" },
+                  { text: "MCP Gateway Roadmap", link: "/research/mcp-gateway/roadmap" },
+                ],
               },
               {
                 text: "How-to",
@@ -447,6 +451,7 @@ export default async () => {
                   { text: "Workload Identity Configuration", link: "/reference/workload-identity-configuration" },
                   { text: "Connector Account Identity", link: "/reference/connector-account-identity" },
                   { text: "Connector MCP Authorization", link: "/reference/connector-mcp-authorization" },
+                  { text: "Connector MCP Execution", link: "/reference/connector-mcp-execution" },
                   { text: "Connector Control API", link: "/reference/connector-control-api" },
                   { text: "Connector HTTP Transport", link: "/reference/connector-http-transport" },
                   { text: "Connector Binding Integration", link: "/reference/connector-binding-integration" },

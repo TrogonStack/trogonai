@@ -1,6 +1,6 @@
 use trogon_decider_runtime::InMemoryStore;
-use trogonai_proto::connections::catalog::v1alpha1::{ApiDestination, api_destination};
-use trogonai_proto::connections::connections::v1alpha1::Authentication;
+use trogonai_connections_proto::catalog::v1alpha1::{ApiDestination, api_destination};
+use trogonai_connections_proto::connections::v1alpha1::Authentication;
 
 use super::signed_request_tests::{request, sign};
 use super::*;

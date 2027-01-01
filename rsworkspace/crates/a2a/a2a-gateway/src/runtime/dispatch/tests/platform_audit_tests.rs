@@ -8,8 +8,8 @@ use buffa::{EnumValue, Message};
 use serde_json::{Value, json};
 use trogon_audit::{ChainAnchor, MemorySink, SealedRecord, SinkError, verify_chain_range};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
-use trogonai_proto::platform::audit::v1::{AuditDecision, AuditRecord};
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
+use trogonai_platform_audit_proto::v1::{AuditDecision, AuditRecord};
 
 use super::RejectingGate;
 use super::fixture::{

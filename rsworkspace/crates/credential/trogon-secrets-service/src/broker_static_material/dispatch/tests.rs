@@ -1,13 +1,13 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use buffa::MessageField;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionId, ConnectionRef, CredentialOperationId, CredentialRoleName, Digest, PrincipalId,
     ProviderAppRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::CustodyOperationRef;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquiredAccessMetadata, AcquisitionEvidence, AcquisitionFailureReason, AcquisitionMethod, AcquisitionPurpose,
     AcquisitionRecipient, AcquisitionRef, SealedCredentialReply, StaticCredentialAcquisition, StaticCredentialKind,
     StoredOAuthGrant, acquisition_method, acquisition_purpose,

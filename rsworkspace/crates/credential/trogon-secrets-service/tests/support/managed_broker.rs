@@ -1,6 +1,14 @@
 //! Local gateway broker. Only the scoped executor and the broker's
 //! public reply key leave the fixture. The grant enters custody by value.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        constant_outside_constants_module,
+        serde_json_macro,
+        reason = "this is test support that the gateway's local-console example also compiles, so the lints' test exemption misses it"
+    )
+)]
 
 use std::io::Write as _;
 use std::process::Stdio;
@@ -20,8 +28,8 @@ use trogon_secrets_service::broker_credential_history::RevokeCredentialCommand;
 use trogon_secrets_service::broker_material::LiveTokenSetOwnerKey;
 use trogon_secrets_service::chatgpt::Error as ChatError;
 use trogon_std::env::{ReadEnv as _, SystemEnv};
-use trogonai_proto::secrets::credentials::v1alpha1::credential_subject::Subject;
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialLifecycle, RevokeCredential};
+use trogonai_secrets_credentials_proto::v1alpha1::credential_subject::Subject;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialLifecycle, RevokeCredential};
 
 #[path = "managed_identity.rs"]
 mod managed_identity;
@@ -149,7 +157,7 @@ impl GrantPins {
         &self,
         grant: &str,
         invocation: InvocationId,
-        rejected: trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess,
+        rejected: trogonai_credential_broker_proto::v1alpha1::ReplaceRejectedAccess,
     ) -> Result<(), ()> {
         let original = &rejected.original_acquisition_ref;
         if original.tenant_id.as_option() != Some(&tenant_node())
@@ -244,8 +252,8 @@ impl NativeBrokerFixture {
     #[allow(dead_code)]
     pub(crate) async fn provider_account(
         &self,
-        connection: &trogonai_proto::connections::connections::state::v1alpha1::Connection,
-    ) -> Result<trogonai_proto::connections::types::v1alpha1::ProviderAccount, ()> {
+        connection: &trogonai_connections_proto::connections::state::v1alpha1::Connection,
+    ) -> Result<trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccount, ()> {
         if connection
             .authorization
             .bindings
@@ -488,6 +496,13 @@ impl NativeBrokerFixture {
         self.broker.stop().await;
     }
 
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            debug_remnants,
+            reason = "the demo's operator reads the failed cleanup from its stderr"
+        )
+    )]
     pub(crate) async fn stop(mut self) {
         if self.close().await.is_err() {
             eprintln!("Unable to finish cleanup of disconnected demo credential");

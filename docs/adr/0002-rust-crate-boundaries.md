@@ -375,6 +375,8 @@ Existing names that follow the intended shape:
 - `trogon-nats`: shared NATS infrastructure boundary.
 - `trogon-telemetry`: shared observability setup.
 - `trogonai-proto`: generated or protocol-owned TrogonAI types.
+- `trogonai-scheduler-proto`: the generated types of one domain, split out so that
+  its consumers do not compile every other domain.
 - `mcp-nats` and `acp-nats`: protocol plus transport boundaries.
 
 When a crate starts as a single cohesive package, keep it that way until a

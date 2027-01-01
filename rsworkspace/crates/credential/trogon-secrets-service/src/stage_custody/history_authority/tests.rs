@@ -6,28 +6,28 @@ use trogon_connector_control::authorization_attempts::AuthorizationAttemptState;
 use trogon_connector_control::connections::ConnectionState;
 use trogon_connector_control::provider_account_claims::{ProviderAccountClaimState, claim_id_for_fingerprint};
 use trogon_credential_domain::RuntimeServiceId;
-use trogonai_proto::connections::account_claims::state::v1alpha1::{
-    ProviderAccountClaim, State as ClaimState, state as claim_state,
-};
-use trogonai_proto::connections::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::{
-    AuthorizationAttempt, State as AttemptState, state as attempt_state,
-};
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{
-    AuthorizationAttemptPhase, AuthorizationTarget, BrowserBindingDigest, CallbackBinding, CapturedAuthority,
-    Reconnect, SessionInitiatorBinding, StateNonceId, StateSigningKeyVersion,
-};
-use trogonai_proto::connections::connections::state::v1alpha1::{
-    Connection, State as ConnectionStateProto, state as connection_state,
-};
-use trogonai_proto::connections::connections::v1alpha1::{AuthorizationRecord, ConnectionLifecycle};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, CredentialBinding, CredentialRoleName,
     GrantedAuthority, ProjectResourceParent, ProviderAccount, ProviderAccountClaimId, ProviderAccountFingerprint,
     StageDiscardTerminalOutcome, StagePromotionBinding, StagePromotionProtection,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connections_proto::account_claims::state::v1alpha1::{
+    ProviderAccountClaim, State as ClaimState, state as claim_state,
+};
+use trogonai_connections_proto::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::{
+    AuthorizationAttempt, State as AttemptState, state as attempt_state,
+};
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{
+    AuthorizationAttemptPhase, AuthorizationTarget, BrowserBindingDigest, CallbackBinding, CapturedAuthority,
+    Reconnect, SessionInitiatorBinding, StateNonceId, StateSigningKeyVersion,
+};
+use trogonai_connections_proto::connections::state::v1alpha1::{
+    Connection, State as ConnectionStateProto, state as connection_state,
+};
+use trogonai_connections_proto::connections::v1alpha1::{AuthorizationRecord, ConnectionLifecycle};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use super::*;
 use crate::capsule::{CapsuleRegistryError, CapsuleServiceRegistry, RegisteredCapsuleBroker, RegisteredCapsuleService};

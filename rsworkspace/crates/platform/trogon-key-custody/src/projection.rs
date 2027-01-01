@@ -15,7 +15,7 @@ use trogon_key_management::{
     KeyAdmission, KeyAdmissionView, KeyBackendLifecycle, KeyBinding, KeyCapability, KeyOperationError, KeyPurpose,
     KeyRef, KeyState, KeyUsage, KeyUseDenialReason, TenantId,
 };
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use crate::event_codec::KeyBackendEvent;
 

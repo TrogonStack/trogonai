@@ -3,7 +3,7 @@ use buffa::MessageField;
 use trogon_credential_domain::CredentialVersion;
 use trogon_secret_store::{SecretStoreCasError, SecretStoreTokenSetCompareAndSet, TokenSetRef};
 use trogon_std::SecretString;
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
 
 use super::{
     BrokerMaterialError, RotatedTokenSet, RotationError, TokenSetRotation, TokenSetRotationStore, is_live_token_set_for,

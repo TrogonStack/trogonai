@@ -7,7 +7,7 @@ use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadS
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandExecution, Headers};
-use trogonai_proto::board::tasks::v1::{TaskPlanEvent, TaskPlanRecorded};
+use trogonai_board_coordination_proto::tasks::v1::{TaskPlanEvent, TaskPlanRecorded};
 use ulid::Ulid;
 
 use super::{TaskQueue, constants::PLAN_ATTEMPTS};

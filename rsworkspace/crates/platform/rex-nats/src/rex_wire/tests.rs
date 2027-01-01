@@ -1,6 +1,6 @@
 use buffa::EnumValue;
 use serde_json::json;
-use trogonai_proto::rex::v1::{BlockPlacement, SplitDirection, layout_state};
+use trogonai_rex_proto::v1::{BlockPlacement, SplitDirection, layout_state};
 
 use super::*;
 

@@ -55,7 +55,7 @@ fn registrations() -> &'static HashMap<ModuleName, DeciderRegistration> {
 #[allow(clippy::expect_used)]
 fn schedules_registration() -> (ModuleName, DeciderRegistration) {
     let mut type_registry = TypeRegistry::new();
-    trogonai_proto::scheduler::schedules::v1::register_types(&mut type_registry);
+    trogonai_scheduler_proto::v1::register_types(&mut type_registry);
     let registration = DeciderRegistration::new(
         type_registry,
         &[

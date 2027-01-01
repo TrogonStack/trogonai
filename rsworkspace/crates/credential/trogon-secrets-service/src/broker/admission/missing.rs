@@ -4,11 +4,11 @@
 //! unavailable until a real source is supplied. There is no permissive
 //! default.
 
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionGrantRef, ConnectionRef, ConnectorReleaseRef, ProviderAppRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef;
 
 use super::facts::{
     AccountClaimObservation, AccountClaimQuery, AdmissionError, AppObservation, AuditedInvocation,

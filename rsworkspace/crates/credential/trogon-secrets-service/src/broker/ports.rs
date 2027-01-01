@@ -11,12 +11,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use trogon_secret_store::TokenSetRef;
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, CredentialOperationId, Digest};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, CredentialOperationId, Digest,
+};
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationReceipt, CustodyOperationRef, CustodyRequestFailure, LiveCustodyResult,
 };
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquisitionEvidence, AcquisitionFailureReason, AcquisitionRecipient, AcquisitionRef,
     ReplyWithholdingReason, SealedCredentialReply,
 };
@@ -326,7 +328,7 @@ pub struct CustodyMaterialRequest {
 /// The sealed result of one custody material operation.
 #[derive(Clone, Debug)]
 pub struct CustodyMaterialOutcome {
-    pub access_metadata: trogonai_proto::secrets::broker::v1alpha1::AcquiredAccessMetadata,
+    pub access_metadata: trogonai_credential_broker_proto::v1alpha1::AcquiredAccessMetadata,
     pub sealed_reply: SealedCredentialReply,
 }
 
@@ -373,9 +375,9 @@ pub trait CustodyOperationWriter: Send + Sync {
 
 /// Builds a non-retryable acquisition failure.
 pub fn acquisition_failure(
-    reason: trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason,
-) -> trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailure {
-    trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailure {
+    reason: trogonai_credential_broker_proto::v1alpha1::AcquisitionFailureReason,
+) -> trogonai_credential_broker_proto::v1alpha1::AcquisitionFailure {
+    trogonai_credential_broker_proto::v1alpha1::AcquisitionFailure {
         reason: reason.into(),
         retry_after: Default::default(),
     }

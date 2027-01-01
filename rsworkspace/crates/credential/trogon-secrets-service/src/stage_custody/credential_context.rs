@@ -16,10 +16,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest as _, Sha256};
 use trogon_credential_domain::{AuditCorrelationId as StoreAuditCorrelationId, RuntimeServiceId};
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{AuthorizationAttemptPhase, ExchangeOrigin};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, ProjectResourceParent,
 };
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{AuthorizationAttemptPhase, ExchangeOrigin};
 
 use super::material_adapter::{
     AttemptStageHistory, StageCallerIdentity, StageCredentialContext, StageCredentialContextSource,

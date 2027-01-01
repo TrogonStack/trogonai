@@ -8,7 +8,7 @@ use trogon_decider_nats::{
 };
 use trogon_decider_runtime::{StreamEvent, StreamPosition};
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
+use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 use v1alpha1::provider_connection_event::Event;
 
 use super::commands::domain::{ProviderConnectionId, ProviderValidationId};

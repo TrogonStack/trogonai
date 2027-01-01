@@ -18,7 +18,7 @@ TYPES = {
     "WakeupJournalEntry": [RECORD + "::PreparedWakeup", "u64", "core::option::Option<" + RUNTIME + "stream::stream_position::StreamPosition>"],
     "StoredWakeup": ["u8", RUNTIME + "command_id::CommandId", "alloc::string::String", RECORD + "::ExactGuard",
                      "alloc::vec::Vec<" + RECORD + "::StoredEvent>", "core::option::Option<" + RUNTIME + "stream::stream_position::StreamPosition>"],
-    "StoredEvent": [RUNTIME + "event::event_id::EventId", "alloc::string::String", "alloc::vec::Vec<u8>",
+    "StoredEvent": ["trogon_decider_codec::event_id::EventId", "alloc::string::String", "alloc::vec::Vec<u8>",
                     "alloc::vec::Vec<(alloc::string::String,alloc::string::String)>"],
 }
 

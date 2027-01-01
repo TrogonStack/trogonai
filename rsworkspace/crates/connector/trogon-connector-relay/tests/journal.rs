@@ -13,7 +13,7 @@ use trogon_connector_relay::{
 };
 use trogon_decider_runtime::InMemoryStore;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, InvocationId};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, InvocationId};
 
 fn key() -> RelayInvocationKey {
     RelayInvocationKey::new("tenant-1", "project-1", "grant-1", "invocation-1").unwrap()

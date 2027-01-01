@@ -26,7 +26,7 @@ futures-util = "=0.3.34"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 wit-bindgen = "=0.64.0"
-trogonai-proto = { path = "../../../rsworkspace/crates/platform/trogonai-proto", features = ["session-contracts"] }
+trogonai-session-contracts-proto = { path = "../../../rsworkspace/crates/session/trogonai-session-contracts-proto" }
 trogonai-harness-acp = { path = "../../../rsworkspace/crates/harness/trogonai-harness-acp" }
 trogonai-harness-agent = { path = "../../../rsworkspace/crates/harness/trogonai-harness-agent" }
 trogonai-harness-config = { path = "../../../rsworkspace/crates/harness/trogonai-harness-config" }

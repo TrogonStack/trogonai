@@ -3,7 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use buffa::MessageField;
 use serde_json::json;
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::rex::v1::{BlockSummary, LayerView, Principal, SessionView, WindowView, event_envelope};
+use trogonai_rex_proto::v1::{BlockSummary, LayerView, Principal, SessionView, WindowView, event_envelope};
 
 use super::*;
 use crate::subjects::{BlockKey, SessionKey, WindowKey};

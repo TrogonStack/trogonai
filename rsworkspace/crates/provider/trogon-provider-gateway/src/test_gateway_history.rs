@@ -3,7 +3,7 @@ use trogon_connector_control::{connection_grants::ConnectionGrantEvent, connecti
 use trogon_decider::{EventEncode, EventType};
 use trogon_decider_nats::{StreamSubject, append_stream, ensure_bucket, ensure_stream, require_protected_history};
 use trogon_decider_runtime::{Event, EventId, Headers};
-use trogonai_proto::connections::{
+use trogonai_connections_proto::{
     connections::{state::v1alpha1::Connection, v1alpha1 as connections},
     grants::{state::v1alpha1::ConnectionGrant, v1alpha1 as grants},
 };

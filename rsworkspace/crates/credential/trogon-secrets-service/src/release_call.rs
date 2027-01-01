@@ -4,9 +4,9 @@ use trogon_credential_domain::{
     AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, CredentialVersion, InjectionLocation,
     ReleaseHost,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
-use trogonai_proto::secrets::exchange::v1alpha1::{CredentialAddress, ReleaseLocation, ResolveForReleaseRequest};
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_secrets_exchange_proto::v1alpha1::release_location::Value;
+use trogonai_secrets_exchange_proto::v1alpha1::{CredentialAddress, ReleaseLocation, ResolveForReleaseRequest};
 
 use super::constants::{CURVE_KEY_LEN, NOT_EXACT_HOST_CHARACTERS};
 use super::release_request::StaticVersionRequirement;

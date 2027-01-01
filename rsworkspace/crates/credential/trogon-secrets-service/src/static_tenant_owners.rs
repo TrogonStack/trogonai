@@ -3,7 +3,7 @@ use std::path::Path;
 
 use trogon_credential_domain::CredentialOwnerId;
 use trogon_std::ReadFile;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 
 use super::tenant_owners_file_wire::TenantOwnersFileWire;
 use super::{OwnerHolding, OwnerTenants, TenantAccount, TenantOwners, TenantOwnersFileError, TomlSyntax};

@@ -5,10 +5,8 @@ use buffa::EnumValue;
 use trogon_audit::{Obligation, ReadOnly, Stamper};
 use trogon_std::time::SystemClock;
 use trogon_std::uuid::UuidV7Generator;
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
-use trogonai_proto::platform::audit::v1::{
-    AuditClass, AuditDecision, EnforcementMode, GatewayDecision, GatewaySurface,
-};
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
+use trogonai_platform_audit_proto::v1::{AuditClass, AuditDecision, EnforcementMode, GatewayDecision, GatewaySurface};
 
 use super::*;
 use crate::runtime::platform_audit::deny_reason::DenyReason;

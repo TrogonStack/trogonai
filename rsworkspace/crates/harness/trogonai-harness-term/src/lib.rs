@@ -1334,8 +1334,6 @@ struct Runtime {
     language: Option<trogonai_harness_acp::server::OpenedLanguage>,
     journal_granted: bool,
     mcp: Option<Arc<trogonai_harness_guest_backend::terminal_backend::WitMcpBroker>>,
-    /// The host's code-mode sandbox, held only beside a broker: a program here
-    /// has nothing to call but the host's MCP tools.
     scripts: Option<Arc<dyn trogonai_harness_host::script_sandbox::ScriptSandbox>>,
 }
 
@@ -1378,11 +1376,10 @@ impl Runtime {
         )]
         let mcp = trogonai_harness_guest_backend::terminal_backend::mcp_available()
             .then(|| Arc::new(trogonai_harness_guest_backend::terminal_backend::WitMcpBroker::new()));
-        // Code mode needs something for a program to call; in the terminal that is
-        // only the host's MCP tools, so a sandbox without a broker is not used.
-        let scripts = mcp
-            .as_ref()
-            .and_then(|_| trogonai_harness_guest_backend::terminal_backend::script_sandbox());
+        let language = trogonai_harness_guest_backend::terminal_backend::open_language(&workspace_root);
+        let scripts = (mcp.is_some() || language.is_some())
+            .then(|| trogonai_harness_guest_backend::terminal_backend::script_sandbox())
+            .flatten();
         Self {
             self_handle: RefCell::new(std::rc::Weak::new()),
             interaction: Arc::new(interaction::Interaction::new(Arc::new(Tracer::new(clock.clone())))),
@@ -1391,7 +1388,7 @@ impl Runtime {
             context,
             next_context_turn: Cell::new(0),
             shutdown_failed: Cell::new(false),
-            language: trogonai_harness_guest_backend::terminal_backend::open_language(&workspace_root),
+            language,
             journal_granted: bindings::trogonstack::trogonai::terminal_host::journal_granted().await,
             workspace_root,
             host_tools,

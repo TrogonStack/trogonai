@@ -5,7 +5,7 @@ mod support;
 use support::*;
 use trogon_decider::{Decider, testing::TestCase};
 use trogon_peer::*;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 #[test]
 fn intake_is_durable_ordered_and_independent_of_online_attachment() {
@@ -282,7 +282,7 @@ fn core759_intake_clock_and_replayed_capacity_do_not_bypass_guards() {
     }
     let (_, events) = evaluate_decision(enrolled("recipient", 0), &intake(64, 1)).unwrap();
     let mut overflow = events.iter().next().unwrap().clone();
-    if let Some(trogonai_proto::peers::PeerEventCase::PeerMessageIntakeRecorded(ref mut event)) = overflow.event {
+    if let Some(trogonai_peers_proto::PeerEventCase::PeerMessageIntakeRecorded(ref mut event)) = overflow.event {
         event.entry.as_option_mut().unwrap().intake_ordinal = full.next_intake_ordinal;
     }
     assert_eq!(
@@ -309,7 +309,7 @@ fn core759_disposal_replay_cannot_forge_preparation_or_rewrite_existing_disposit
         Err(EvolveError::InvalidMessageTransition)
     );
     let mut prepared = original.clone();
-    if let Some(trogonai_proto::peers::PeerEventCase::PeerMessageDisposed(ref mut event)) = prepared.event {
+    if let Some(trogonai_peers_proto::PeerEventCase::PeerMessageDisposed(ref mut event)) = prepared.event {
         let receipt = event.receipt.as_option_mut().unwrap();
         receipt.outcome = Some(proto::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED.into());
         receipt.batch_id = Some("forged_batch".into());
@@ -319,9 +319,9 @@ fn core759_disposal_replay_cannot_forge_preparation_or_rewrite_existing_disposit
         Err(EvolveError::InvalidMessageTransition)
     );
     let mut too_early = original.clone();
-    if let Some(trogonai_proto::peers::PeerEventCase::PeerMessageDisposed(ref mut event)) = too_early.event {
+    if let Some(trogonai_peers_proto::PeerEventCase::PeerMessageDisposed(ref mut event)) = too_early.event {
         event.receipt.as_option_mut().unwrap().decided_at =
-            trogonai_proto::convert::timestamp_from_datetime(&time(0)).into();
+            trogonai_base_proto::convert::timestamp_from_datetime(&time(0)).into();
     }
     assert_eq!(
         trogon_peer::commands::state::evolve(before.clone(), &too_early),
@@ -335,7 +335,7 @@ fn core759_disposal_replay_cannot_forge_preparation_or_rewrite_existing_disposit
     );
     for value in ["invalid.message", ""] {
         let mut malformed = original.clone();
-        if let Some(trogonai_proto::peers::PeerEventCase::PeerMessageDisposed(ref mut event)) = malformed.event {
+        if let Some(trogonai_peers_proto::PeerEventCase::PeerMessageDisposed(ref mut event)) = malformed.event {
             event.receipt.as_option_mut().unwrap().message_id = Some(value.into());
         }
         assert!(matches!(
@@ -347,7 +347,7 @@ fn core759_disposal_replay_cannot_forge_preparation_or_rewrite_existing_disposit
         ));
     }
     let mut malformed = original;
-    if let Some(trogonai_proto::peers::PeerEventCase::PeerMessageDisposed(ref mut event)) = malformed.event {
+    if let Some(trogonai_peers_proto::PeerEventCase::PeerMessageDisposed(ref mut event)) = malformed.event {
         event.receipt.as_option_mut().unwrap().recipient_peer_id = Some("invalid".into());
     }
     assert!(matches!(
@@ -481,7 +481,7 @@ fn receipt_replay_rejects_invalid_identifiers_and_reversing_terminal_outcomes() 
         let mut receipt = disposed.dispositions[0].clone();
         receipt.outcome = Some(outcome.into());
         receipt.decided_at =
-            buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&time(seconds)));
+            buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&time(seconds)));
         assert_eq!(
             trogon_peer::commands::state::evolve(before.clone(), &event(receipt)),
             Err(EvolveError::InvalidMessageTransition)
@@ -617,9 +617,9 @@ fn disposal_replay_requires_receipt_identity_and_rejects_unowned_preparation() {
             let mut event = original.clone();
             assert!(matches!(
                 event.event,
-                Some(trogonai_proto::peers::PeerEventCase::PeerMessageDisposed(_))
+                Some(trogonai_peers_proto::PeerEventCase::PeerMessageDisposed(_))
             ));
-            if let Some(trogonai_proto::peers::PeerEventCase::PeerMessageDisposed(disposed)) = event.event.as_mut() {
+            if let Some(trogonai_peers_proto::PeerEventCase::PeerMessageDisposed(disposed)) = event.event.as_mut() {
                 let receipt = disposed.receipt.as_option_mut().unwrap();
                 receipt.recipient_peer_id = recipient;
                 receipt.outcome = Some(outcome.into());

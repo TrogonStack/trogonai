@@ -10,8 +10,11 @@
 
 mod constants;
 mod continuation;
+mod failure;
 pub(crate) mod history;
 mod pictures;
+mod policy;
+pub use policy::{HostedPolicy, RecoveryAdvice};
 pub(crate) mod preflight;
 mod record;
 pub(crate) use record::bound_response;
@@ -32,7 +35,7 @@ use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_contracts::{HostToolConcurrency, ProviderError};
 use trogonai_harness_tooling::host_tool_runtime::HostToolRuntime;
 use trogonai_harness_types::{
-    Credential, CredentialSource, Message, ModelId, ProviderId, ReasoningEffort, ToolCall, ToolName,
+    Credential, CredentialSource, Message, ModelId, ProviderId, ProviderSelection, ReasoningEffort, ToolCall, ToolName,
 };
 use trogonai_harness_workspace::root::WorkspaceRoot;
 
@@ -116,6 +119,10 @@ impl HostedRoute {
         }
         definition.unknown_outcome = trogonai_harness_gateway::UnknownOutcome::Stop;
         let model = ModelId::new(&metadata.id).map_err(|_| "invalid hosted model")?;
+        let responses = matches!(
+            definition.protocol,
+            trogonai_harness_config::Protocol::OpenaiResponses { .. }
+        );
         let provider = ProviderId::parse(&definition.id)
             .filter(|id| matches!(id, ProviderId::Configured(_)))
             .and_then(|id| id.bind(&registry).ok())
@@ -123,10 +130,27 @@ impl HostedRoute {
         Ok(Self {
             registry,
             provider,
+            requests: Arc::new(Requests {
+                responses_route: responses.then(|| ProviderSelection {
+                    provider,
+                    model: model.clone(),
+                }),
+                ..Requests::default()
+            }),
             model,
             credential,
-            requests: Arc::default(),
         })
+    }
+
+    /// Selects an advisor before accepting any client input.
+    #[must_use]
+    pub fn with_policy(mut self, policy: Arc<dyn HostedPolicy>) -> Self {
+        self.requests = Arc::new(Requests {
+            policy: Some(policy),
+            responses_route: self.requests.responses_route.clone(),
+            ..Requests::default()
+        });
+        self
     }
 
     /// Constructs the server with an empty context provider, host tools only and
@@ -275,6 +299,7 @@ impl HostedRoute {
                         "resultPictures",
                         "callUsage",
                         "jsonResponses",
+                        "responsePhases",
                         "responseScope",
                     ],
                     max_tool_result_bytes: result_limit.max_bytes,
@@ -304,6 +329,8 @@ pub struct HostedTransport<T> {
 
 #[derive(Default)]
 pub(crate) struct Requests {
+    pub(crate) policy: Option<Arc<dyn HostedPolicy>>,
+    responses_route: Option<ProviderSelection>,
     json_responses: std::sync::atomic::AtomicBool,
     response_scope: std::sync::OnceLock<String>,
     pub(crate) continuation: continuation::Continuation,
@@ -314,18 +341,14 @@ pub(crate) struct Requests {
 
 #[derive(Clone, Copy)]
 enum RequestFailure {
-    Http(u16),
+    Http { status: u16, reason: ProviderFailure },
     Other(ProviderFailure),
 }
 
 impl RequestFailure {
     fn report(self) -> ProviderFailure {
         match self {
-            Self::Http(400 | 422) => ProviderFailure::InvalidRequest,
-            Self::Http(408 | 504) => ProviderFailure::Timeout,
-            Self::Http(429) => ProviderFailure::RateLimited,
-            Self::Http(_) => ProviderFailure::HttpError,
-            Self::Other(failure) => failure,
+            Self::Http { reason, .. } | Self::Other(reason) => reason,
         }
     }
 }
@@ -343,11 +366,15 @@ impl Requests {
             })
     }
 
-    pub(crate) fn recover_overflow(&self, error: &ProviderError) -> bool {
+    pub(crate) fn recover_overflow(&self, error: &ProviderError, removable: u32) -> bool {
         let Ok(mut failure) = self.failure.lock() else {
             return false;
         };
-        let Some(RequestFailure::Http(400 | 413 | 422)) = *failure else {
+        let Some(RequestFailure::Http {
+            status: status @ (400 | 413 | 422),
+            ..
+        }) = *failure
+        else {
             return false;
         };
         let overflow = match error {
@@ -357,7 +384,13 @@ impl Requests {
             }
             _ => false,
         };
-        if !overflow {
+        if !overflow
+            || removable == 0
+            || self
+                .policy
+                .as_ref()
+                .is_some_and(|policy| policy.recover_overflow(status, removable) != RecoveryAdvice::RetryShorter)
+        {
             return false;
         }
         *failure = None;
@@ -381,7 +414,8 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
                 "model call was not approved by the host".into(),
             ));
         }
-        let response = match pictures::apply(&mut request, self.requests.result_pictures.get().copied()) {
+        let mut reported = None;
+        let mut response = match pictures::apply(&mut request, self.requests.result_pictures.get().copied()) {
             Ok(()) if self.requests.json_responses.load(std::sync::atomic::Ordering::SeqCst) => {
                 match self.requests.continuation.prepare(
                     &mut request,
@@ -389,8 +423,9 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
                     self.clock.now(),
                 ) {
                     Ok(candidate) => {
-                        responses::send(&self.inner, request, completion, |envelope| {
-                            self.requests.continuation.observe(candidate, envelope)
+                        responses::send(&self.inner, request, completion, |outcome| match outcome {
+                            Ok(envelope) => self.requests.continuation.observe(candidate, envelope),
+                            Err(failure) => reported = Some(failure),
                         })
                         .await
                     }
@@ -400,9 +435,12 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
             Ok(()) => self.inner.send_with_completion(request, completion).await,
             Err(error) => Err(error),
         };
-        let failure = match &response {
-            Ok(response) if response.is_success() => None,
-            Ok(response) => Some(RequestFailure::Http(response.status)),
+        let failure = match &mut response {
+            Ok(response) if response.is_success() => reported.map(RequestFailure::Other),
+            Ok(response) => Some(RequestFailure::Http {
+                status: response.status,
+                reason: failure::refusal(response, &self.requests),
+            }),
             Err(error) => Some(RequestFailure::Other(match error {
                 HttpError::Timeout | HttpError::StreamStalled => ProviderFailure::Timeout,
                 HttpError::Transport {
@@ -541,14 +579,13 @@ impl HostedTurn {
                 exclusive_tools.insert(definition.spec.name.clone());
             }
         }
-        let history = history::decode(options.history)?;
+        let history = history::decode(options.history, requests.responses_route.as_ref())?;
         let result_limit = OutputLimit::resolved(options.max_tool_result_bytes);
         if !(OutputLimit::MIN_CONFIGURED_BYTES..=MAX_HOSTED_RESULT_BYTES).contains(&result_limit.max_bytes) {
             return Err(());
         }
         Ok((
             Self {
-                requests,
                 history,
                 auto_fit_context: options.auto_fit_context,
                 exclusive_tools,
@@ -561,7 +598,13 @@ impl HostedTurn {
                     || request.protocol_version == ProtocolVersion::V2)
                     .then(|| Arc::new(tool_state::ToolState::new(&tools))),
                 terminal_result: Mutex::default(),
-                record: record::TurnRecord::new(options.export_history, options.track_corrections, options.call_usage),
+                record: record::TurnRecord::new(
+                    options.export_history,
+                    options.track_corrections,
+                    options.call_usage,
+                    requests.responses_route.clone(),
+                ),
+                requests,
                 batch: Arc::default(),
                 approvals: Mutex::default(),
                 corrections: Arc::default(),

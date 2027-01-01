@@ -258,7 +258,8 @@ printf '%s' "$PWD"
         &recipe,
         r#"{"name":"review","steps":[{"type":"step","id":"draft","agent":"editor","prompt":"review"}]}"#,
     )?;
-    let result = Command::new(env!("CARGO_BIN_EXE_trogon-workflows"))
+    // Bazel names the binary relative to the directory the test starts in.
+    let result = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_trogon-workflows"))?)
         .env("PATH", home.path())
         .env("HOME", home.path())
         .env_remove("TROGONAI_AGENT_HOME")

@@ -5,7 +5,7 @@ use chrono::TimeZone;
 use support::*;
 use trogon_decider::{Decider, WritePrecondition};
 use trogon_peer::*;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 #[test]
 fn acceptance_is_atomic_metadata_only_with_fixed_lifetime() {
@@ -381,7 +381,7 @@ fn batch_correlation_names_roundtrip_the_wire_carrier_and_reject_invalid_tokens(
         let batch = proto::PeerBatch {
             batch_id: Some(id.as_str().to_owned()),
             message_ids: vec![accepted.outbox[0].message.message_id.clone().unwrap()],
-            prepared_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&time(2))),
+            prepared_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&time(2))),
             ..Default::default()
         };
         let decoded = proto::PeerBatch::decode_from_slice(&batch.encode_to_vec()).unwrap();

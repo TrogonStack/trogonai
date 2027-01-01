@@ -25,15 +25,15 @@ use trogon_connector_control::transport::{
     RequestAuthenticator, serve_connection_control, serve_provider_configuration,
 };
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::administration::v1alpha1 as admin_v1;
-use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
-use trogonai_proto::connections::connections::v1alpha1 as connections_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::provider_apps::v1alpha1 as apps_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::provisioning::v1alpha1 as qualification_v1;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::administration::v1alpha1 as admin_v1;
+use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
+use trogonai_connections_proto::connections::v1alpha1 as connections_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::provider_apps::v1alpha1 as apps_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
+use trogonai_credential_broker_proto::provisioning::v1alpha1 as qualification_v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 struct AllowAll;
 
@@ -106,10 +106,12 @@ fn definition() -> catalog_v1::ConnectorDefinition {
             kind: catalog_v1::CredentialRoleKind::OauthTokenSet.into(),
             authentication_method: catalog_v1::AuthenticationMethod::OauthAuthorizationCode.into(),
         }],
-        egress_hosts: vec![trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost {
-            host: "api.example.invalid".to_owned(),
-            port: 443,
-        }],
+        egress_hosts: vec![
+            trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost {
+                host: "api.example.invalid".to_owned(),
+                port: 443,
+            },
+        ],
         ..Default::default()
     }
 }
@@ -179,7 +181,7 @@ fn activate_app() -> UpdateApp {
                 apps_v1::OAuthClientApp {
                     client_id: "client".to_owned(),
                     client_authentication_method: types::ClientAuthenticationMethod::ClientSecretBasic.into(),
-                    client_secret: trogonai_proto::secrets::v1alpha1::SecretRef {
+                    client_secret: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef {
                         id: "secret".to_owned(),
                     }
                     .into(),
@@ -677,7 +679,7 @@ async fn runtime_persists_release_and_app_streams() {
         &endpoint,
         ContentType::Protobuf,
         &control_v1::GetConnectionStatusRequest {
-            resource: resources_v1::ConnectionResourceName {
+            resource: types::ConnectionResourceName {
                 resource_parent: project.into(),
                 connection_id: connection_id.clone().into(),
             }

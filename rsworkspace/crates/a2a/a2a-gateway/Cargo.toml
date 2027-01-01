@@ -67,4 +67,4 @@ tokio = { workspace = true, features = ["net", "test-util"] }
 trogon-audit = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
-trogonai-proto = { workspace = true, features = ["audit"] }
+trogonai-platform-audit-proto = { workspace = true }

@@ -11,7 +11,7 @@ use buffa::Message as _;
 use trogon_decider_runtime::{CommandId, StreamPosition};
 use trogon_decider_wasm_runtime::{CommandType, CommandTypeError};
 use trogon_decider_wit::host::CommandEnvelope;
-use trogonai_proto::decider::v1::DecideRequest;
+use trogonai_base_proto::trogonai::decider::v1::DecideRequest;
 
 use crate::constants::{CONTENT_TYPE_HEADER, PROTOBUF_CONTENT_TYPE};
 

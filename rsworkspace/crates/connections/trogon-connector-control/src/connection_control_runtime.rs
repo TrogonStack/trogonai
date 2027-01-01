@@ -6,8 +6,8 @@
 
 use async_trait::async_trait;
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::connections::state::v1alpha1::Connection;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
 
 use crate::authorization_attempts::{AuthorizationAttemptState, AuthorizationAttemptStore};
 use crate::connection_control::{

@@ -17,18 +17,18 @@ use trogon_nats::test_support::CoreTestServer;
 use trogon_secrets_service::AdmissionLimit;
 use trogon_secrets_service::ReleaseCaller;
 use trogon_secrets_service::broker_nats::{BrokerEndpoint, CredentialReplyPublisher, serve};
-use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::access_expiry::Evidence;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, InvocationId, ProjectResourceParent,
     ProxyBindingId, ProxyBindingRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionFailure, AcquisitionId, AcquisitionPurpose,
     AcquisitionRef, AcquisitionStatus, ConnectorCredentialUse, CredentialReply, GetCredentialAcquisitionRequest,
     SealedCredentialReply, acquisition_purpose, connector_credential_use, credential_reply,
 };
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 const SERVICE: &str = "connection-relay";
 const PROJECT: &str = "execution";

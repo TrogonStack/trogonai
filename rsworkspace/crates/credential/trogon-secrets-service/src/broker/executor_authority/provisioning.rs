@@ -8,9 +8,9 @@ use trogon_credential_domain::RuntimeServiceId;
 use trogon_decider_runtime::StreamPosition;
 use trogon_nats::{NatsAuth, NatsConfig, NatsSettings};
 use trogon_std::env::SystemEnv;
-use trogonai_proto::connections::types::v1alpha1::PrincipalId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::jetstream::{ExecutorRegistrationStoreError, JetStreamExecutorRegistrationOwner};
 use super::{AuthoritativeExecutorRegistration, ExecutorProjectScope};

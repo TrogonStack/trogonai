@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use trogon_std::time::{EpochClock, SystemClock};
-use trogonai_proto::rex::v1::{
+use trogonai_rex_proto::v1::{
     AdapterStarted, AdapterStateReset, AdapterStopping, BlockClosed, BlockCreated, BlockCwdChanged, BlockRenamed,
     BlockSummary, ChildExited, EventEnvelope, EventSource, Principal, ProgramStatusChanged, ProgramStatusKey,
     ProgramStatusRecord, ProgramStatusRemoved, ScreenInvalidated, SessionCreated, SessionDestroyed, SessionRenamed,
@@ -944,11 +944,11 @@ impl<C: EpochClock> EventNormalizer<C> {
     }
 }
 
-fn projection_state_to_proto(state: ProjectionState) -> trogonai_proto::rex::v1::ProjectionState {
+fn projection_state_to_proto(state: ProjectionState) -> trogonai_rex_proto::v1::ProjectionState {
     match state {
-        ProjectionState::Rebuilding => trogonai_proto::rex::v1::ProjectionState::Rebuilding,
-        ProjectionState::Live => trogonai_proto::rex::v1::ProjectionState::Live,
-        ProjectionState::Resyncing => trogonai_proto::rex::v1::ProjectionState::Resyncing,
+        ProjectionState::Rebuilding => trogonai_rex_proto::v1::ProjectionState::Rebuilding,
+        ProjectionState::Live => trogonai_rex_proto::v1::ProjectionState::Live,
+        ProjectionState::Resyncing => trogonai_rex_proto::v1::ProjectionState::Resyncing,
     }
 }
 
@@ -996,8 +996,8 @@ pub(crate) fn minimal_block(session_id: &str, block_id: &str) -> BlockSummary {
     }
 }
 
-pub(crate) fn process_identity(wire: ProcessIdentityWire) -> trogonai_proto::rex::v1::ProcessIdentity {
-    trogonai_proto::rex::v1::ProcessIdentity {
+pub(crate) fn process_identity(wire: ProcessIdentityWire) -> trogonai_rex_proto::v1::ProcessIdentity {
+    trogonai_rex_proto::v1::ProcessIdentity {
         pid: wire.pid,
         name: wire.name,
     }

@@ -6,7 +6,7 @@ use bytes::Bytes;
 use grpc_nats_micro::ContentType;
 use grpc_nats_micro::constants::HEADER_CONTENT_TYPE;
 use grpc_nats_micro::status_codec::decode_reply;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
 
 use crate::authorization_attempts::callback_gateway::{CallbackIngressReply, VerifiedGatewaySession, XkeyRegistration};
 

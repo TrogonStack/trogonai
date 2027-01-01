@@ -11,7 +11,7 @@ use trogon_decider_runtime::{
     SnapshotTypeName,
 };
 
-pub use trogonai_proto::board::relationships::{RelationshipEventCase, state_v1, v1};
+pub use trogonai_board_proto::relationships::{RelationshipEventCase, state_v1, v1};
 
 pub type RelationshipEvent = v1::RelationshipEvent;
 

@@ -1,5 +1,5 @@
 use trogon_credential_domain::InjectionLocation;
-use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
+use trogonai_secrets_exchange_proto::v1alpha1::release_location::Value;
 
 use crate::fixtures::{
     CORRELATION_ID, CREDENTIAL_ID, HEADER, HOST, OWNER, PORT, credential, destination, request, request_with, tenant,

@@ -5,7 +5,7 @@ use board_domain::{
     thread::ThreadEvent,
 };
 use trogon_decider_runtime::{ConflictRetryLimit, Headers};
-use trogonai_proto::board::threads::{TaskEventCase, v1::TaskOutputIntent};
+use trogonai_board_threads_proto::threads::{TaskEventCase, v1::TaskOutputIntent};
 
 pub(super) fn output_intent(event: &ThreadEvent) -> Option<&TaskOutputIntent> {
     match event.change()?.task_event()?.case()? {

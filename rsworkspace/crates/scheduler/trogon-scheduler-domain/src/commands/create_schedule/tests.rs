@@ -2,7 +2,7 @@ use std::error::Error;
 
 use buffa::{EnumValue, MessageField};
 use trogon_decider::testing::TestCase;
-use trogonai_proto::scheduler::schedules::{state_v1, v1};
+use trogonai_scheduler_proto::{state_v1, v1};
 
 use super::*;
 use crate::commands::domain::{
@@ -134,8 +134,8 @@ fn rejects_adding_deleted_schedule_ids() {
 #[test]
 fn decide_errors_display_user_facing_messages() {
     let id = ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap();
-    let duration_error = trogonai_proto::convert::duration_from_std(
-        trogonai_proto::convert::PROTOBUF_DURATION_MAX + std::time::Duration::from_nanos(1),
+    let duration_error = trogonai_base_proto::convert::duration_from_std(
+        trogonai_base_proto::convert::PROTOBUF_DURATION_MAX + std::time::Duration::from_nanos(1),
     )
     .unwrap_err();
 

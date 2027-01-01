@@ -39,6 +39,7 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
-trogonai-proto = { path = "../../platform/trogonai-proto", default-features = false, features = ["schedules"] }
+trogonai-base-proto = { workspace = true }
+trogonai-scheduler-proto = { workspace = true }
 uuid = { workspace = true }
 wat = { workspace = true }

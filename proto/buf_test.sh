@@ -83,8 +83,16 @@ scheduler-domain)
     assert_generated "$path" "$ws/$path" "mise run proto:generate-domain"
   done
   ;;
+agent-vault-domain-ids)
+  # CHECK_ARGS: COMMITTED_FILE PLUGIN RUSTFMT RUSTFMT_TOML
+  mkdir -p "$ws/rsworkspace/target/debug"
+  ln -s "$PWD/${check_args[1]}" "$ws/rsworkspace/target/debug/protoc-gen-trogon-domain"
+  (cd "$ws" && "$buf" generate --template .config/buf/buf.domain-ids.gen.yaml)
+  "$PWD/${check_args[2]}" --edition 2024 --config-path "$PWD/${check_args[3]}" "$ws/${check_args[0]}"
+  assert_generated "${check_args[0]}" "$ws/${check_args[0]}" "mise run proto:generate-domain"
+  ;;
 rust|rust-session)
-  # CHECK_ARGS: OUT_DIR CARGO_TOML PROTOC_GEN_BUFFA PROTOC_GEN_BUFFA_PACKAGING RUSTFMT RUSTFMT_TOML
+  # CHECK_ARGS: OUT_DIR CARGO_TOML PROTOC_GEN_BUFFA PROTOC_GEN_BUFFA_PACKAGING RUSTFMT RUSTFMT_TOML [SCRIPT_RUNNER]
   out="${check_args[0]}"
   cargo_toml="${check_args[1]}"
   rustfmt="$PWD/${check_args[4]}"
@@ -116,7 +124,7 @@ rust|rust-session)
       --path proto/trogonai/agents/agents/v1alpha1/agent.proto \
       -o "$out/plan-contracts.json")
   else
-    (cd "$ws" && "$buf" generate --template .config/buf/buf.gen.yaml)
+    "$PWD/${check_args[6]}" "$ws/.config/mise/lib/proto-crates.py" --buf "$buf" --crate "$(basename "$(dirname "$cargo_toml")")"
   fi
 
   # proto:generate finishes with cargo fmt, which reaches the generated tree

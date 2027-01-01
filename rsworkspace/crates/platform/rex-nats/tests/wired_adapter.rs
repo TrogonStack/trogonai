@@ -25,8 +25,8 @@ use trogon_nats::test_support::TlsTestServer;
 use trogon_nats::{
     CredentialValue, DottedNatsToken, Location, NatsAuth, NatsConfig, NatsTls, connect_with_inbox_prefix,
 };
-use trogonai_proto::google::rpc::ErrorInfo;
-use trogonai_proto::rex::v1::{
+use trogonai_base_proto::google::rpc::ErrorInfo;
+use trogonai_rex_proto::v1::{
     EventEnvelope, GetHostStatusRequest, GetHostStatusResponse, GetStateSnapshotRequest, GetStateSnapshotResponse,
     ListSessionsRequest, ListSessionsResponse, OpenSessionRequest, OpenSessionResponse, ScreenInvalidated,
 };
@@ -738,7 +738,7 @@ async fn wired_adapter_round_trips_requests_and_rebuilds_without_losing_events()
     );
     assert_eq!(
         resets[1].source.as_ref().and_then(|source| source.as_known()),
-        Some(trogonai_proto::rex::v1::EventSource::Adapter)
+        Some(trogonai_rex_proto::v1::EventSource::Adapter)
     );
 
     let rebuild_subject = format!("rex.v1.host.host-a.events.session.{REBUILD_SESSION_KEY}.created");

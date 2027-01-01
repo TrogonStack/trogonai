@@ -19,9 +19,9 @@ use trogon_agent_vault_service::{host, serve, topology};
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_nats_server::find_detail;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::agent_vault::service_v1alpha1 as proto;
-use trogonai_proto::agent_vault::{AgentVaultQueryCase, AgentVaultRequestCase};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_agent_vault_proto::service_v1alpha1 as proto;
+use trogonai_agent_vault_proto::{AgentVaultQueryCase, AgentVaultRequestCase};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
 
 const PASSWORD: &str = "nats-pw-canary-3c19e0aa";
 const EXECUTE: &str = "agent_vault.person.alice.AgentVaultService.Execute";
@@ -131,7 +131,7 @@ async fn a_login_is_added_read_back_and_never_echoed() {
         })))
         .await;
     let reply = proto::AgentVaultQueryReply::decode_from_slice(&item_bytes).unwrap();
-    let Some(trogonai_proto::agent_vault::AgentVaultQueryReplyCase::Item(view)) = reply.reply else {
+    let Some(trogonai_agent_vault_proto::AgentVaultQueryReplyCase::Item(view)) = reply.reply else {
         panic!("expected an item reply");
     };
     assert_eq!(view.username.as_deref(), Some("alice"));

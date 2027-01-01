@@ -35,12 +35,11 @@ pub use tenant_node_resolver::StaticSubmissionTenantDirectory;
 pub use crate::authorization_attempts::callback_gateway::{StaticXkeyRegistration, XkeyRegistration};
 
 use buffa::Message as _;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::material::v1alpha1 as material_v1;
-use trogonai_proto::secrets::broker::v1alpha1::{BasicCredential, StaticCredentialKind};
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_credential_broker_proto::material::v1alpha1 as material_v1;
+use trogonai_credential_broker_proto::v1alpha1::{BasicCredential, StaticCredentialKind};
 use uuid::Uuid;
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -333,7 +332,7 @@ fn validate_intent_size<T: buffa::Message>(intent: &T) -> Result<(), StaticSubmi
 }
 
 fn validate_connection_resource(
-    resource: &resources_v1::ConnectionResourceName,
+    resource: &types::ConnectionResourceName,
 ) -> Result<(), StaticSubmissionValidationError> {
     let parent = resource
         .resource_parent

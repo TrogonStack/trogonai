@@ -18,8 +18,10 @@ use trogon_workload_identity::test_support::{TestCa, WorkloadApiFixture};
 use trogon_workload_identity::{
     IdentityConfig, IdentityStore, RegistrationBinding as RuntimeBinding, WorkloadRole as RuntimeRole,
 };
-use trogonai_proto::platform::audit::v1::{AuditRecord, audit_record::Detail};
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, RegistrationSnapshot, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    RegistrationBinding, RegistrationSnapshot, WorkloadRole,
+};
+use trogonai_platform_audit_proto::v1::{AuditRecord, audit_record::Detail};
 
 use super::constants::{APPLICATION_ID, LOCAL_WORKLOAD, PEER_WORKLOAD};
 use super::*;

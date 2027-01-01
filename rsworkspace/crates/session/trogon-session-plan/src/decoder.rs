@@ -70,7 +70,7 @@ impl RegisteredPlanDecoder {
     /// before reading request-controlled plan bytes.
     pub fn compiled_contract() -> agent::ConfigurationContractRef {
         let profile = include_bytes!("profile_v1.json");
-        let descriptor = trogonai_proto::session_contracts::PLAN_DESCRIPTOR_SET_JSON;
+        let descriptor = trogonai_session_contracts_proto::PLAN_DESCRIPTOR_SET_JSON;
         let mut hash = Sha256::new();
         hash.update(b"session-plan-contract-v1\0");
         hash.update((profile.len() as u64).to_be_bytes());
@@ -119,7 +119,7 @@ impl RegisteredPlanDecoder {
             return Err(PlanError::UnsupportedContract);
         }
         let schema =
-            WireSchemaPool::from_descriptor_set_json(trogonai_proto::session_contracts::PLAN_DESCRIPTOR_SET_JSON)
+            WireSchemaPool::from_descriptor_set_json(trogonai_session_contracts_proto::PLAN_DESCRIPTOR_SET_JSON)
                 .map_err(|_| PlanError::UnsupportedContract)?;
         let descriptor = schema
             .message_by_name(&contract.message_type)
@@ -137,7 +137,7 @@ impl RegisteredPlanDecoder {
             .map_err(|_| PlanError::UnsupportedContract)?;
         #[cfg(feature = "native")]
         let source_schema =
-            WireSchemaPool::from_descriptor_set_json(trogonai_proto::session_contracts::FILE_DESCRIPTOR_SET_JSON)
+            WireSchemaPool::from_descriptor_set_json(trogonai_session_contracts_proto::FILE_DESCRIPTOR_SET_JSON)
                 .map_err(|_| PlanError::UnsupportedContract)?;
         Ok(Self {
             contract,

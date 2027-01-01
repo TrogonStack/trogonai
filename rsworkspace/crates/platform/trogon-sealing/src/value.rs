@@ -2,8 +2,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use buffa::EnumValue;
-use trogonai_proto::key_custody::v1alpha1::KeyRef as WireKeyRef;
-use trogonai_proto::sealing::v1 as wire;
+use trogonai_key_custody_proto::key_custody::v1alpha1::KeyRef as WireKeyRef;
+use trogonai_key_custody_proto::sealing::v1 as wire;
 
 use crate::constants::{MAX_TEXT_LEN, SECRET_LEN};
 

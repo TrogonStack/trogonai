@@ -11,13 +11,11 @@ use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_scheduler::commands::domain::ScheduleId;
 use trogon_scheduler::{PostgresSchedulesProjection, PostgresUrl, ScheduleOwner, v1};
-use trogonai_proto::content::v1alpha1::Content;
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::decider::v1::DecideRequest;
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::scheduler::schedules::queries_v1::{
-    GetScheduleRequest, GetScheduleResponse, ListSchedulesResponse,
-};
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_base_proto::trogon::content::v1alpha1::Content;
+use trogonai_base_proto::trogonai::decider::v1::DecideRequest;
+use trogonai_scheduler_proto::queries_v1::{GetScheduleRequest, GetScheduleResponse, ListSchedulesResponse};
 
 use super::{DECIDE, LIST, command, wait_ready};
 

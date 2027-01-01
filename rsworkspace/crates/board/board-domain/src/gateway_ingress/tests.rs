@@ -1,6 +1,6 @@
 use trogon_decider::Evolve;
 use trogon_decider::testing::TestCase;
-use trogonai_proto::board::gateway_ingress::{GatewayBindingEventCase, GatewayIngressEventCase};
+use trogonai_board_coordination_proto::gateway_ingress::{GatewayBindingEventCase, GatewayIngressEventCase};
 
 use super::*;
 

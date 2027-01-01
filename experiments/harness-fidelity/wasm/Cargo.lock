@@ -252,18 +252,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "buffa-descriptor"
-version = "0.9.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b7dd79a6898e70dac8adae959c8ad2cae51ed96397935c91c996280cedcb55e"
-dependencies = [
- "buffa",
- "rustversion",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "buffa-types"
 version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -417,7 +405,7 @@ dependencies = [
  "trogonai-harness-tooling",
  "trogonai-harness-tools",
  "trogonai-harness-types",
- "trogonai-proto",
+ "trogonai-session-contracts-proto",
  "wit-bindgen",
 ]
 
@@ -3041,7 +3029,7 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "trogon-proto-preflight",
- "trogonai-proto",
+ "trogonai-session-contracts-proto",
 ]
 
 [[package]]
@@ -3908,14 +3896,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogonai-proto"
+name = "trogonai-session-contracts-proto"
 version = "0.1.0"
 dependencies = [
  "buffa",
- "buffa-descriptor",
  "buffa-types",
  "serde",
- "thiserror 2.0.21",
 ]
 
 [[package]]

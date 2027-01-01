@@ -9,8 +9,8 @@ use trogon_model_access::provider_connection::{
     management::ProviderConnectionManagement,
     validation::{PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS},
 };
-use trogonai_proto::model_access::provider_connections::state::v1alpha1::state::State;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_model_access_proto::provider_connections::state::v1alpha1::state::State;
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     ActivateConnectionRequest as Activate, ActivateConnectionResponse as Activated,
     ValidateConnectionRequest as Validate, ValidateConnectionResponse as Validated,
 };

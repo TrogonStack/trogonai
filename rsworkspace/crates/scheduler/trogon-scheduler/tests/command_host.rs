@@ -18,9 +18,9 @@ use trogon_scheduler::command_host::{RouteError, RoutedDecider, ScheduleCommandH
 use trogon_scheduler::processor::execution::{ExecutionRuntime, ExecutionRuntimeError};
 use trogon_scheduler::v1::delivery::nats_message::{LatestFromSubject, Source};
 use trogon_scheduler::{ScheduleOwner, connect_store, v1};
-use trogonai_proto::content::v1alpha1::Content;
-use trogonai_proto::decider::v1::{DecideRequest, DecideResponse};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::trogon::content::v1alpha1::Content;
+use trogonai_base_proto::trogonai::decider::v1::{DecideRequest, DecideResponse};
 use uuid::Uuid;
 
 #[path = "support/nats.rs"]
@@ -358,7 +358,7 @@ async fn assert_resumed_delivery(
         }),
         kind: Some(
             v1::schedule::At {
-                at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&due)),
+                at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&due)),
             }
             .into(),
         ),

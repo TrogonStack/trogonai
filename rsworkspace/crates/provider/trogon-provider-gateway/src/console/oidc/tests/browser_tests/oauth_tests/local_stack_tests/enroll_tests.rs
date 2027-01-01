@@ -233,7 +233,7 @@ pub(super) async fn authorize(
     let mut app = stack.console(https, free_port().await).await;
     app.oauth.as_mut().unwrap().enrollment = Some(service);
     let sessions = app.sessions.clone();
-    let mut routes = router(app, stack.relay());
+    let mut routes = router(app, None, stack.relay());
     if fixture.is_none() {
         routes = live_tests::launch_page(
             routes,

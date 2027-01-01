@@ -6,8 +6,8 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Serialize;
 use serde_json::Value;
 use trogon_aauth_verify::jwk_thumbprint;
-use trogonai_proto::connections::types::v1alpha1::Digest;
-use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
 
 use super::{WorkloadConfirmationKeyError, WorkloadConfirmationKeyFuture, WorkloadConfirmationKeySource};
 

@@ -15,7 +15,7 @@ use trogon_agent_vault_domain::read_models::{
 };
 use trogon_decider_runtime::CommandPrincipal;
 use trogon_identity_types::PrincipalKind;
-use trogonai_proto::agent_vault::service_v1alpha1 as wire;
+use trogonai_agent_vault_proto::service_v1alpha1 as wire;
 
 use crate::error::ServiceError;
 use crate::ports::Profile;
@@ -411,7 +411,7 @@ impl<S: VaultStore> AgentVaultService<S> {
             return Err(ServiceError::Denied("only a person owns a vault".into()));
         }
         let project = ProjectId::parse(project_id).map_err(invalid)?;
-        let vault_id = VaultId::for_owner(&project, &domain_principal(caller)?);
+        let vault_id = VaultId::derive(&project, &domain_principal(caller)?);
         self.vault_summary_for_id(caller, vault_id).await
     }
 

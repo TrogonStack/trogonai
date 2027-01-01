@@ -7,13 +7,15 @@ use buffa_types::google::protobuf::Timestamp;
 use trogon_decider_runtime::{
     CommandExecution, CommandId, EventId, ReadFrom, ReadStreamRequest, StreamAppend, StreamEvent, StreamRead,
 };
-use trogonai_proto::connections::types::v1alpha1::{ConnectionHealthReason, CredentialOperationId};
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ConnectionHealthReason, CredentialOperationId,
+};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CommitRefresh, CredentialInvalidated, CredentialLifecycle, CredentialRefreshCommitted, CredentialRefreshDispatched,
     DispatchRefresh, InvalidateCredential, RecordRefreshOutcomeUnknown, RefreshRejectionReason, RejectRefresh,
     TokenBundle,
 };
-use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use crate::broker_material::{
     AuthorityWidened, DurableRefreshDispatch, RecoveryOutcome, RefreshDispatch, RefreshJournal, RefreshRejectedRecord,
@@ -270,11 +272,11 @@ where
         }
         let credential = snapshot.present().ok_or(CredentialHistoryStoreError::ScopeMismatch)?;
         if credential.kind.as_known()
-            != Some(trogonai_proto::secrets::credentials::v1alpha1::CredentialKind::OauthTokenSet)
+            != Some(trogonai_secrets_credentials_proto::v1alpha1::CredentialKind::OauthTokenSet)
             || credential.purpose.as_known()
-                != Some(trogonai_proto::secrets::credentials::v1alpha1::CredentialPurpose::Live)
+                != Some(trogonai_secrets_credentials_proto::v1alpha1::CredentialPurpose::Live)
             || credential.lifecycle.as_known()
-                != Some(trogonai_proto::secrets::credentials::v1alpha1::CredentialLifecycle::Active)
+                != Some(trogonai_secrets_credentials_proto::v1alpha1::CredentialLifecycle::Active)
         {
             return Err(CredentialHistoryCommandError::NotActive.into());
         }

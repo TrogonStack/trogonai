@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::future::Future;
 
-use trogonai_proto::peers::v1alpha1::{
+use trogonai_peers_proto::v1alpha1::{
     AcknowledgeBatchRequest, AcknowledgeBatchResponse, EnrollRequest, EnrollResponse, PrepareBatchRequest,
     PrepareBatchResponse, RosterRequest, RosterResponse, SendRequest, SendResponse, StatusRequest, StatusResponse,
 };
@@ -53,8 +53,8 @@ pub trait HeartbeatPeer: Send + Sync + 'static {
 
     fn heartbeat(
         &self,
-        request: trogonai_proto::peers::v1alpha1::HeartbeatRequest,
-    ) -> impl Future<Output = Result<trogonai_proto::peers::v1alpha1::HeartbeatResponse, Self::Error>> + Send;
+        request: trogonai_peers_proto::v1alpha1::HeartbeatRequest,
+    ) -> impl Future<Output = Result<trogonai_peers_proto::v1alpha1::HeartbeatResponse, Self::Error>> + Send;
 }
 
 pub trait DetachPeer: Send + Sync + 'static {
@@ -62,6 +62,6 @@ pub trait DetachPeer: Send + Sync + 'static {
 
     fn detach(
         &self,
-        request: trogonai_proto::peers::v1alpha1::DetachRequest,
-    ) -> impl Future<Output = Result<trogonai_proto::peers::v1alpha1::DetachResponse, Self::Error>> + Send;
+        request: trogonai_peers_proto::v1alpha1::DetachRequest,
+    ) -> impl Future<Output = Result<trogonai_peers_proto::v1alpha1::DetachResponse, Self::Error>> + Send;
 }

@@ -1,0 +1,13 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+import "trogonai/t3code/tasks/v1alpha1/task_definition.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_identity.proto";
+
+message TaskCreated {
+  TaskIdentity identity = 1 [features.field_presence = LEGACY_REQUIRED];
+  TaskDefinition definition = 2 [features.field_presence = LEGACY_REQUIRED];
+  bool enabled = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 timer_revision = 4 [features.field_presence = LEGACY_REQUIRED];
+}

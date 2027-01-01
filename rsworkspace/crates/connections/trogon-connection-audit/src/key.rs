@@ -1,14 +1,14 @@
-use trogonai_proto::connections::audit::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::{
     ConnectionAuditFact, ModelInferenceUse, WorkloadUse, connection_audit_fact,
 };
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptRef, ConnectionGrantRef, ConnectionRef, ConnectionUseMode, InvocationId,
     provider_account_ref,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 
 mod constants;
 
@@ -371,7 +371,7 @@ impl AuditFactKey {
 
 fn validate_workload_fact(
     fact: &ConnectionAuditFact,
-    workload: &trogonai_proto::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+    workload: &trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadPrincipal,
 ) -> Result<(), AuditFactKeyError> {
     let principal = fact
         .principal

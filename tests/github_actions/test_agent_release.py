@@ -1,17 +1,18 @@
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 TASKS = (
     Path(__file__).resolve().parents[2]
     / ".config/mise/tasks/github/workflows/release-artifacts"
 )
 RESOLVE_TASK = TASKS / "resolve-agent-release-version"
+PACKAGE_TASK = TASKS / "package-agent-archive"
+VERIFY_TASK = TASKS / "verify-agent-archive"
 UPLOAD_TASK = TASKS / "agent-release-upload"
 CRATE_VERSION = "1.2.3"
 TAG = f"trogonai-agent@v{CRATE_VERSION}"
@@ -131,6 +132,46 @@ class ResolveAgentReleaseVersionTests(AgentReleaseTaskTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"does not match trogonai-harness-cli version {CRATE_VERSION}", result.stderr)
         self.assertEqual(self.output.read_text(), "")
+
+
+class VerifyAgentArchiveTests(AgentReleaseTaskTestCase):
+    def setUp(self):
+        super().setUp()
+        self.directory = self.root / "dist"
+        self.environment = self.task_env(
+            VERSION=CRATE_VERSION, TARGET="x86_64-unknown-linux-gnu",
+            PLATFORM="linux-x86_64", OUT_DIR=str(self.directory),
+            GITHUB_ENV=str(self.root / "github-env"),
+        )
+        binary = self.root / "rsworkspace/target/x86_64-unknown-linux-gnu/release/trogonai-agent"
+        binary.parent.mkdir(parents=True)
+        binary.write_text(
+            f'#!/bin/sh\nif [ "$1" = "--version" ]; then echo {CRATE_VERSION}; else read -r request; fi\n'
+        )
+        binary.chmod(0o755)
+        result = self.run_task(PACKAGE_TASK, self.environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        binary.unlink()
+
+    def assert_rejected(self, message):
+        result = subprocess.run(
+            [sys.executable, str(VERIFY_TASK)], env=self.environment, cwd=self.root,
+            capture_output=True, text=True, timeout=45, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+
+    def test_a_binary_that_only_reports_its_version_cannot_pass(self):
+        self.assert_rejected("agent exited before completing the turn")
+
+    def test_the_unpacked_version_must_match_the_tag(self):
+        self.environment["VERSION"] = "1.2.4"
+        self.assert_rejected("unexpected packaged version")
+
+    def test_the_checksum_must_match_the_exact_archive(self):
+        with (self.directory / "trogonai-linux-x86_64.tar.gz").open("ab") as archive:
+            archive.write(b"changed")
+        self.assert_rejected("archive checksum mismatch")
 
 
 class AgentReleaseUploadTests(AgentReleaseTaskTestCase):

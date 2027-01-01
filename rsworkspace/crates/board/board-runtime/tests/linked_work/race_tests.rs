@@ -265,13 +265,13 @@ async fn task_rows_advance_when_the_work_link_checkpoint_is_unreadable() -> Resu
         let kind = raw.headers.get("Trogon-Event-Type").map(|v| v.as_str().to_owned());
         let source_sequence = match kind.as_deref() {
             Some("trogonai.board.tasks.v1.ReactionCheckpoint") => Some(
-                <trogonai_proto::board::tasks::v1::ReactionCheckpoint as buffa::Message>::decode_from_slice(
+                <trogonai_board_coordination_proto::tasks::v1::ReactionCheckpoint as buffa::Message>::decode_from_slice(
                     &raw.payload,
                 )?
                 .source_sequence,
             ),
             Some("trogonai.board.tasks.v1.ReactionSettled") => Some(
-                <trogonai_proto::board::tasks::v1::ReactionSettled as buffa::Message>::decode_from_slice(&raw.payload)?
+                <trogonai_board_coordination_proto::tasks::v1::ReactionSettled as buffa::Message>::decode_from_slice(&raw.payload)?
                     .source_sequence,
             ),
             _ => None,

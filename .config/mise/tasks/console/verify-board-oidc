@@ -99,6 +99,9 @@ def main():
         raise SystemExit("Invalid relay.oidc.clientId")
     if proxy and not valid_audience(proxy):
         raise SystemExit("Invalid relay.oidc.proxyAudience")
+    api = relay.get("apiAudience", "")
+    if api != "" and (not client or api == client or not valid_audience(api)):
+        raise SystemExit("Invalid relay.oidc.apiAudience")
     if not valid_audience(board.get("audience")):
         raise SystemExit("Invalid board.oidc.audience")
     extra = board.get("acceptedAudiences", [])
@@ -107,6 +110,8 @@ def main():
     check_board_env(board_values, board)
     if (client or proxy) not in [board["audience"], *extra]:
         raise SystemExit("Board must accept the Console audience")
+    if api and api not in [board["audience"], *extra]:
+        raise SystemExit("Board must accept the Console API audience")
     print("Board accepts the Console OIDC issuer and audience")
 
 

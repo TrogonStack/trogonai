@@ -18,7 +18,7 @@ use board_domain::gateway_ingress::{
 };
 use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::board::gateway_ingress::state_v1::GatewayPoisonResolution;
+use trogonai_board_coordination_proto::gateway_ingress::state_v1::GatewayPoisonResolution;
 
 use crate::access::Caller;
 use crate::test_support::Server;

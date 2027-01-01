@@ -12,4 +12,4 @@ pub use error::{AcquisitionClientError, ExpectedAcquisitionError, SealedCredenti
 pub use request_digest::RequestDigest;
 pub use sealed_reply::{CredentialMaterial, VerifiedCredential};
 
-pub use trogonai_proto::secrets::broker::v1alpha1::AcquireCredentialRequest;
+pub use trogonai_credential_broker_proto::v1alpha1::AcquireCredentialRequest;

@@ -1,6 +1,6 @@
 use buffa::{EnumValue, Message, MessageField};
 use trogon_decider::TestCase;
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_scheduler_proto::v1;
 
 use super::*;
 use crate::{PauseSchedule, PauseScheduleError, domain::ScheduleId};
@@ -77,8 +77,12 @@ fn occurrence_recorded() -> v1::ScheduleEvent {
                 expired: None,
                 schedule_id: "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45".to_string(),
                 occurrence_sequence: Some(1),
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
-                recorded_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                    &occurrence_at(),
+                )),
+                recorded_at: MessageField::some(
+                    trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at()),
+                ),
             }
             .into(),
         ),
@@ -91,8 +95,12 @@ fn occurrence_scheduled() -> v1::ScheduleEvent {
             v1::ScheduleOccurrenceScheduled {
                 schedule_id: "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45".to_string(),
                 occurrence_sequence: Some(2),
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
-                scheduled_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                    &occurrence_at(),
+                )),
+                scheduled_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                    &occurrence_at(),
+                )),
             }
             .into(),
         ),
@@ -348,10 +356,12 @@ fn evolve_created_resets_progress_and_stashes_schedule() {
     let dirty = state_v1::State {
         completed: Some(true),
         state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED)),
-        last_occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
+        last_occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at())),
         last_occurrence_sequence: Some(9),
         schedule: MessageField::default(),
-        pending_occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
+        pending_occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+            &occurrence_at(),
+        )),
     };
     let schedule = v1::Schedule {
         catchup_window: Default::default(),
@@ -400,10 +410,12 @@ fn evolve_occurrence_recorded_advances_progress_and_clears_pending() {
         last_occurrence_at: MessageField::default(),
         last_occurrence_sequence: None,
         schedule: MessageField::default(),
-        pending_occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
+        pending_occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+            &occurrence_at(),
+        )),
     };
     let next = evolve(pending, &event).unwrap();
-    let expected = trogonai_proto::convert::timestamp_from_datetime(&occurrence_at());
+    let expected = trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at());
 
     assert_eq!(
         next.state.unwrap().as_known(),
@@ -421,7 +433,7 @@ fn evolve_occurrence_scheduled_sets_pending_without_changing_presence() {
         &occurrence_scheduled(),
     )
     .unwrap();
-    let expected = trogonai_proto::convert::timestamp_from_datetime(&occurrence_at());
+    let expected = trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at());
 
     assert_eq!(
         next.state.unwrap().as_known(),
@@ -436,10 +448,12 @@ fn evolve_completed_clears_pending() {
     let pending = state_v1::State {
         completed: None,
         state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED)),
-        last_occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
+        last_occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at())),
         last_occurrence_sequence: Some(1),
         schedule: MessageField::default(),
-        pending_occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
+        pending_occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+            &occurrence_at(),
+        )),
     };
 
     let next = evolve(pending, &completed()).unwrap();
@@ -461,11 +475,13 @@ fn evolve_paused_retains_pending_so_in_flight_recording_can_land() {
         last_occurrence_at: MessageField::default(),
         last_occurrence_sequence: None,
         schedule: MessageField::default(),
-        pending_occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
+        pending_occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+            &occurrence_at(),
+        )),
     };
 
     let next = evolve(pending, &paused()).unwrap();
-    let expected = trogonai_proto::convert::timestamp_from_datetime(&occurrence_at());
+    let expected = trogonai_base_proto::convert::timestamp_from_datetime(&occurrence_at());
 
     assert_eq!(
         next.state.unwrap().as_known(),
@@ -482,7 +498,9 @@ fn evolve_resumed_clears_unrecorded_paused_pending_so_schedule_can_rearm() {
         last_occurrence_at: MessageField::default(),
         last_occurrence_sequence: None,
         schedule: MessageField::default(),
-        pending_occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
+        pending_occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+            &occurrence_at(),
+        )),
     };
 
     let next = evolve(pending, &resumed()).unwrap();
@@ -523,7 +541,9 @@ fn evolve_occurrence_recorded_requires_occurrence_sequence() {
                 expired: None,
                 schedule_id: "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45".to_string(),
                 occurrence_sequence: None,
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&occurrence_at())),
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                    &occurrence_at(),
+                )),
                 recorded_at: MessageField::default(),
             }
             .into(),

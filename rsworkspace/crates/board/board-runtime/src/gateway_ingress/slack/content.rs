@@ -9,8 +9,10 @@ use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat};
 use regex::Regex;
-use trogonai_proto::board::threads::v1::{Attachment, ConnectorLinkFile, ConnectorLinkSnapshot};
-use trogonai_proto::files::types_v1alpha1::{__buffa::oneof::provider_file_ref::Kind, SlackFileRef};
+use trogonai_board_threads_proto::threads::v1::{Attachment, ConnectorLinkFile, ConnectorLinkSnapshot};
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::{
+    __buffa::oneof::provider_file_ref::Kind, SlackFileRef,
+};
 
 use super::constants::{
     MAX_AUTHOR, MAX_FILE_ID, MAX_FILE_NAME, MAX_LINK_FILES, MAX_LINKS, MAX_MENTIONED, MAX_TEAM_ID, MAX_TEXT, MAX_URL,

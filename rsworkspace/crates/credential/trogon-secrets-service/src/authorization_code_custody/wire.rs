@@ -4,7 +4,7 @@ use std::pin::Pin;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Duration as ProtoDuration;
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_secrets_exchange_proto::v1alpha1::{
     ExchangeAuthorizationCodeRequest, ExchangeAuthorizationCodeResponse, ExchangeFailure as WireFailure, ExchangeStaged,
 };
 

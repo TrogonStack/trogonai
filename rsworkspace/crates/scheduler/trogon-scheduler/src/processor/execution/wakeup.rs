@@ -11,7 +11,7 @@ use crate::commands::domain::ScheduleId;
 use crate::commands::{EvolveError, RecordScheduleOccurrence, RecordScheduleOccurrenceError};
 use crate::constants::{RRULE_WAKEUP_COMMAND_NAMESPACE, RRULE_WAKEUP_CONSUMER, RRULE_WAKEUP_FILTER};
 use crate::processor::execution::reconciliation::{RRuleWakeupPayload, RRuleWakeupPayloadDecodeError, ScheduleSubject};
-use trogonai_proto::scheduler::schedules::ScheduleEventPayloadError;
+use trogonai_scheduler_proto::ScheduleEventPayloadError;
 
 mod durable;
 pub mod journal;

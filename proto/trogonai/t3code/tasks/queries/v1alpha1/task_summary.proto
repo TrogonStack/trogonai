@@ -1,0 +1,28 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.queries.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_identity.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_run.proto";
+import "trogonai/t3code/tasks/v1alpha1/timer_status.proto";
+import "trogonai/t3code/tasks/v1alpha1/trigger.proto";
+
+// A task without its prompt and launch settings.
+message TaskSummary {
+  trogonai.t3code.tasks.v1alpha1.TaskIdentity identity = 1 [features.field_presence = LEGACY_REQUIRED];
+  string title = 2 [features.field_presence = LEGACY_REQUIRED];
+  string project_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  string thread_id = 4;
+  trogonai.t3code.tasks.v1alpha1.Trigger trigger = 5 [features.field_presence = LEGACY_REQUIRED];
+  bool enabled = 6 [features.field_presence = LEGACY_REQUIRED];
+  string schedule_id = 7 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.prefix = "sch_"
+  ];
+  trogonai.t3code.tasks.v1alpha1.TimerStatus timer_status = 8 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.t3code.tasks.v1alpha1.TaskRun active_run = 9;
+  trogonai.t3code.tasks.v1alpha1.TaskRun last_run = 10;
+  uint64 run_count = 11 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 12 [features.field_presence = LEGACY_REQUIRED];
+}

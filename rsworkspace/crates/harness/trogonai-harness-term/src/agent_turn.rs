@@ -39,6 +39,7 @@ use trogonai_harness_host::{
     CancelToken, DiagnosticsRequest, DiagnosticsView, Host, NoSecretStore, NoUrlOpener, TraceContext, Tracer,
 };
 use trogonai_harness_mcp::runtime::{DynamicToolAdmission, DynamicToolCaller, DynamicToolDirectory};
+use trogonai_harness_output::status_line::{SUBAGENT_STATUS_WIDTH, StatuslineItems, build_session_status_line};
 use trogonai_harness_permissions::auto_review::ReviewTiming;
 use trogonai_harness_permissions::{FileTargetPreparer, SessionGrants, WorkspaceTargets};
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
@@ -149,6 +150,7 @@ impl ActiveAgent {
                     }
                 }
             };
+            let children_available = children.is_some();
             let mutations = Rc::new(crate::mutations::Mutations::default());
             let mut registry = registry(&runtime.host_definitions, &mutations)?;
             if let Some(children) = &children {
@@ -165,7 +167,10 @@ impl ActiveAgent {
                     .map_err(|error| error.to_string())?;
             }
             if let Some(broker) = &runtime.mcp {
-                register_mcp_tools(&mut registry, broker, runtime.scripts.is_some())?;
+                register_mcp_tools(&mut registry, broker)?;
+            }
+            if runtime.scripts.is_some() {
+                register_code_mode(&mut registry, runtime.mcp.is_some())?;
             }
             let turn = AgentTurn {
                 runtime: runtime.as_ref(),
@@ -366,6 +371,7 @@ impl ActiveAgent {
                 model: job.route.model.clone(),
                 capabilities,
             };
+            let subagent_status_renderer = TerminalSubagentStatusRenderer { catalog: &catalog };
             let view = HookRuntimeView::empty();
             let scope = Scope::interactive(&runtime.workspace_root);
             let describer = presentation::Describer::new(&turn.registry, &runtime.workspace_root);
@@ -416,7 +422,8 @@ impl ActiveAgent {
                 tracer: tracer.as_ref(),
                 context: TraceContext::default(),
                 steering: None,
-                subagent_status_renderer: None,
+                subagent_status_renderer: children_available
+                    .then_some(&subagent_status_renderer as &dyn trogonai_harness_types::SubagentStatusRenderer),
                 model_call: None,
                 adoptions: None,
                 history_recovery: None,
@@ -495,6 +502,37 @@ struct AgentTurn<'a> {
 struct Catalog {
     model: ModelId,
     capabilities: Capabilities,
+}
+
+struct TerminalSubagentStatusRenderer<'a> {
+    catalog: &'a Catalog,
+}
+
+impl trogonai_harness_types::SubagentStatusRenderer for TerminalSubagentStatusRenderer<'_> {
+    fn render<'buf>(&self, buf: &'buf mut [u8], status: &trogonai_harness_types::SubagentStatus) -> &'buf str {
+        let model_supports_effort = ModelId::new(&status.model)
+            .map(|model| self.catalog.available(&model).reasoning().is_supported())
+            .unwrap_or(false);
+        let line = build_session_status_line(
+            &status.model,
+            &status.effort,
+            model_supports_effort,
+            StatuslineItems {
+                workspace_label: "",
+                git_branch: None,
+                sandbox_label: None,
+                context_used: status.input_tokens,
+                context_total: status.context_window,
+                session_title: status.session_title.as_deref(),
+                plan_limit: None,
+            },
+            SUBAGENT_STATUS_WIDTH,
+            buf.len(),
+        );
+        let end = line.len().min(buf.len());
+        buf[..end].copy_from_slice(&line.as_bytes()[..end]);
+        std::str::from_utf8(&buf[..end]).unwrap_or("")
+    }
 }
 impl CapabilityResolver for Catalog {
     fn available(&self, model: &ModelId) -> Capabilities {
@@ -637,6 +675,10 @@ impl AgentTurn<'_> {
 
     async fn uses_shared_dispatch(&self, call: &ToolCall) -> bool {
         if call.name.as_str() == "lsp" && self.runtime.language.is_some() {
+            return true;
+        }
+        if call.name.as_str() == trogonai_harness_tools::run_script::SCRIPT_TOOL_NAME && self.runtime.scripts.is_some()
+        {
             return true;
         }
         if self.runtime.mcp.is_none() {
@@ -924,7 +966,13 @@ impl ToolExecutor for AgentTurn<'_> {
         {
             let context = self.call_context(request.call.id.clone());
             return children
-                .execute(&request, &context, self.runtime.interaction.as_ref(), &self.registry)
+                .execute(
+                    &request,
+                    &context,
+                    self.runtime.interaction.as_ref(),
+                    &self.registry,
+                    &self.feedback,
+                )
                 .await;
         }
         if request.call.name.as_str() == "ask_user_question" {
@@ -1255,7 +1303,6 @@ impl trogonai_harness_tooling::DynamicToolCatalog for BrokerCatalog<'_> {
 fn register_mcp_tools(
     registry: &mut Registry,
     broker: &Arc<trogonai_harness_guest_backend::terminal_backend::WitMcpBroker>,
-    code_mode: bool,
 ) -> Result<(), String> {
     let catalog: Arc<dyn trogonai_harness_mcp::runtime::DynamicToolCatalog> = broker.clone();
     #[allow(
@@ -1272,16 +1319,13 @@ fn register_mcp_tools(
     )]
     let select = Arc::new(trogonai_harness_tools::mcp_meta::McpSelectToolTool::new().selecting(catalog));
     registry.register(select).map_err(|error| error.to_string())?;
-    // Code mode: a program the model writes runs in the host's sandbox, and each
-    // call it makes is decided like a direct one. Offered only when the turn's
-    // host carries the sandbox, and only here, beside a broker: every other tool
-    // the terminal holds is the embedder's or needs the terminal's own executor,
-    // so none is one a program may call.
-    if code_mode {
-        let reach = trogonai_harness_tools::run_script::ScriptReach::of(registry, |_| true, true);
-        if let Some(script) = trogonai_harness_tools::run_script::RunScriptTool::reaching(&reach) {
-            registry.register(Arc::new(script)).map_err(|error| error.to_string())?;
-        }
+    Ok(())
+}
+
+fn register_code_mode(registry: &mut Registry, mcp: bool) -> Result<(), String> {
+    let reach = trogonai_harness_tools::run_script::ScriptReach::of(registry, |_| true, mcp);
+    if let Some(script) = trogonai_harness_tools::run_script::RunScriptTool::reaching(&reach) {
+        registry.register(Arc::new(script)).map_err(|error| error.to_string())?;
     }
     Ok(())
 }

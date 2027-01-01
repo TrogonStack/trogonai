@@ -1,10 +1,10 @@
 use buffa::MessageField;
 use trogon_decider::{EventData, EventDecode as _, EventDecodeOutcome, EventEncode as _, EventType as _, Evolve as _};
-use trogonai_proto::connections::types::v1alpha1::ConnectionId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1 as v1;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
+use trogonai_policy_proto::connection_permissions::v1alpha1 as v1;
 
 use super::{
     ConnectionPermissionEvent, ConnectionPermissionEvolveError, ConnectionPermissionState, ConnectionPermissionStreamId,
@@ -185,7 +185,7 @@ fn workload_policy_requires_a_purpose_and_agent_policy_forbids_it() {
 
     let mut agent_subject = subject("agent-1");
     agent_subject.subject = Some(policy_subject::Subject::AgentId(Box::new(
-        trogonai_proto::agents::agents::v1alpha1::AgentId {
+        trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId {
             value: "agent-1".to_owned(),
         },
     )));

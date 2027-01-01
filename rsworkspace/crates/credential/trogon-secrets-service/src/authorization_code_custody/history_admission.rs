@@ -15,24 +15,22 @@ use sha2::{Digest as _, Sha256};
 use trogon_connector_control::authorization_attempts::{AttemptStore, AuthorizationAttemptState};
 use trogon_connector_control::consent_redirect::{AuthorizationMetadata, AuthorizationMetadataSource};
 use trogon_connector_control::runtime::ConnectorRuntime;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{AuthorizationAttemptPhase, AuthorizationRequest};
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, OAuthProfile, PkceRequirement,
-    ScopeNormalization, ScopeOmission, o_auth_profile,
-};
-use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
-use trogonai_proto::connections::provider_apps::v1alpha1::{
-    ProviderAppLifecycle, ProviderAppOrigin, provider_app_kind,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptRef, ClientAuthenticationMethod, ConnectorReleaseRef, Digest, ProjectResourceParent,
     ProviderAppRef, ProviderScope, provider_app_parent,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::secrets::credentials::v1alpha1::CredentialKind;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{AuthorizationAttemptPhase, AuthorizationRequest};
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_connections_proto::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, OAuthProfile, PkceRequirement,
+    ScopeNormalization, ScopeOmission, o_auth_profile,
+};
+use trogonai_connections_proto::provider_apps::state::v1alpha1::ProviderApp;
+use trogonai_connections_proto::provider_apps::v1alpha1::{ProviderAppLifecycle, ProviderAppOrigin, provider_app_kind};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::CredentialKind;
 
 pub use super::admission::AttemptSourceError;
 use super::admission::{

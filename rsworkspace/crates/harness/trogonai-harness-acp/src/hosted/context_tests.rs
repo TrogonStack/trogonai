@@ -38,17 +38,39 @@ struct Turn {
 
 impl Turn {
     fn start(window: usize, options: Value, script: ScriptedTransport) -> Self {
+        Self::with_policy(window, options, script, None)
+    }
+
+    fn with_policy(
+        window: usize,
+        options: Value,
+        script: ScriptedTransport,
+        policy: Option<Arc<dyn HostedPolicy>>,
+    ) -> Self {
         let protocol = if options["jsonResponses"] == true {
             "openai-responses"
         } else {
             "openai-chat-completions"
         };
+        Self::start_with_protocol(window, options, script, protocol, policy)
+    }
+
+    fn start_with_protocol(
+        window: usize,
+        options: Value,
+        script: ScriptedTransport,
+        protocol: &str,
+        policy: Option<Arc<dyn HostedPolicy>>,
+    ) -> Self {
         let registry = Registry::parse_json(&json!({"localproxy":{
             "protocol":protocol,"base_url":"http://127.0.0.1:8123/v1",
             "auth":{"type":"bearer","env":"TROGONAI_HOSTED_PROXY_KEY"},
             "model_metadata":{"hosted-model":{"context_window":window,"max_output_tokens":256,"supports_tool_use":true}}
         }}).to_string()).unwrap();
-        let route = HostedRoute::new(registry, Credential::new("fixture").unwrap()).unwrap();
+        let mut route = HostedRoute::new(registry, Credential::new("fixture").unwrap()).unwrap();
+        if let Some(policy) = policy {
+            route = route.with_policy(policy);
+        }
         let frames = Collected::default();
         let proxy = Arc::new(script);
         let mut host = server_host();
@@ -130,6 +152,52 @@ impl Turn {
     fn body(&self, index: usize) -> Value {
         serde_json::from_slice(self.proxy.sent()[index].body.as_deref().unwrap()).unwrap()
     }
+}
+
+fn assert_refusal(protocol: &str, reply: ScriptedReply, expected: &str) {
+    let mut turn = Turn::start_with_protocol(
+        4096,
+        json!({"version":1,"maxSteps":1}),
+        ScriptedTransport::new().answering(reply),
+        protocol,
+        None,
+    );
+    turn.approve(1);
+    assert_eq!(turn.proxy.sent().len(), 1);
+    assert_eq!(turn.last()["error"]["data"]["code"], expected);
+}
+
+#[test]
+fn hosted_refusal_recognizes_only_explicit_billing_errors_on_messages_402() {
+    let billing = br#"{"type":"error","error":{"type":"billing_error","message":"Billing issue."}}"#;
+    let other = br#"{"type":"error","error":{"type":"other","message":"billing_error"}}"#;
+    assert_refusal(
+        "anthropic-messages",
+        ScriptedReply::new(402).body(billing),
+        "PROVIDER_QUOTA_EXHAUSTED",
+    );
+    assert_refusal(
+        "anthropic-messages",
+        ScriptedReply::new(402).body(other),
+        "PROVIDER_HTTP_ERROR",
+    );
+}
+
+#[test]
+fn hosted_refusal_requires_a_complete_quota_body_at_the_byte_limit() {
+    let mut quota = br#"{"error":{"code":"insufficient_quota"}}"#.to_vec();
+    quota.resize(64 * 1024, b' ');
+    // A long retry window ends the turn without waiting on the fixture's pending timer.
+    let refusal = ScriptedReply::new(429).header("retry-after", "3600");
+    let complete = refusal.clone().body(&quota);
+    let oversized = refusal.chunks([quota.into(), " ".into()]);
+    assert_refusal("openai-chat-completions", complete.clone(), "PROVIDER_QUOTA_EXHAUSTED");
+    assert_refusal("openai-chat-completions", oversized, "PROVIDER_RATE_LIMITED");
+    assert_refusal(
+        "openai-chat-completions",
+        complete.failing_body(HttpError::StreamStalled),
+        "PROVIDER_RATE_LIMITED",
+    );
 }
 
 fn completion(delta: Value, finish: &str) -> ScriptedReply {
@@ -258,7 +326,7 @@ fn hosted_overflow_needs_a_new_valid_approval_and_stops_after_one_retry() {
     exhausted.approve(1);
     exhausted.approve(2);
     assert_eq!(exhausted.proxy.sent().len(), 2);
-    assert_eq!(exhausted.last()["error"]["data"]["code"], "PROVIDER_INVALID_REQUEST");
+    assert_eq!(exhausted.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
 }
 
 #[test]
@@ -290,7 +358,7 @@ fn hosted_history_is_whole_by_default_and_an_oversized_live_suffix_is_never_clip
     let mut turn = Turn::start(4096, settings.clone(), ScriptedTransport::new().answering(overflow()));
     turn.approve(1);
     assert_eq!(turn.proxy.sent().len(), 1);
-    assert_eq!(turn.last()["error"]["data"]["code"], "PROVIDER_INVALID_REQUEST");
+    assert_eq!(turn.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
     settings["history"][0]["text"] = json!("old ".repeat(5000));
     let mut over = Turn::start(4096, settings, ScriptedTransport::new());
     over.approve(1);
@@ -316,7 +384,7 @@ fn hosted_overflow_cannot_discard_unanswered_history_or_retry_a_request_without_
     turn.approve(1);
     assert_eq!(turn.proxy.sent().len(), 1);
     assert!(turn.body(0).to_string().contains("Pending question"));
-    assert_eq!(turn.last()["error"]["data"]["code"], "PROVIDER_INVALID_REQUEST");
+    assert_eq!(turn.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
 }
 
 fn tool_request() -> ScriptedReply {
@@ -364,7 +432,7 @@ fn hosted_overflow_after_a_live_tool_does_not_repeat_the_model_or_dispatch() {
     assert_eq!(turn.proxy.sent().len(), 2);
     assert!(turn.body(1).to_string().contains("Completed"));
     let failure = &turn.last()["error"]["data"];
-    assert_eq!(failure["code"], "PROVIDER_INVALID_REQUEST");
+    assert_eq!(failure["code"], "CONTEXT_CAPACITY_EXCEEDED");
     assert_eq!(failure["hosted"]["omittedHistoryMessages"], 2);
     assert_eq!(failure["hosted"]["toolBatches"][0][0]["outcome"], "succeeded");
 }
@@ -442,4 +510,164 @@ fn hosted_context_retry_at_max_steps_has_two_approvals_two_posts_and_one_tool_di
             "_libtrogonai/tool_call",
         ]
     );
+}
+
+struct Advisor {
+    budget: Option<u64>,
+    recovery: RecoveryAdvice,
+    offered: Mutex<Vec<(u16, u32)>>,
+}
+
+impl HostedPolicy for Advisor {
+    fn history_budget(&self, _: u64, _: u32) -> Option<u64> {
+        self.budget
+    }
+
+    fn recover_overflow(&self, status: u16, removable: u32) -> RecoveryAdvice {
+        self.offered.lock().unwrap().push((status, removable));
+        self.recovery
+    }
+}
+
+fn advisor(budget: Option<u64>, recovery: RecoveryAdvice) -> Arc<Advisor> {
+    Arc::new(Advisor {
+        budget,
+        recovery,
+        offered: Mutex::default(),
+    })
+}
+
+#[test]
+fn hosted_policy_cannot_enable_fitting_or_widen_the_native_budget() {
+    for budget in [None, Some(u64::MAX)] {
+        let policy = advisor(budget, RecoveryAdvice::RetryShorter);
+        let mut denied = Turn::with_policy(4096, options(), ScriptedTransport::new(), Some(policy.clone()));
+        denied.approve(1);
+        assert!(!denied.has_approval());
+        assert!(denied.proxy.sent().is_empty());
+        assert_eq!(denied.last()["result"]["stopReason"], "refusal");
+
+        let mut whole = options();
+        whole["autoFitContext"] = json!(false);
+        let mut turn = Turn::with_policy(
+            4096,
+            whole,
+            ScriptedTransport::new().answering(overflow()),
+            Some(policy.clone()),
+        );
+        turn.approve(1);
+        assert_eq!(turn.proxy.sent().len(), 1);
+        assert!(turn.body(0).to_string().contains("Old question"));
+        assert!(policy.offered.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn hosted_policy_zero_budget_keeps_unanswered_input_corrections_and_full_export() {
+    let mut settings = options();
+    settings["history"][4]["isError"] = json!(false);
+    settings["history"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"role":"user","text":"Pending"}));
+    let policy = advisor(Some(0), RecoveryAdvice::RetryShorter);
+    let mut turn = Turn::with_policy(
+        4096,
+        settings.clone(),
+        ScriptedTransport::new().answering(success()),
+        Some(policy),
+    );
+    turn.answer("_libtrogonai/before_model_call", 1, json!({"messages":["Correction"]}));
+    let body = turn.body(0);
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[1]["content"], "Pending");
+    assert_eq!(messages[2]["content"], "Current question");
+    assert_eq!(messages[3]["content"], "Correction");
+    let metadata = &turn.last()["result"]["_meta"]["libtrogonai"]["hosted"];
+    assert_eq!(metadata["omittedHistoryMessages"], 6);
+    assert_eq!(
+        &metadata["history"].as_array().unwrap()[..7],
+        settings["history"].as_array().unwrap()
+    );
+}
+
+#[test]
+fn hosted_policy_sees_only_confirmed_opening_overflow_and_cannot_repeat_an_effect() {
+    let policy = advisor(Some(2048), RecoveryAdvice::Stop);
+    let mut denied = Turn::with_policy(
+        4096,
+        options(),
+        ScriptedTransport::new().answering(overflow()),
+        Some(policy.clone()),
+    );
+    denied.approve(1);
+    assert_eq!(denied.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
+    assert_eq!(denied.proxy.sent().len(), 1);
+    assert_eq!(*policy.offered.lock().unwrap(), [(400, 6)]);
+
+    let policy = advisor(Some(2048), RecoveryAdvice::RetryShorter);
+    let mut uncertain = Turn::with_policy(
+        4096,
+        options(),
+        ScriptedTransport::new().refusing(HttpError::Transport {
+            message: "context_length_exceeded".to_owned(),
+            possibly_delivered: true,
+        }),
+        Some(policy.clone()),
+    );
+    uncertain.approve(1);
+    assert_eq!(uncertain.proxy.sent().len(), 1);
+    assert_eq!(uncertain.last()["error"]["data"]["code"], "PROVIDER_OUTCOME_UNKNOWN");
+
+    let mut settings = options();
+    settings["maxSteps"] = json!(2);
+    let mut acted = Turn::with_policy(
+        4096,
+        settings,
+        ScriptedTransport::new().answering(tool_request()).answering(overflow()),
+        Some(policy.clone()),
+    );
+    acted.approve(1);
+    answer_tool(&mut acted);
+    acted.approve(2);
+    assert_eq!(acted.proxy.sent().len(), 2);
+    assert_eq!(acted.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
+    assert!(policy.offered.lock().unwrap().is_empty());
+}
+
+#[test]
+fn hosted_policy_cannot_reuse_a_responses_parent_after_shedding_its_prefix() {
+    let mut settings = options();
+    settings["jsonResponses"] = json!(true);
+    settings["responseScope"] = json!("turn");
+    settings["history"] = json!([]);
+    let script = || {
+        ScriptedTransport::new().answering(ScriptedReply::json(
+        r#"{"id":"resp_ok","status":"completed","store":true,"output":[{"type":"message","role":"assistant","id":"msg_ok","phase":"final_answer","content":[{"type":"output_text","text":"Done."}]}]}"#,
+    ))
+    };
+    let policy = advisor(Some(2048), RecoveryAdvice::RetryShorter);
+    let mut opening = Turn::with_policy(4096, settings.clone(), script(), Some(policy));
+    opening.answer(
+        "_libtrogonai/before_model_call",
+        1,
+        json!({"messages":[],"responses":{"store":true,"expiresAt":4102444800_u64}}),
+    );
+    let metadata = &opening.last()["result"]["_meta"]["libtrogonai"]["hosted"];
+    assert_eq!(metadata["history"][1]["phase"], "final_answer");
+    assert_eq!(metadata["responseCheckpoint"]["responseId"], "resp_ok");
+    settings["history"] = metadata["history"].clone();
+    let grant = json!({"messages":[],"responses":{"store":false,"parent":metadata["responseCheckpoint"]}});
+
+    let mut whole = Turn::start(4096, settings.clone(), script());
+    whole.answer("_libtrogonai/before_model_call", 1, grant.clone());
+    assert_eq!(whole.body(0)["previous_response_id"], "resp_ok");
+
+    let policy = advisor(Some(0), RecoveryAdvice::RetryShorter);
+    let mut compact = Turn::with_policy(4096, settings, script(), Some(policy.clone()));
+    compact.answer("_libtrogonai/before_model_call", 1, grant);
+    assert_eq!(compact.last()["error"]["data"]["code"], "PROVIDER_INVALID_REQUEST");
+    assert!(compact.proxy.sent().is_empty());
+    assert!(policy.offered.lock().unwrap().is_empty());
 }

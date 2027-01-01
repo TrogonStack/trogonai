@@ -1,4 +1,4 @@
-use trogonai_proto::files::imports::v1alpha1;
+use trogonai_files_proto::imports::v1alpha1;
 
 use super::*;
 

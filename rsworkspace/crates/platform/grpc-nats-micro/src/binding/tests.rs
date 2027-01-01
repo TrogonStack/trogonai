@@ -1,5 +1,5 @@
 use trogon_nats::subject_conformance::SubjectViolationError;
-use trogonai_proto::nats::micro::v1alpha1::{MethodOptions, ServiceOptions, SubjectLayout};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{MethodOptions, ServiceOptions, SubjectLayout};
 
 use super::{BindingError, SelectionError, ServiceBinding};
 use crate::discovery_metadata::DiscoveryMetadata;

@@ -7,7 +7,7 @@ use board_domain::{
 };
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
-use trogonai_proto::board::requests::v1;
+use trogonai_board_coordination_proto::requests::v1;
 
 pub(crate) fn reply_id(action: &ThreadAction) -> Option<&str> {
     match action {

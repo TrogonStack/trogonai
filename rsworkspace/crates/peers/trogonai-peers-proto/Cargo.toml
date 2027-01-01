@@ -1,0 +1,20 @@
+[package]
+name = "trogonai-peers-proto"
+version = "0.1.0"
+edition = "2024"
+description = "Generated peer protobuf types and their event codec"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+serde = { workspace = true }
+trogon-decider-codec = { workspace = true, features = ["persistence", "protobuf"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+trogon-decider-runtime = { workspace = true }
