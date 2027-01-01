@@ -4,15 +4,11 @@ use super::{egress, issuance::Issuance};
 use async_nats::jetstream;
 use std::sync::Arc;
 use trogon_connector_control::connection_grants::ConnectionGrantReader;
-use trogonai_proto::{
-    connections::{
-        audit::v1alpha1::{DelegatedUse, ModelInferenceUse},
-        grants::state::v1alpha1::ConnectionGrant,
-        types::v1alpha1::{PrincipalId, ProviderAppId},
-    },
-    policy::connection_permissions::v1alpha1::WorkloadPurpose,
-    secrets::broker::v1alpha1::{AcquisitionEvidence, acquisition_method::Method},
-};
+use trogonai_connection_audit_proto::audit::v1alpha1::{DelegatedUse, ModelInferenceUse};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{PrincipalId, ProviderAppId};
+use trogonai_connections_proto::grants::state::v1alpha1::ConnectionGrant;
+use trogonai_credential_broker_proto::v1alpha1::{AcquisitionEvidence, acquisition_method::Method};
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 
 pub(super) struct Release {
     pub js: jetstream::Context,

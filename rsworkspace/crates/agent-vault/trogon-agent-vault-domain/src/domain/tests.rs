@@ -30,15 +30,25 @@ fn text_ids_round_trip_through_proto() {
     assert!(!id.matches(&ProfileId::parse("profile_2").unwrap().to_proto()));
 }
 
-/// The vector the console bridge derives vault ids with. Changing the
-/// derivation breaks every stored vault id, so this must never change.
+/// Changing the derivation breaks every stored vault id, so this must never change.
 #[test]
 fn the_vault_id_of_an_owner_is_pinned() {
     let project = ProjectId::parse("project-1").unwrap();
     let owner = PrincipalId::parse("alice").unwrap();
     assert_eq!(
-        VaultId::for_owner(&project, &owner).as_str(),
-        "vlt_811204f1-c169-5a92-9c7b-e6706fb4d644"
+        VaultId::derive(&project, &owner).as_str(),
+        "vlt_79321af0-ce2b-5ab4-9c30-b852400918ab"
+    );
+}
+
+/// Changing the derivation would grant every live grant again on an empty stream.
+#[test]
+fn the_grant_id_of_a_use_is_pinned() {
+    let item = ItemId::parse("itm_018f0000-0000-7000-8000-000000000001").unwrap();
+    let agent = AgentId::parse("agent_9").unwrap();
+    assert_eq!(
+        GrantId::derive(&item, UseKind::LoginSignIn, &agent).as_str(),
+        "grt_c993aa63-c6ef-5697-8e19-2cdb223c6737"
     );
 }
 
@@ -46,11 +56,11 @@ fn the_vault_id_of_an_owner_is_pinned() {
 fn uuid_ids_check_their_version() {
     let project = ProjectId::parse("project_1").unwrap();
     let owner = PrincipalId::parse("person_1").unwrap();
-    let vault = VaultId::for_owner(&project, &owner);
-    assert_eq!(vault, VaultId::for_owner(&project, &owner));
+    let vault = VaultId::derive(&project, &owner);
+    assert_eq!(vault, VaultId::derive(&project, &owner));
     assert_ne!(
         vault,
-        VaultId::for_owner(&project, &PrincipalId::parse("person_2").unwrap())
+        VaultId::derive(&project, &PrincipalId::parse("person_2").unwrap())
     );
     assert_eq!(VaultId::parse(vault.as_ref()).unwrap(), vault);
     assert!(matches!(VaultId::parse("not-a-uuid"), Err(UuidIdError::NotUuid { .. })));
@@ -91,12 +101,12 @@ fn uuid_ids_use_typed_object_ids_at_wire_boundaries() {
 fn grant_ids_follow_item_agent_and_use() {
     let item = ItemId::from_uuid(uuid::Uuid::now_v7()).unwrap();
     let agent = AgentId::parse("agent_9").unwrap();
-    let a = GrantId::for_use(&item, &agent, UseKind::LoginSignIn);
-    assert_eq!(a, GrantId::for_use(&item, &agent, UseKind::LoginSignIn));
-    assert_ne!(a, GrantId::for_use(&item, &agent, UseKind::EnvironmentBind));
+    let a = GrantId::derive(&item, UseKind::LoginSignIn, &agent);
+    assert_eq!(a, GrantId::derive(&item, UseKind::LoginSignIn, &agent));
+    assert_ne!(a, GrantId::derive(&item, UseKind::EnvironmentBind, &agent));
     assert_ne!(
         a,
-        GrantId::for_use(&item, &AgentId::parse("agent_8").unwrap(), UseKind::LoginSignIn)
+        GrantId::derive(&item, UseKind::LoginSignIn, &AgentId::parse("agent_8").unwrap())
     );
 }
 
@@ -291,4 +301,19 @@ fn origins_are_bare_https_or_local_http_in_canonical_form() {
     assert!(matches!(Origin::parse("").unwrap_err(), OriginError::Text(_)));
     let site = Website::parse("login.example.com").unwrap();
     assert_eq!(Origin::of_website(&site).as_str(), "https://login.example.com");
+}
+
+/// Ids whose text holds a slash must not run into the field beside them.
+#[test]
+fn a_slash_in_an_id_does_not_move_a_field_boundary() {
+    let project = |raw: &str| ProjectId::parse(raw).unwrap();
+    let owner = |raw: &str| PrincipalId::parse(raw).unwrap();
+    assert_ne!(
+        VaultId::derive(&project("a/b"), &owner("c")),
+        VaultId::derive(&project("a"), &owner("b/c"))
+    );
+    assert_ne!(
+        VaultId::derive(&project("ab"), &owner("c")),
+        VaultId::derive(&project("a"), &owner("bc"))
+    );
 }

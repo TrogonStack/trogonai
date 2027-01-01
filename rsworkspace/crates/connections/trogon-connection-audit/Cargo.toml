@@ -23,8 +23,13 @@ tokio = { workspace = true, features = ["time"] }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
-trogonai-proto = { workspace = true, features = ["credential-broker", "files"] }
+trogonai-base-proto = { workspace = true }
+trogonai-connection-audit-proto = { workspace = true }
+trogonai-connection-types-proto = { workspace = true }
+trogonai-identity-proto = { workspace = true }
+trogonai-policy-proto = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogonai-session-references-proto = { workspace = true }

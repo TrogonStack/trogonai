@@ -17,12 +17,15 @@ use trogon_decider_runtime::{CommandId, Event, StreamEvent, StreamPosition};
 use trogon_nats::jetstream::JetStreamPublishMessage;
 use trogon_secret_store::StaticSecretStore;
 use trogon_std::SecretString;
-use trogonai_proto::model_access::provider_credentials::v1alpha1::{
+use trogonai_model_access_proto::provider_credentials::v1alpha1::{
     ProviderCredentialActivated, ProviderCredentialWriteRequested,
 };
 
 use super::constants::{STREAM, SUBJECTS};
-use super::{Error, plan::Authorized};
+use super::{
+    Error,
+    plan::{Authorized, SlotOrigin},
+};
 use crate::TenantAccount;
 
 /// Protected Model Access history shared by custody enrollment and release.
@@ -39,17 +42,19 @@ enum State {
 }
 
 struct SlotEvents {
+    tenant: TenantAccount,
+    key: CredentialKey,
+    command: CommandId,
     subject: StreamSubject,
     correlation: AuditCorrelationId,
-    requested: Event,
     activated: Event,
 }
 
 impl SlotEvents {
-    fn new(tenant: &TenantAccount, key: &CredentialKey) -> Result<Self, Error> {
+    fn new(account: &TenantAccount, key: &CredentialKey) -> Result<Self, Error> {
         let owner_id = key.owner_id().as_str().to_owned();
         let credential_id = key.credential_id().to_string();
-        let tenant = tenant.as_str().to_owned();
+        let tenant = account.as_str().to_owned();
         let subject = StreamSubject::new(format!(
             "model-access.events.credentials.{}.{credential_id}",
             URL_SAFE_NO_PAD.encode(owner_id.as_bytes()),
@@ -57,17 +62,6 @@ impl SlotEvents {
         .map_err(|_| Error::Plan)?;
         let command = credential_id.parse::<CommandId>().map_err(|_| Error::Plan)?;
         let correlation = AuditCorrelationId::new(command.to_string()).map_err(|_| Error::Plan)?;
-        let requested = Event {
-            id: command.event_id(0),
-            r#type: ProviderCredentialWriteRequested::FULL_NAME.to_owned(),
-            content: ProviderCredentialWriteRequested {
-                owner_id: owner_id.clone(),
-                credential_id: credential_id.clone(),
-                tenant: tenant.clone(),
-            }
-            .encode_to_vec(),
-            headers: Default::default(),
-        };
         let activated = Event {
             id: command.event_id(1),
             r#type: ProviderCredentialActivated::FULL_NAME.to_owned(),
@@ -81,20 +75,67 @@ impl SlotEvents {
             headers: Default::default(),
         };
         Ok(Self {
+            tenant: account.clone(),
+            key: key.clone(),
+            command,
             subject,
             correlation,
-            requested,
             activated,
         })
     }
 
-    // Both events have exactly one canonical encoding for a given slot. Compare
+    /// The reservation. `origin` is absent only on slots reserved before the
+    /// event recorded what the credential id was derived from.
+    fn requested(&self, origin: Option<&SlotOrigin>) -> Event {
+        Event {
+            id: self.command.event_id(0),
+            r#type: ProviderCredentialWriteRequested::FULL_NAME.to_owned(),
+            content: ProviderCredentialWriteRequested {
+                owner_id: self.key.owner_id().as_str().to_owned(),
+                credential_id: self.key.credential_id().to_string(),
+                tenant: self.tenant.as_str().to_owned(),
+                identity_version: origin.map(|_| SlotOrigin::IDENTITY_VERSION.into()),
+                provider_id: origin.map(|origin| origin.provider_id.clone()),
+                base_url: origin.map(|origin| origin.base_url.clone()),
+                secret_ref: origin.map(|origin| origin.secret_ref.clone()),
+            }
+            .encode_to_vec(),
+            headers: Default::default(),
+        }
+    }
+
+    /// Whether `event` reserves this slot. A recorded origin has to derive the
+    /// slot's own credential id.
+    fn reserves(&self, event: &Event) -> bool {
+        if *event == self.requested(None) {
+            return true;
+        }
+        let Ok(recorded) = ProviderCredentialWriteRequested::decode_from_slice(&event.content) else {
+            return false;
+        };
+        let (Some(provider_id), Some(base_url), Some(secret_ref)) =
+            (recorded.provider_id, recorded.base_url, recorded.secret_ref)
+        else {
+            return false;
+        };
+        let origin = SlotOrigin {
+            provider_id,
+            base_url,
+            secret_ref,
+        };
+        *event == self.requested(Some(&origin))
+            && origin
+                .credential_id(&self.tenant, self.key.owner_id())
+                .is_ok_and(|id| id == *self.key.credential_id())
+    }
+
+    // Each event has one canonical encoding for a given slot and origin. Compare
     // the full envelopes to reject foreign identities, versions and extra fields.
     fn fold(&self, events: &[StreamEvent]) -> Result<State, Error> {
         match events {
-            [request] if request.event == self.requested => Ok(State::Pending),
+            [request] if self.reserves(&request.event) => Ok(State::Pending),
             [request, activation]
-                if request.event == self.requested
+                if self.reserves(&request.event)
                     && activation.event == self.activated
                     && request.stream_position < activation.stream_position =>
             {
@@ -158,7 +199,9 @@ impl History {
         F: std::future::Future<Output = Result<(), Error>> + Send,
     {
         let events = SlotEvents::new(&slot.tenant, &slot.key)?;
-        let position = self.append(events.subject.clone(), 0, events.requested).await?;
+        let position = self
+            .append(events.subject.clone(), 0, events.requested(Some(&slot.origin())))
+            .await?;
         // Withdrawal after reservation leaves a pending slot for the custodian.
         check().await?;
         let created = store

@@ -224,7 +224,7 @@ impl NativeConnectorStartup {
     /// Attaches code exchange to the existing Connector-owned attempt history for one project.
     pub async fn open_authorization_attempts(
         &self,
-        parent: &trogonai_proto::connections::types::v1alpha1::ProjectResourceParent,
+        parent: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
     ) -> Result<impl crate::authorization_code_custody::ConnectorAttemptReader + Clone + use<>, ConnectorAuthoritiesError>
     {
         self.config.open_authorization_attempts(parent).await
@@ -234,7 +234,7 @@ impl NativeConnectorStartup {
     pub async fn open_stage_authority(
         &self,
         tenant: crate::TenantAccount,
-        parent: trogonai_proto::connections::types::v1alpha1::ProjectResourceParent,
+        parent: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
     ) -> Result<impl crate::stage_custody::StageAuthority + Clone + use<>, ConnectorAuthoritiesError> {
         self.config.open_stage_authority(tenant, parent).await
     }
@@ -243,7 +243,7 @@ impl NativeConnectorStartup {
     pub async fn open_account_identity_authority<S>(
         &self,
         tenant: crate::TenantAccount,
-        parent: trogonai_proto::connections::types::v1alpha1::ProjectResourceParent,
+        parent: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
         stage: crate::stage_custody::StageStore<S>,
     ) -> Result<impl crate::account_identity::AccountIdentityAuthority + use<S>, ConnectorAuthoritiesError>
     where

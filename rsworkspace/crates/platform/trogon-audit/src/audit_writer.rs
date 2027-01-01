@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 use trogon_std::NowV7;
 use trogon_std::time::EpochClock;
-use trogonai_proto::platform::audit::v1::AuditClass;
+use trogonai_platform_audit_proto::v1::AuditClass;
 
 use crate::audit_sink::AuditSink;
 use crate::audit_unavailable_error::AuditUnavailableError;

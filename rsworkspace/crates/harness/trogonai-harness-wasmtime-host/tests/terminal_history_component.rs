@@ -183,7 +183,6 @@ async fn dialogue_with_journal(
     files: Option<MemoryFileSystem>,
     journal: Option<Arc<trogonai_harness_host::memory::MemoryJournalStore>>,
 ) -> anyhow::Result<String> {
-    let path = support::required_component("trogonai-term.wasm");
     let keys = Keys::default();
     let screen = Screen::default();
     let resumed_root = if resume {
@@ -207,6 +206,18 @@ async fn dialogue_with_journal(
             host.grant_journal_authority(grant);
         }
     }
+    drive_dialogue(host, keys, screen, turns, resume, files).await
+}
+
+async fn drive_dialogue(
+    host: HostState,
+    keys: Keys,
+    screen: Screen,
+    turns: &[(&str, &str)],
+    resume: bool,
+    files: Option<MemoryFileSystem>,
+) -> anyhow::Result<String> {
+    let path = support::required_component("trogonai-term.wasm");
     let configuration = if resume {
         br#"{"resume":"last","model":"rust/test1"}"#.to_vec()
     } else {
@@ -239,6 +250,48 @@ async fn dialogue_with_journal(
     person?;
     ran?;
     Ok(screen.text())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
+#[tokio::test]
+async fn an_isolated_terminal_retains_the_previous_exchange_without_native_stores() -> anyhow::Result<()> {
+    let provider = Arc::new(Answering::default());
+    let keys = Keys::default();
+    let screen = Screen::default();
+    let wasi = WasiCtx::builder()
+        .stdin(keys.clone())
+        .stdout(screen.clone())
+        .stderr(screen.clone())
+        .build();
+    let terminal = Arc::new(ScriptedTerminal {
+        keys: keys.clone(),
+        screen: screen.clone(),
+    });
+    let host = HostState::isolated_terminal(wasi, terminal)
+        .with_provider_service(support::host_provider_service(provider.clone()));
+    drive_dialogue(
+        host,
+        keys,
+        screen,
+        &[
+            ("first prompt", "remembered answer 1"),
+            ("second prompt", "remembered answer 2"),
+        ],
+        false,
+        None,
+    )
+    .await?;
+    let requests = provider.requests.lock().expect("requests");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        conversation(&requests[1]),
+        vec![
+            Message::user("first prompt"),
+            Message::assistant(Some("remembered answer 1".to_owned()), Vec::new()),
+            Message::user("second prompt"),
+        ]
+    );
+    Ok(())
 }
 
 fn scope() -> StoreScope {

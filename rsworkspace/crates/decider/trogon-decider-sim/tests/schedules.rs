@@ -11,10 +11,8 @@ use trogon_decider_sim::{
     StreamIdOutcome, WasmEngineConfig, WireEnvelope, assert_zero_imports,
 };
 use trogon_decider_wit::host::{self, CommandEnvelope};
-use trogonai_proto::content::v1alpha1 as content_v1alpha1;
-use trogonai_proto::scheduler::schedules::{
-    CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL, v1,
-};
+use trogonai_base_proto::trogon::content::v1alpha1 as content_v1alpha1;
+use trogonai_scheduler_proto::{CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL, v1};
 
 const BACKUP_SCHEDULE_ID: &str = "sch_0198be07-a384-79e1-a376-f250f9181be9";
 const BACKUP_STREAM_ID: &str = "0198be07a38479e1a376f250f9181be9";

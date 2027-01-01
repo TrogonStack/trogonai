@@ -1,4 +1,4 @@
-use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, ProxyBinding};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{ConnectionGrantRef, ProxyBinding};
 
 use super::{AcquisitionPort, AdmissionError, AdmittedInvocation, BrokerOnlyAcquisition, BrokerOnlyAcquisitionError};
 use crate::acquisition::VerifiedCredential;

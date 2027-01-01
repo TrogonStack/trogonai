@@ -48,6 +48,9 @@ relay:
     # A legacy single rule is enforced in addition to requiredClaims.
     requiredClaim: ""
     requireVerifiedEmail: false
+    # Set with clientId to also accept API bearer tokens issued for this audience. It must differ from
+    # clientId, and it cannot be combined with the rules above because API tokens would bypass them.
+    apiAudience: ""
   nats:
     url: ""
     credentialsSecret:

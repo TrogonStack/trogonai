@@ -1,3 +1,10 @@
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "this is test support that the local-console example also compiles, so the lint's test exemption misses it"
+    )
+)]
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,7 +38,7 @@ use trogon_nats::{
     test_support::TlsTestServer,
 };
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::connections::{
+use trogonai_connections_proto::{
     catalog::v1alpha1::{ApiDestination, CredentialInjection, ProxyProfile, api_destination, credential_injection},
     grants::v1alpha1::{ConnectionGrantTerms, connection_grant_terms},
 };

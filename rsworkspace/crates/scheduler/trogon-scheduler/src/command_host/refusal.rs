@@ -1,6 +1,6 @@
 use crate::{CreateScheduleDecideError, PauseScheduleError, RemoveScheduleError, ResumeScheduleError};
 use trogon_decider_nats_server::{FaultClass, status};
-use trogonai_proto::google::rpc::Status;
+use trogonai_base_proto::google::rpc::Status;
 
 pub(super) trait Refusal: std::error::Error {
     fn reason(&self) -> Option<&'static str>;

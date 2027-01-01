@@ -1,4 +1,4 @@
-use trogonai_proto::rex::v1::SessionCreated;
+use trogonai_rex_proto::v1::SessionCreated;
 
 use super::*;
 use crate::subjects::{BlockKey, EventKind, EventTarget, HostAlias, SessionKey};

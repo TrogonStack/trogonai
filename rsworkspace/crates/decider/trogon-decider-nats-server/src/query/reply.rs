@@ -8,7 +8,7 @@ use async_nats::HeaderMap;
 use buffa::Message as _;
 use std::error::Error as StdError;
 use trogon_decider_runtime::UnauthorizedError;
-use trogonai_proto::google::rpc::Status;
+use trogonai_base_proto::google::rpc::Status;
 
 use crate::constants::{
     CONTENT_TYPE_HEADER, ERROR_TEXT_TRUNCATION_MARK, MAX_ERROR_TEXT_BYTES, NATS_SERVICE_ERROR_CODE_HEADER,

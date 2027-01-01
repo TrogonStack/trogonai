@@ -14,8 +14,8 @@ use trogon_connector_control::catalog::PublishRelease;
 use trogon_connector_control::runtime::{ConnectorRuntime, KvAdminRequests};
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
 
 fn publish_release() -> PublishRelease {
     let definition = catalog_v1::ConnectorDefinition {
@@ -28,10 +28,12 @@ fn publish_release() -> PublishRelease {
             kind: catalog_v1::CredentialRoleKind::OauthTokenSet.into(),
             authentication_method: catalog_v1::AuthenticationMethod::OauthAuthorizationCode.into(),
         }],
-        egress_hosts: vec![trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost {
-            host: "api.example.invalid".to_owned(),
-            port: 443,
-        }],
+        egress_hosts: vec![
+            trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost {
+                host: "api.example.invalid".to_owned(),
+                port: 443,
+            },
+        ],
         ..Default::default()
     };
     let bytes = definition.encode_to_vec();

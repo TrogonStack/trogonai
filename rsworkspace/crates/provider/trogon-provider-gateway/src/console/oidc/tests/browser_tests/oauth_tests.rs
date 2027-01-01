@@ -167,6 +167,7 @@ async fn check_handoff(flow: CallbackMode) {
             sessions: sessions.clone(),
             oauth: Some(oauth),
         },
+        None,
         Relay {
             tenant: tenant.clone(),
             nats: NatsConfig::from_url(server.address()).with_tls(NatsTls::Disabled),

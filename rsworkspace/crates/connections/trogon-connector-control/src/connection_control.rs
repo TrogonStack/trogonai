@@ -8,18 +8,17 @@
 
 use control_v1::ControlFailureReason as Reason;
 use std::fmt::Write as _;
-use trogonai_proto::google::rpc::Code;
+use trogonai_base_proto::google::rpc::Code;
 
 use std::str::FromStr as _;
 
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::connections::state::v1alpha1::Connection;
-use trogonai_proto::connections::connections::v1alpha1 as connections_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
+use trogonai_connections_proto::connections::v1alpha1 as connections_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
 
 use crate::admin::{AdminContext, AdminError, AdminNamespace, Clock, SystemClock};
 use crate::admin_requests::{
@@ -549,7 +548,7 @@ impl ConnectionControlError {
         }
     }
 
-    pub fn canonical_code(&self) -> trogonai_proto::google::rpc::Code {
+    pub fn canonical_code(&self) -> trogonai_base_proto::google::rpc::Code {
         match self {
             ConnectionControlError::InvalidArgument(_) => Code::INVALID_ARGUMENT,
             ConnectionControlError::ResourceNotAvailable => Code::NOT_FOUND,
@@ -855,7 +854,7 @@ where
     async fn finish_disconnect(
         &self,
         claim: DisconnectClaim,
-        resource: &resources_v1::ConnectionResourceName,
+        resource: &types::ConnectionResourceName,
         parent: &types::ProjectResourceParent,
         connection_id: &types::ConnectionId,
         committed_revision: u64,
@@ -1181,7 +1180,7 @@ where
                     .ok_or_else(|| ConnectionControlError::Internal("stored disconnect has no receipt".to_owned()))?
             }
             AdminMutationPhase::Claimed | AdminMutationPhase::OutcomeUnknown => {
-                let resource = resources_v1::ConnectionResourceName {
+                let resource = types::ConnectionResourceName {
                     resource_parent: parent.clone().into(),
                     connection_id: types::ConnectionId {
                         value: record.claim.target.resource_id.clone(),
@@ -1368,7 +1367,7 @@ pub fn connection_status(
     cleanup_obligations.dedup();
 
     Ok(control_v1::ConnectionStatus {
-        resource: resources_v1::ConnectionResourceName {
+        resource: types::ConnectionResourceName {
             resource_parent: resource_parent.clone().into(),
             connection_id: connection_id.into(),
         }
@@ -1393,7 +1392,7 @@ fn timestamp(seconds: i64) -> buffa_types::google::protobuf::Timestamp {
 }
 
 fn request_target(
-    resource: &resources_v1::ConnectionResourceName,
+    resource: &types::ConnectionResourceName,
 ) -> Result<(types::ProjectResourceParent, types::ConnectionId), ConnectionControlError> {
     let parent = resource
         .resource_parent
@@ -1473,7 +1472,7 @@ fn claim_matches(
 
 fn accepted_receipt(
     request_id: &str,
-    resource: &resources_v1::ConnectionResourceName,
+    resource: &types::ConnectionResourceName,
     parent: &types::ProjectResourceParent,
     now: i64,
 ) -> control_v1::ControlRequestRecord {
@@ -1701,7 +1700,7 @@ fn check_issuance_window(
 
 fn decode_disconnect_response(
     bytes: &[u8],
-    resource: &resources_v1::ConnectionResourceName,
+    resource: &types::ConnectionResourceName,
 ) -> Result<control_v1::DisconnectResponse, ConnectionControlError> {
     let response = control_v1::DisconnectResponse::decode_from_slice(bytes)
         .map_err(|error| ConnectionControlError::Internal(error.to_string()))?;

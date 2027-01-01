@@ -8,32 +8,32 @@ use nkeys::{KeyPair, XKey};
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_decider_runtime::{InMemoryStore, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_std::EpochClock;
-use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorDefinition, CredentialInjection, CredentialRoleDefinition, CredentialRoleKind,
-    IdentityProbe, ProxyProfile, credential_injection,
-};
-use trogonai_proto::connections::connections::v1alpha1::AuthorizationRecord;
-use trogonai_proto::connections::control::v1alpha1::{
-    ControlAction, ControlMutation, ControlRequestId, ControlRequestPhase, ControlRequestRecord,
-};
-use trogonai_proto::connections::resources::v1alpha1::ConnectionResourceName;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionId, ConnectionOwner, ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef,
     CredentialBinding, CredentialRoleName, Digest, PrincipalId, ProjectOwner, ProjectResourceParent, ProviderAccount,
     ProviderAccountClaimId, ProviderSubjectKind, ProvisioningRef, connection_owner,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::material::v1alpha1::{
+use trogonai_connections_proto::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorDefinition, CredentialInjection, CredentialRoleDefinition, CredentialRoleKind,
+    IdentityProbe, ProxyProfile, credential_injection,
+};
+use trogonai_connections_proto::connections::v1alpha1::AuthorizationRecord;
+use trogonai_connections_proto::control::v1alpha1::{
+    ControlAction, ControlMutation, ControlRequestId, ControlRequestPhase, ControlRequestRecord,
+};
+use trogonai_credential_broker_proto::material::v1alpha1::{
     ProvisionStaticConnectionIntent, ProvisionStaticConnectionRequest, ReplaceStaticCredentialIntent,
     ReplaceStaticCredentialRequest, StaticCandidateReservation, StaticCredentialSubmission,
     static_candidate_reservation, static_credential_submission,
 };
-use trogonai_proto::secrets::broker::provisioning::v1alpha1::{
+use trogonai_credential_broker_proto::provisioning::v1alpha1::{
     QualificationStatus, QualifiedConnection, qualification_status,
 };
-use trogonai_proto::secrets::broker::v1alpha1::{BasicCredential, StaticCredentialKind};
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_credential_broker_proto::v1alpha1::{BasicCredential, StaticCredentialKind};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 use zeroize::Zeroizing;
 
 use super::reservation::{ReservationProof, candidate_secret_ref};
@@ -347,7 +347,7 @@ fn harness_with(
     let intent = ProvisionStaticConnectionIntent {
         parent: MessageField::some(project()),
         mutation: MessageField::some(ControlMutation {
-            request_id: MessageField::some(trogonai_proto::connections::control::v1alpha1::ControlRequestId {
+            request_id: MessageField::some(trogonai_connections_proto::control::v1alpha1::ControlRequestId {
                 value: REQUEST_ID.to_owned(),
             }),
             issued_at: MessageField::some(Timestamp {
@@ -427,7 +427,7 @@ fn harness_with(
 fn reviewed_release(kind: StaticCredentialKind) -> ReviewedStaticRelease {
     ReviewedStaticRelease {
         reference: release_ref(),
-        standing: trogonai_proto::connections::catalog::v1alpha1::ConnectorReleaseStanding::Published,
+        standing: trogonai_connections_proto::catalog::v1alpha1::ConnectorReleaseStanding::Published,
         definition: release_definition(kind),
     }
 }
@@ -706,7 +706,7 @@ async fn basic_is_refused_before_any_candidate_write() {
     assert_eq!(
         receipt.failure.as_option().map(|failure| failure.reason.as_known()),
         Some(Some(
-            trogonai_proto::connections::control::v1alpha1::ControlFailureReason::UnsupportedMethod
+            trogonai_connections_proto::control::v1alpha1::ControlFailureReason::UnsupportedMethod
         ))
     );
     let state = lock(&harness.state);
@@ -733,7 +733,7 @@ async fn replacement_reserves_a_fresh_candidate_and_replaces_only_that_binding()
             }),
         }),
         mutation: MessageField::some(ControlMutation {
-            request_id: MessageField::some(trogonai_proto::connections::control::v1alpha1::ControlRequestId {
+            request_id: MessageField::some(trogonai_connections_proto::control::v1alpha1::ControlRequestId {
                 value: REQUEST_ID.to_owned(),
             }),
             issued_at: MessageField::some(Timestamp {
@@ -813,7 +813,7 @@ async fn static_candidate_reservation_replays_decider_history_after_private_proo
         connector_release: MessageField::some(release_ref()),
         kind: StaticCredentialKind::ApiKey.into(),
         mutation: MessageField::some(ControlMutation {
-            request_id: MessageField::some(trogonai_proto::connections::control::v1alpha1::ControlRequestId {
+            request_id: MessageField::some(trogonai_connections_proto::control::v1alpha1::ControlRequestId {
                 value: REQUEST_ID.to_owned(),
             }),
             issued_at: MessageField::some(Timestamp {
@@ -851,7 +851,7 @@ async fn static_candidate_reservation_replays_decider_history_after_private_proo
             material: &material,
         },
     );
-    let mut receipt = trogonai_proto::connections::control::v1alpha1::ControlRequestRecord {
+    let mut receipt = trogonai_connections_proto::control::v1alpha1::ControlRequestRecord {
         phase: ControlRequestPhase::Accepted.into(),
         ..Default::default()
     };

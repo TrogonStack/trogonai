@@ -16,19 +16,19 @@ use super::acquisition::Acquisition;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_std::time::{EpochClock, SystemClock};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionRef, CredentialResourceParent, PrincipalId, ProjectResourceParent, credential_resource_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::state::v1alpha1::acquisition::Phase;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::state::v1alpha1::acquisition::Phase;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionEvidence, AcquisitionRef, acquisition_method, acquisition_purpose,
 };
-use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialConnectionSubject, CredentialKind, CredentialLifecycle, CredentialPurpose, credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::acquisition::read_acquisition;
 use super::admission::{
@@ -140,7 +140,7 @@ impl<T: InvocationEvidenceSource> InvocationEvidenceSource for Shared<T> {
 impl<T: GrantHistory> GrantHistory for Shared<T> {
     async fn grant(
         &self,
-        reference: &trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef,
+        reference: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
     ) -> Result<super::admission::GrantObservation, AdmissionError> {
         self.0.grant(reference).await
     }
@@ -149,7 +149,7 @@ impl<T: GrantHistory> GrantHistory for Shared<T> {
 impl<T: PermitHistory> PermitHistory for Shared<T> {
     async fn permit(
         &self,
-        reference: &trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef,
+        reference: &trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
     ) -> Result<super::admission::PermitObservation, AdmissionError> {
         self.0.permit(reference).await
     }
@@ -168,7 +168,7 @@ impl<T: ConnectionStandingSource> ConnectionStandingSource for Shared<T> {
     async fn standing(
         &self,
         tenant_id: &NodeId,
-        reference: &trogonai_proto::connections::types::v1alpha1::ConnectionRef,
+        reference: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
     ) -> Result<super::admission::ConnectionStanding, AdmissionError> {
         self.0.standing(tenant_id, reference).await
     }
@@ -538,7 +538,7 @@ where
         let connection = &standing.connection;
         if &connection.connection_ref != connection_ref
             || connection.stream_revision == 0
-            || connection.lifecycle != trogonai_proto::connections::connections::v1alpha1::ConnectionLifecycle::Active
+            || connection.lifecycle != trogonai_connections_proto::connections::v1alpha1::ConnectionLifecycle::Active
             || connection.authorization.authorization_generation != acceptance.authorization_generation
         {
             return Err(denied("role binding"));

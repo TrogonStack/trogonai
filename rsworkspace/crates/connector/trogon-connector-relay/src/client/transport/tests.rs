@@ -6,10 +6,10 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionGrantId, ConnectionGrantRef, InvocationId, ProjectResourceParent, ProxyBindingId,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 use crate::client::{RelayConfirmationKey, RelayFetch, RelayFetchClient};

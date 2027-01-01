@@ -17,23 +17,23 @@ use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 use trogon_std::NowV7;
-use trogonai_proto::connections::catalog::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ClientAuthenticationMethod, CredentialOperationId, Digest, Issuer, ProviderAppRef,
+};
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::catalog::v1alpha1::{
     AuthenticationMethod, ConnectorReleaseStanding, CredentialRoleKind, OAuthProfile, RefreshOmissionSemantics,
     ScopeOmission, o_auth_profile,
 };
-use trogonai_proto::connections::connections::v1alpha1::{ConnectionLifecycle, authentication};
+use trogonai_connections_proto::connections::v1alpha1::{ConnectionLifecycle, authentication};
 #[cfg(any(feature = "connector-authority", test))]
-use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
-use trogonai_proto::connections::provider_apps::v1alpha1::{
+use trogonai_connections_proto::provider_apps::state::v1alpha1::ProviderApp;
+use trogonai_connections_proto::provider_apps::v1alpha1::{
     AuthorizationServerDiscovery, ProviderAppKind, ProviderAppLifecycle, grant_client_app, provider_app_kind,
 };
-use trogonai_proto::connections::types::v1alpha1::{
-    ClientAuthenticationMethod, CredentialOperationId, Digest, Issuer, ProviderAppRef,
-};
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::secrets::broker::v1alpha1::acquisition_method;
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_credential_broker_proto::v1alpha1::acquisition_method;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
 
 use crate::broker::admission::{AdmissionError, ConnectionHistory, UnavailableFacts};
 use crate::broker::ports::{CustodyMaterialRequest, KeyPolicyRequest};

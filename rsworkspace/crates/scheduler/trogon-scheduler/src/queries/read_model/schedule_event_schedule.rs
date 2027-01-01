@@ -3,9 +3,9 @@ use std::time::Duration;
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use trogonai_proto::convert::{DurationConversionError, duration_from_std, timestamp_from_datetime};
-use trogonai_proto::google::r#type::TimeZone;
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_base_proto::convert::{DurationConversionError, duration_from_std, timestamp_from_datetime};
+use trogonai_base_proto::google::r#type::TimeZone;
+use trogonai_scheduler_proto::v1;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]

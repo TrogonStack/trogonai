@@ -1,7 +1,7 @@
 //! Conversions between principals and their stored protobuf form.
 
-use trogonai_proto::board::v1 as board_v1;
-use trogonai_proto::board::v1::__buffa::oneof::principal::Kind as PrincipalKind;
+use trogonai_board_proto::v1 as board_v1;
+use trogonai_board_proto::v1::__buffa::oneof::principal::Kind as PrincipalKind;
 
 use crate::board::{Principal, PrincipalId};
 

@@ -256,7 +256,7 @@ pub(crate) async fn rest(
 
 use async_nats::service::{Request as NatsRequest, ServiceExt};
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
-use trogonai_proto::{google::rpc::Status, nats::micro::v1alpha1::ServiceOptions};
+use trogonai_base_proto::{google::rpc::Status, trogon::nats::micro::v1alpha1::ServiceOptions};
 
 struct MicroCall<'a> {
     gateway: &'a Gateway,

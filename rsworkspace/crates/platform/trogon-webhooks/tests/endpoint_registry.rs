@@ -8,7 +8,7 @@ use trogon_webhooks::{
     AuthenticationMode, EndpointId, EndpointLookup, EndpointRegistration, EndpointStatus, NatsEndpointRegistry,
     ProjectId, TimestampTolerance, WebhookBodySize,
 };
-use trogonai_proto::gateway::webhooks::v1;
+use trogonai_gateway_proto::webhooks::v1;
 
 const ENDPOINT: &str = "67b82e3f-5c99-486b-b8a0-acdad9548e3d";
 

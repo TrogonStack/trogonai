@@ -5,8 +5,8 @@
 //! Session and Connection, so a policy evaluated for another scope cannot be
 //! replayed into this admission.
 
-use trogonai_proto::connections::grants::v1alpha1::connection_grant_terms;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject::Subject};
+use trogonai_connections_proto::grants::v1alpha1::connection_grant_terms;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject::Subject};
 
 use super::facts::{AdmissionError, EgressHolder, EgressObservation, EgressPolicyRecord, EgressScope};
 use super::ports::{EgressPolicyRecordSource, EgressPolicySource, EgressQuery};
@@ -78,7 +78,10 @@ impl EgressScope {
         })
     }
 
-    pub(super) fn permits_subject(&self, rule: &trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef) -> bool {
+    pub(super) fn permits_subject(
+        &self,
+        rule: &trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+    ) -> bool {
         match (&self.holder, rule.subject.as_option().and_then(|s| s.subject.as_ref())) {
             (EgressHolder::Workload(principal), Some(Subject::Workload(role))) => *role == principal.role,
             (EgressHolder::Session(_), Some(Subject::AgentId(_) | Subject::Node(_))) => true,

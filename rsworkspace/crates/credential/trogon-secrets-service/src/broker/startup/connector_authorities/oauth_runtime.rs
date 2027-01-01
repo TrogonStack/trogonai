@@ -3,8 +3,10 @@ use std::time::Duration;
 
 use trogon_secret_store::OpenBaoTokenSetMaterial;
 use trogon_std::time::SystemClock;
-use trogonai_proto::connections::types::v1alpha1::{CredentialResourceParent, credential_resource_parent};
-use trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    CredentialResourceParent, credential_resource_parent,
+};
+use trogonai_credential_broker_proto::v1alpha1::AcquisitionFailureReason;
 
 use crate::XkeySealer;
 use crate::broker::admission::{AdmissionLeaseState, SessionEgressContextSource};

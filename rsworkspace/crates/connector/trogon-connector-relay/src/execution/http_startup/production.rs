@@ -15,7 +15,7 @@ use trogon_connector_control::connection_grants::{ConnectionGrantReadError, Conn
 use trogon_connector_control::connection_permissions::{ConnectionPermissionReadError, ConnectionPermissionReader};
 use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
 use trogon_nats::{NatsConfig, RequestClient};
-use trogonai_proto::connections::types::v1alpha1::ProxyBinding;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBinding;
 
 use super::super::http_admission::{ConfirmationKeyring, WorkloadConfirmationKeySource};
 use super::{LiveAuthority, LiveAuthorityInputs, ProtectedBroker, RelayStartupError, ValidatedRelayStartup};

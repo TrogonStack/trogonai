@@ -3,14 +3,23 @@
 //! Native capability descriptors for the direct Rust SDK.
 
 mod constants;
+/// Explicit native loading of `contract-checker` WebAssembly components.
+pub mod contract;
 mod directories;
 mod file_tools;
 mod files;
+/// Explicit native loading of `status-hook` WebAssembly components.
+pub mod hooks;
 mod journal;
+/// Explicit native loading of `model-call-plugin` WebAssembly components.
+pub mod model_call;
 /// Explicit, bounded host-directory loading into SDK skill catalogs.
 pub mod skills;
 
+pub use contract::{ContractCheckerComponentError, LocalContractChecker};
+pub use hooks::{HookComponentError, LocalHooks};
 pub use journal::{JournalLimits, LocalJournal};
+pub use model_call::{LocalModelCall, ModelCallComponentError};
 pub use skills::{
     LoadedSkillDirectory, LocalSkills, SkillDirectoryDiagnostic, SkillDirectoryDiagnosticCause, SkillDirectoryError,
 };
@@ -113,6 +122,12 @@ pub struct LocalHost {
     workspace: PathBuf,
     sessions_root: Option<PathBuf>,
     skills: Option<trogonai_harness_sdk::skills::SkillCatalog>,
+    lifecycle_hooks: Option<trogonai_harness_sdk::hooks::HookRuntimeView>,
+    model_call_hook: Option<Arc<dyn trogonai_harness_sdk::model_call::ModelCallHook>>,
+    contract_checker: Option<trogonai_harness_sdk::contract::ContractCheckerOpener>,
+    task_contract: Option<trogonai_harness_sdk::contract::TaskContract>,
+    context_provider: Option<Arc<dyn trogonai_harness_sdk::context::ContextProvider>>,
+    search_provider: Option<Arc<dyn trogonai_harness_sdk::search::SearchProvider>>,
 }
 
 impl LocalHost {
@@ -139,6 +154,12 @@ impl LocalHost {
             workspace,
             sessions_root: None,
             skills: None,
+            lifecycle_hooks: None,
+            model_call_hook: None,
+            contract_checker: None,
+            task_contract: None,
+            context_provider: None,
+            search_provider: None,
         })
     }
 
@@ -152,23 +173,111 @@ impl LocalHost {
         self
     }
 
+    /// Explicitly attaches frozen lifecycle hooks to this profile.
+    #[must_use]
+    pub fn with_lifecycle_hooks(mut self, hooks: trogonai_harness_sdk::hooks::HookRuntimeView) -> Self {
+        self.lifecycle_hooks = Some(hooks);
+        self
+    }
+
+    /// Explicitly attaches a per-model-call policy hook to this profile.
+    #[must_use]
+    pub fn with_model_call_hook(mut self, hook: Arc<dyn trogonai_harness_sdk::model_call::ModelCallHook>) -> Self {
+        self.model_call_hook = Some(hook);
+        self
+    }
+
+    /// Explicitly attaches a bounded [`trogonai_harness_sdk::model_call::ModelCallPlugin`]
+    /// to this profile.
+    #[must_use]
+    pub fn with_model_call_plugin(mut self, plugin: trogonai_harness_sdk::model_call::ModelCallPlugin) -> Self {
+        self.model_call_hook = Some(plugin.hook(None));
+        self
+    }
+
+    /// Explicitly attaches a fixed task-contract checker to this profile.
+    #[must_use]
+    pub fn with_contract_checker(mut self, checker: Arc<dyn trogonai_harness_sdk::contract::ContractChecker>) -> Self {
+        self.contract_checker = Some(trogonai_harness_sdk::contract::fixed_contract_checker(checker));
+        self
+    }
+
+    /// Explicitly attaches a workspace-scoped task-contract checker opener to this profile.
+    #[must_use]
+    pub fn with_contract_checker_opener(
+        mut self,
+        opener: trogonai_harness_sdk::contract::ContractCheckerOpener,
+    ) -> Self {
+        self.contract_checker = Some(opener);
+        self
+    }
+
+    /// Explicitly holds sessions opened under this profile to `contract`.
+    #[must_use]
+    pub fn with_task_contract(mut self, contract: trogonai_harness_sdk::contract::TaskContract) -> Self {
+        self.task_contract = Some(contract);
+        self
+    }
+
+    /// Explicitly attaches a typed host-supplied project context provider.
+    #[must_use]
+    pub fn with_context_provider(mut self, provider: Arc<dyn trogonai_harness_sdk::context::ContextProvider>) -> Self {
+        self.context_provider = Some(provider);
+        self
+    }
+
+    /// Explicitly attaches a host-supplied web search provider and admits `web_search`.
+    #[must_use]
+    pub fn with_search_provider(mut self, provider: Arc<dyn trogonai_harness_sdk::search::SearchProvider>) -> Self {
+        self.search_provider = Some(provider);
+        self
+    }
+
     /// Describes the profile without opening native capabilities or running work.
     pub fn profile(self) -> Result<HostProfile, Error> {
         let canonical = self.sessions_root.is_some();
         let workspace = self.workspace.clone();
-        let skills = self.skills;
+        let Self {
+            workspace: factory_workspace,
+            sessions_root,
+            skills,
+            lifecycle_hooks,
+            model_call_hook,
+            contract_checker,
+            task_contract,
+            context_provider,
+            search_provider,
+        } = self;
         let factory = Rc::new(ReadOnlyNative {
-            workspace: self.workspace,
-            sessions_root: self.sessions_root,
+            workspace: factory_workspace,
+            sessions_root,
         });
-        let profile = if canonical {
+        let mut profile = if canonical {
             HostProfile::canonical_read_only(workspace, factory)?
         } else {
             HostProfile::volatile_read_only(workspace, factory)?
         };
-        match skills {
-            Some(catalog) => profile.with_skills(catalog),
-            None => Ok(profile),
+        if let Some(catalog) = skills {
+            profile = profile.with_skills(catalog)?;
         }
+        if let Some(hooks) = lifecycle_hooks {
+            profile = profile.with_lifecycle_hooks(hooks)?;
+        }
+        if let Some(hook) = model_call_hook {
+            profile = profile.with_model_call_hook(hook)?;
+        }
+        if let Some(opener) = contract_checker {
+            profile = profile.with_contract_checker_opener(opener)?;
+        }
+        if let Some(contract) = task_contract {
+            profile = profile.with_task_contract(contract)?;
+        }
+        if let Some(provider) = context_provider {
+            profile = profile.with_context_provider(provider)?;
+        }
+        if let Some(provider) = search_provider {
+            profile = profile.with_search_provider(provider)?;
+        }
+        Ok(profile)
     }
 }

@@ -1,7 +1,7 @@
 use std::fmt;
 
 use serde_json::{Map, Value};
-use trogonai_proto::connections::types::v1alpha1::McpToolName;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpToolName;
 
 pub(crate) fn validate_tool_name(tool: &McpToolName) -> Result<(), McpRequestError> {
     if tool.value.is_empty() {

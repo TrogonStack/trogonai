@@ -25,7 +25,7 @@ use trogon_secret_store::{
 };
 use trogon_semconv::{attribute, metric};
 use trogon_std::SecretString;
-use trogonai_proto::gateway::credentials::{CredentialEventPayloadError, CredentialStateSnapshotCase, state_v1, v1};
+use trogonai_gateway_proto::credentials::{CredentialEventPayloadError, CredentialStateSnapshotCase, state_v1, v1};
 
 use super::constants::CREDENTIAL_LOCK_STRIPES;
 use crate::constants::METER_NAME;

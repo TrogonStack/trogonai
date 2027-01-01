@@ -6,8 +6,8 @@ use buffa_types::google::protobuf::Any;
 use trogon_decider_nats::DuplicateWindow;
 use trogon_decider_runtime::AdmissionLimit;
 use trogon_semconv::attribute::DecisionOutcome;
-use trogonai_proto::decider::v1::DecideRequest;
-use trogonai_proto::google::rpc::{Code, ErrorInfo};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo};
+use trogonai_base_proto::trogonai::decider::v1::DecideRequest;
 
 use crate::config::ModuleStore;
 use crate::constants::{CONTENT_TYPE_HEADER, DEFAULT_EVENTS_STREAM, DEFAULT_SNAPSHOT_BUCKET, DEFAULT_SUBJECT_PREFIX};

@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 use trogon_decider_runtime::CommandError;
 use trogon_peer::EvolveError;
-use trogonai_proto::peers::PeerEventPayloadError;
+use trogonai_peers_proto::PeerEventPayloadError;
 
 pub type ExecutionError<DecisionError, ReadError, AppendError> = CommandError<
     DecisionError,

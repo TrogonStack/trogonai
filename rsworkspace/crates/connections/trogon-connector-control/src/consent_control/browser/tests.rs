@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 use crate::authorization_attempts::callback_gateway::{BrowserBindingKey, BrowserCookie};

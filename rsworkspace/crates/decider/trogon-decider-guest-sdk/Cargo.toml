@@ -29,4 +29,4 @@ wit-bindgen = { workspace = true }
 
 [dev-dependencies]
 trybuild = "1"
-trogonai-proto = { path = "../../platform/trogonai-proto", default-features = false, features = ["schedules"] }
+trogonai-scheduler-proto = { workspace = true }

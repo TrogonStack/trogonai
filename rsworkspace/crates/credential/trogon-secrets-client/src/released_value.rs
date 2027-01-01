@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use nkeys::XKey;
 use trogon_credential_domain::CredentialVersion;
 use trogon_std::SecretString;
-use trogonai_proto::secrets::exchange::v1alpha1::SealedAccess;
+use trogonai_secrets_exchange_proto::v1alpha1::SealedAccess;
 use zeroize::Zeroizing;
 
 use super::constants::{RELEASE_HOLD_BOUND, STATIC_VERSION_TAG};

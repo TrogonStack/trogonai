@@ -4,8 +4,11 @@ use trogonai_harness_types::external_observation::{ExternalObservation, Persiste
 use futures_executor::block_on;
 use trogonai_harness_host::Mode;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
+use trogonai_harness_types::context_note::{
+    CapturedRuntimeContext, ContextNote, ContextNoteKind, PersistedContextNote,
+};
 use trogonai_harness_types::execution::{ExecutionMemory, ToolExecutionStep};
-use trogonai_harness_types::history::{AssistantHistoryTurn, HistoryTurn};
+use trogonai_harness_types::history::{AssistantHistoryTurn, HistoryTurn, InterruptedHistoryTurn};
 use trogonai_harness_types::persisted_result::PersistedToolStatus;
 
 use super::*;
@@ -13,6 +16,7 @@ use crate::conversation_event::{
     ArtifactCompleteness, ConversationToolCall, ConversationToolResult, ConversationUser, FinalToolIdentity,
     ToolExecutionProvenance,
 };
+use crate::conversation_replay::{load_conversation_archive_from_text, replay_conversation_history};
 use crate::log::{create_managed_file, open_managed_file};
 use crate::log_markers::{EVENTS_FILE, OpenMode};
 
@@ -308,9 +312,6 @@ fn legacy_batches_refuse_partial_or_premature_coverage() {
 }
 
 fn turn_with_context() -> HistoryTurn {
-    use trogonai_harness_types::context_note::{
-        CapturedRuntimeContext, ContextNote, ContextNoteKind, PersistedContextNote,
-    };
     let mut turn = AssistantHistoryTurn::new(trogonai_harness_types::UserTurn::new("question"), "done");
     turn.execution.initial_runtime_context = Some(CapturedRuntimeContext {
         fixed: vec!["initial".into()],
@@ -337,7 +338,6 @@ fn turn_with_context() -> HistoryTurn {
 
 #[test]
 fn history_window_reopens_context_on_either_side_of_checkpoint_coverage() {
-    use crate::conversation_replay::{load_conversation_archive_from_text, replay_conversation_history};
     block_on(async {
         for early in [true, false] {
             let store = session_dir();
@@ -392,7 +392,6 @@ fn history_window_reopens_context_on_either_side_of_checkpoint_coverage() {
 
 #[test]
 fn history_window_incremental_writer_records_the_opening_snapshot_and_absolute_note_offsets_once() {
-    use crate::conversation_replay::replay_conversation_history;
     block_on(async {
         for early in [false, true] {
             let store = session_dir();
@@ -421,8 +420,6 @@ fn history_window_incremental_writer_records_the_opening_snapshot_and_absolute_n
 
 #[test]
 fn history_window_late_context_after_reopen_is_rebased_once_for_an_interrupted_turn() {
-    use crate::conversation_replay::{load_conversation_archive_from_text, replay_conversation_history};
-    use trogonai_harness_types::history::InterruptedHistoryTurn;
     block_on(async {
         let store = session_dir();
         let file = create_managed_file(store.as_ref(), EVENTS_FILE).await.expect("create");

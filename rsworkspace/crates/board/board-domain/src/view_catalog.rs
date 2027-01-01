@@ -10,7 +10,9 @@ use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
 };
-use trogonai_proto::board::views::{ViewCatalogEventCase, ViewCatalogStateSnapshotPayloadError, state_v1, v1};
+use trogonai_board_coordination_proto::views::{
+    ViewCatalogEventCase, ViewCatalogStateSnapshotPayloadError, state_v1, v1,
+};
 
 pub use constants::VIEW_LIMIT;
 

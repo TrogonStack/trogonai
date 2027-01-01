@@ -191,6 +191,10 @@
               "type": "string",
               "pattern": "^[^\\s,\\x00-\\x1f\\x7f-\\x9f]*$"
             },
+            "apiAudience": {
+              "type": "string",
+              "pattern": "^[^\\s,\\x00-\\x1f\\x7f-\\x9f]*$"
+            },
             "requiredClaims": {
               "type": "array",
               "items": {
@@ -364,6 +368,7 @@
             "name": {
               "enum": [
                 "TROGONAI_CONSOLE_AUTH_MODE",
+                "TROGONAI_CONSOLE_API_TOKENS",
                 "VITE_PROVIDER_CONSOLE_ORIGIN",
                 "TROGONAI_CONSOLE_LISTEN_PORT",
                 "TROGONAI_PROVIDER_RELAY_PORT",

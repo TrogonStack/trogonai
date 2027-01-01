@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use trogonai_proto::convert::PROTOBUF_DURATION_MAX_SECONDS;
+use trogonai_base_proto::convert::PROTOBUF_DURATION_MAX_SECONDS;
 
 use super::*;
 

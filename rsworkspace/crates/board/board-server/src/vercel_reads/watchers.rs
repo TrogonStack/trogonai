@@ -30,7 +30,7 @@ use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::Instant;
-use trogonai_proto::board::threads::{ConnectorDeliveryActionCase, ConversationActionCase, ThreadChangeCase};
+use trogonai_board_threads_proto::threads::{ConnectorDeliveryActionCase, ConversationActionCase, ThreadChangeCase};
 
 use super::{
     ReadError, Reads, VercelWakeDelivery, authenticate_scoped,

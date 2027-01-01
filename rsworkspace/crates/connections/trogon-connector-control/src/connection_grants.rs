@@ -16,12 +16,14 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
-use trogonai_proto::connections::grants::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::grants::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode, provider_account_ref};
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
-use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    self as types, ConnectionUseMode, provider_account_ref,
+};
+use trogonai_connections_proto::grants::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::grants::v1alpha1 as v1;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleKind;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 
 #[cfg(test)]
 mod tests;

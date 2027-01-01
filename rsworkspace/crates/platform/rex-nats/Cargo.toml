@@ -33,7 +33,8 @@ trogon-nats = { workspace = true }
 trogon-service-config = { workspace = true }
 trogon-std = { workspace = true, features = ["signal"] }
 trogon-telemetry = { workspace = true }
-trogonai-proto = { workspace = true, features = ["rex"] }
+trogonai-base-proto = { workspace = true }
+trogonai-rex-proto = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]

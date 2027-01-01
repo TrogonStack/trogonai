@@ -6,19 +6,19 @@
 
 use buffa::{EnumValue, Inline, MessageField};
 use buffa_types::google::protobuf::{Duration as ProtoDuration, Timestamp};
-use trogonai_proto::agents::agents::v1alpha1::AgentId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::audit::v1::audit_actor::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_platform_audit_proto::v1::audit_actor::{
     AgentActor, ApiKeyActor, BreakGlassActor, HumanSessionActor, ServiceActor, Unattributed,
 };
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
-use trogonai_proto::platform::audit::v1::{
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
+use trogonai_platform_audit_proto::v1::{
     ActChainEntry, Attribution, AuditActor, AuditDecision, AuditRecord, ChainResetReason, Change, ChangeKind,
     CredentialUse, CredentialUseKind, EnforcementMode, GatewayDecision, GatewaySurface, LayerVerdict,
     TlsMode as ProtoTlsMode, WriterLifecycle, WriterLifecycleKind,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use crate::actor::Actor;
 use crate::audit_subject::AuditSubject;

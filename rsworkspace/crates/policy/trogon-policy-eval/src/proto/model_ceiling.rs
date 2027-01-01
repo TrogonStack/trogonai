@@ -1,4 +1,4 @@
-use trogonai_proto::policy::model_ceilings::v1alpha1 as proto;
+use trogonai_policy_proto::model_ceilings::v1alpha1 as proto;
 
 use super::ProtoConversionError;
 use crate::model_ceiling::ModelCeiling;

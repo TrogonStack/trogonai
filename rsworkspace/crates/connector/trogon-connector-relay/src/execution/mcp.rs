@@ -7,10 +7,10 @@ pub use egress::{McpEgressPort, McpEgressRequest};
 pub(super) use request::MAX_ADMITTED_TOOLS;
 pub use request::{McpRequestError, McpResponseError, McpToolRequest, McpToolResponse};
 
-use trogonai_proto::connections::types::v1alpha1::CredentialRoleName;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName;
 #[cfg(test)]
-use trogonai_proto::connections::types::v1alpha1::McpToolName;
-use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpToolName;
+use trogonai_secrets_exchange_proto::v1alpha1::McpGrantRef;
 
 #[cfg(test)]
 use super::AcquisitionRefusal;

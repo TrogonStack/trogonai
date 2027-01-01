@@ -1,24 +1,30 @@
 use async_nats::jetstream::stream::Config;
+use buffa::EnumValue;
+use trogon_credential_domain::CredentialOwnerId;
 use trogon_nats::test_support::JetStreamTestServer;
+use trogonai_model_access_proto::provider_credentials::v1alpha1::ProviderCredentialIdentityVersion;
 
 use super::*;
 use crate::fixtures::{OWNER, tenant};
 use crate::provider_key::{Plan, ProviderEndpoint};
 
 fn slot() -> (TenantAccount, CredentialKey) {
+    plan().identity().unwrap()
+}
+
+fn plan() -> Plan {
     Plan::from_approval(
         tenant().as_str(),
         OWNER,
         &"A".repeat(43),
         ProviderEndpoint::BedrockUsEast1,
     )
-    .identity()
-    .unwrap()
 }
 
 #[test]
 fn replay_requires_exact_order_id_payload_type_owner_tenant_slot_and_version() {
-    let (account, key) = slot();
+    let plan = plan();
+    let (account, key) = plan.identity().unwrap();
     let expected = SlotEvents::new(&account, &key).unwrap();
     let record = |event: &Event, sequence| StreamEvent {
         event: event.clone(),
@@ -26,7 +32,7 @@ fn replay_requires_exact_order_id_payload_type_owner_tenant_slot_and_version() {
         stream_position: StreamPosition::try_new(sequence).unwrap(),
         recorded_at: std::time::UNIX_EPOCH.into(),
     };
-    let request = record(&expected.requested, 1);
+    let request = record(&expected.requested(Some(&plan.origin())), 1);
     let activation = record(&expected.activated, 5);
     assert!(matches!(
         expected.fold(std::slice::from_ref(&request)),
@@ -76,6 +82,86 @@ fn replay_requires_exact_order_id_payload_type_owner_tenant_slot_and_version() {
         let mut changed = valid.clone();
         changed[1].event.content = foreign.encode_to_vec();
         assert!(matches!(expected.fold(&changed), Err(Error::History)));
+    }
+}
+
+#[test]
+fn a_reservation_records_an_origin_that_derives_its_own_credential() {
+    let plan = plan();
+    let (account, key) = plan.identity().unwrap();
+    let slot = SlotEvents::new(&account, &key).unwrap();
+    let canonical = slot.requested(Some(&plan.origin()));
+    assert!(slot.reserves(&canonical));
+    // Slots reserved before the origin was recorded stay readable.
+    assert!(slot.reserves(&slot.requested(None)));
+
+    let recorded = ProviderCredentialWriteRequested::decode_from_slice(&canonical.content).unwrap();
+    for tampered in [
+        ProviderCredentialWriteRequested {
+            provider_id: Some("openai".to_owned()),
+            ..recorded.clone()
+        },
+        ProviderCredentialWriteRequested {
+            base_url: Some("https://example.com".to_owned()),
+            ..recorded.clone()
+        },
+        ProviderCredentialWriteRequested {
+            secret_ref: Some(format!("{}E", "A".repeat(42))),
+            ..recorded.clone()
+        },
+        ProviderCredentialWriteRequested {
+            secret_ref: Some("not a reference".to_owned()),
+            ..recorded.clone()
+        },
+        ProviderCredentialWriteRequested {
+            secret_ref: None,
+            ..recorded.clone()
+        },
+        ProviderCredentialWriteRequested {
+            identity_version: None,
+            ..recorded.clone()
+        },
+        ProviderCredentialWriteRequested {
+            identity_version: Some(
+                ProviderCredentialIdentityVersion::PROVIDER_CREDENTIAL_IDENTITY_VERSION_UNSPECIFIED.into(),
+            ),
+            ..recorded.clone()
+        },
+        ProviderCredentialWriteRequested {
+            identity_version: Some(EnumValue::from(99)),
+            ..recorded
+        },
+    ] {
+        let mut event = canonical.clone();
+        event.content = tampered.encode_to_vec();
+        assert!(!slot.reserves(&event), "{tampered:?}");
+    }
+}
+
+/// Changing the derivation would strand every enrolled provider key.
+#[test]
+fn the_credential_id_of_an_origin_is_pinned() {
+    let account = TenantAccount::parse("ABMGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMC4H").unwrap();
+    let owner = CredentialOwnerId::new(OWNER).unwrap();
+    let origin = plan().origin();
+    assert_eq!(
+        origin.credential_id(&account, &owner).unwrap().to_string(),
+        "34a08c6e-ed65-5955-bbe6-80ac67d78335"
+    );
+    for moved_boundary in [
+        SlotOrigin {
+            provider_id: "bedrock\0".to_owned(),
+            ..origin.clone()
+        },
+        SlotOrigin {
+            base_url: "\0".to_owned(),
+            ..origin
+        },
+    ] {
+        assert!(matches!(
+            moved_boundary.credential_id(&account, &owner),
+            Err(Error::Plan)
+        ));
     }
 }
 

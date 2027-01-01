@@ -6,6 +6,11 @@ exports_files([
 ])
 
 exports_files(
+    ["lib/proto-crates.py"],
+    visibility = ["//proto:__pkg__"],
+)
+
+exports_files(
     ["lib/proto-typescript.sh"],
     visibility = ["//tsworkspace/packages/proto:__pkg__"],
 )

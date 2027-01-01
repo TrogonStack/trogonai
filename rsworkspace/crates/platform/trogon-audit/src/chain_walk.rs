@@ -4,8 +4,8 @@
 use async_nats::HeaderName;
 use async_nats::header::NATS_MESSAGE_ID;
 use buffa::Message;
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
-use trogonai_proto::platform::audit::v1::{AuditRecord, Integrity, WriterLifecycleKind};
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
+use trogonai_platform_audit_proto::v1::{AuditRecord, Integrity, WriterLifecycleKind};
 
 use crate::chain_anchor::ChainAnchor;
 use crate::chain_id::ChainId;

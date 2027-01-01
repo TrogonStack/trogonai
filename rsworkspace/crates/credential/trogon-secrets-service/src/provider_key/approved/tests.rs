@@ -5,8 +5,8 @@ use nkeys::KeyPair;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::InMemorySecretStore;
 use trogon_std::fs::MemFs;
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     EnrollApprovedCredentialRequest, EnrollApprovedCredentialResponse,
 };
 

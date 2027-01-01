@@ -2,24 +2,41 @@
 # Smoke-test the selected release with no inherited model or filesystem access.
 set -euo pipefail
 if [[ $# -lt 1 ]]; then
-  echo "usage: linux-worker AGENT [HOSTED_GUEST|embedded] [--pi-root DIR] [--baseline-agent PATH] [--rounds N] [--concurrency N]" >&2
+  echo "usage: linux-worker AGENT [HOSTED_GUEST|embedded] [--pi-root DIR] [--baseline-agent PATH] [--rounds N] [--concurrency N] [--preflight]" >&2
   exit 2
 fi
 root="$(cd "$(dirname "$0")" && pwd -P)"
 platform="${WORKER_PLATFORM:-linux/amd64}"
 image="${WORKER_IMAGE:-python:3.14-slim-bookworm}"
-mounts=(-v "$(realpath "$1"):/worker/agent:ro" -v "$root/compare.py:/worker/compare.py:ro")
+preflight_image="${WORKER_IMAGE:-node:26-slim}"
+agent="$(realpath "$1")"
+[[ -f $agent && -x $agent ]] || { echo "Expected an executable agent file" >&2; exit 2; }
+component_host=""
+component_container=""
+mounts=(-v "$agent:/worker/agent:ro" -v "$root/compare.py:/worker/compare.py:ro")
 shift
 options=()
 if [[ ${1:-} == embedded ]]; then
+  component_container="embedded"
   options+=(--embedded --verify-supervisor)
   shift
 elif [[ $# -gt 0 && $1 != --* ]]; then
-  mounts+=(-v "$(realpath "$1"):/worker/hosted.wasm:ro")
+  component_host="$(realpath "$1")"
+  [[ -f $component_host ]] || { echo "Expected a guest file" >&2; exit 2; }
+  component_container="/worker/hosted.wasm"
+  mounts+=(-v "$component_host:/worker/hosted.wasm:ro")
   options+=(--component /worker/hosted.wasm --verify-supervisor)
   shift
 fi
+benchmark_options=0
+preflight=0
 while [[ $# -gt 0 ]]; do
+  if [[ $1 == --preflight ]]; then
+    preflight=1
+    shift
+    continue
+  fi
+  benchmark_options=1
   if [[ $# -lt 2 || $2 == --* ]]; then
     echo "Missing option value" >&2
     exit 2
@@ -42,9 +59,43 @@ while [[ $# -gt 0 ]]; do
   esac
   shift 2
 done
+isolation=(
+  --rm --init --platform "$platform" --pull never --read-only --network none
+  --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges=true
+  --tmpfs "/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m"
+)
+if (( preflight )); then
+  if (( benchmark_options )); then
+    echo "Run --preflight separately from the benchmark options" >&2
+    exit 2
+  fi
+  image_id="$(docker image inspect --format '{{.Id}}' "$preflight_image")"
+  expected_agent="${TROGONAI_HOSTED_EXPECTED_AGENT_SHA256-$(sha256sum "$agent" | awk '{print $1}')}"
+  preflight_mounts=(
+    -v "$agent:/worker/trogonai-agent:ro"
+    -v "$root/worker-preflight.mjs:/worker/worker-preflight.mjs:ro"
+    -v "$root/worker-preflight-container.mjs:/worker/worker-preflight-container.mjs:ro"
+  )
+  preflight_environment=(-e PATH=/worker -e TROGONAI_HOSTED_EXPECTED_AGENT_SHA256="$expected_agent")
+  if [[ -n ${TROGONAI_HOSTED_EXPECTED_COMPONENT_SHA256+x} && -z $component_host ]]; then
+    echo "An expected component digest requires an external guest file" >&2
+    exit 2
+  fi
+  if [[ $component_container == embedded ]]; then
+    preflight_environment+=(-e TROGONAI_HOSTED_COMPONENT=embedded)
+  elif [[ -n $component_container ]]; then
+    expected_component="${TROGONAI_HOSTED_EXPECTED_COMPONENT_SHA256-$(sha256sum "$component_host" | awk '{print $1}')}"
+    preflight_mounts+=(-v "$component_host:/worker/hosted.wasm:ro")
+    preflight_environment+=(
+      -e TROGONAI_HOSTED_COMPONENT=/worker/hosted.wasm
+      -e TROGONAI_HOSTED_EXPECTED_COMPONENT_SHA256="$expected_component"
+    )
+  fi
+  exec docker run "${isolation[@]}" \
+    --entrypoint /usr/local/bin/node "${preflight_mounts[@]}" "${preflight_environment[@]}" "$image_id" \
+    /worker/worker-preflight-container.mjs
+fi
 image_id="$(docker image inspect --format '{{.Id}}' "$image")"
-docker run --rm --init --platform "$platform" --pull never --read-only --network none \
-  --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges=true \
-  --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m \
+exec docker run "${isolation[@]}" \
   --entrypoint python "${mounts[@]}" "$image_id" \
   -B /worker/compare.py /worker/agent --rounds 1 --timeout 180 --isolated-image "$image_id" "${options[@]}"

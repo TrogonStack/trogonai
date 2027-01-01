@@ -1,6 +1,6 @@
 use buffa_types::google::protobuf::Any;
 use grpc_nats_micro::{ServiceErrorCode, ServiceFault};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
 
 use crate::constants::ERROR_DOMAIN;
 use crate::projection::ProjectionError;

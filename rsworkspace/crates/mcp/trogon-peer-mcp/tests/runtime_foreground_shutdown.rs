@@ -12,7 +12,7 @@ use trogon_peer_mcp::{
     AcknowledgePeerBatch, AvailabilityObservation, ConnectorConfigInput, DetachPeer, EnrollPeer, HeartbeatPeer,
     PeerMcp, PeerMcpError, PreparePeerBatch, ReadPeerMessageStatus, ReadPeerRoster, SendPeerMessage, serve_connector,
 };
-use trogonai_proto::peers::v1alpha1 as v1;
+use trogonai_peers_proto::v1alpha1 as v1;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Call {

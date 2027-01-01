@@ -1,8 +1,10 @@
 //! Runs the Console's Board acceptance suite against real services: the Board server, NATS, SpiceDB, both relay
-//! authentication modes, a Console server in front of each, and the sandbox stack behind the terminal.
+//! authentication modes, a Console server in front of each, one more that also takes API tokens, and the sandbox stack
+//! behind the terminal.
 //!
 //! The suite itself is `tsworkspace/apps/console/src/features/board/acceptance`. This side only starts the services
 //! and says who should be able to do what.
+use super::super::super::api_token_tests::api_tokens;
 use super::*;
 use crate::console::{authentication::Authenticator, proxy_router};
 use a2a_auth_callout::credentials::oidc::JwksOidcVerifier;
@@ -22,6 +24,9 @@ const BOARD_AUDIENCE: &str = "board";
 /// Where Board asks the worker that runs a task whether it is alive.
 const LIVE_RUN_PROBES: &str = "trogonai.board.live_run.v1.probe.>";
 const SPICEDB_IMAGE: &str = "authzed/spicedb:v1.53.0";
+
+/// Names the Console that takes API tokens. That mode is only for deployments, so it refuses a loopback name.
+const HOSTED: &str = "console.example";
 
 /// Administers the tenant, and so creates the board the suite uses.
 const OWNER: &str = "owner.example";
@@ -278,17 +283,27 @@ struct Certificate {
     key: PathBuf,
 }
 
-/// Starts the production Console server in front of `relay`.
+/// Starts the production Console server at `origin`, on this host, in front of `relay`.
 async fn console(
     name: &'static str,
     mode: &str,
-    port: u16,
+    origin: &str,
     relay: Router,
     tls: &Certificate,
     stack: &Upstreams,
 ) -> Service {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let relay_port = listener.local_addr().unwrap().port();
+    let port = Url::parse(origin).unwrap().port().unwrap();
+    let options = if mode == "direct-oidc" {
+        vec![
+            ("TROGONAI_CONSOLE_LISTEN_PORT", port.to_string()),
+            ("TROGONAI_CONSOLE_API_TOKENS", "true".to_owned()),
+        ]
+    } else {
+        let key = stack.sandbox_key.to_str().unwrap().to_owned();
+        vec![("TROGONAI_SANDBOX_API_KEY_FILE", key)]
+    };
     tokio::spawn(async move { axum::serve(listener, relay).await });
     let service = Service::spawn(
         name,
@@ -296,24 +311,25 @@ async fn console(
             .current_dir(console_app())
             .arg("src/server/start-provider-console.ts")
             .args(["--dashboard-config", "src/server/testing/board-only.toml"])
-            .env("VITE_PROVIDER_CONSOLE_ORIGIN", format!("https://localhost:{port}"))
+            .env("VITE_PROVIDER_CONSOLE_ORIGIN", origin)
             .env("TROGONAI_PROVIDER_RELAY_PORT", relay_port.to_string())
             .env("TROGONAI_CONSOLE_AUTH_MODE", mode)
             .env("TROGONAI_PROVIDER_TLS_CERT_FILE", &tls.cert)
             .env("TROGONAI_PROVIDER_TLS_KEY_FILE", &tls.key)
             .env("TROGONAI_BOARD_UPSTREAM_URL", &stack.board)
             .env("TROGONAI_BOARD_TERMINAL_UPSTREAM_URL", &stack.terminal)
-            .env("TROGONAI_SANDBOX_API_KEY_FILE", &stack.sandbox_key)
+            .envs(options)
             .stdout(Stdio::null()),
     );
     let http = reqwest::Client::builder()
         .no_proxy()
         .add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(&tls.cert).unwrap()).unwrap())
         .redirect(reqwest::redirect::Policy::none())
+        .resolve(HOSTED, (Ipv4Addr::LOCALHOST, port).into())
         .build()
         .unwrap();
     eventually(name, Duration::from_secs(60), async || {
-        http.get(format!("https://localhost:{port}/boards"))
+        http.get(format!("{origin}/boards"))
             .send()
             .await
             .is_ok_and(|reply| reply.status() == StatusCode::OK)
@@ -354,12 +370,17 @@ async fn acceptance() {
     let work = tempfile::tempdir().unwrap();
     let work = work.path();
     let (board_port, direct_port, proxy_port) = (free_port().await, free_port().await, free_port().await);
+    let hosted = format!("https://{HOSTED}:{}", free_port().await);
     let board = format!("http://127.0.0.1:{board_port}");
     let direct = format!("https://localhost:{direct_port}");
     let proxied = format!("https://localhost:{proxy_port}");
     let ingress_callback = format!("{proxied}/oauth2/callback");
-    // One certificate for both loopback names. Two from rcgen would share a subject, and Node then trusts only one.
-    let loopback = vec!["localhost".to_owned(), Ipv4Addr::LOCALHOST.to_string()];
+    // One certificate for every name. Two from rcgen would share a subject, and Node then trusts only one.
+    let loopback = vec![
+        "localhost".to_owned(),
+        Ipv4Addr::LOCALHOST.to_string(),
+        HOSTED.to_owned(),
+    ];
     let certificate = rcgen::generate_simple_self_signed(loopback).unwrap();
     let ca = certificate.cert.pem();
     let issuer = BoardIssuer::start(
@@ -367,7 +388,11 @@ async fn acceptance() {
         // The Console and the ingress in front of it are one public client, whose tokens Board also accepts.
         Registration {
             id: CLIENT,
-            redirects: vec![format!("{direct}/auth/callback"), ingress_callback.clone()],
+            redirects: vec![
+                format!("{direct}/auth/callback"),
+                format!("{hosted}/auth/callback"),
+                ingress_callback.clone(),
+            ],
         },
     )
     .await;
@@ -427,17 +452,21 @@ async fn acceptance() {
         tenant: tenant.clone(),
         nats: NatsConfig::from_url("nats://localhost:4222"),
     };
-    let sessions = ConsoleIdentity::discover_for_tenant(&issuer.issuer, CLIENT, &direct, &tenant, Some(ca.as_bytes()))
-        .await
-        .unwrap();
-    let direct_relay = router(
-        Console {
-            origin: public_origin(&direct).unwrap(),
+    let session_relay = async |origin: &str, tokens| {
+        let sessions =
+            ConsoleIdentity::discover_for_tenant(&issuer.issuer, CLIENT, origin, &tenant, Some(ca.as_bytes()))
+                .await
+                .unwrap();
+        let console = Console {
+            origin: public_origin(origin).unwrap(),
             sessions,
             oauth: None,
-        },
-        relay(),
-    );
+        };
+        router(console, tokens, relay())
+    };
+    let direct_relay = session_relay(&direct, None).await;
+    let tokens = api_tokens(&issuer.issuer, issuer.jwks.clone(), &tenant, &hosted, BOARD_AUDIENCE);
+    let hosted_relay = session_relay(&hosted, Some(tokens)).await;
     let config = DashboardAuthentication::trusted_proxy("console", "proxy", &issuer.issuer, CLIENT, &proxied).unwrap();
     let verifier = JwksOidcVerifier::with_static_jwks(
         OidcIssuerUrl::parse(&issuer.issuer).unwrap(),
@@ -453,11 +482,20 @@ async fn acceptance() {
         relay(),
     );
     let consoles = [
-        console("the Console", "oidc", direct_port, direct_relay, &tls, &upstreams).await,
+        console("the Console", "oidc", &direct, direct_relay, &tls, &upstreams).await,
+        console(
+            "the Console that takes API tokens",
+            "direct-oidc",
+            &hosted,
+            hosted_relay,
+            &tls,
+            &upstreams,
+        )
+        .await,
         console(
             "the Console behind an ingress",
             "trusted-proxy",
-            proxy_port,
+            &proxied,
             proxy_relay,
             &tls,
             &upstreams,
@@ -470,8 +508,13 @@ async fn acceptance() {
     let stack = json!({
         "issuer": issuer.issuer,
         "console": direct,
+        "hosted": hosted,
         "proxied": proxied,
         "ingress": { "client": CLIENT, "callback": ingress_callback },
+        "apiTokens": {
+            "member": issuer.access_token(BOARD_AUDIENCE, MEMBER),
+            "misaddressed": issuer.access_token("another-api", MEMBER),
+        },
         "people": { "owner": person(OWNER), "member": person(MEMBER), "visitor": person(VISITOR) },
         "sandbox": { "gateway": sandbox.gateway, "key": sandbox_key.trim(), "agent": sandbox.agent },
         "worker": worker(&nats).await,

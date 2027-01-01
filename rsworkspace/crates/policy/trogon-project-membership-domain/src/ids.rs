@@ -1,6 +1,6 @@
 use std::fmt;
 
-use trogonai_proto::project_memberships::{projects_v1alpha1, v1alpha1};
+use trogonai_project_memberships_proto::{projects_v1alpha1, v1alpha1};
 
 /// Longest id carried as text.
 #[cfg_attr(

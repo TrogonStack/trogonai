@@ -40,7 +40,7 @@ class InspectProjectionTests(unittest.TestCase):
         for expected in ("core::slice::binary_search_by_key", "core::cmp::PartialOrd::lt",
                          "core::iter::traits::iterator::Iterator::eq",
                          "std::collections::hash::set::contains",
-                         "trogon_decider_runtime::event::event_id::eq",
+                         "trogon_decider_codec::event_id::eq",
                          "trogon_decider_runtime::headers::header_map::eq"):
             self.assertIn(expected, contracts)
 

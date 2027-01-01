@@ -4,10 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use trogon_std::SecretString;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptId, AuthorizationAttemptRef, ProjectResourceParent, access_expiry::Evidence,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use crate::authorization_code_custody::{
     AuthorizationCodeEffectRequest, DurableExchangeClaim, ExchangeClaim, ExchangeOperationId, VerifiedExchangeIntent,

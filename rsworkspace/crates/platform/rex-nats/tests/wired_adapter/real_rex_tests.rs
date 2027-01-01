@@ -8,8 +8,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 use trogon_std::env::{ReadEnv, SystemEnv};
-use trogonai_proto::rex::v1::__buffa::oneof::layout_node::Node;
-use trogonai_proto::rex::v1::{
+use trogonai_rex_proto::v1::__buffa::oneof::layout_node::Node;
+use trogonai_rex_proto::v1::{
     BlockSpec, GetHostStatusRequest, GetHostStatusResponse, LayoutNode, ListBlocksRequest, ListBlocksResponse,
     OpenPaneRequest, OpenPaneResponse, OpenSessionRequest, OpenSessionResponse, OpenWindowRequest, OpenWindowResponse,
     ProjectionState, RequestContext, SplitDirection, SplitSide,

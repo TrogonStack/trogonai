@@ -2,7 +2,7 @@ mod client;
 use grpc_nats_micro::{ContentType, status_codec::decode_reply};
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_proto::model_access::provider_management::v1alpha1::{RunSessionTurnRequest, RunSessionTurnResponse};
+use trogonai_model_access_proto::provider_management::v1alpha1::{RunSessionTurnRequest, RunSessionTurnResponse};
 
 use super::*;
 use crate::provider_connection::session_rpc::{self, BoundHost, Caller, SessionWorker};

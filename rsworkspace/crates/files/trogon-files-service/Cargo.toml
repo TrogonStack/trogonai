@@ -47,7 +47,8 @@ trogon-files-domain = { workspace = true }
 trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-std = { workspace = true, features = ["signal"] }
-trogonai-proto = { workspace = true, features = ["decider", "files"] }
+trogonai-base-proto = { workspace = true, features = ["chrono"] }
+trogonai-files-proto = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]

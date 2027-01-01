@@ -1,12 +1,12 @@
 use buffa_types::google::protobuf::Timestamp;
 use chrono::{DateTime, Utc};
-use trogonai_proto::convert::datetime_from_timestamp;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_base_proto::convert::datetime_from_timestamp;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 use super::constants::ATTACHMENT_LEASE;
 use super::domain::{
     CallerId, CollaborationRef, ConnectorId, EnrollmentFacts, EnrollmentIdentity, InstallationId, NativeSessionId,
-    PeerDisplayName, TenantId, TrustedPeerOwner,
+    PeerDisplayName, PeerId, TenantId, TrustedPeerOwner,
 };
 use super::evolve_error::EvolveError;
 
@@ -37,6 +37,14 @@ pub(super) fn parse_enrollment_facts(enrollment: &proto::PeerEnrollment) -> Resu
             field: "enrollment.native_session_id",
             source,
         })?;
+    // Absent on enrollments recorded before the field existed. Those are V1.
+    if enrollment
+        .identity_version
+        .as_ref()
+        .is_some_and(|version| version.as_known() != Some(PeerId::IDENTITY_VERSION))
+    {
+        return Err(EvolveError::UnknownIdentityVersion);
+    }
     let identity = EnrollmentIdentity::new(TrustedPeerOwner::new(tenant, caller), installation, native_session);
     if required(&enrollment.peer_id, "enrollment.peer_id")? != identity.peer_id().as_str() {
         return Err(EvolveError::IdentityMismatch);

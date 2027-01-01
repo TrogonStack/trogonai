@@ -10,6 +10,7 @@ repository = "https://github.com/TrogonStack/trogonai"
 [dependencies]
 async-trait = { workspace = true }
 rustix = { workspace = true }
+thiserror = { workspace = true }
 trogonai-harness-host = { workspace = true }
 trogonai-harness-types = { workspace = true }
 trogonai-harness-sdk = { workspace = true }
@@ -18,7 +19,7 @@ trogonai-harness-tool-roles = { workspace = true }
 trogonai-harness-tooling = { workspace = true }
 
 [dev-dependencies]
-trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-host = { workspace = true, features = ["memory", "test-support"] }
 
 [lints.rust]
 unsafe_code = "deny"

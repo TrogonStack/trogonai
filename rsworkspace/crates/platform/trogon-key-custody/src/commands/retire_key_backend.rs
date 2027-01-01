@@ -1,5 +1,5 @@
 use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use crate::event_codec::KeyBackendEvent;
 use crate::state::KeyCustodyState;

@@ -20,7 +20,7 @@ use sha2::Digest;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Barrier;
 use trogon_std::{NowV7, UuidV7Generator};
-use trogonai_proto::board::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
+use trogonai_board_threads_proto::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
 
 use anyhow::{Context, Result};
 use board_domain::{
@@ -308,7 +308,7 @@ async fn racing_attempt(store: &Store, caller: &Caller) -> Result<TaskBatchReser
     let items = store
         .validated_batch_items(BOARD, caller, &input, &keys, &attempt.manifest)
         .await?;
-    let plan = trogonai_proto::board::threads::v1::BatchItemPlan { items };
+    let plan = trogonai_board_threads_proto::threads::v1::BatchItemPlan { items };
     attempt
         .manifest
         .as_option_mut()
@@ -769,7 +769,7 @@ async fn differing_partial_batch_plan_after_expiry_uses_new_chunks() -> Result<(
     let mut prior = reservation_attempt();
     prior.manifest.as_option_mut().unwrap().plan_digest = Some(vec![1; 32]);
     store.start_batch_attempt(BOARD, &subject, &prior).await?;
-    let chunk = trogonai_proto::board::threads::v1::BatchItemPlanChunkRecorded {
+    let chunk = trogonai_board_threads_proto::threads::v1::BatchItemPlanChunkRecorded {
         attempt_id: prior.attempt_id.clone(),
         index: 0,
         plan_fragment: vec![1],
@@ -827,7 +827,7 @@ async fn ready_prefix_rejects_a_gap_before_materialization() -> Result<()> {
         .accept_vercel_batch(BOARD, &caller, batch(None, "ready-gap")?)
         .await?;
     let decision = store.batch_decision(&subject).await?.context("accepted batch")?;
-    let ready = trogonai_proto::board::threads::v1::BatchThreadReady {
+    let ready = trogonai_board_threads_proto::threads::v1::BatchThreadReady {
         index: 1,
         thread: decision.manifest.thread_ids[1].clone(),
     };

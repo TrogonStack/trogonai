@@ -17,7 +17,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "macros", "io-std", "rt-multi-thread", "signal"] }
 trogon-peer = { path = "../../peers/trogon-peer" }
 trogon-peer-context = { path = "../../peers/trogon-peer-context" }
-trogonai-proto = { path = "../../platform/trogonai-proto", features = ["peers"] }
+trogonai-peers-proto = { workspace = true }
 
 tokio-util = { workspace = true }
 

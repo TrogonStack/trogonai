@@ -136,8 +136,7 @@ on `CompleteToolCall`.
 ## Status
 
 Shipped: all three protos plus `FILE_CHANGE_KIND_COPIED`, lint-clean, formatted,
-building, and generating Rust bindings reachable at
-`trogonai_proto::session::sessions::v1alpha1`.
+and building. No Rust bindings are generated for them yet.
 
 Not shipped: any tool that populates them. A tool runtime has to decide what its
 scope is and count its own traversal, and nothing does that yet.

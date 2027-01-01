@@ -63,24 +63,24 @@ use trogon_secrets_service::provider_grants::{
 use trogon_secrets_service::{AdmissionLimit, RequesterXkey, TenantAccount, broker_nats};
 use trogon_std::SecretString;
 use trogon_std::time::SystemClock;
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, ConnectionRef,
     CredentialBinding, CredentialOperationId, CredentialResourceParent, CredentialRoleName, GrantedAuthority,
     InvocationId, PrincipalId, ProjectResourceParent, ProviderAppId, ProviderAppParent, ProviderAppRef, ProviderScope,
     ScopeEvidence, StagePromotionBinding, StagePromotionProtection, access_expiry::Evidence,
     credential_resource_parent, provider_app_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquisitionEvidence, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient,
     ConnectorCredentialUse, StoredOAuthGrant, acquisition_method, acquisition_purpose, connector_credential_use,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialPurpose, PromoteTokenBundle, TokenBundle};
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialPurpose, PromoteTokenBundle, TokenBundle};
 
 use openbao_fixture::OpenBaoFixture;
 
@@ -281,11 +281,15 @@ fn tenant_node() -> NodeId {
     }
 }
 
-fn grant_ref(grant: &str) -> trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef {
-    trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef {
-        grant_id: MessageField::some(trogonai_proto::connections::types::v1alpha1::ConnectionGrantId {
-            value: grant.to_owned(),
-        }),
+fn grant_ref(
+    grant: &str,
+) -> trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef {
+    trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef {
+        grant_id: MessageField::some(
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId {
+                value: grant.to_owned(),
+            },
+        ),
         resource_parent: MessageField::some(project()),
     }
 }
@@ -306,11 +310,13 @@ fn request_for_grant(invocation: &str, grant: &str) -> AcquireCredentialRequest 
     AcquireCredentialRequest {
         r#use: MessageField::some(ConnectorCredentialUse {
             binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
-                trogonai_proto::connections::types::v1alpha1::ProxyBindingRef {
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef {
                     grant_ref: MessageField::some(grant_ref(grant)),
-                    binding_id: MessageField::some(trogonai_proto::connections::types::v1alpha1::ProxyBindingId {
-                        value: BINDING.to_owned(),
-                    }),
+                    binding_id: MessageField::some(
+                        trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingId {
+                            value: BINDING.to_owned(),
+                        },
+                    ),
                 },
             ))),
         }),

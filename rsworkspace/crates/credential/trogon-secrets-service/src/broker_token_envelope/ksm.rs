@@ -18,8 +18,8 @@ use trogon_key_management::{
     ResourceId, ResourceTypeId, TenantId, UnwrapDek, WrapDek, WrappedDek,
 };
 use trogon_key_management_openbao::AdapterError;
-use trogonai_proto::connections::types::v1alpha1::AuditCorrelationId;
-use trogonai_proto::secrets::credentials::v1alpha1::CredentialPurpose;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId;
+use trogonai_secrets_credentials_proto::v1alpha1::CredentialPurpose;
 use zeroize::Zeroizing;
 
 use crate::broker_material::{

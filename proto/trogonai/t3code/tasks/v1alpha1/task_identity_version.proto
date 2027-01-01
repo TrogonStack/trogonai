@@ -1,0 +1,12 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+// The rule a task id was derived by (ADR#0529748013). A new rule is a new value, and
+// ids already recorded keep the rule they were derived under.
+enum TaskIdentityVersion {
+  TASK_IDENTITY_VERSION_UNSPECIFIED = 0;
+  // UUIDv5 of the UTF-8 bytes of the key under the namespace
+  // a4e8d9f2-6c1b-4f0e-9b57-3d2a81c6e5f4.
+  TASK_IDENTITY_VERSION_V1 = 1;
+}

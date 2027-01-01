@@ -15,7 +15,8 @@ workspace = true
 trogon-decider = { workspace = true }
 trogon-decider-guest-sdk = { workspace = true }
 trogon-scheduler-domain = { path = "../../crates/scheduler/trogon-scheduler-domain", default-features = false }
-trogonai-proto = { path = "../../crates/platform/trogonai-proto", default-features = false, features = ["schedules"] }
+trogonai-base-proto = { workspace = true }
+trogonai-scheduler-proto = { workspace = true }
 wit-bindgen = { workspace = true }
 
 [dev-dependencies]

@@ -1,7 +1,7 @@
 use trogon_credential_aggregate::{CredentialEventSubjectResolverError, CredentialProtoDecodeError};
 use trogon_credential_domain::CredentialKey;
 use trogon_decider_nats::StreamStoreError;
-use trogonai_proto::gateway::credentials::CredentialEventPayloadError;
+use trogonai_gateway_proto::credentials::CredentialEventPayloadError;
 
 /// Why a credential stream message could not be read as the source of a
 /// release invalidation notice.

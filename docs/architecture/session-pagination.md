@@ -235,8 +235,8 @@ continuation asking for more than the scan was opened with is
 Shipped: `page_cursor.proto`, plus additive changes to `query_error.proto`
 (`STALE_CURSOR_REASON_EXPIRED`, `STALE_CURSOR_REASON_COMPACTED`),
 `list_sessions.proto` (`pinned_watermark`), and `get_session_history.proto`.
-Lint-clean, formatted, building, and generating Rust bindings reachable at
-`trogonai_proto::session::sessions::queries_v1alpha1`.
+Lint-clean, formatted, and building. No Rust bindings are generated for them
+yet.
 
 Not shipped: cursor minting and verification, the MAC key custody decision, the
 list projection's as-of-watermark ordering index, and the retention window that

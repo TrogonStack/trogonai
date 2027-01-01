@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use trogon_connector_control::connection_grants::workload::valid_model_grant_terms;
 use trogon_connector_relay::RelayConfirmationKey;
-use trogonai_proto::connections::grants::v1alpha1::{
+use trogonai_connections_proto::grants::v1alpha1::{
     ConnectionGrantLifecycle, ConnectionGrantTerms, connection_grant_terms::Holder,
 };
 use zeroize::Zeroizing;

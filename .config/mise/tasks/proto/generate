@@ -2,4 +2,4 @@
 #MISE description="Generate Buffa Rust protobuf bindings from Buf modules"
 #MISE depends_post=["proto:generate-domain", "proto:format:rust", "proto:generate-connector-control-descriptor", "proto:generate-credential-broker-descriptor"]
 
-exec buf generate --template .config/buf/buf.gen.yaml "$@"
+exec python3 "$MISE_PROJECT_ROOT/.config/mise/lib/proto-crates.py" "$@"

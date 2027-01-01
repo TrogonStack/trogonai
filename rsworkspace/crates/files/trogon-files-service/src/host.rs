@@ -31,9 +31,9 @@ use trogon_files_domain::{
     AbandonFileImportAttempt, CommandWireError, FileImportAuthorizer, FileImportState, FilesCommand, GetFileImport,
     GetFileImportError, ImportFile, RecordFileFetchFailure, RecordFileStored, RetryFileImport, StartFileImportAttempt,
 };
-use trogonai_proto::decider::v1;
-use trogonai_proto::files::imports::v1alpha1;
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::trogonai::decider::v1;
+use trogonai_files_proto::imports::v1alpha1;
 use uuid::Uuid;
 
 use crate::constants::{CONFLICT_RETRIES, FILE_IMPORT_SERVICE_NAME, GET_FILE_IMPORT_METHOD_NAME};

@@ -1,7 +1,7 @@
 use buffa::MessageField;
 use buffa_types::google::protobuf::{Duration, Timestamp};
 use grpc_nats_micro::{ContentType, ServiceFault};
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_secrets_exchange_proto::v1alpha1::{
     ResolveFailure, ResolveFailureCategory, ResolveForReleaseResponse, SealedAccess, VersionedStaticAccess,
 };
 

@@ -18,19 +18,19 @@ use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::{SecretMaterial, SecretStoreTokenSetGet, TokenSetLocator, TokenSetRef, TokenSetStoreError};
 use trogon_std::SecretString;
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, CredentialResourceParent,
     Digest, GrantedAuthority, ProjectResourceParent, ProviderScope, ProviderSubjectKind, ScopeEvidence, access_expiry,
     credential_resource_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialPurpose, StageTokenBundle, TokenBundle};
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialPurpose, StageTokenBundle, TokenBundle};
+use trogonai_secrets_exchange_proto::v1alpha1::{
     AttemptRef, RequesterXkey as ProtoRequesterXkey, ResolveFailureCategory, ResolveForTrustedUseRequest,
     ResolveForTrustedUseResponse, resolve_for_trusted_use_request, resolve_for_trusted_use_response,
 };
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
 use uuid::Uuid;
 
 use super::*;
@@ -345,9 +345,11 @@ fn stage_command() -> StageTokenBundle {
     StageTokenBundle {
         secret_ref: staged_bundle_ref.secret.clone(),
         attempt_ref: attempt.attempt.clone(),
-        connection_id: MessageField::some(trogonai_proto::connections::types::v1alpha1::ConnectionId {
-            value: "connection-1".to_owned(),
-        }),
+        connection_id: MessageField::some(
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId {
+                value: "connection-1".to_owned(),
+            },
+        ),
         bundle: MessageField::some(token_bundle(&staged_bundle_ref, expiry(NOW + 500))),
         expires_at: MessageField::some(Timestamp {
             seconds: (NOW + 60) as i64,
@@ -464,7 +466,7 @@ async fn grant_mcp_refresh_and_bound_delivery_are_denied() {
 
     let mut bound = request(&worker);
     bound.delivery_profile =
-        Some(trogonai_proto::secrets::exchange::v1alpha1::TrustedAccessDeliveryProfile::XkeyBoundMcpAccessV1.into());
+        Some(trogonai_secrets_exchange_proto::v1alpha1::TrustedAccessDeliveryProfile::XkeyBoundMcpAccessV1.into());
     assert_eq!(
         service.resolve(&caller(PROBE_SERVICE), bound).await.unwrap_err(),
         StagedProbeAccessError::Denied

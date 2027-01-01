@@ -158,6 +158,21 @@ impl NativeWorkspaceExecutor for WaitingWorkspace {
 }
 
 #[test]
+fn isolated_session_policy_keeps_other_host_services_denied() {
+    let policy = IsolatedTerminalPolicy(Arc::new(NativeTerminal::new()));
+    assert!(policy.terminal().is_some());
+    assert!(policy.session_access().is_ok());
+    assert!(policy.config_access().is_err());
+    assert!(policy.history_access().is_err());
+    assert!(policy.oauth_access().is_err());
+    assert!(policy.result_store_access().is_err());
+    assert!(policy.clipboard_access().is_err());
+    assert!(policy.workspace_info().expect("workspace query").is_none());
+    assert!(policy.list_tools().is_err());
+    assert!(policy.execute("pwd".to_owned(), 1_000).is_err());
+}
+
+#[test]
 fn native_policy_grants_storage_but_denies_optional_capabilities() {
     let policy = NativeHostPolicy::default();
 

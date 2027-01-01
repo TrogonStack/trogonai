@@ -1,3 +1,12 @@
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(serde_json_macro, reason = "Upstream-shaped fixtures are written as JSON literals.")
+)]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "a test reads the fixture's progress from stderr")
+)]
+
 use std::{
     error::Error,
     ffi::OsStr,

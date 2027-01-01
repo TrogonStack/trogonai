@@ -36,7 +36,8 @@ trogon-model-access = { path = "../../provider/trogon-model-access" }
 trogon-nats = { workspace = true }
 trogon-secrets-client = { workspace = true }
 trogon-std = { workspace = true, features = ["signal", "tls"] }
-trogonai-proto = { workspace = true, features = ["grpc-nats-micro", "nats-administration"] }
+trogonai-base-proto = { workspace = true }
+trogonai-nats-administration-proto = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
@@ -46,3 +47,4 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 testcontainers-modules = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogonai-platform-audit-proto = { workspace = true }

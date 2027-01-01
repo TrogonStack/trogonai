@@ -5,7 +5,7 @@ use crate::{
 use grpc_nats_micro::{ContentType, EndpointAdmission, EndpointHandler, RequestMetadata, ServiceFault};
 use std::{future::Future, pin::Pin, sync::Arc};
 use trogon_peer::{CallerId, TenantId, TrustedPeerOwner};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 pub struct PeerRpcAdmission<B> {
     pub ingress: PeerIngress,

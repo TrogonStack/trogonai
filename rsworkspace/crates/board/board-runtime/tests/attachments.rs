@@ -8,11 +8,8 @@ use futures_util::TryStreamExt;
 use sha2::{Digest, Sha256};
 use tokio::{fs::File, io::AsyncWriteExt};
 use trogon_decider::{EventEncode, EventType};
-use trogonai_proto::board::{
-    uploads::{UploadEventCase, v1 as uploads_v1},
-    v1 as board_v1,
-    v1::__buffa::oneof::principal::Kind as PrincipalKind,
-};
+use trogonai_board_proto::{v1 as board_v1, v1::__buffa::oneof::principal::Kind as PrincipalKind};
+use trogonai_board_threads_proto::uploads::{UploadEventCase, v1 as uploads_v1};
 
 use std::collections::BTreeSet;
 

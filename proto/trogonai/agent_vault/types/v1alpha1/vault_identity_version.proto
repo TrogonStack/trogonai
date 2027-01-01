@@ -1,0 +1,18 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+import "trogon/uuid/v1/options.proto";
+
+// The rule a vault id was derived by (ADR#0529748013). A new rule is a new value, and
+// ids already recorded keep the rule they were derived under. protoc-gen-trogon-domain
+// generates the derivation, and it hashes the value's name into the namespace, so
+// renaming a value changes every id.
+enum VaultIdentityVersion {
+  option (trogon.uuid.v1.enum).namespace = {uuid: "74726f67-6f6e-6169-2d61-67656e747631"};
+
+  VAULT_IDENTITY_VERSION_UNSPECIFIED = 0;
+  // Both inputs are free text that may hold a slash but never a control character,
+  // so a unit separator keeps two different pairs from rendering the same name.
+  VAULT_IDENTITY_VERSION_V1 = 1 [(trogon.uuid.v1.enum_value).format = {template: "{project_id}\x1f{owner_principal_id}"}];
+}

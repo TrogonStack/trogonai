@@ -15,13 +15,13 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa::Enumeration as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptId, AuthorizationAttemptRef, ProjectResourceParent,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::v1alpha1::{TokenBundle, TokenEndpointError};
-use trogonai_proto::secrets::exchange::v1alpha1::ExchangeFailureReason;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{TokenBundle, TokenEndpointError};
+use trogonai_secrets_exchange_proto::v1alpha1::ExchangeFailureReason;
 
 use super::ports::{
     ClaimOutcome, DurableExchangeClaim, ExchangeClaim, ExchangeJournal, ExchangeOperationId, ExchangeRecord,

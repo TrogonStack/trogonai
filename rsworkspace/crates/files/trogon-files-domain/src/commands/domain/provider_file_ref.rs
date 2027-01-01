@@ -1,7 +1,7 @@
 use std::num::NonZeroU64;
 
-use trogonai_proto::files::types_v1alpha1 as types;
-use trogonai_proto::files::types_v1alpha1::__buffa::oneof::provider_file_ref::Kind;
+use trogonai_files_proto::types_v1alpha1 as types;
+use trogonai_files_proto::types_v1alpha1::__buffa::oneof::provider_file_ref::Kind;
 
 use super::text::{TextFieldError, bounded_text};
 use crate::constants::{GITHUB_NAME_MAX_LEN, REVISION_MAX_LEN, SLACK_ID_MAX_LEN};

@@ -1,6 +1,6 @@
 use buffa::MessageField;
-use trogonai_proto::convert::{DurationConversionError, duration_from_std};
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_base_proto::convert::{DurationConversionError, duration_from_std};
+use trogonai_scheduler_proto::v1;
 
 use super::{DeliveryRoute, ScheduleEventSamplingSource, TtlDuration};
 

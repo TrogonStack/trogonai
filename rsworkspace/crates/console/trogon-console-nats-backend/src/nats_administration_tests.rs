@@ -1,3 +1,5 @@
+#![allow(clippy::panic, clippy::unwrap_used)]
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
@@ -19,11 +21,11 @@ use tokio::net::TcpListener;
 use tokio::time::{Instant, sleep};
 use trogon_audit::{AuditStream, ensure_audit_stream};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::nats_administration::administration::v1alpha1::{
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_nats_administration_proto::v1alpha1::{
     EnvironmentHealthState, GetEnvironmentInventoryRequest, GetEnvironmentInventoryResponse, InventorySectionState,
 };
-use trogonai_proto::platform::audit::v1::AuditRecord;
+use trogonai_platform_audit_proto::v1::AuditRecord;
 
 use super::*;
 

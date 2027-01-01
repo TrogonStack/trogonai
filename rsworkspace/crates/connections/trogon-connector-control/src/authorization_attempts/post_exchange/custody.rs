@@ -18,9 +18,9 @@ use grpc_nats_micro::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use trogon_nats::NatsToken;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use super::{
     AccountIdentity, IdentityError, IdentityProbeRequest, ProbedIdentity, StageCustody, StageError, StagedBundleFacts,

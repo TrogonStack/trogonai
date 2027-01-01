@@ -4,7 +4,7 @@ use buffa::Message;
 use sha2::{Digest, Sha256};
 
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
-use trogonai_proto::issues::v1::{
+use trogonai_board_issues_proto::v1::{
     __buffa::oneof::{transfer_decision::Decision as Outcome, transfer_process_event::Event},
     TransferDecision, TransferEffectConfirmed, TransferLock, TransferProcessDecision, TransferProcessEvent,
     TransferRejection, TransferReservationManifest, TransferStep,
@@ -27,13 +27,13 @@ pub struct TransferProcess {
     lock: Option<TransferLock>,
     plan: Option<TransferProcessDecision>,
     confirmed: usize,
-    relationships: Option<trogonai_proto::issues::v1::TransferRelationshipIntent>,
+    relationships: Option<trogonai_board_issues_proto::v1::TransferRelationshipIntent>,
     admission: Option<TransferEffectConfirmed>,
     fence: Option<TransferEffectConfirmed>,
     manifest: Option<TransferReservationManifest>,
     reservation_rejection: Option<TransferRejection>,
     completed: bool,
-    quarantined_edges: Vec<trogonai_proto::board::relationships::v1::TransferEdgeQuarantined>,
+    quarantined_edges: Vec<trogonai_board_proto::relationships::v1::TransferEdgeQuarantined>,
 }
 
 pub struct RecordTransferProgress {
@@ -99,7 +99,7 @@ pub fn reservation_digest(manifest: &TransferReservationManifest) -> Vec<u8> {
 }
 
 impl TransferProcess {
-    pub fn relationship_intent(&self) -> Option<&trogonai_proto::issues::v1::TransferRelationshipIntent> {
+    pub fn relationship_intent(&self) -> Option<&trogonai_board_issues_proto::v1::TransferRelationshipIntent> {
         self.relationships.as_ref()
     }
     pub fn lock(&self) -> Option<&TransferLock> {
@@ -114,7 +114,7 @@ impl TransferProcess {
     pub fn is_complete(&self) -> bool {
         self.completed
     }
-    pub fn quarantined_edges(&self) -> &[trogonai_proto::board::relationships::v1::TransferEdgeQuarantined] {
+    pub fn quarantined_edges(&self) -> &[trogonai_board_proto::relationships::v1::TransferEdgeQuarantined] {
         &self.quarantined_edges
     }
 
@@ -165,7 +165,7 @@ impl TransferProcess {
                     || edge.to_issue_id.is_empty()
                     || edge.edge_kind.is_empty()
                     || edge.reason
-                        == trogonai_proto::board::relationships::v1::transfer_edge_quarantined::Reason::Unspecified
+                        == trogonai_board_proto::relationships::v1::transfer_edge_quarantined::Reason::Unspecified
                 {
                     return Err(ProcessError::Conflict);
                 }

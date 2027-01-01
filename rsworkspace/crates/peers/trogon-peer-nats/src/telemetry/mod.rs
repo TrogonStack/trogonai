@@ -1,7 +1,7 @@
 mod fault_origin;
 
 use buffa::Enumeration as _;
-use trogonai_proto::google::rpc::Code;
+use trogonai_base_proto::google::rpc::Code;
 
 pub(crate) use fault_origin::FaultOrigin;
 

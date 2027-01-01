@@ -2,7 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use trogon_session_plan::RegisteredPlanDecoder;
-use trogonai_proto::session_contracts::trogonai::{
+use trogonai_session_contracts_proto::trogonai::{
     agents::agents::v1alpha1 as agent,
     session::{plans::v1alpha1 as plan, sessions::v1alpha1 as session},
 };

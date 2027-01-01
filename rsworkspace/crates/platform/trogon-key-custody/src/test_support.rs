@@ -2,8 +2,8 @@
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 pub fn tenant_configuration(tenant: &str) -> pb::KeyBackendConfiguration {
     pb::KeyBackendConfiguration {

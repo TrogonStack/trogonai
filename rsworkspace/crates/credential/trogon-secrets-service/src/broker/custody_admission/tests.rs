@@ -9,20 +9,20 @@ use trogon_decider_runtime::{
     AppendStreamRequest, AppendStreamResponse, CommandExecution, ReadFrom, ReadStreamRequest, ReadStreamResponse,
     StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
 };
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, CredentialOperationId, Digest, InvocationId,
     ProxyBindingRef,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::CustodyOperationRef;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionId, AcquisitionPurpose, AcquisitionRecipient, ConnectorCredentialUse, acquisition_purpose,
     connector_credential_use,
 };
-use trogonai_proto::secrets::credentials::state::v1alpha1::UnsettledRefresh;
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialSubject, TokenBundle};
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_credentials_proto::state::v1alpha1::UnsettledRefresh;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialSubject, TokenBundle};
 
 use super::*;
 use crate::broker::acquisition::{AcceptAcquisition, RecordDispatch, RecordOutcomeUnknown};
@@ -63,7 +63,7 @@ struct FixtureRecipient(RequesterXkey);
 impl RecipientKeySource for FixtureRecipient {
     async fn resolve_recipient(
         &self,
-        _acquisition: &trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef,
+        _acquisition: &trogonai_credential_broker_proto::v1alpha1::AcquisitionRef,
         recipient: &AcquisitionRecipient,
     ) -> Result<RegisteredRecipient, RecipientError> {
         Ok(RegisteredRecipient {
@@ -115,7 +115,7 @@ struct NoRecipients;
 impl RecipientKeySource for NoRecipients {
     async fn resolve_recipient(
         &self,
-        _acquisition: &trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef,
+        _acquisition: &trogonai_credential_broker_proto::v1alpha1::AcquisitionRef,
         _recipient: &AcquisitionRecipient,
     ) -> Result<RegisteredRecipient, RecipientError> {
         Err(RecipientError::Unavailable)

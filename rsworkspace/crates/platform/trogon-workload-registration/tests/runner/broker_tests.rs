@@ -16,10 +16,12 @@ use trogon_nats::{NatsConfig, NatsTls, NatsToken, connect_once};
 use trogon_workload_registration::{
     ProducerConfig, RegistrationRole, Sha256Digest, StreamProfile, approval_signing_bytes,
 };
-use trogonai_proto::platform::audit::v1::{
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    RegistrationBinding, RegistrationSnapshot, WorkloadRole,
+};
+use trogonai_platform_audit_proto::v1::{
     AuditClass, AuditRecord, ChangeKind, audit_actor::Kind as ActorKind, audit_record::Detail,
 };
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, RegistrationSnapshot, WorkloadRole};
 
 fn role_name(role: RegistrationRole, scenario: usize) -> NatsToken {
     let role = match role {

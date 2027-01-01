@@ -185,7 +185,7 @@ fn disabling_opt_in_atomically_clears_only_matching_sources_and_replay_retains_t
     }
     let encoded = board.snapshot_state().encode().unwrap();
     let restored = Board::from(
-        <trogonai_proto::board::state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(
+        <trogonai_board_proto::state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(
             SnapshotPayloadData::new(&encoded),
         )
         .unwrap(),
@@ -234,7 +234,7 @@ fn generated_state_and_events_round_trip_without_legacy_json() {
 
     let encoded = board.snapshot_state().encode().unwrap();
     let restored = Board::from(
-        <trogonai_proto::board::state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(
+        <trogonai_board_proto::state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(
             SnapshotPayloadData::new(&encoded),
         )
         .unwrap(),
@@ -252,7 +252,7 @@ fn generated_state_and_events_round_trip_without_legacy_json() {
     assert!(matches!(decoded, EventDecodeOutcome::Decoded(ref value) if value == &event));
     assert!(
         BoardEvent::decode(EventData::new(
-            <trogonai_proto::board::v1::ConnectorSyncChanged as buffa::MessageName>::FULL_NAME,
+            <trogonai_board_proto::v1::ConnectorSyncChanged as buffa::MessageName>::FULL_NAME,
             b"\0",
         ))
         .is_err()

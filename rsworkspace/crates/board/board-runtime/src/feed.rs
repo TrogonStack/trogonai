@@ -890,7 +890,7 @@ impl Visibility {
             .as_str()
             .to_owned();
         let workflow_repository_id =
-            if stored_type == <trogonai_proto::board::v1::ChannelCreated as buffa::MessageName>::FULL_NAME {
+            if stored_type == <trogonai_board_proto::v1::ChannelCreated as buffa::MessageName>::FULL_NAME {
                 let header = format!("{TROGON_EVENT_HEADER_PREFIX}{WORKFLOW_REPOSITORY_HEADER}");
                 record
                     .headers
@@ -902,7 +902,7 @@ impl Visibility {
         let visible = self.visible(record, caller).await?;
         let kind = visible.as_ref().map_or_else(
             || {
-                trogonai_proto::board::board_event_type_kind(&stored_type)
+                trogonai_board_proto::board_event_type_kind(&stored_type)
                     .unwrap_or(&stored_type)
                     .to_owned()
             },

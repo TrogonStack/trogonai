@@ -10,11 +10,9 @@ use trogon_oidc::{AuthConfig, JwtConfig};
 #[test]
 fn relay_refuses_to_drop_an_authentication_mode_audience_or_token_header() {
     let issuer = "https://identity.example/realms/console";
-    let direct = AuthConfig::direct_oidc(issuer, CLIENT, format!("{CONSOLE}/auth/callback"), None, ["openid"]).unwrap();
     let bearer = JwtConfig::try_new(issuer, [CLIENT]).unwrap();
     let proxy = AuthConfig::trusted_proxy(issuer, CLIENT, "X-Forwarded-Access-Token", ["127.0.0.1/32"]).unwrap();
     for settings in [
-        direct.with_bearer(bearer.clone()).unwrap(),
         proxy.clone().with_bearer(bearer).unwrap(),
         proxy,
         AuthConfig::jwt_only(issuer, [CLIENT, "another-api"]).unwrap(),
@@ -97,8 +95,9 @@ fn get(path: &str) -> Request<Body> {
 #[tokio::test]
 async fn proxy_publishes_external_authentication_and_only_a_verified_public_session() {
     let issuer = Issuer::new().await;
+    let tenant = tenant();
     let relay = Relay {
-        tenant: tenant(),
+        tenant: tenant.clone(),
         nats: NatsConfig::from_url("nats://localhost:4222"),
     };
     let app = proxy_app(&issuer, relay, None);
@@ -165,7 +164,13 @@ async fn proxy_publishes_external_authentication_and_only_a_verified_public_sess
     assert_eq!(value["external"], true);
     assert_eq!(value["issuer"], issuer.issuer);
     assert_eq!(value["subject"], claims["sub"]);
-    assert_eq!(value["principal"], "alice");
+    let member = a2a_auth_callout::TenantMembership::for_oidc_subject(
+        a2a_auth_callout::TenantAccount::parse(tenant.as_str()).unwrap(),
+        &OidcIssuerUrl::parse(&issuer.issuer).unwrap(),
+        &a2a_auth_callout::jwt::ExternalSubject::new(claims["sub"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(value["principal"], member.principal().id().as_str());
     assert_eq!(value["displayName"], "Reader");
     assert_eq!(value["expiresAtMs"], claims["exp"].as_u64().unwrap() * 1000);
     let tag = value["sessionTag"].as_str().unwrap();

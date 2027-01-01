@@ -11,8 +11,8 @@ use trogon_model_access::provider_connection::{
     management::{ProviderConnectionManagement, ProviderConnectionManagementError as Error},
     validator::is_supported_registration_model,
 };
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     RegisterConnectionRequest as Request, RegisterConnectionResponse as Confirmation,
 };
 
