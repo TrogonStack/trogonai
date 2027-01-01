@@ -38,6 +38,25 @@ pub enum HistoryTurnCommitError {
 /// once a finished turn is already appended to it.
 #[async_trait(?Send)]
 pub trait HistoryTurnCommitter {
+    /// Session-scoped storage for provider-accepted replacements when there is
+    /// no native log. A backend without trusted storage leaves this unset.
+    fn adopted_transcripts(
+        &self,
+        _id: &trogonai_harness_types::SessionId,
+    ) -> Option<std::rc::Rc<dyn trogonai_harness_agent::model_call_hook::AdoptedTranscripts>> {
+        None
+    }
+
+    /// Persist the contract under the session write lock before accepting work.
+    async fn commit_task_contract(
+        &self,
+        _session: &ActiveSessionState,
+        _host: &ServerHost,
+        _record: trogonai_harness_session::task_contract::TaskContractRecord,
+    ) -> Result<(), HistoryTurnCommitError> {
+        Err(HistoryTurnCommitError::Unsupported)
+    }
+
     /// Replaces the portable session's recovery checkpoint under its write lock.
     /// Unsupported stores must refuse rather than acknowledge persistence.
     async fn commit_recovery_checkpoint(

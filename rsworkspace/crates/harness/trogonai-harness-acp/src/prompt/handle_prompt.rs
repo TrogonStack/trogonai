@@ -14,6 +14,7 @@ use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing, TurnClosi
 use trogonai_harness_agent::gateway_step::{TurnAccounting, UnusableAnswer};
 use trogonai_harness_agent::lifecycle::LifecycleContext;
 use trogonai_harness_agent::local_usage::LocalUsage;
+use trogonai_harness_agent::model_call_hook::AdoptedTranscripts;
 use trogonai_harness_agent::parallel_execution::{InnerToolUsageSink, ToolRunError};
 use trogonai_harness_agent::prompt_queue::{PermissionSnapshot, PromptRoute, QueuedPrompt};
 use trogonai_harness_agent::runtime_deps::{
@@ -1438,16 +1439,19 @@ impl AcpPromptHandler {
                 turn.corrections.clone(),
             )));
         }
-        // Only a hook can send a conversation the turns would not lay out, and
-        // only a writable log has a place to keep it, so a session without
-        // both reads and writes nothing here.
-        let adopted_transcripts = (hosted.is_none() && model_call_hook.is_some() && handles.session.log.is_writable())
-            .then(|| {
-                crate::adopted_transcripts::SessionTranscripts::new(
-                    handles.session.log.clone(),
-                    Rc::clone(&handles.host),
-                )
-            });
+        let adopted_transcripts: Option<Rc<dyn AdoptedTranscripts>> = if hosted.is_some() || model_call_hook.is_none() {
+            None
+        } else if handles.session.log.is_writable() {
+            Some(Rc::new(crate::adopted_transcripts::SessionTranscripts::new(
+                handles.session.log.clone(),
+                Rc::clone(&handles.host),
+            )))
+        } else {
+            handles
+                .session
+                .history_turn_committer
+                .adopted_transcripts(&handles.session.session_id)
+        };
         let seams = TurnRunSeams {
             capabilities: &shared,
             surface: &shared,
@@ -1497,9 +1501,7 @@ impl AcpPromptHandler {
             steering: Some(&mut steering),
             subagent_status_renderer,
             model_call: model_call_hook.as_deref(),
-            adoptions: adopted_transcripts
-                .as_ref()
-                .map(|transcripts| transcripts as &dyn trogonai_harness_agent::model_call_hook::AdoptedTranscripts),
+            adoptions: adopted_transcripts.as_deref(),
             history_recovery: Some(&shared),
         };
         let turn_run = TurnRun {

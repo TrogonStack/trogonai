@@ -1,0 +1,193 @@
+{
+  "agents": {
+    "ordinary": {
+      "agent": "ordinary",
+      "revision": 1,
+      "settings": {
+        "opening": "Builtin",
+        "command": "Workspace",
+        "history": "Builtin",
+        "file_tools": false,
+        "transcript": false,
+        "system_guidance": true,
+        "completion": true
+      }
+    },
+    "pi": {
+      "agent": "pi",
+      "revision": 1,
+      "settings": {
+        "opening": "Pi",
+        "command": "Pi",
+        "history": "Pi",
+        "file_tools": true,
+        "transcript": false,
+        "system_guidance": true,
+        "completion": false
+      }
+    },
+    "freehand": {
+      "agent": "freehand",
+      "revision": 1,
+      "settings": {
+        "opening": "FreeHand",
+        "command": "FreeHand",
+        "history": "FreeHand",
+        "file_tools": false,
+        "transcript": true,
+        "system_guidance": false,
+        "completion": false
+      }
+    },
+    "mixed": {
+      "agent": "mixed",
+      "revision": 1,
+      "settings": {
+        "opening": "Pi",
+        "command": "FreeHand",
+        "history": "Pi",
+        "file_tools": true,
+        "transcript": true,
+        "system_guidance": true,
+        "completion": true
+      }
+    },
+    "pi-command": {
+      "agent": "pi-command",
+      "revision": 1,
+      "settings": {
+        "opening": "Pi",
+        "command": "Pi",
+        "history": "Pi",
+        "file_tools": true,
+        "transcript": true,
+        "system_guidance": true,
+        "completion": true
+      }
+    },
+    "user-guidance": {
+      "agent": "user-guidance",
+      "revision": 1,
+      "settings": {
+        "opening": "Pi",
+        "command": "FreeHand",
+        "history": "Pi",
+        "file_tools": true,
+        "transcript": true,
+        "system_guidance": false,
+        "completion": true
+      }
+    },
+    "unchecked": {
+      "agent": "unchecked",
+      "revision": 1,
+      "settings": {
+        "opening": "Pi",
+        "command": "FreeHand",
+        "history": "Pi",
+        "file_tools": true,
+        "transcript": true,
+        "system_guidance": true,
+        "completion": false
+      }
+    }
+  },
+  "trials": {
+    "ordinary": {
+      "agent": "ordinary",
+      "case": "edit"
+    },
+    "ordinary-denied": {
+      "agent": "ordinary",
+      "case": "edit-denied"
+    },
+    "pi": {
+      "agent": "pi",
+      "case": "edit"
+    },
+    "pi-denied": {
+      "agent": "pi",
+      "case": "edit-denied"
+    },
+    "freehand": {
+      "agent": "freehand",
+      "case": "edit"
+    },
+    "freehand-denied": {
+      "agent": "freehand",
+      "case": "edit-denied"
+    },
+    "mixed": {
+      "agent": "mixed",
+      "case": "edit"
+    },
+    "mixed-denied": {
+      "agent": "mixed",
+      "case": "edit-denied"
+    },
+    "pi-command": {
+      "agent": "pi-command",
+      "case": "edit"
+    },
+    "user-guidance": {
+      "agent": "user-guidance",
+      "case": "edit"
+    },
+    "unchecked": {
+      "agent": "unchecked",
+      "case": "early"
+    },
+    "compact": {
+      "agent": "pi",
+      "case": "compact"
+    },
+    "overlap": {
+      "agent": "pi",
+      "case": "overlap"
+    },
+    "valid": {
+      "agent": "mixed",
+      "case": "valid"
+    },
+    "malformed": {
+      "agent": "mixed",
+      "case": "malformed"
+    },
+    "early": {
+      "agent": "mixed",
+      "case": "early"
+    },
+    "bad-plan": {
+      "agent": "mixed",
+      "case": "bad-plan"
+    },
+    "bad-pin": {
+      "agent": "mixed",
+      "case": "bad-pin"
+    },
+    "missing-tool": {
+      "agent": "mixed",
+      "case": "missing-tool"
+    },
+    "file-allowed": {
+      "agent": "mixed",
+      "case": "file-allowed"
+    },
+    "file-denied": {
+      "agent": "mixed",
+      "case": "file-denied"
+    },
+    "long-pi": {
+      "agent": "pi-command",
+      "case": "long-output"
+    },
+    "long-freehand": {
+      "agent": "freehand",
+      "case": "long-output"
+    },
+    "long-mixed": {
+      "agent": "mixed",
+      "case": "long-output"
+    }
+  }
+}

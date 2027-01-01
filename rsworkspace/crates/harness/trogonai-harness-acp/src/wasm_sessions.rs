@@ -242,6 +242,15 @@ impl From<&StoreError> for crate::jsonrpc::SessionStoreFailure {
 /// The session store the embedder provides.
 #[async_trait(?Send)]
 pub trait WasmSessionStore {
+    /// Optional trusted transcript storage for this session. Keep accepted
+    /// content separate from any file the agent can edit and pin it on reload.
+    fn adopted_transcripts(
+        &self,
+        _id: &SessionId,
+    ) -> Option<Rc<dyn trogonai_harness_agent::model_call_hook::AdoptedTranscripts>> {
+        None
+    }
+
     /// Reads the session named `id`, or `None` when the store does not have it.
     ///
     /// # Errors
@@ -335,6 +344,42 @@ impl<S> WasmSessionBackend<S> {
 
 #[async_trait(?Send)]
 impl<S: WasmSessionStore> HistoryTurnCommitter for WasmSessionBackend<S> {
+    fn adopted_transcripts(
+        &self,
+        id: &SessionId,
+    ) -> Option<Rc<dyn trogonai_harness_agent::model_call_hook::AdoptedTranscripts>> {
+        self.store.adopted_transcripts(id)
+    }
+
+    async fn commit_task_contract(
+        &self,
+        session: &ActiveSessionState,
+        host: &ServerHost,
+        record: trogonai_harness_session::task_contract::TaskContractRecord,
+    ) -> Result<(), HistoryTurnCommitError> {
+        let mut next = session
+            .wasm
+            .borrow()
+            .clone()
+            .ok_or(WasmCommitError::PersistenceUnavailable)?;
+        WasmTurnWriter::new(&mut next, &self.store)
+            .append_event(
+                SessionUpdate::TaskContractRecorded(Box::new(record)),
+                now(host).ok_or(WasmCommitError::Clock)?.as_millis(),
+                &host.tracer,
+            )
+            .await
+            .map_err(|err| {
+                WasmCommitError::Store(match err {
+                    TurnWriteError::Conflict => StoreError::RevisionConflict,
+                    TurnWriteError::Invalid => StoreError::InvalidDurableState,
+                    _ => StoreError::Unavailable,
+                })
+            })?;
+        *session.wasm.borrow_mut() = Some(next);
+        Ok(())
+    }
+
     async fn commit_recovery_checkpoint(
         &self,
         session: &ActiveSessionState,

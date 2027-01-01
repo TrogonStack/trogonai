@@ -9,8 +9,8 @@
 //! back, so its calls are built from what the model was sent and what the
 //! session recorded after it.
 //!
-//! Only a session with a writable native log keeps one: nothing else has a
-//! place beside its log to put the content.
+//! Portable backends can supply their own store through
+//! [`crate::wasm_sessions::WasmSessionStore::adopted_transcripts`].
 
 mod constants;
 #[cfg(test)]

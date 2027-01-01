@@ -2,6 +2,7 @@
 
 use futures_executor::block_on;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use trogonai_harness_host::MapEnvironment;
 use trogonai_harness_host::memory::MemoryFileSystem;
 use trogonai_harness_style::{InstructionGrant, InstructionOrigin, InstructionTrust, SkillRoot, compose_opening};
@@ -20,6 +21,8 @@ use trogonai_harness_style::{
 };
 use trogonai_harness_types::{Credential, ModelId, ReasoningEffort};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::native::{account_label, shell_name, workspace_is_repository};
 use super::{freehand, system_prompt};
 
 #[test]
@@ -234,28 +237,31 @@ fn stock_wording_uses_the_freehand_account_fallback_and_description_guidance() {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn account_label_uses_host_precedence_and_rejects_instruction_text() {
     let env = MapEnvironment::new().with("USER", "dev-1").with("LOGNAME", "");
-    assert_eq!(super::account_label(&env).as_deref(), Some("dev-1"));
+    assert_eq!(account_label(&env).as_deref(), Some("dev-1"));
     assert_eq!(
-        super::account_label(&env.clone().with("LOGNAME", "a.b_c")).as_deref(),
+        account_label(&env.clone().with("LOGNAME", "a.b_c")).as_deref(),
         Some("a.b_c")
     );
     for invalid in ["new\nmessage", "extra text", &"x".repeat(65)] {
-        assert_eq!(super::account_label(&env.clone().with("LOGNAME", invalid)), None);
+        assert_eq!(account_label(&env.clone().with("LOGNAME", invalid)), None);
     }
-    assert_eq!(super::account_label(&MapEnvironment::new()), None);
+    assert_eq!(account_label(&MapEnvironment::new()), None);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn the_shell_label_contains_only_the_name_and_never_instructions() {
-    assert_eq!(super::shell_name("/bin/zsh"), "zsh");
+    assert_eq!(shell_name("/bin/zsh"), "zsh");
     for invalid in ["", "/bin/sh\nextra", "/bin/do this", &"a".repeat(65)] {
-        assert_eq!(super::shell_name(invalid), "sh");
+        assert_eq!(shell_name(invalid), "sh");
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn the_repository_marker_stays_in_the_workspace() {
     let files = MemoryFileSystem::new()
@@ -263,10 +269,10 @@ fn the_repository_marker_stays_in_the_workspace() {
         .with_file("/linked/.git", "gitdir: /work/.git/worktrees/linked\n")
         .with_link("/unrelated/.git", "/work/.git");
     for path in ["/work", "/linked"] {
-        assert!(block_on(super::workspace_is_repository(&files, Path::new(path))));
+        assert!(block_on(workspace_is_repository(&files, Path::new(path))));
     }
     for path in ["/work/subdirectory", "/unrelated"] {
-        assert!(!block_on(super::workspace_is_repository(&files, Path::new(path))));
+        assert!(!block_on(workspace_is_repository(&files, Path::new(path))));
     }
 }
 

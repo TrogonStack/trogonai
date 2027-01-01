@@ -60,6 +60,7 @@ pub struct BashTool {
     presentation: BashPresentation,
     shape: OutputShape,
     session_output: bool,
+    workspace_shell: Option<WorkspaceShell>,
     timer: Option<StartTimer>,
     preferred_leaf: Option<LeafName>,
     authority: Option<CommandExecutionAuthority>,
@@ -67,7 +68,47 @@ pub struct BashTool {
     to_the_end: bool,
 }
 
+#[derive(Clone)]
+struct WorkspaceShell {
+    interpreter: Arc<dyn trogonai_harness_host::ProcessSpawn>,
+    results: Option<Arc<dyn trogonai_harness_contracts::ToolResultStore>>,
+}
+
+impl std::fmt::Debug for WorkspaceShell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WorkspaceShell")
+    }
+}
+
 impl BashTool {
+    /// Bind a clean, workspace-only interpreter. It must enforce its own
+    /// workspace grant and must never use host startup files or processes.
+    #[must_use]
+    pub fn with_workspace_shell(mut self, shell: Arc<dyn trogonai_harness_host::ProcessSpawn>) -> Self {
+        self.workspace_shell = Some(WorkspaceShell {
+            interpreter: shell,
+            results: None,
+        });
+        self.authority = None;
+        self
+    }
+
+    /// Grant a workspace interpreter a session-bound store for recovery and
+    /// public model facts. A new interpreter never inherits this grant.
+    #[must_use]
+    pub fn with_workspace_session(
+        mut self,
+        shell: Arc<dyn trogonai_harness_host::ProcessSpawn>,
+        results: Arc<dyn trogonai_harness_contracts::ToolResultStore>,
+    ) -> Self {
+        self.workspace_shell = Some(WorkspaceShell {
+            interpreter: shell,
+            results: Some(results),
+        });
+        self.authority = None;
+        self
+    }
+
     /// The tool, shaping each command's output with `shape`.
     ///
     /// This keeps the original shared schema so a caller that only chooses a
@@ -93,6 +134,7 @@ impl BashTool {
             presentation,
             shape,
             session_output: false,
+            workspace_shell: None,
             timer: None,
             preferred_leaf: None,
             authority: None,
@@ -150,10 +192,17 @@ impl BashTool {
         self.shape
     }
 
-    fn admit(&self, command: &str) -> Result<(), ToolError> {
+    fn admit(&self, command: &str, root: &Path) -> Result<(), ToolError> {
         match &self.authority {
             Some(CommandExecutionAuthority::ShellAllowed { fingerprint, .. })
-                if fingerprint.context().command == command =>
+                if fingerprint.context().command == command
+                    && (self.workspace_shell.is_none()
+                        || (fingerprint.context().environment
+                            == trogonai_harness_contracts::CommandEnvironment::WorkspaceClean
+                            && !fingerprint.context().background
+                            && fingerprint.context().execution_mode
+                                == trogonai_harness_tooling::command_admission::CommandExecutionMode::Captured
+                            && Path::new(&fingerprint.context().resolved_cwd) == root)) =>
             {
                 Ok(())
             }
@@ -186,7 +235,7 @@ impl Tool for BashTool {
     }
 
     fn is_available(&self, host: &Host) -> bool {
-        host.process().is_some()
+        self.workspace_shell.is_some() || host.process().is_some()
     }
 
     fn unavailable_reason(&self, _host: &Host) -> String {
@@ -216,7 +265,11 @@ impl Tool for BashTool {
     }
 
     fn captured_command_host(&self) -> CapturedCommandHost {
-        CapturedCommandHost::Native
+        if self.workspace_shell.is_some() {
+            CapturedCommandHost::WorkspaceClean
+        } else {
+            CapturedCommandHost::Native
+        }
     }
 
     fn presentation(&self) -> CallPresentation {
@@ -233,14 +286,17 @@ impl Tool for BashTool {
 
     async fn call(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         let input = decode(self.presentation, &arguments).map_err(ToolError::InvalidArguments)?;
-        self.admit(&input.command)?;
-        let process = context
-            .host
-            .process()
-            .ok_or_else(|| ToolError::Unsupported(self.unavailable_reason(&context.host)))?;
+        let process = match &self.workspace_shell {
+            Some(binding) => binding.interpreter.as_ref(),
+            None => context
+                .host
+                .process()
+                .ok_or_else(|| ToolError::Unsupported(self.unavailable_reason(&context.host)))?,
+        };
         let root = context
             .primary_root()
             .ok_or_else(|| ToolError::Failed("bash needs a workspace root to run in".to_owned()))?;
+        self.admit(&input.command, root)?;
         let mut command = Command::new(BASH_PROGRAM).current_dir(root);
         let script = self.bind_session(&mut command, context);
         command = command
@@ -333,15 +389,19 @@ impl BashTool {
         Ok(outcome)
     }
 
+    fn results<'a>(&'a self, context: &'a ToolContext) -> Option<&'a dyn trogonai_harness_contracts::ToolResultStore> {
+        match &self.workspace_shell {
+            Some(binding) => binding.results.as_deref(),
+            None => context.tool_result_store.as_deref(),
+        }
+    }
+
     fn bind_session(&self, command: &mut Command, context: &ToolContext) -> String {
         let script = self.presentation.output_script();
         if !self.session_output {
             return script.to_owned();
         }
-        let session = context
-            .tool_result_store
-            .as_ref()
-            .and_then(|store| store.shell_session());
+        let session = self.results(context).and_then(|store| store.shell_session());
         match self.presentation {
             BashPresentation::Shared => script.to_owned(),
             BashPresentation::FreeHand => {
@@ -407,7 +467,7 @@ impl BashTool {
                     saved.insert_str(0, &format!("$ {}\n", input.command));
                 }
                 recovery::save_private(
-                    context.tool_result_store.as_deref(),
+                    self.results(context),
                     context.call_id.as_str(),
                     &saved,
                     self.preferred_leaf.as_ref(),

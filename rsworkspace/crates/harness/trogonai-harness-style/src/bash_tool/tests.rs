@@ -1322,3 +1322,47 @@ fn a_programs_command_keeps_its_timeout_and_is_never_without_one() {
     assert_eq!(seconds(BashPresentation::Pi, json!({"command": "make"})), Ok(600));
     assert!(seconds(BashPresentation::Pi, json!({"command": "make", "timeout": 100_000})).is_err());
 }
+
+#[test]
+fn a_workspace_binding_requires_its_own_authority_and_never_needs_a_host_process() {
+    struct Workspace;
+    #[async_trait]
+    impl trogonai_harness_host::ProcessSpawn for Workspace {
+        async fn run(&self, command: Command) -> Result<ProcessOutput, ProcessError> {
+            assert_eq!(command.cwd.as_deref(), Some(Path::new("/work")));
+            Err(ProcessError::SpawnFailed("workspace refused".into()))
+        }
+    }
+
+    let tool = BashTool::new(OutputShape::freehand())
+        .authorized(shell_allowed("cat file", Path::new("/work")))
+        .with_workspace_shell(Arc::new(Workspace));
+    let host = memory_host(MemoryFileSystem::new());
+    assert!(tool.is_available(&host));
+    assert_eq!(tool.captured_command_host(), CapturedCommandHost::WorkspaceClean);
+    let call = |tool: &BashTool| {
+        block_on(tool.call(
+            json!({"command":"cat file"}),
+            &context(host.clone(), Path::new("/work")),
+        ))
+    };
+    assert!(matches!(call(&tool), Err(ToolError::Denied(_))));
+    assert!(matches!(
+        call(&tool.clone().authorized(shell_allowed("cat file", Path::new("/work")))),
+        Err(ToolError::Denied(_))
+    ));
+    let authority = |root| CommandExecutionAuthority::ShellAllowed {
+        fingerprint: AdmissionFingerprint::new(
+            &CommandContext::new("cat file", root, false, TargetOs::Linux)
+                .with_environment(trogonai_harness_contracts::CommandEnvironment::WorkspaceClean),
+        ),
+        source: ShellAuthorizationSource::InteractiveOnce,
+    };
+    assert!(matches!(
+        call(&tool.clone().authorized(authority("/elsewhere"))),
+        Err(ToolError::Denied(_))
+    ));
+    assert!(
+        matches!(call(&tool.authorized(authority("/work"))), Err(ToolError::Failed(e)) if e.contains("workspace refused"))
+    );
+}

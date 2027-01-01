@@ -1,7 +1,8 @@
+pub use crate::source::{PlanSourceLease, RuntimePlanInterpreter};
 use crate::{
     decoder::DecodedPlan,
     error::PlanError,
-    wire::{agent, plan, session},
+    wire::{agent, session},
 };
 use std::future::Future;
 use trogon_identity_types::SubjectPrincipal;
@@ -39,28 +40,6 @@ pub enum DelegationSource<'a> {
         dispatch_ordinal: u64,
         parent_position: trogon_decider_runtime::StreamPosition,
     },
-}
-
-pub trait RuntimePlanInterpreter: Send + Sync {
-    fn implementation(&self) -> &agent::AgentImplementation;
-    fn settings_contract(&self) -> &agent::ConfigurationContractRef;
-    fn settings_type_url(&self) -> &str;
-    fn execution_contract(&self) -> &agent::ConfigurationContractRef;
-    fn validate_and_project(
-        &self,
-        original: &agent::AgentConfiguration,
-        plan: &plan::SessionExecutionPlan,
-    ) -> Result<agent::NativeConfiguration, PlanError>;
-}
-
-/// Implemented at the actual resource owners. Source bytes and registration
-/// metadata remain usable only while this original authority remains live.
-pub trait PlanSourceLease: SessionAdmissionLease {
-    fn revision(&self) -> &agent::AgentRevisionRef;
-    fn original_configuration(&self) -> Result<&[u8], PlanError>;
-    fn candidate(&self) -> Option<&session::CandidateRef>;
-    fn project_id(&self) -> &str;
-    fn interpreter(&self) -> &dyn RuntimePlanInterpreter;
 }
 
 pub trait PlanOwners: Send + Sync {

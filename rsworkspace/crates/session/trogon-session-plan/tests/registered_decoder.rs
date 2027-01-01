@@ -341,3 +341,6 @@ fn working_directory_requires_a_complete_filesystem_contract() {
         PlanError::InvalidPlan
     );
 }
+
+#[path = "support/registered_tests.rs"]
+mod registered_tests;

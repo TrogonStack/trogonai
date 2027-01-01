@@ -12,26 +12,31 @@ name = "trogonai-pi"
 path = "src/main.rs"
 
 [dependencies]
-futures-executor = { workspace = true }
-thiserror = { workspace = true }
-trogonai-harness-acp = { workspace = true }
 trogonai-harness-agent = { workspace = true }
-trogonai-harness-cli = { workspace = true }
 trogonai-harness-config = { workspace = true }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-style = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+futures-executor = { workspace = true }
+thiserror = { workspace = true }
+trogonai-harness-acp = { workspace = true }
+trogonai-harness-cli = { workspace = true }
+
 [dev-dependencies]
+futures-executor = { workspace = true }
+serde_json = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-types = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 async-trait = { workspace = true }
 futures-util = { workspace = true }
-serde_json = { workspace = true }
 tempfile = { workspace = true }
 trogonai-harness-cli = { workspace = true, features = ["test-support"] }
-trogonai-harness-gateway = { workspace = true }
-trogonai-harness-host = { workspace = true }
 trogonai-harness-host-native = { workspace = true }
 trogonai-harness-session = { workspace = true }
-trogonai-harness-types = { workspace = true }
 
 [lints.rust]
 unsafe_code = "deny"

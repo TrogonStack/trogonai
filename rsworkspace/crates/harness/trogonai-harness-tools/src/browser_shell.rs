@@ -12,6 +12,9 @@ use trogonai_harness_contracts::{
 };
 use trogonai_harness_terminal::limits::MAX_COMMAND_BYTES;
 use trogonai_harness_terminal::text::CommandText;
+use trogonai_harness_tooling::command_admission::{
+    AdmissionFingerprint, CommandExecutionAuthority, CommandExecutionMode,
+};
 use trogonai_harness_types::ToolActivityKind;
 
 use crate::fs;
@@ -94,6 +97,7 @@ fn input_schema() -> ObjectSchema {
 pub struct BrowserWorkspaceShell {
     spec: ToolSpec,
     commands: Arc<dyn CapturedCommands>,
+    admission: Option<AdmissionFingerprint>,
 }
 
 impl std::fmt::Debug for BrowserWorkspaceShell {
@@ -123,6 +127,7 @@ impl BrowserWorkspaceShell {
                 permission_category: None,
             },
             commands,
+            admission: None,
         }
     }
 }
@@ -137,6 +142,23 @@ impl Tool for BrowserWorkspaceShell {
         CallPresentation::new(ToolActivityKind::Command)
             .labelled("Using shell", "Used shell")
             .naming(LabelArgKind::Action, "session")
+    }
+
+    fn with_execution_authority(&self, authority: &dyn std::any::Any) -> Option<Arc<dyn Tool>> {
+        let CommandExecutionAuthority::ShellAllowed { fingerprint, .. } = authority.downcast_ref()? else {
+            return None;
+        };
+        let request = fingerprint.context();
+        if request.environment != trogonai_harness_contracts::CommandEnvironment::WorkspaceClean
+            || request.background
+            || request.execution_mode != CommandExecutionMode::Captured
+        {
+            return None;
+        }
+        Some(Arc::new(Self {
+            admission: Some(fingerprint.clone()),
+            ..Self::new(self.commands.clone())
+        }))
     }
 
     fn requires_approval(&self) -> bool {
@@ -164,6 +186,14 @@ impl Tool for BrowserWorkspaceShell {
         let command = CommandText::new(command)
             .map_err(|_| ToolError::Failed("shell run arguments are invalid: InvalidCommand".to_owned()))?;
         let root = fs::workspace(context)?;
+        if !self.admission.as_ref().is_some_and(|admission| {
+            let request = admission.context();
+            request.command == command.as_str() && std::path::Path::new(&request.resolved_cwd) == root.as_path()
+        }) {
+            return Err(ToolError::Denied(
+                "shell requires approval for this command and workspace".to_owned(),
+            ));
+        }
         self.commands
             .execute(CapturedCommand {
                 command,

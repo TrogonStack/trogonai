@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use futures_executor::block_on;
 use trogonai_harness_host::memory::OfflineTransport;
-use trogonai_harness_types::Credential;
+use trogonai_harness_types::{ContentHash, Credential};
 use trogonai_harness_workspace::root::WorkspaceRoot;
 
 use super::*;
@@ -17,8 +17,10 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use trogonai_harness_contracts::PermissionMode::{Ask, Auto, Yolo};
 use trogonai_harness_session::durable::DurableBytes;
 use trogonai_harness_session::durable_state::{ProviderAttempts, RecoveryCheckpointDisposition, RecoveryToolState};
+use trogonai_harness_session::task_contract::TaskContractRecord;
 use trogonai_harness_session::turn_authority::TurnAuthority;
 use trogonai_harness_tooling::{Mode, Modes, ReadOnlyTools};
+use trogonai_harness_types::contract::{Baseline, TaskContract};
 use trogonai_harness_types::service_tier::{PremiumLatencyCapability, ServiceTierPreference, ServiceTierSelection};
 use trogonai_harness_types::{ExecutionMemory, ModelRecoveryAction, ModelRecoveryCause, ProviderId, UserTurn};
 
@@ -148,6 +150,13 @@ impl WasmSessionStore for ForwardStore<'_> {
         }
         self.inner.commit(state, expected).await
     }
+}
+
+#[test]
+fn a_plain_wasm_store_does_not_enable_transcript_adoption() {
+    let backend = WasmSessionBackend::new(MemoryStore::default());
+    let id = SessionId::new("session").unwrap();
+    assert!(backend.adopted_transcripts(&id).is_none());
 }
 
 #[test]
@@ -1902,5 +1911,52 @@ fn history_window_wasm_runtime_retires_only_the_adoption_before_the_new_checkpoi
     assert_eq!(
         backend.store().stored(&id).unwrap().state.adopted_transcript.current(),
         Some(&adopted_record())
+    );
+}
+
+#[test]
+fn portable_contract_keeps_baseline_and_claims_and_refuses_relaxation_on_reopen() {
+    let sink = Collected::default();
+    let mut state = initialized_state(sink.clone());
+    let backend = WasmSessionBackend::new(MemoryStore::default());
+    let id = new_session(&backend, &mut state, &sink);
+    let active = state.active_session.clone().unwrap();
+    let terms = |budget| {
+        TaskContract::from_json(
+            &json!({
+                "id":"trial","goal":"g","checks":[{"id":"t","run":["verify"]}],"max_attempts":budget
+            })
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let baseline = Baseline::new([("config".to_owned(), ContentHash::of(b"original"))]);
+    let record = TaskContractRecord::new(terms(2), baseline, 1);
+    block_on(active.persist_task_contract(&state.host, record.clone())).unwrap();
+    assert_eq!(
+        backend.store().stored(&id).unwrap().state.task_contract.current(),
+        Some(&record)
+    );
+
+    let loaded = Collected::default();
+    let mut reopened = initialized_state(loaded);
+    block_on(backend.load_session(&mut reopened, &request(2, "session/load", json!({"sessionId":id})))).unwrap();
+    let session = reopened.active_session.unwrap();
+    *session.contract_request.borrow_mut() = Some(terms(3));
+    for _ in 0..2 {
+        let error = block_on(session.start_task_contract(&reopened.host, std::path::Path::new("/work"))).unwrap_err();
+        assert!(error.contains("ContractConflict"), "{error}");
+        assert!(!session.contract_started.get());
+    }
+    assert!(
+        block_on(session.persist_task_contract(
+            &reopened.host,
+            TaskContractRecord::new(terms(2), record.baseline().clone(), 0)
+        ))
+        .is_err()
+    );
+    assert_eq!(
+        backend.store().stored(&id).unwrap().state.task_contract.current(),
+        Some(&record)
     );
 }

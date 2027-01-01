@@ -1,0 +1,34 @@
+package trogon:trial@0.1.0;
+
+interface provider {
+    enum script { edit, premature, overlap, long-output, recall, compact }
+    record invocation { name: string, arguments: string }
+    variant reply { call(invocation), answer(string) }
+    respond: func(scenario: script, step: u32, tools: list<string>, messages: string) -> result<reply, string>;
+}
+
+world scripted {
+    export provider;
+}
+
+world trial {
+    import provider;
+    import utility;
+    export run: func(input: string) -> string;
+}
+
+// All resources are supplied by the loader. No guest-selected endpoint or key.
+interface host-io {
+    next-event: func() -> option<string>;
+    policy: func() -> string;
+    now: func() -> u64;
+    challenge: func() -> string;
+    post: func(body: list<u8>) -> list<u8>;
+}
+
+world hosted {
+    import provider;
+    import utility;
+    import host-io;
+    export run: func(input: string) -> string;
+}

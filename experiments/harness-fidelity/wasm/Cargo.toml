@@ -1,0 +1,58 @@
+[workspace]
+members = ["provider", "utility"]
+resolver = "3"
+
+[package]
+name = "composition-trial"
+edition = "2024"
+version = "0.1.0"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.dev]
+debug = 0
+opt-level = 1
+
+[dependencies]
+base64 = "=0.22.1"
+anyhow = "=1.0.105"
+async-trait = "=0.1.92"
+buffa = { version = "=0.9.2", features = ["json"] }
+futures-executor = "=0.3.34"
+futures-util = "=0.3.34"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+wit-bindgen = "=0.64.0"
+trogonai-session-contracts-proto = { path = "../../../rsworkspace/crates/session/trogonai-session-contracts-proto" }
+trogonai-harness-acp = { path = "../../../rsworkspace/crates/harness/trogonai-harness-acp" }
+trogonai-harness-agent = { path = "../../../rsworkspace/crates/harness/trogonai-harness-agent" }
+trogonai-harness-config = { path = "../../../rsworkspace/crates/harness/trogonai-harness-config" }
+trogonai-harness-contracts = { path = "../../../rsworkspace/crates/harness/trogonai-harness-contracts" }
+trogonai-harness-gateway = { path = "../../../rsworkspace/crates/harness/trogonai-harness-gateway" }
+trogonai-harness-host = { path = "../../../rsworkspace/crates/harness/trogonai-harness-host", features = ["memory"] }
+trogonai-harness-output = { path = "../../../rsworkspace/crates/harness/trogonai-harness-output" }
+trogonai-harness-permissions = { path = "../../../rsworkspace/crates/harness/trogonai-harness-permissions" }
+trogonai-harness-session = { path = "../../../rsworkspace/crates/harness/trogonai-harness-session" }
+trogonai-harness-style = { path = "../../../rsworkspace/crates/harness/trogonai-harness-style" }
+trogonai-harness-tooling = { path = "../../../rsworkspace/crates/harness/trogonai-harness-tooling" }
+trogonai-harness-tools = { path = "../../../rsworkspace/crates/harness/trogonai-harness-tools" }
+trogonai-harness-types = { path = "../../../rsworkspace/crates/harness/trogonai-harness-types" }
+trogonai-harness-freehand = { path = "../../../rsworkspace/crates/harness/trogonai-harness-freehand" }
+trogonai-harness-pi = { path = "../../../rsworkspace/crates/harness/trogonai-harness-pi" }
+sha2 = "=0.11.3"
+hex = "=0.4.3"
+buffa-types = { version = "=0.9.2", features = ["json"] }
+flate2 = "=1.1.11"
+trogon-session-plan = { path = "../../../rsworkspace/crates/session/trogon-session-plan", default-features = false }
+bs58 = { version = "=0.5.1", optional = true }
+ed25519-dalek = { version = "=2.2.0", default-features = false, optional = true }
+
+[dev-dependencies]
+bs58 = "=0.5.1"
+ed25519-dalek = { version = "=2.2.0", default-features = false }
+
+[features]
+hosted = ["dep:bs58", "dep:ed25519-dalek"]
