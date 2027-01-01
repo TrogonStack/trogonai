@@ -7,13 +7,10 @@ use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use trogonai_harness_contracts::hook::MAX_HOOK_ARGUMENTS_JSON_BYTES;
 use trogonai_harness_host::CancelToken;
-use wasmtime::Engine;
-use wasmtime::component::types::ComponentItem;
-use wasmtime::component::{Accessor, Component, HasSelf};
+use wasmtime::component::{Accessor, HasSelf};
 
 use super::HostedState;
 use super::bindings::trogonstack::trogonai::hosted_hooks::{Host, HostWithStore};
-use super::constants::{HOOK_METHODS, HOSTED_HOOKS};
 use crate::component_roles::RoleLimits;
 use crate::component_roles::hook::{HookComponent, types as wit};
 use wit::{HandlerError, HookEvent, PreToolUseAction};
@@ -53,24 +50,6 @@ impl HostedHook {
             component: Arc::new(Mutex::new(component)),
         })
     }
-}
-
-pub(super) fn require_bridge(engine: &Engine, component: &Component) -> anyhow::Result<()> {
-    let world = component.component_type();
-    let Some(ComponentItem::ComponentInstance(interface)) = world.get_import(engine, HOSTED_HOOKS).map(|item| item.ty)
-    else {
-        anyhow::bail!("the hosted guest does not import lifecycle hooks");
-    };
-    for method in HOOK_METHODS {
-        anyhow::ensure!(
-            matches!(
-                interface.get_export(engine, method).map(|item| item.ty),
-                Some(ComponentItem::ComponentFunc(_))
-            ),
-            "missing hosted hook import: {method}"
-        );
-    }
-    Ok(())
 }
 
 impl Host for HostedState {

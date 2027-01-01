@@ -10,11 +10,9 @@ use trogon_oidc::{AuthConfig, JwtConfig};
 #[test]
 fn relay_refuses_to_drop_an_authentication_mode_audience_or_token_header() {
     let issuer = "https://identity.example/realms/console";
-    let direct = AuthConfig::direct_oidc(issuer, CLIENT, format!("{CONSOLE}/auth/callback"), None, ["openid"]).unwrap();
     let bearer = JwtConfig::try_new(issuer, [CLIENT]).unwrap();
     let proxy = AuthConfig::trusted_proxy(issuer, CLIENT, "X-Forwarded-Access-Token", ["127.0.0.1/32"]).unwrap();
     for settings in [
-        direct.with_bearer(bearer.clone()).unwrap(),
         proxy.clone().with_bearer(bearer).unwrap(),
         proxy,
         AuthConfig::jwt_only(issuer, [CLIENT, "another-api"]).unwrap(),

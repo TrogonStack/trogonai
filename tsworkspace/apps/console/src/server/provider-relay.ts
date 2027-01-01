@@ -29,6 +29,12 @@ export function consoleListener(origin: string, env: NodeJS.ProcessEnv) {
   if (authMode !== 'oidc' && authMode !== 'direct-oidc' && authMode !== 'trusted-proxy') {
     throw new RelayStartupError('Set TROGONAI_CONSOLE_AUTH_MODE to oidc, direct-oidc or trusted-proxy.');
   }
+  const apiTokens = env.TROGONAI_CONSOLE_API_TOKENS ?? 'false';
+  if (apiTokens !== 'false' && (apiTokens !== 'true' || authMode !== 'direct-oidc')) {
+    throw new RelayStartupError(
+      'Set TROGONAI_CONSOLE_API_TOKENS to true or false. Only the direct-oidc authentication mode accepts true.',
+    );
+  }
   const proxyCAFile = env.TROGONAI_CONSOLE_PROXY_CA_FILE;
   const url = consoleOrigin(origin, authMode, proxyCAFile);
   const relay = relayPort(env.TROGONAI_PROVIDER_RELAY_PORT, origin);
@@ -52,6 +58,7 @@ export function consoleListener(origin: string, env: NodeJS.ProcessEnv) {
       : validateNatsAdministrationPort(natsPort, Number(listen ?? (url.port || 443)), relay);
   return {
     authMode,
+    ...(apiTokens === 'true' ? { apiTokens: true } : {}),
     proxyCAFile,
     relayPort: relay,
     ...(natsAdministrationPort === undefined ? {} : { natsAdministrationPort }),

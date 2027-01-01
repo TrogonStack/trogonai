@@ -1,6 +1,8 @@
 """Compare fresh hosted ACP v2 and Pi processes against one loopback route."""
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import datetime, timezone
 import errno
 import hashlib
@@ -23,6 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 INSTRUCTIONS = "Reply with exactly OK."
 ANSWER = "OK"
+ROUTE = "/v1/chat/completions"
+OUTPUT_LIMIT = 128
 HERE = Path(__file__).resolve().parent
 
 
@@ -45,22 +49,37 @@ def extends(previous, current):
     return json.dumps(previous, separators=(",", ":")) == json.dumps(prefix, separators=(",", ":"))
 
 
-def matches_workload(body, trial):
-    expected = [dict(role="system", text=INSTRUCTIONS), *trial["history"], dict(role="user", text=trial["prompt"])]
+def expected_request(model, history, prompt):
+    conversation = [dict(role="system", text=INSTRUCTIONS), *history, dict(role="user", text=prompt)]
+    return dict(model=model, stream=True, stream_options=dict(include_usage=True),
+                messages=[dict(role=item["role"], content=item["text"]) for item in conversation],
+                max_tokens=OUTPUT_LIMIT)
+
+
+def encode(body):
+    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+
+
+def matches_workload(body, trial, *, live=False):
+    expected = expected_request(trial["model"], trial["history"], trial["prompt"])
+    if live:
+        return encode(body) == encode(expected)
     observed = []
     for message in body.get("messages", []):
         text = message.get("content")
         if isinstance(text, list) and len(text) == 1 and text[0].get("type") == "text":
             text = text[0].get("text")
-        observed.append(dict(role=message.get("role"), text=text))
-    return (observed == expected and not body.get("tools") and body.get("model") == trial["model"]
-            and body.get("stream") is True and body.get("max_tokens", body.get("max_completion_tokens")) == 128)
+        observed.append(dict(role=message.get("role"), content=text))
+    return (observed == expected["messages"] and not body.get("tools") and body.get("model") == trial["model"]
+            and body.get("stream") is True
+            and body.get("max_tokens", body.get("max_completion_tokens")) == OUTPUT_LIMIT)
 
 
 def usage_total(usage, prices):
     prompt = usage["prompt_tokens"]
     output = usage["completion_tokens"]
-    cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+    details = usage.get("prompt_tokens_details")
+    cached = details.get("cached_tokens") if details is not None else None
     for count in [prompt, output] + ([] if cached is None else [cached]):
         if type(count) is not int or count < 0:
             raise ValueError("invalid token count")
@@ -69,6 +88,8 @@ def usage_total(usage, prices):
     cost = None
     if cached is not None and prices is not None:
         cost = ((prompt - cached) * prices[0] + cached * prices[1] + output * prices[2]) / 1e6
+        if not math.isfinite(cost):
+            raise ValueError("invalid price")
     return dict(input_tokens=prompt, cached_tokens=cached, output_tokens=output, priced_usd=cost)
 
 
@@ -78,22 +99,37 @@ class Route(BaseHTTPRequestHandler):
 
     def do_POST(self):
         trial = self.server.trial
-        trial["attempts"] = trial.get("attempts", 0) + 1
-        size = int(self.headers.get("Content-Length", "0"))
-        if self.path != "/v1/chat/completions" or not 0 < size <= 2**23 or trial.get("request"):
-            self.send_error(400)
-            return
-        raw = self.rfile.read(size)
-        body = json.loads(raw)
-        trial["request"] = body
-        trial["request_time"] = time.monotonic()
-        trial["matched"] = matches_workload(body, trial)
-        if not trial["matched"]:
-            self.send_error(400)
-            return
-        if self.server.live_port:
-            self.forward(raw)
-            return
+        with self.server.attempt_lock:
+            trial["attempts"] = trial.get("attempts", 0) + 1
+            first = trial["attempts"] == 1
+        try:
+            self.connection.settimeout(self.remaining())
+            size = int(self.headers.get("Content-Length", "0"))
+            if not first or self.path != ROUTE or not 0 < size <= 2**23:
+                self.send_error(400)
+                return
+            body = json.loads(self.rfile.read(size))
+            trial["request_time"] = time.monotonic()
+            trial["matched"] = matches_workload(body, trial, live=bool(self.server.live_port))
+            if not trial["matched"]:
+                self.send_error(400)
+                return
+            trial["request"] = body
+            if self.server.live_port:
+                self.forward(encode(body))
+            else:
+                self.scripted(trial)
+        except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException) as error:
+            if first:
+                trial.setdefault("route_failure", "timeout" if isinstance(error, TimeoutError) else "route_error")
+
+    def remaining(self):
+        remaining = self.server.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError()
+        return remaining
+
+    def scripted(self, trial):
         if trial["case"] == "refused":
             self.send_error(400)
             return
@@ -120,29 +156,103 @@ class Route(BaseHTTPRequestHandler):
                 return
         self.wfile.write(b"data: [DONE]\n\n")
 
+    def capture_metadata(self, event):
+        trial = self.server.trial
+        if event.get("model") is not None:
+            if event["model"] != trial["model"]:
+                trial["model_mismatch"] = True
+                trial.setdefault("route_failure", "model_mismatch")
+            else:
+                trial["model_confirmed"] = True
+        if event.get("usage") is not None:
+            if "usage" in trial:
+                trial["usage_invalid"] = True
+            trial["usage"] = event["usage"]
+
     def forward(self, raw):
-        # The upstream credential never enters either harness or its transcript.
-        conn = http.client.HTTPConnection("127.0.0.1", self.server.live_port, timeout=45)
+        trial = self.server.trial
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.live_port, timeout=self.remaining())
+        conn.connect()
+        upstream = conn.sock
+
+        # A socket read timeout alone cannot stop a provider that keeps sending partial lines.
+        def expire():
+            trial["route_failure"] = "timeout"
+            with suppress(OSError):
+                upstream.shutdown(socket.SHUT_RDWR)
+
+        timer = threading.Timer(self.remaining(), expire)
+        timer.start()
         try:
-            conn.request("POST", self.path, raw, {
+            trial["dispatches"] = 1
+            conn.request("POST", ROUTE, raw, {
                 "Content-Type": "application/json",
                 "Authorization": "Bearer " + os.environ["BENCHMARK_PROXY_KEY"],
             })
-            response = conn.getresponse()
-            if response.status != 200:
-                self.send_error(502)
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.end_headers()
-            for line in response:
-                if line.startswith(b"data:") and line[5:].strip() != b"[DONE]":
-                    event = json.loads(line[5:])
-                    if event.get("usage"):
-                        self.server.trial["usage"] = event["usage"]
-                self.wfile.write(line)
+            with conn.getresponse() as response:
+                trial["http_status"] = response.status
+                if response.status != 200 or response.headers.get_content_type() == "application/json":
+                    trial["route_failure"] = "http_error" if response.status != 200 else "non_stream_response"
+                    body = response.read(2**20)
+                    if body:
+                        with suppress(ValueError, AttributeError):
+                            self.capture_metadata(json.loads(body))
+                    self.send_error(502)
+                    return
+                with suppress(OSError):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                trial["streaming"] = True
+                self.stream(response)
         finally:
+            timer.cancel()
+            timer.join()
             conn.close()
+
+    def stream(self, response):
+        trial = self.server.trial
+        connected = True
+        while line := response.readline(2**20):
+            self.remaining()
+            if len(line) == 2**20:
+                raise ValueError("oversized event")
+            if not line.startswith(b"data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == b"[DONE]":
+                trial["done"] = True
+            else:
+                event = json.loads(payload)
+                self.capture_metadata(event)
+                if event.get("error") is not None:
+                    trial["route_failure"] = "stream_error"
+            # A client can close at finish_reason before the provider sends its usage receipt.
+            if connected:
+                try:
+                    self.wfile.write(line.rstrip() + b"\n\n")
+                except OSError:
+                    connected = False
+            if trial.get("done"):
+                return
+        trial.setdefault("route_failure", "incomplete_stream")
+
+
+class TrialServer(ThreadingHTTPServer):
+    daemon_threads = False
+
+    def __init__(self, state, port, timeout):
+        super().__init__(("127.0.0.1", 0), Route)
+        self.trial = state
+        self.live_port = port
+        self.deadline = time.monotonic() + timeout
+        self.attempt_lock = threading.Lock()
+        self.cancelled = threading.Event()
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(max(0.001, self.deadline - time.monotonic()))
+        return connection, address
 
 
 def hosted_environment(url, model, component):
@@ -150,7 +260,7 @@ def hosted_environment(url, model, component):
     env["TROGONAI_HOSTED_PROVIDER"] = json.dumps({"localproxy": {
         "protocol": "openai-chat-completions", "base_url": url,
         "auth": {"type": "bearer", "env": "TROGONAI_HOSTED_PROXY_KEY"},
-        "model_metadata": {model: {"context_window": 128000, "max_output_tokens": 128}},
+        "model_metadata": {model: {"context_window": 128000, "max_output_tokens": OUTPUT_LIMIT}},
     }})
     env["TROGONAI_HOSTED_PROXY_KEY"] = "loopback-test"
     if component:
@@ -222,7 +332,7 @@ def run_process(args, server, name, history, prompt):
         env = hosted_environment(url, model, component)
     trial = server.trial
     start = time.monotonic()
-    deadline = start + args.timeout
+    deadline = server.deadline
     with tempfile.TemporaryDirectory() as home, subprocess.Popen(
         command, env=dict(env, HOME=home), cwd=home,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE,
@@ -241,12 +351,19 @@ def run_process(args, server, name, history, prompt):
         def call(number, method, **params):
             send(jsonrpc="2.0", id=number, method=method, params=params)
 
+        def expire():
+            trial["process_timeout"] = True
+            process.kill()
+
+        # The child can block stdin writes before the first protocol read.
+        timer = threading.Timer(max(0, deadline - time.monotonic()), expire)
+        timer.start()
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
         try:
             if name == "pi":
                 send(baseUrl=url, modelId=model, instructions=INSTRUCTIONS, history=history, prompt=prompt,
-                     cancel=trial["case"] == "cancel")
+                     cancel=trial["case"] == "cancel", live=bool(args.live_port))
                 process.stdin.close()
             else:
                 options = dict(version=1, maxSteps=1, history=history, exportHistory=True, callUsage=True)
@@ -308,6 +425,8 @@ def run_process(args, server, name, history, prompt):
                 return not stopped and output != ANSWER
             return stopped and output == ANSWER
         finally:
+            timer.cancel()
+            timer.join()
             if process.poll() is None:
                 process.kill()
                 process.wait()
@@ -319,25 +438,40 @@ def run_process(args, server, name, history, prompt):
 def trial(args, name, case, history, prompt, initial, index):
     state = dict(case=case, model=args.model, history=history, prompt=prompt)
     row = dict(round=index, harness=name, case=case, passed=False)
-    with ThreadingHTTPServer(("127.0.0.1", 0), Route) as server:
-        server.trial = state
-        server.live_port = args.live_port
-        server.cancelled = threading.Event()
+    if args.live_port:
+        row["started"] = datetime.now(timezone.utc).isoformat()
+    with TrialServer(state, args.live_port, args.timeout) as server:
         worker = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
         worker.start()
         try:
             ok = run_process(args, server, name, history, prompt)
-            row["passed"] = ok and state.get("matched", False) and state["attempts"] == 1
         except (KeyError, ValueError, OSError, subprocess.TimeoutExpired, queue.Empty) as error:
+            ok = False
             row["failure"] = "timeout" if isinstance(error, (queue.Empty, subprocess.TimeoutExpired)) else type(error).__name__
         finally:
             server.shutdown()
             worker.join()
+    if state.get("streaming") and not state.get("model_confirmed"):
+        state.setdefault("route_failure", "model_missing")
+    row["attempts"] = state.get("attempts", 0)
+    row["matched"] = state.get("matched", False)
+    row["timed_out"] = (state.get("process_timeout", False) or row.get("failure") == "timeout"
+                        or state.get("route_failure") == "timeout")
+    if row["timed_out"]:
+        row["failure"] = "timeout"
+    elif row["attempts"] > 1:
+        row["failure"] = "duplicate_attempt"
+    elif state.get("route_failure"):
+        row["failure"] = state["route_failure"]
+    elif not row["matched"]:
+        row.setdefault("failure", "workload_mismatch" if row["attempts"] else "no_request")
+    elif not ok:
+        row.setdefault("failure", "unexpected_outcome")
+    row["passed"] = "failure" not in row
     for timestamp, field in [("initialized", "initialize_ms"), ("request_time", "request_ms"),
                              ("first_text_time", "first_text_ms"), ("terminal", "terminal_ms"), ("end", "exit_ms")]:
         if timestamp in state:
             row[field] = round(1000 * (state[timestamp] - state["start"]), 2)
-    row["attempts"] = state.get("attempts", 0)
     if case == "cancel" and "terminal" in state and "first_text_time" in state:
         row["cancel_to_terminal_ms"] = round(1000 * (state["terminal"] - state["first_text_time"]), 2)
     if "pi_versions" in state:
@@ -347,27 +481,51 @@ def trial(args, name, case, history, prompt, initial, index):
         row["request_bytes"] = len(json.dumps(request, separators=(",", ":")).encode())
         row["prefix"] = extends(initial, request)
         if case in ("extended", "edited", "trimmed"):
-            row["passed"] &= initial is not None and row["prefix"] == (case == "extended")
-    if args.live_port and "usage" not in state:
-        row["usage_missing"] = True
-    if "usage" in state:
-        try:
-            row.update(usage_total(state["usage"], args.prices))
-        except (KeyError, TypeError, ValueError, AttributeError):
-            row["usage_invalid"] = True
+            if initial is None or row["prefix"] != (case == "extended"):
+                row["passed"] = False
+                row.setdefault("failure", "prefix_mismatch")
+    if args.live_port:
+        row.update(dispatches=state.get("dispatches", 0), http_status=state.get("http_status"),
+                   input_tokens=None, cached_tokens=None, output_tokens=None, priced_usd=None)
+        if "request" in state:
+            row["request_sha256"] = hashlib.sha256(encode(state["request"])).hexdigest()
+        if "usage" not in state:
+            row["usage_missing"] = True
+        else:
+            try:
+                if state.get("usage_invalid"):
+                    raise ValueError("ambiguous usage")
+                unverified = state.get("model_mismatch") or (state.get("streaming") and not state.get("model_confirmed"))
+                row.update(usage_total(state["usage"], None if unverified else args.prices))
+            except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+                row["usage_invalid"] = True
+        if row["cached_tokens"] is None:
+            row["cache_unavailable"] = True
     return row, state.get("request")
 
 
 def totals(runs):
     def total(key):
-        if all(row.get(key) is not None for row in runs):
+        if runs and all(row.get(key) is not None for row in runs):
             return sum(row[key] for row in runs)
         return None
 
     passed = sum(row["passed"] for row in runs)
     prompt, cached = total("input_tokens"), total("cached_tokens")
     cost = total("priced_usd")
-    return dict(trials=len(runs), passed=passed,
+    known = [row["priced_usd"] for row in runs if row.get("priced_usd") is not None]
+    failures = [row for row in runs if not row["passed"]]
+    return dict(trials=len(runs), passed=passed, pass_fraction=passed / len(runs) if runs else None,
+                failures=dict(Counter(row.get("failure", "unknown") for row in failures)),
+                timeouts=sum(bool(row.get("timed_out")) for row in runs),
+                attempts=total("attempts"), dispatches=total("dispatches"),
+                duplicate_attempts=sum(max(0, row.get("attempts", 0) - 1) for row in runs),
+                usage_missing=sum(bool(row.get("usage_missing")) for row in runs),
+                usage_invalid=sum(bool(row.get("usage_invalid")) for row in runs),
+                cache_unavailable=sum(bool(row.get("cache_unavailable")) for row in runs),
+                priced_trials=len(known), known_subtotal_usd=sum(known) if known else None, priced_usd=cost,
+                failed_usd=sum(row["priced_usd"] for row in failures)
+                if known and all(row.get("priced_usd") is not None for row in failures) else None,
                 input_tokens=prompt, cached_tokens=cached,
                 uncached_tokens=prompt - cached if prompt is not None and cached is not None else None,
                 cache_read_fraction=cached / prompt if prompt and cached is not None else None,
@@ -382,21 +540,29 @@ def distribution(rows, field):
 
 
 def summarize(runs):
-    answers = [r for r in runs if r["case"] in ("initial", "extended", "edited", "trimmed")]
+    answer_cases = {case for case, _, _ in workloads("")}
+    answers = [r for r in runs if r["case"] in answer_cases]
     batches = {(r["round"], r["case"]): r["batch_seconds"] for r in answers}
     elapsed = sum(batches.values())
+    by_case = {}
+    for case in sorted({row["case"] for row in runs}):
+        group = [row for row in runs if row["case"] == case]
+        by_case[case] = totals(group)
+        if case in answer_cases:
+            by_case[case].update(first_text=distribution(group, "first_text_ms"),
+                                 completion=distribution(group, "terminal_ms"))
     return dict(**totals(runs), **distribution(answers, "first_text_ms"),
                 startup=distribution(answers, "initialize_ms"),
                 completion=distribution(answers, "terminal_ms"),
                 shutdown_included=distribution(answers, "exit_ms"),
                 cancellation=distribution(runs, "cancel_to_terminal_ms"),
                 answers_per_active_second=sum(r["passed"] for r in answers) / elapsed if elapsed else None,
-                by_case={case: totals([r for r in runs if r["case"] == case])
-                         for case in sorted({r["case"] for r in runs})})
+                by_case=by_case)
 
 
 def run_trials(args, names):
     faults = [("refused", [], "Return OK."), ("disconnect", [], "Return OK."), ("cancel", [], "Return OK.")]
+    nonce = secrets.randbelow(10**12) if args.live_port else None
     with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
         for index in range(args.rounds):
             previous = {}
@@ -404,14 +570,14 @@ def run_trials(args, names):
             order = names[offset:] + names[:offset]
             inputs = {}
             seeds = {}
-            for condition, name in enumerate(names):
+            for slot, name in enumerate(order):
                 for client in range(args.concurrency):
-                    # Distinct equal-length labels keep one live client's long prefix out of another's trial.
-                    seed = f"{condition} {secrets.randbelow(10**9):09d}" if args.live_port else f"{index} {client}"
+                    # Rotate fixed-width cache partitions with launch order, independent of harness.
+                    seed = f"{slot} {nonce:012d} {index:06d} {client:02d}" if args.live_port else f"{index} {client}"
                     seeds[name, client] = seed
                     inputs[name, client] = workloads(seed) + ([] if args.live_port else faults)
             for position in range(len(inputs[names[0], 0])):
-                for name in order:
+                for slot, name in enumerate(order):
                     batch_start = time.monotonic()
                     futures = []
                     for client in range(args.concurrency):
@@ -426,6 +592,11 @@ def run_trials(args, names):
                             row["remaining_processes_after_batch"] = remaining
                         row["batch_seconds"] = batch_seconds
                         row["client"] = client
+                        row["order"] = slot
+                        if args.live_port:
+                            _, shared_history, shared_prompt = workloads("0" + seeds[name, client][1:])[position]
+                            shared = expected_request(args.model, shared_history, shared_prompt)
+                            row["workload_sha256"] = hashlib.sha256(encode(shared)).hexdigest()
                         row["workload_seed"] = seeds[name, client]
                         if row["case"] == "initial":
                             previous[name, client] = request
@@ -434,7 +605,7 @@ def run_trials(args, names):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("agent", type=Path)
     parser.add_argument("--pi-root", type=Path, help="directory containing node_modules")
     parser.add_argument("--component", type=Path)
@@ -448,6 +619,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("--live-port", type=int)
+    parser.add_argument("--max-live-requests", type=int, help="explicit cap for the entire live run")
     parser.add_argument("--prices", nargs=3, type=float, metavar=("INPUT", "CACHED", "OUTPUT"))
     args = parser.parse_args()
     if args.isolated_image:
@@ -469,7 +641,10 @@ def main():
         parser.error("supervisor verification needs a guest component")
     if args.rounds < 1 or args.timeout < 1:
         parser.error("use positive rounds and timeout")
-    if args.live_port is not None and not (0 < args.live_port < 65536 and os.getenv("BENCHMARK_PROXY_KEY") and args.model != "sample"):
+    if args.live_port is not None and not (
+        0 < args.live_port < 65536 and os.getenv("BENCHMARK_PROXY_KEY", "").strip()
+        and args.model.strip() and args.model.strip() == args.model and args.model != "sample"
+    ):
         parser.error("a live trial needs a loopback port, --model and BENCHMARK_PROXY_KEY")
     if args.prices and (not args.live_port or any(not math.isfinite(n) or n < 0 for n in args.prices)):
         parser.error("supply nonnegative live rates per million tokens")
@@ -479,23 +654,43 @@ def main():
     if args.embedded:
         names.append("embedded")
 
+    planned = len(workloads("")) * len(names) * args.concurrency * args.rounds
+    if args.live_port:
+        if args.max_live_requests is None or planned > args.max_live_requests:
+            parser.error(f"live schedule needs {planned} requests, set --max-live-requests within your budget")
+        if args.require_usage and (not args.pi_root or not (args.embedded or args.component)):
+            parser.error("a strict comparison needs --pi-root and --embedded or --component")
+    elif args.max_live_requests is not None:
+        parser.error("--max-live-requests needs --live-port")
+
     def digest(path):
         with path.open("rb") as file:
             return hashlib.file_digest(file, "sha256").hexdigest()
 
+    node = None
+    if args.pi_root:
+        node = subprocess.check_output([shutil.which("node"), "--version"], text=True, env={}, timeout=5).strip()
     print(json.dumps(dict(started=datetime.now(timezone.utc).isoformat(), concurrency=args.concurrency,
-                          timeout_seconds=args.timeout, platform=platform.platform(),
-                          node=subprocess.check_output(["node", "--version"], text=True).strip() if args.pi_root else None,
-                          live=bool(args.live_port), prices=args.prices,
+                          timeout_seconds=args.timeout, platform="-".join((platform.system(), platform.release(), platform.machine())),
+                          node=node,
+                          live=bool(args.live_port), prices=args.prices, require_usage=args.require_usage,
+                          live_route=f"http://127.0.0.1:{args.live_port}{ROUTE}" if args.live_port else None,
+                          planned_live_requests=planned if args.live_port else 0, max_live_requests=args.max_live_requests,
+                          output_limit=OUTPUT_LIMIT, harnesses=names, driver_sha256=digest(Path(__file__)),
+                          pi_driver_sha256=digest(HERE / "pi.mjs") if args.pi_root else None,
                           model=args.model, rounds=args.rounds, agent_sha256=digest(args.agent),
                           baseline_sha256=digest(args.baseline_agent) if args.baseline_agent else None,
-                          component_sha256=digest(args.component) if args.component else None)))
+                          component_sha256=digest(args.component) if args.component else None)), flush=True)
     startup_ok = not args.verify_supervisor or verify_supervisor(args)
+    if args.live_port and not startup_ok:
+        return 1
     rows = list(run_trials(args, names))
     for name in names:
         runs = [r for r in rows if r["harness"] == name]
         print(json.dumps(dict(harness=name, **summarize(runs))))
-    usage_ok = not args.require_usage or all(row.get("priced_usd") is not None for row in rows)
+    usage_ok = not args.require_usage or (len(rows) == planned and all(
+        row.get("priced_usd") is not None and row.get("cached_tokens") is not None
+        and row.get("dispatches") == 1 for row in rows))
     clean = all(row.get("remaining_processes_after_batch", 0) == 0 for row in rows)
     return int(not startup_ok or not usage_ok or not clean or not all(row["passed"] for row in rows))
 

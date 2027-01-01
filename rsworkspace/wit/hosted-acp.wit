@@ -71,6 +71,7 @@ world hosted-acp {
   import wasi:random/random@0.3.0;
   import hosted-model;
   import hosted-hooks;
+  import hosted-policy;
 
   export core-lifecycle;
 }

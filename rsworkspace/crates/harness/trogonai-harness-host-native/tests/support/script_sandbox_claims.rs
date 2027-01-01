@@ -493,6 +493,24 @@ macro_rules! script_sandbox_claims {
 
         #[test]
         $(#[$attr])*
+        fn lsp_hover_passes_a_guest_position_without_reading_source() {
+            let (step, asked) = drive_requests(r#"return await lsp.hover("main.rs", 1, 4)"#, |request| {
+                let ScriptRequest::CallTool(call) = request else {
+                    panic!("expected an lsp tool call");
+                };
+                assert_eq!(call.name(), "lsp");
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(call.arguments_json()).unwrap(),
+                    serde_json::json!({"operation":"hover","path":"main.rs","line":1,"column":4,"format":"json"})
+                );
+                ToolAnswer::Value("true".to_owned())
+            });
+            assert_eq!(asked.len(), 1);
+            assert_eq!(finished(step), serde_json::json!(true));
+        }
+
+        #[test]
+        $(#[$attr])*
         fn an_lsp_call_with_a_wrong_argument_throws_before_asking() {
             let program = r#"
                 try { await lsp.definition("a.rs", 0, "x"); return "asked"; }

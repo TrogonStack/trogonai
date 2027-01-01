@@ -563,7 +563,7 @@ async fn exercise(live: bool) {
             gateway.restart().await;
         }
 
-        let app = router(stack.console(https, gateway.port).await, stack.relay());
+        let app = router(stack.console(https, gateway.port).await, None, stack.relay());
         let (web, serving) = serve(app, https).await;
         assert_eq!(web.prompt(&previous, &id).await.status(), StatusCode::UNAUTHORIZED);
         let owner = web.login(issuer, "owner.example").await;

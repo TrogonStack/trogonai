@@ -26,10 +26,11 @@ use trogonai_harness_tooling::{
     Progress, ProviderRequest, ProviderResponse, SearchProvider, SearchProviderError, WebSearchPolicy,
 };
 use trogonai_harness_types::Credential;
-use trogonai_harness_wasmtime_host::hosted::{HostedGuest, HostedLimits, HostedModel};
+use trogonai_harness_wasmtime_host::hosted::{HostedGuest, HostedLimits, HostedModel, HostedPolicyComponent};
 
 use super::constants::{
-    HOSTED_COMPONENT_VARIABLE, HOSTED_FUEL_VARIABLE, HOSTED_GUEST, HOSTED_PROXY_KEY_VARIABLE, HOSTED_TIMEOUT_VARIABLE,
+    HOSTED_COMPONENT_VARIABLE, HOSTED_FUEL_VARIABLE, HOSTED_GUEST, HOSTED_POLICY_VARIABLE, HOSTED_PROXY_KEY_VARIABLE,
+    HOSTED_TIMEOUT_VARIABLE,
 };
 use super::{AcpStandardStreams, NativeAcpStreams};
 use crate::hook_component_selection;
@@ -61,6 +62,17 @@ fn serve() -> Result<(), String> {
         .var(HOSTED_PROXY_KEY_VARIABLE)
         .ok_or("missing proxy credential")?;
     let credential = Credential::new(&key).map_err(|_| "invalid proxy credential")?;
+    let policy = if ProcessEnvironment.contains(HOSTED_POLICY_VARIABLE) {
+        let path = ProcessEnvironment
+            .var(HOSTED_POLICY_VARIABLE)
+            .ok_or(HOSTED_POLICY_VARIABLE)?;
+        Some(
+            HostedPolicyComponent::load(Path::new(&path))
+                .map_err(|reason| format!("{HOSTED_POLICY_VARIABLE}: {reason}"))?,
+        )
+    } else {
+        None
+    };
     if ProcessEnvironment.contains(HOSTED_COMPONENT_VARIABLE) {
         let component = ProcessEnvironment
             .var(HOSTED_COMPONENT_VARIABLE)
@@ -68,13 +80,16 @@ fn serve() -> Result<(), String> {
             .ok_or("expected an absolute component path or embedded")?;
         let model =
             HostedModel::new(definition, &credential, Arc::new(transport)).map_err(|error| error.to_string())?;
-        return serve_component(&component, raw, model);
+        return serve_component(&component, raw, model, policy);
     }
     if ProcessEnvironment.contains(HOSTED_FUEL_VARIABLE) || ProcessEnvironment.contains(HOSTED_TIMEOUT_VARIABLE) {
         return Err(format!("component limits require {HOSTED_COMPONENT_VARIABLE}"));
     }
     let hooks = hook_component_selection::hosted::select(&ProcessEnvironment)?;
-    let route = HostedRoute::new(registry, credential)?;
+    let mut route = HostedRoute::new(registry, credential)?;
+    if let Some(policy) = policy {
+        route = route.with_policy(Arc::new(policy));
+    }
     let reader = NativeAcpStreams.acp_reader().map_err(|_| "could not open stdin")?;
     let mut state = route.server(transport, NativeAcpStreams.acp_writer(), host()?);
     if let Some(hooks) = &hooks {
@@ -117,7 +132,12 @@ fn component_limits(environment: &dyn Environment) -> Result<HostedLimits, Strin
     Ok(limits)
 }
 
-fn serve_component(component: &str, registry: String, model: HostedModel) -> Result<(), String> {
+fn serve_component(
+    component: &str,
+    registry: String,
+    model: HostedModel,
+    policy: Option<HostedPolicyComponent>,
+) -> Result<(), String> {
     let limits = component_limits(&ProcessEnvironment)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
@@ -125,7 +145,7 @@ fn serve_component(component: &str, registry: String, model: HostedModel) -> Res
         .build()
         .map_err(|_| "could not start the component host")?;
     let hook = runtime.block_on(hook_component_selection::hosted::select_for_guest(&ProcessEnvironment))?;
-    let guest = if component == "embedded" {
+    let mut guest = if component == "embedded" {
         HostedGuest::embedded(
             HOSTED_GUEST
                 .as_ref()
@@ -135,6 +155,11 @@ fn serve_component(component: &str, registry: String, model: HostedModel) -> Res
         HostedGuest::from_path(Path::new(component), HOSTED_GUEST.as_ref())
     }
     .map_err(|error| format!("component: {error:#}"))?;
+    if let Some(policy) = policy {
+        guest = guest
+            .with_policy(policy)
+            .map_err(|error| format!("{HOSTED_POLICY_VARIABLE}: {error}"))?;
+    }
     let served = runtime.block_on(guest.serve_stdio(registry.into_bytes(), model, limits, hook));
     // A guest that ended early leaves a blocked stdin read behind, which an
     // orderly shutdown would wait on.

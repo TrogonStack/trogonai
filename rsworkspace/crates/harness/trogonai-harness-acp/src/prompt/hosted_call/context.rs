@@ -6,6 +6,7 @@ use trogonai_harness_agent::runtime_config::HistoryStrategy;
 use trogonai_harness_text::StreamingEstimator;
 use trogonai_harness_types::Message;
 
+use crate::hosted::HostedPolicy;
 use crate::prompt_seam::PromptHandles;
 
 pub(super) struct ContextFit {
@@ -59,10 +60,23 @@ impl ContextFit {
         self.omitted.load(Ordering::SeqCst)
     }
 
-    pub(super) fn fit(&self, history: &[Message], live: &[Message]) -> usize {
+    fn remaining_messages(&self) -> Option<u32> {
+        u32::try_from(self.removable.checked_sub(self.omitted())?).ok()
+    }
+
+    pub(super) fn fit(
+        &self,
+        history: &[Message],
+        live: &[Message],
+        policy: Option<&dyn HostedPolicy>,
+    ) -> Option<usize> {
         let start = self.omitted();
-        let Some(limit) = self.budget else { return start };
+        let Some(limit) = self.budget else { return Some(start) };
         let mut remaining = limit.saturating_sub(tokens(&live));
+        if let Some(policy) = policy.filter(|_| start < self.removable) {
+            let advised = policy.history_budget(u64::try_from(remaining).ok()?, self.remaining_messages()?)?;
+            remaining = usize::try_from(advised).ok().filter(|budget| *budget <= remaining)?;
+        }
         let mut keep = self.removable;
         for index in (start..history.len()).rev() {
             let Some(left) = remaining.checked_sub(tokens(&history[index])) else {
@@ -77,7 +91,7 @@ impl ContextFit {
             }
         }
         self.omitted.store(keep, Ordering::SeqCst);
-        keep
+        Some(keep)
     }
 
     pub(super) fn remember_opening(&self, assembled: &[Message]) {
@@ -88,11 +102,18 @@ impl ContextFit {
         }
     }
 
-    pub(super) fn take_opening(&self) -> Option<Vec<Message>> {
+    pub(super) fn take_opening(
+        &self,
+        requests: &crate::hosted::Requests,
+        error: &trogonai_harness_contracts::ProviderError,
+    ) -> Option<Vec<Message>> {
         let mut recovery = self.recovery.lock().ok()?;
         let Recovery::Opening(messages) = std::mem::take(&mut *recovery) else {
             return None;
         };
+        if !requests.recover_overflow(error, self.remaining_messages()?) {
+            return None;
+        }
         self.omitted.store(self.removable, Ordering::SeqCst);
         Some(messages)
     }

@@ -64,6 +64,8 @@ pub(super) const CODE_MCP_SHORT: &str = " Call MCP tools with `await mcp.call(na
 
 pub(super) const CODE_LSP_SHORT: &str = " `await lsp.references(path, line, symbol, { occurrence })`, `lsp.definition(...)`, `lsp.hover(...)`, `lsp.diagnostics(path)`, `lsp.documentSymbols(path)` and `lsp.workspaceSymbols(query)` return JSON.";
 
+pub(super) const CODE_LSP_POSITION: &str = " `await lsp.references(path, line, column)`, `lsp.definition(...)`, `lsp.hover(...)`, `lsp.diagnostics(path)`, `lsp.documentSymbols(path)` and `lsp.workspaceSymbols(query)` return JSON. Lines and columns start at 1.";
+
 /// What a command answers, after `tools.<name>({ command })`. It says the order
 /// too: a model that starts commands together expects them to overlap.
 pub(super) const CODE_COMMANDS: &str = " waits for the command to end and returns { exitCode, output, truncated }: a non-zero exit does not throw, a refusal or a timeout does. Commands and file changes run one at a time, in the order asked.";

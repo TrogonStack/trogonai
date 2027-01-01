@@ -1,8 +1,35 @@
 //! Unit tests for the runner binary.
 
 use trogonai_harness_wasmtime_host::headless::OutputFormat;
+use trogonai_harness_wasmtime_host::{Capability, ComponentProfile, declared_capabilities};
 
 use super::*;
+
+#[test]
+fn only_an_isolated_terminal_with_a_provider_gets_a_session_store() {
+    let provider = Some(std::path::Path::new("provider.wasm"));
+    for (world, component, session) in [
+        ("terminal", provider, true),
+        ("terminal", None, false),
+        ("core", provider, false),
+        ("core", None, false),
+    ] {
+        let catalog = isolated_state(world, component).capability_catalog();
+        for &capability in declared_capabilities(ComponentProfile::Core) {
+            let expected = session && capability == Capability::SessionStore;
+            assert_eq!(
+                catalog.granted(capability),
+                expected,
+                "{world} {component:?} {capability:?}"
+            );
+            assert_eq!(
+                catalog.available(capability),
+                expected,
+                "{world} {component:?} {capability:?}"
+            );
+        }
+    }
+}
 
 fn owned(raw: &[&str]) -> Vec<String> {
     raw.iter().map(|&value| value.to_owned()).collect()
@@ -35,9 +62,10 @@ fn a_headless_run_reads_its_rules_prompt_and_native_bootstrap() {
 }
 
 #[test]
-fn a_headless_run_refuses_what_only_another_world_can_use_and_a_session_to_reopen() {
+fn a_headless_run_refuses_native_only_components_without_native_and_a_session_to_reopen() {
     for raw in [
-        &["--native", "--script-sandbox", "s.wasm", "--", "hi"][..],
+        &["--script-sandbox", "s.wasm", "--", "hi"][..],
+        &["--lsp-component", "lsp.wasm", "--", "hi"][..],
         &["--session", "s-1", "--", "hi"],
         &["--native", "--session", "s-1", "--", "hi"],
         &["--", "   "],
@@ -45,6 +73,28 @@ fn a_headless_run_refuses_what_only_another_world_can_use_and_a_session_to_reope
     ] {
         assert!(prepare_headless(owned(raw)).is_err(), "{raw:?}");
     }
+}
+
+#[test]
+fn a_headless_run_carries_code_and_language_components_with_native_mode() {
+    let PreparedHeadless {
+        native,
+        script_sandbox,
+        lsp_component,
+        ..
+    } = prepare_headless(owned(&[
+        "--native",
+        "--script-sandbox",
+        "sandbox.wasm",
+        "--lsp-component",
+        "language.wasm",
+        "--",
+        "hi",
+    ]))
+    .expect("native code and language components");
+    assert!(native.is_some());
+    assert_eq!(script_sandbox.as_deref(), Some(std::path::Path::new("sandbox.wasm")));
+    assert_eq!(lsp_component.as_deref(), Some(std::path::Path::new("language.wasm")));
 }
 
 #[test]
@@ -174,14 +224,25 @@ fn a_provider_component_is_named_once_and_does_not_need_native_mode() {
 }
 
 #[test]
+fn terminal_provider_grants_follow_the_launch_document_model() {
+    let launch = br#"{"model":" reference/offline "}"#;
+    let model = provider_component_model("terminal", Some(launch)).expect("a terminal model");
+    assert_eq!(model.as_str(), "reference/offline");
+    assert!(provider_component_model("terminal", Some(br#"{"defaultModel":"reference/offline"}"#)).is_err());
+    assert!(provider_component_model("terminal", None).is_err());
+    assert!(provider_component_model("headless", Some(launch)).is_err());
+}
+
+#[test]
 fn a_provider_component_is_granted_the_configured_default_model() {
-    let model = provider_component_model(Some(br#"{"defaultModel":"reference/offline"}"#)).expect("a default model");
+    let model =
+        provider_component_model("core", Some(br#"{"defaultModel":"reference/offline"}"#)).expect("a default model");
     assert_eq!(model.as_str(), "reference/offline");
 
-    assert!(provider_component_model(None).is_err());
-    assert!(provider_component_model(Some(b"not json")).is_err());
-    assert!(provider_component_model(Some(br#"{"model":"reference/offline"}"#)).is_err());
-    assert!(provider_component_model(Some(br#"{"defaultModel":7}"#)).is_err());
+    assert!(provider_component_model("core", None).is_err());
+    assert!(provider_component_model("core", Some(b"not json")).is_err());
+    assert!(provider_component_model("core", Some(br#"{"model":"reference/offline"}"#)).is_err());
+    assert!(provider_component_model("core", Some(br#"{"defaultModel":7}"#)).is_err());
 }
 
 #[test]
