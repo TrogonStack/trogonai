@@ -8,7 +8,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use buffa::{MessageField, MessageName as _};
 use tokio_util::sync::CancellationToken;
 use trogon_decider_nats::JetStreamStore;
-use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamEvent, StreamRead as _};
+use trogon_decider_runtime::{DeciderRuntime, Native, ReadFrom, ReadStreamRequest, StreamEvent, StreamRead as _};
 use trogon_key_management::test_support::InMemoryKeyManagement;
 use trogon_key_management::{
     KeyAdmission, KeyAdmissionView, KeyBackendLifecycle, KeyBinding, KeyCapability, KeyOperationError, KeyPurpose,
@@ -225,10 +225,7 @@ async fn promote(history: &History) {
         },
     )
     .expect("valid command");
-    CommandExecution::new(history.inner(), &command)
-        .execute()
-        .await
-        .expect("promote token set");
+    history.commands.execute(&command).await.expect("promote token set");
 }
 
 async fn dispatch(history: &History, operation: &str, fence: u64) {
@@ -1202,8 +1199,9 @@ async fn openbao_expired_sender_without_a_successor_is_fenced_through_the_broker
             },
         )
         .expect("valid command");
-        CommandExecution::new(history.inner(), &independent_invalidation)
-            .execute()
+        history
+            .commands
+            .execute(&independent_invalidation)
             .await
             .expect("record independent invalidation");
     }
@@ -1258,73 +1256,69 @@ async fn native_recovery_resolves_the_pinned_custody_link_before_using_openbao()
         resource_parent: acquisition.resource_parent.clone(),
         ..Default::default()
     };
-    CommandExecution::new(
-        &stores.acquisition,
-        &AcceptAcquisition::new(
-            acquisition_stream.clone(),
-            acquisition.clone(),
-            AcquisitionEvidence {
-                r#use: MessageField::some(ConnectorCredentialUse {
-                    binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
-                        ProxyBindingRef {
-                            grant_ref: MessageField::some(grant.clone()),
-                            ..Default::default()
-                        },
-                    ))),
-                }),
-                granted_use: MessageField::some(GrantedUse {
-                    grant_ref: MessageField::some(grant),
+    let runtime = DeciderRuntime::new(&stores.acquisition, Native);
+    runtime
+        .execute(
+            &AcceptAcquisition::new(
+                acquisition_stream.clone(),
+                acquisition.clone(),
+                AcquisitionEvidence {
+                    r#use: MessageField::some(ConnectorCredentialUse {
+                        binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
+                            ProxyBindingRef {
+                                grant_ref: MessageField::some(grant.clone()),
+                                ..Default::default()
+                            },
+                        ))),
+                    }),
+                    granted_use: MessageField::some(GrantedUse {
+                        grant_ref: MessageField::some(grant),
+                        ..Default::default()
+                    }),
+                    connection_ref: MessageField::some(ConnectionRef {
+                        resource_parent: MessageField::some(project()),
+                        connection_id: MessageField::some(connection_id()),
+                        ..Default::default()
+                    }),
+                    invocation_id: MessageField::some(Default::default()),
+                    correlation_id: MessageField::some(correlation()),
+                    request_digest: MessageField::some(Default::default()),
+                    purpose: MessageField::some(AcquisitionPurpose {
+                        purpose: Some(acquisition_purpose::Purpose::Initial(Box::default())),
+                    }),
+                    deadline: MessageField::some(buffa_types::google::protobuf::Timestamp {
+                        seconds: (NOW + 60) as i64,
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                connection_ref: MessageField::some(ConnectionRef {
-                    resource_parent: MessageField::some(project()),
-                    connection_id: MessageField::some(connection_id()),
-                    ..Default::default()
-                }),
-                invocation_id: MessageField::some(Default::default()),
-                correlation_id: MessageField::some(correlation()),
-                request_digest: MessageField::some(Default::default()),
-                purpose: MessageField::some(AcquisitionPurpose {
-                    purpose: Some(acquisition_purpose::Purpose::Initial(Box::default())),
-                }),
-                deadline: MessageField::some(buffa_types::google::protobuf::Timestamp {
-                    seconds: (NOW + 60) as i64,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
+                },
+            )
+            .expect("valid command"),
         )
-        .expect("valid command"),
-    )
-    .execute()
-    .await
-    .unwrap();
+        .await
+        .unwrap();
     let custody_id = CredentialOperationId {
         value: "native-custody".to_owned(),
     };
-    CommandExecution::new(
-        &stores.acquisition,
-        &RecordDispatch {
+    runtime
+        .execute(&RecordDispatch {
             stream_id: acquisition_stream,
             acquisition_ref: acquisition.clone(),
             credential_operation_id: custody_id.clone(),
-        },
-    )
-    .execute()
-    .await
-    .unwrap();
+        })
+        .await
+        .unwrap();
     let operation = CustodyOperationRef {
         acquisition_ref: MessageField::some(acquisition),
         credential_operation_id: MessageField::some(custody_id),
     };
-    CommandExecution::new(
-        &stores.custody,
-        &ClaimCustodyOperation::new(custody_stream_id(&operation).unwrap(), operation.clone(), correlation())
-            .expect("valid command"),
-    )
-    .execute()
-    .await
-    .unwrap();
+    DeciderRuntime::new(&stores.custody, Native)
+        .execute(
+            &ClaimCustodyOperation::new(custody_stream_id(&operation).unwrap(), operation.clone(), correlation())
+                .expect("valid command"),
+        )
+        .await
+        .unwrap();
     let link = CredentialRefreshRef {
         resource_parent: MessageField::some(project()),
         secret_ref: MessageField::some(secret_ref()),

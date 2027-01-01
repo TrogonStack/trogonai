@@ -1,8 +1,8 @@
 use crate::constants::{CONFLICT_RETRY_LIMIT, PEER_REPLAY_LIMIT};
 use crate::scoped_peer_store::ScopedPeerStore;
 use trogon_decider_runtime::{
-    AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, DecisionError, PrincipalId,
-    PrincipalKind, StoreError, StreamAppend, StreamRead,
+    AdmissionError, CommandAuthorizer, CommandError, CommandPrincipal, DeciderRuntime, DecisionError, Native,
+    PrincipalId, PrincipalKind, StoreError, StreamAppend, StreamRead,
 };
 use trogon_peer::{
     Attach, AttachError, CollaborationRef, ConnectorId, Enroll, EnrollmentIdentity, InstallationId, NativeSessionId,
@@ -80,12 +80,12 @@ where
         let identity = EnrollmentIdentity::new(owner.clone(), installation, native_session);
         let command = Enroll::new(identity, connector, collaboration, display_name, self.clock.now())?;
         let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(owner.caller().as_str())?);
-        let result = CommandExecution::new(&self.store, &command)
-            .with_principal(principal.clone())
+        let result = DeciderRuntime::new(&self.store, Native)
             .with_authorizer(&self.authorizer)
             .with_replay_limit(PEER_REPLAY_LIMIT)
             .with_conflict_retry(CONFLICT_RETRY_LIMIT)
-            .execute()
+            .execute(&command)
+            .with_principal(principal.clone())
             .await;
         let state = match result {
             Ok(result) => result.state,
@@ -112,13 +112,13 @@ where
                         .await
                         .map_err(EnrollServiceError::History)?;
                 let resume_store = crate::resume_store::ResumeStore(&self.store);
-                match CommandExecution::new(&resume_store, &attach)
-                    .with_expected_revision(validated_position)
-                    .with_principal(principal)
+                match DeciderRuntime::new(&resume_store, Native)
                     .with_authorizer(&self.authorizer)
                     .with_replay_limit(PEER_REPLAY_LIMIT)
                     .with_conflict_retry(CONFLICT_RETRY_LIMIT)
-                    .execute()
+                    .execute(&attach)
+                    .with_expected_revision(validated_position)
+                    .with_principal(principal)
                     .await
                 {
                     Ok(result) => result.state,

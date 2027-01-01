@@ -287,10 +287,10 @@ async fn execute_graph_step(
 ) -> Result<relationship_v1::TransferRelationshipDecision> {
     let feed = store.relationship_feed(board);
     match feed
-        .command(command)
-        .with_headers(Headers::from_entries([("actor", actor)])?)
+        .runtime()
         .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
-        .execute()
+        .execute(command)
+        .with_headers(Headers::from_entries([("actor", actor)])?)
         .await
     {
         Ok(result) => match result.events.first().event.as_ref() {
@@ -341,10 +341,10 @@ async fn depart_and_capture(
     };
     let feed = store.relationship_feed(board);
     let position = match feed
-        .command(&command)
-        .with_headers(Headers::from_entries([("actor", actor)])?)
+        .runtime()
         .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
-        .execute()
+        .execute(&command)
+        .with_headers(Headers::from_entries([("actor", actor)])?)
         .await
     {
         Ok(result) => result.stream_position.as_u64(),
@@ -466,10 +466,10 @@ pub(super) async fn relocate(source: &Store, target: &Store, transfer: &Transfer
     };
     let feed = target.relationship_feed(destination);
     let result = match feed
-        .command(&cmd)
-        .with_headers(Headers::from_entries([("actor", transfer.actor.as_str())])?)
+        .runtime()
         .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
-        .execute()
+        .execute(&cmd)
+        .with_headers(Headers::from_entries([("actor", transfer.actor.as_str())])?)
         .await
     {
         Ok(result) => match result.events.first().event.as_ref() {

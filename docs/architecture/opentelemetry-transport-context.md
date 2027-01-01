@@ -184,7 +184,7 @@ with the lifecycle distinctions documented below.
 | Provider gateway HTTP | `trogon-provider-gateway` extracts W3C `traceparent` and `tracestate` as the server span's remote parent, emits request duration metrics and correlated completion logs, and excludes all `/-/` paths. It does not extract baggage. Provider egress is not implemented yet. | Inbound extraction implemented; no outbound provider hop |
 | Gateway HTTP webhooks | `trogon-gateway` initializes OpenTelemetry and `instrument_router` creates HTTP server spans. It does not extract incoming W3C headers. Source handlers construct JetStream headers for routing and deduplication, and `ClaimCheckPublisher` preserves those supplied headers, but neither layer injects the current OpenTelemetry context. | Instrumented only |
 | Gateway WebSocket sources | Discord Gateway and Slack Socket Mode run inside the OTel-enabled gateway. No remote message context is extracted and their JetStream publishes do not receive injected trace headers. | Instrumented only |
-| Decider event store | `CommandExecution::with_headers` can attach validated operational metadata to every emitted event. `trogon-decider-nats` persists and restores those values using the `Trogon-Header-` physical prefix. It does not capture the active OpenTelemetry context automatically. No non-test production call that supplies trace headers through `with_headers` was present at this review. | Carrier available |
+| Decider event store | `runtime.execute(&command).with_headers(headers)` can attach validated operational metadata to every emitted event. `trogon-decider-nats` persists and restores those values using the `Trogon-Header-` physical prefix. It does not capture the active OpenTelemetry context automatically. No non-test production call that supplies trace headers through `with_headers` was present at this review. | Carrier available |
 | Scheduler event to execution publish | The scheduler extracts W3C fields from a consumed event's logical `Headers`, uses the extracted context as the processing span's parent, and reinjects it into the execution-schedule NATS publish. This works when the event already contains trace headers. The code does not add an ambient-context link, and the ordinary command path does not currently populate the event carrier. | Local handoff implemented; upstream feed missing |
 | A2A HTTP, REST, and SSE | `a2a-nats-http` installs `tower-http`'s tracing layer but does not initialize `trogon-telemetry`, extract W3C headers, or inject context into its NATS requests. | Not OTel-enabled |
 | A2A NATS, JetStream, stdio, bridge, and gateway | These paths do not install the repository OpenTelemetry runtime and do not use the shared NATS trace injection helpers. The gateway's `AuditTraceparent` is an optional audit data field, not an OpenTelemetry extractor or validated W3C carrier. | Not OTel-enabled |
@@ -314,9 +314,9 @@ OpenTelemetry mapping.
 
 ### Durable events: preserve creation context across storage lifecycles
 
-The application boundary that starts `CommandExecution` should capture valid
+The application boundary that calls `DeciderRuntime::execute` should capture valid
 `traceparent` and `tracestate` values as typed operational metadata and supply
-them through `CommandExecution::with_headers`. The event-store adapter should
+them through `runtime.execute(&command).with_headers(headers)`. The event-store adapter should
 persist those values unchanged in the event envelope. It should not inspect the
 ambient process or invent trace metadata during storage.
 

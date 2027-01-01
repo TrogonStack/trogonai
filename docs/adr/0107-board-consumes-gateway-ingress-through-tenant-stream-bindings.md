@@ -38,7 +38,7 @@ a board. The location is a typed value: a Slack team and channel, or a GitHub
 repository id. The integration identity is part of the key, so the same
 provider location in two integrations cannot collide. The binding aggregate's
 stream id is a deterministic hash of the integration and location, and its
-events are written through `CommandExecution` like every other Board fact.
+events are written through `DeciderRuntime` like every other Board fact.
 
 Only a caller with current Board management authority can bind, unbind, or
 list the locations bound to a board. Unbinding names the board, and a location
@@ -64,7 +64,7 @@ A source implementation provides these operations:
 - Translate one `GatewayDelivery` into zero or more `TranslatedCommand` values.
   Each command names the provider location it belongs to and carries the
   source-specific command value.
-- Execute one translated command through `CommandExecution`, using the
+- Execute one translated command through `DeciderRuntime`, using the
   supplied `CommandId` and connector `Caller`.
 
 The runtime resolves each command's location through the Board-owned binding
@@ -80,8 +80,8 @@ fallback for a source that does not set it. Because provider delivery ids are
 not necessarily UUIDs, the runtime derives a UUIDv5 command id from a
 domain-separated encoding of source, integration, delivery id, and command
 index. The same delivery and command order therefore produce the same command
-ids on every redelivery. The source executor must pass the supplied id to
-`CommandExecution::with_command_id`; the runtime treats a duplicate event id
+ids on every redelivery. The source executor must use
+`runtime.execute(&command).with_command_id(id)`. The runtime treats a duplicate event id
 or an `AlreadyApplied` command outcome as already settled.
 
 The runtime acknowledges only after every command in the delivery has

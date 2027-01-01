@@ -5,7 +5,7 @@ use trogon_decider_nats::{
     SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, DecisionError, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    CommandError, CommandId, DeciderRuntime, DecisionError, Native, ReadFrom, ReadStreamRequest, ReadStreamResponse,
     StreamEvent, StreamRead, VerificationError, verify_recorded_event,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
@@ -110,7 +110,7 @@ impl StreamSubjectResolver<str> for AuthorizationAttemptSubjects {
 
 #[derive(Clone)]
 pub struct AuthorizationAttemptStore {
-    inner: JetStreamStore<AuthorizationAttemptSubjects>,
+    runtime: DeciderRuntime<JetStreamStore<AuthorizationAttemptSubjects>, Native>,
     project_id: String,
 }
 
@@ -130,7 +130,10 @@ impl AuthorizationAttemptStore {
         }
         let project_id = subjects.project_id.clone();
         Ok(Self {
-            inner: JetStreamStore::builder(js, events, snapshots).with_subject_resolver(subjects),
+            runtime: DeciderRuntime::new(
+                JetStreamStore::builder(js, events, snapshots).with_subject_resolver(subjects),
+                Native,
+            ),
             project_id,
         })
     }
@@ -175,11 +178,7 @@ impl AuthorizationAttemptStore {
         if let Some(revision) = self.recover_command(attempt_id, command_id, command, None).await? {
             return Ok(revision);
         }
-        match CommandExecution::new(&self.inner, command)
-            .with_command_id(command_id)
-            .execute()
-            .await
-        {
+        match self.runtime.execute(command).with_command_id(command_id).await {
             Ok(result) => Ok(result.stream_position.as_u64()),
             Err(error) => self
                 .recover_command(attempt_id, command_id, command, None)
@@ -212,10 +211,11 @@ impl AuthorizationAttemptStore {
         {
             return Ok(revision);
         }
-        match CommandExecution::new(&self.inner, command)
+        match self
+            .runtime
+            .execute(command)
             .with_command_id(command_id)
             .with_expected_revision(Some(expected))
-            .execute()
             .await
         {
             Ok(result) => Ok(result.stream_position.as_u64()),
@@ -286,7 +286,8 @@ impl AuthorizationAttemptStore {
     }
 
     async fn read_history(&self, attempt_id: &str) -> Result<ReadStreamResponse, AuthorizationAttemptStoreError> {
-        self.inner
+        self.runtime
+            .store()
             .read_stream(ReadStreamRequest {
                 stream_id: attempt_id,
                 from: ReadFrom::Beginning,

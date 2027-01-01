@@ -162,11 +162,16 @@ impl Store {
         };
         let adapter = self.aggregate(board, Family::Issues)?;
         let snapshots = self.snapshot(board);
-        let execution = snapshots
-            .command(&adapter, &cmd)
-            .with_headers(Headers::from_entries([("actor", caller.actor())])?)
+        let runtime = snapshots
+            .runtime(&adapter)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
-        let out = Box::pin(execution.execute()).await?;
+        let out = Box::pin(
+            runtime
+                .execute(&cmd)
+                .with_headers(Headers::from_entries([("actor", caller.actor())])?)
+                .into_future(),
+        )
+        .await?;
         let Some(event) = super::proto::decode_catalog(out.events.first())? else {
             unreachable!("catalog command emitted issue event")
         };

@@ -158,7 +158,7 @@ Board owns a separate event-sourced binding from each provider location to a
 board. A Slack location is a team and channel; a GitHub location is a
 repository id. A source translator turns one gateway delivery into zero or
 more Board commands, and the generic ingress runtime executes them through
-`CommandExecution` under the configured connector workload. The gateway
+`DeciderRuntime` under the configured connector workload. The gateway
 delivery id derives stable command ids, so a redelivery settles without a
 second business effect. Transient failures are retried, while malformed or
 permanently refused deliveries are recorded through a poison decider and

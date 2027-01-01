@@ -7,7 +7,7 @@ use board_domain::thread::{Block, ThreadAction};
 use serde_json::Value;
 use trogon_decider_nats::{StreamSubject, ensure_stream};
 use trogon_decider_runtime::{
-    AdmissionError, CommandError, CommandExecution, ConflictRetryLimit, DecisionError, StoreError,
+    AdmissionError, CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native, StoreError,
 };
 
 use crate::subject_journal::{Journal, JournalError};
@@ -35,7 +35,7 @@ pub enum SchemaError {
 /// Registered versions of every named block schema, one stream subject per name.
 #[derive(Clone)]
 pub struct Schemas {
-    journal: Journal,
+    runtime: DeciderRuntime<Journal, Native>,
 }
 
 struct Reference<'a> {
@@ -74,13 +74,15 @@ impl Schemas {
         )
         .await?;
         Ok(Self {
-            journal: Journal::new(js, stream, STREAM),
+            runtime: DeciderRuntime::new(Journal::new(js, stream, STREAM), Native)
+                .with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?),
         })
     }
 
     async fn versions(&self, reference: &Reference<'_>) -> Result<SchemaVersions> {
         let (_, versions) = self
-            .journal
+            .runtime
+            .store()
             .replay::<SchemaEvent, _>(&reference.subject()?, 0, SchemaVersions::default())
             .await?;
         Ok(versions)
@@ -104,9 +106,7 @@ impl Schemas {
             version: reference.version,
             definition,
         };
-        let execution =
-            CommandExecution::new(&self.journal, &command).with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?);
-        match Box::pin(execution.execute()).await {
+        match Box::pin(self.runtime.execute(&command).into_future()).await {
             Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(SchemaDecideError::AlreadyRegistered))) => {
                 Ok(())
             }

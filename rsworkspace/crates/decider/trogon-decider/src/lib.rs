@@ -90,7 +90,7 @@
 //!
 //! ```
 //!
-//! Run commands through `trogon_decider_runtime::CommandExecution`. Tests can
+//! Run commands through `trogon_decider_runtime::DeciderRuntime`. Tests can
 //! use `trogon_decider_testing::TestCase` as a dev-dependency.
 //!
 //! ```compile_fail,E0432

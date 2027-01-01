@@ -25,10 +25,10 @@ impl TaskQueue<'_> {
         let snapshots = self.store.family_snapshot(board, Family::TaskGraph);
         let command = TaskGraphCommand(event.into());
         match snapshots
-            .command(&adapter, &command)
+            .runtime(&adapter)
             .with_conflict_retry(ConflictRetryLimit::try_new(super::constants::GRAPH_RETRIES)?)
+            .execute(&command)
             .with_headers(Headers::from_entries([("board", board)])?)
-            .execute()
             .await
         {
             Ok(_) => Ok(()),

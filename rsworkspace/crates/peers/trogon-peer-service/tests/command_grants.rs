@@ -13,8 +13,8 @@ use trogon_peer_service::test_support::IsolatedEnrollmentFixture;
 mod support;
 use support::*;
 use trogon_decider_runtime::{
-    AdmissionError, AuthorizationDeniedError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal,
-    PrincipalId, PrincipalKind, ReadFrom, ReadStreamRequest, ReplayLimit, StreamRead, UnauthorizedError,
+    AdmissionError, AuthorizationDeniedError, CommandAuthorizer, CommandError, CommandPrincipal, DeciderRuntime,
+    Native, PrincipalId, PrincipalKind, ReadFrom, ReadStreamRequest, ReplayLimit, StreamRead, UnauthorizedError,
 };
 use trogon_peer::{
     AcceptedMessage, AcknowledgeBatch, AttachmentRef, AuthoritativeReceipt, BatchId, CollaborationRef, ConnectorId,
@@ -49,11 +49,11 @@ fn storage_calls(f: &Fixture) -> (usize, usize) {
 macro_rules! denied_before_storage {
     ($fixture:expr, $command:expr, $principal:expr, $grant:expr) => {{
         let before = storage_calls($fixture);
-        let result = CommandExecution::new(&$fixture.store, $command)
-            .with_principal($principal.clone())
+        let result = DeciderRuntime::new(&$fixture.store, Native)
             .with_authorizer($grant)
             .with_replay_limit(ReplayLimit::try_new(4096)?)
-            .execute()
+            .execute($command)
+            .with_principal($principal.clone())
             .await;
         assert!(matches!(
             result,
@@ -265,11 +265,11 @@ async fn sealed_send_grant_binds_recipient_collaboration_and_content_before_stor
     ] {
         denied_before_storage!(&f, &command, principal, &denied);
     }
-    CommandExecution::new(&f.store, &command)
-        .with_principal(principal)
+    DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&allowed)
         .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
+        .execute(&command)
+        .with_principal(principal)
         .await?;
     let persisted = history(&f, &sender).await?;
     assert_eq!(persisted.outbox.len(), 1);
@@ -289,11 +289,11 @@ async fn batch_grants_bind_selection_budget_and_exact_acknowledgement_before_sto
     let f = Fixture::new().await?;
     let accepted = accepted(&f, "batch_grant").await?;
     let principal = principal(&f.bob)?;
-    CommandExecution::new(&f.store, &IntakeMessage::new(accepted.evidence.clone(), f.clock.now())?)
-        .with_principal(principal.clone())
+    DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&f.policy)
         .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
+        .execute(&IntakeMessage::new(accepted.evidence.clone(), f.clock.now())?)
+        .with_principal(principal.clone())
         .await?;
     let batch = BatchId::new("granted_batch")?;
     let command = PrepareBatch::new(
@@ -325,11 +325,11 @@ async fn batch_grants_bind_selection_budget_and_exact_acknowledgement_before_sto
     ] {
         denied_before_storage!(&f, &command, principal, &denied);
     }
-    CommandExecution::new(&f.store, &command)
-        .with_principal(principal.clone())
+    DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&allowed)
         .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
+        .execute(&command)
+        .with_principal(principal.clone())
         .await?;
     let prepared = history(&f, &accepted.recipient).await?;
     assert_eq!(prepared.batches.len(), 1);
@@ -348,11 +348,11 @@ async fn batch_grants_bind_selection_budget_and_exact_acknowledgement_before_sto
         base: f.policy.clone(),
         batch,
     };
-    CommandExecution::new(&f.store, &command)
-        .with_principal(principal)
+    DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&allowed)
         .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
+        .execute(&command)
+        .with_principal(principal)
         .await?;
     let acknowledged = history(&f, &accepted.recipient).await?;
     assert!(acknowledged.batches[0].acknowledged_at.is_set());
@@ -384,11 +384,11 @@ async fn terminal_and_settlement_grants_bind_authoritative_outcomes_before_stora
     ] {
         denied_before_storage!(&f, &command, recipient_principal, &denied);
     }
-    CommandExecution::new(&f.store, &command)
-        .with_principal(recipient_principal)
+    DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&allowed)
         .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
+        .execute(&command)
+        .with_principal(recipient_principal)
         .await?;
     let recipient = history(&f, &accepted.recipient).await?;
     assert!(recipient.inbox.is_empty());
@@ -423,11 +423,11 @@ async fn terminal_and_settlement_grants_bind_authoritative_outcomes_before_stora
     ] {
         denied_before_storage!(&f, &command, principal, &denied);
     }
-    CommandExecution::new(&f.store, &command)
-        .with_principal(principal)
+    DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&allowed)
         .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
+        .execute(&command)
+        .with_principal(principal)
         .await?;
     let sender = history(&f, &accepted.sender).await?;
     assert_eq!(sender.outbox.len(), 1);
@@ -466,13 +466,10 @@ async fn public_fixture_shared_enrollment_and_resume_reject_other_collaborations
         PeerDisplayName::new("Shared policy control")?,
         f.clock.now(),
     )?;
-    let enrolled = CommandExecution::new(&f.store, &allowed)
-        .with_principal(actor.clone())
+    let runtime = DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&f.policy)
-        .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
-        .await?
-        .state;
+        .with_replay_limit(ReplayLimit::try_new(4096)?);
+    let enrolled = runtime.execute(&allowed).with_principal(actor.clone()).await?.state;
     assert_eq!(
         enrolled.enrollment.peer_id.as_deref(),
         Some(identity.peer_id().as_str())
@@ -500,13 +497,7 @@ async fn public_fixture_shared_enrollment_and_resume_reject_other_collaborations
         expires,
     )?;
     let before = storage_calls(&f);
-    let resumed = CommandExecution::new(&f.store, &allowed)
-        .with_principal(actor)
-        .with_authorizer(&f.policy)
-        .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
-        .await?
-        .state;
+    let resumed = runtime.execute(&allowed).with_principal(actor).await?.state;
     assert_eq!(resumed.enrollment, enrolled.enrollment);
     assert_eq!(resumed.attachment.attachment_ref.generation, Some(2));
     assert_eq!(
@@ -627,11 +618,11 @@ async fn public_fixture_owner_grant_rejects_another_peers_heartbeat_before_stora
     denied_before_storage!(&f, &denied, actor, &f.policy);
     let command = Heartbeat::new(f.alice.clone(), reference(&f.a)?, observation, f.clock.now())?;
     let before = storage_calls(&f);
-    let updated = CommandExecution::new(&f.store, &command)
-        .with_principal(actor)
+    let updated = DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&f.policy)
         .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
+        .execute(&command)
+        .with_principal(actor)
         .await?
         .state;
     assert_eq!(
@@ -675,22 +666,15 @@ async fn public_fixture_revoked_peer_grants_block_evidence_and_settlement_before
                 .is_none()
         );
     }
-    CommandExecution::new(&f.store, &intake)
-        .with_principal(recipient_actor.clone())
+    let runtime = DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&f.policy)
-        .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
-        .await?;
+        .with_replay_limit(ReplayLimit::try_new(4096)?);
+    runtime.execute(&intake).with_principal(recipient_actor.clone()).await?;
     let intaken = history(&f, &accepted.recipient).await?;
     assert_eq!(intaken.inbox.len(), 1);
     assert_eq!(intaken.inbox[0].message.as_option(), Some(accepted.evidence.metadata()));
     assert!(intaken.dispositions.is_empty());
-    CommandExecution::new(&f.store, &disposition)
-        .with_principal(recipient_actor)
-        .with_authorizer(&f.policy)
-        .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
-        .await?;
+    runtime.execute(&disposition).with_principal(recipient_actor).await?;
     let disposed = history(&f, &accepted.recipient).await?;
     assert_eq!(disposed.dispositions.len(), 1);
     assert_eq!(disposed.inbox[0].disposition.as_option(), disposed.dispositions.first());
@@ -718,12 +702,7 @@ async fn public_fixture_revoked_peer_grants_block_evidence_and_settlement_before
             .is_none()
     );
     let before = storage_calls(&f);
-    CommandExecution::new(&f.store, &settlement)
-        .with_principal(sender_actor)
-        .with_authorizer(&f.policy)
-        .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
-        .await?;
+    runtime.execute(&settlement).with_principal(sender_actor).await?;
     assert_eq!(f.store.appends.load(Ordering::SeqCst), before.1 + 1);
     let settled = history(&f, &accepted.sender).await?;
     assert_eq!(settled.outbox.len(), 1);
@@ -783,11 +762,11 @@ async fn public_fixture_send_metadata_grant_rejects_collaboration_and_revoked_re
             .is_none()
     );
     let before = storage_calls(&f);
-    CommandExecution::new(&f.store, &allowed)
-        .with_principal(actor)
+    DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&f.policy)
         .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
+        .execute(&allowed)
+        .with_principal(actor)
         .await?;
     assert_eq!(f.store.appends.load(Ordering::SeqCst), before.1 + 1);
     let persisted = history(&f, &sender).await?;
@@ -817,11 +796,12 @@ async fn public_fixture_batch_id_grants_reject_preparation_and_ack_before_storag
     let f = Fixture::new().await?;
     let accepted = accepted(&f, "base_batch_grants").await?;
     let actor = principal(&f.bob)?;
-    CommandExecution::new(&f.store, &IntakeMessage::new(accepted.evidence.clone(), f.clock.now())?)
-        .with_principal(actor.clone())
+    let runtime = DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&f.policy)
-        .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
+        .with_replay_limit(ReplayLimit::try_new(4096)?);
+    runtime
+        .execute(&IntakeMessage::new(accepted.evidence.clone(), f.clock.now())?)
+        .with_principal(actor.clone())
         .await?;
     let batch = BatchId::new("base_permitted_batch")?;
     let draft = proto::PeerBatch {
@@ -847,12 +827,7 @@ async fn public_fixture_batch_id_grants_reject_preparation_and_ack_before_storag
     )?;
     denied_before_storage!(&f, &denied, actor, &f.policy);
     let allowed = PrepareBatch::new(f.bob.clone(), reference(&f.b)?, batch.clone(), plan, f.clock.now())?;
-    CommandExecution::new(&f.store, &allowed)
-        .with_principal(actor.clone())
-        .with_authorizer(&f.policy)
-        .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
-        .await?;
+    runtime.execute(&allowed).with_principal(actor.clone()).await?;
     let prepared = history(&f, &accepted.recipient).await?;
     assert_eq!(prepared.batches.len(), 1);
     assert_eq!(prepared.batches[0].batch_id.as_deref(), Some(batch.as_str()));
@@ -865,12 +840,7 @@ async fn public_fixture_batch_id_grants_reject_preparation_and_ack_before_storag
     denied_before_storage!(&f, &denied, actor, &f.policy);
     let allowed = AcknowledgeBatch::new(f.bob.clone(), reference(&f.b)?, batch, f.clock.now())?;
     let before = storage_calls(&f);
-    CommandExecution::new(&f.store, &allowed)
-        .with_principal(actor)
-        .with_authorizer(&f.policy)
-        .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
-        .await?;
+    runtime.execute(&allowed).with_principal(actor).await?;
     assert_eq!(f.store.appends.load(Ordering::SeqCst), before.1 + 1);
     let acknowledged = history(&f, &accepted.recipient).await?;
     assert!(acknowledged.batches[0].acknowledged_at.is_set());

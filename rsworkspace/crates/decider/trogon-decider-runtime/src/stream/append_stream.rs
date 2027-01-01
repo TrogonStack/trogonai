@@ -89,11 +89,26 @@ pub trait StreamAppend<StreamId: ?Sized>: Send + Sync {
     /// Defaults to [`AppendFailure::Fatal`], so a store that has not
     /// classified its errors never has a command retried behind its back.
     /// Overriding this is what opts a store into
-    /// [`CommandExecution::with_conflict_retry`](crate::CommandExecution::with_conflict_retry);
+    /// [`DeciderRuntime::with_conflict_retry`](crate::DeciderRuntime::with_conflict_retry);
     /// a store that leaves it alone keeps returning conflicts to its caller
     /// exactly as before.
     fn classify_append_failure(&self, error: &Self::Error) -> AppendFailure {
         let _ = error;
         AppendFailure::Fatal
+    }
+}
+
+impl<Id: ?Sized, E: StreamAppend<Id> + ?Sized> StreamAppend<Id> for &E {
+    type Error = E::Error;
+
+    fn append_stream(
+        &self,
+        request: AppendStreamRequest<'_, Id>,
+    ) -> impl std::future::Future<Output = Result<AppendStreamResponse, Self::Error>> + Send {
+        (**self).append_stream(request)
+    }
+
+    fn classify_append_failure(&self, error: &Self::Error) -> AppendFailure {
+        (**self).classify_append_failure(error)
     }
 }

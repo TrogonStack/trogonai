@@ -46,9 +46,10 @@ impl Store {
         let snapshots = self.family_snapshot(board, Family::IssueForm);
         let result = Box::pin(
             snapshots
-                .command(&adapter, command)
+                .runtime(&adapter)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute(),
+                .execute(command)
+                .into_future(),
         )
         .await;
         match result {

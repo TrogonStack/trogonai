@@ -6,7 +6,7 @@ use board_domain::task_plan::{PlanError, RecordTaskPlan, TaskPlanState, plan_id}
 use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadWrite};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, Headers};
+use trogon_decider_runtime::{CommandError, DeciderRuntime, DecisionError, Headers, Native};
 use trogonai_board_coordination_proto::tasks::v1::{TaskPlanEvent, TaskPlanRecorded};
 use ulid::Ulid;
 
@@ -240,10 +240,11 @@ impl TaskQueue<'_> {
             threads,
         };
         let command = RecordTaskPlan::new(receipt)?;
+        let runtime = DeciderRuntime::new(&adapter, Native);
         for _ in 0..PLAN_ATTEMPTS {
-            match CommandExecution::new(&adapter, &command)
+            match runtime
+                .execute(&command)
                 .with_headers(Headers::from_entries([("board", board)])?)
-                .execute()
                 .await
             {
                 Ok(written) => return Ok(written.state.into_recorded().ok_or(PlanError::Invalid)?.threads),

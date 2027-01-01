@@ -23,7 +23,7 @@ use trogon_decider_nats_server::constants::{
 };
 use trogon_decider_nats_server::find_detail;
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, DecisionError, SnapshotCadence, Snapshots, TokioSnapshotTaskScheduler,
+    CommandError, DeciderRuntime, DecisionError, Native, SnapshotCadence, Snapshots, TokioSnapshotTaskScheduler,
 };
 use trogon_scheduler::commands::domain::ScheduleId;
 use trogonai_base_proto::convert::duration_from_std;
@@ -379,15 +379,12 @@ impl Processor {
             timer_revision,
             outcome,
         };
-        let mut execution = CommandExecution::new(&self.store, &command)
+        let runtime = DeciderRuntime::new(&self.store, Native)
             .with_snapshot(Snapshots::new(&self.tasks, SnapshotCadence::Never))
             .with_task_runtime(TokioSnapshotTaskScheduler)
-            .with_principal(key.owner().clone())
-            .with_authorizer(OwnerOnly);
-        if let Some(limit) = conflict_retries() {
-            execution = execution.with_conflict_retry(limit);
-        }
-        match execution.execute().await {
+            .with_authorizer(OwnerOnly)
+            .with_conflict_retry(conflict_retries());
+        match runtime.execute(&command).with_principal(key.owner().clone()).await {
             Ok(_) => self.tasks.refresh(key).await.map(drop).map_err(transient),
             // The task moved on; the event that moved it converges again.
             Err(CommandError::Decision(

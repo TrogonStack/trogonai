@@ -21,7 +21,7 @@ use serde_json::Value;
 use tokio::sync::OnceCell;
 use trogon_decider_nats::{StreamSubject, ensure_stream};
 use trogon_decider_runtime::{
-    AdmissionError, CommandError, CommandExecution, ConflictRetryLimit, DecisionError, StoreError,
+    AdmissionError, CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native, StoreError,
 };
 
 use crate::subject_journal::{Journal, JournalError};
@@ -36,7 +36,7 @@ use constants::{
 #[derive(Clone)]
 pub struct BoardSchemas {
     js: JetStream,
-    journal: Arc<OnceCell<Journal>>,
+    runtime: Arc<OnceCell<DeciderRuntime<Journal, Native>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -121,12 +121,12 @@ impl BoardSchemas {
     pub(crate) fn new(js: JetStream) -> Self {
         Self {
             js,
-            journal: Arc::default(),
+            runtime: Arc::default(),
         }
     }
 
-    async fn journal(&self) -> Result<&Journal> {
-        self.journal
+    async fn runtime(&self) -> Result<&DeciderRuntime<Journal, Native>> {
+        self.runtime
             .get_or_try_init(|| async {
                 let stream = ensure_stream(
                     &self.js,
@@ -137,15 +137,19 @@ impl BoardSchemas {
                     },
                 )
                 .await?;
-                anyhow::Ok(Journal::new(self.js.clone(), stream, STREAM))
+                let journal = Journal::new(self.js.clone(), stream, STREAM);
+                anyhow::Ok(
+                    DeciderRuntime::new(journal, Native).with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?),
+                )
             })
             .await
     }
 
     async fn registry(&self, subject: &StreamSubject) -> Result<BoardSchemaRegistry> {
         let (_, registry) = self
-            .journal()
+            .runtime()
             .await?
+            .store()
             .replay::<BoardSchemaEvent, _>(subject, 0, BoardSchemaRegistry::default())
             .await?;
         Ok(registry)
@@ -242,9 +246,8 @@ impl BoardSchemas {
                 at_ms: u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?,
             },
         };
-        let execution = CommandExecution::new(self.journal().await?, &command)
-            .with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?);
-        let rejection = match Box::pin(execution.execute()).await {
+        let runtime = self.runtime().await?;
+        let rejection = match Box::pin(runtime.execute(&command).into_future()).await {
             Ok(_) => {
                 return Ok(SchemaRegistration {
                     schema: command.schema.into(),

@@ -1,6 +1,6 @@
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, Decider as _, DecisionError, Evolve, ReadFrom, ReadStreamRequest, StreamPosition,
-    StreamRead,
+    CommandError, Decider as _, DeciderRuntime, DecisionError, Evolve, Native, ReadFrom, ReadStreamRequest,
+    StreamPosition, StreamRead,
 };
 use trogonai_connections_proto::control::v1alpha1::ControlRequestRecord;
 
@@ -75,7 +75,7 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
             .as_option()
             .cloned()
             .ok_or(StaticReservationStoreError::Codec)?;
-        let history = self.store.history();
+        let runtime = DeciderRuntime::new(self.store.history(), Native);
         let executed = if let Some((receipt, state)) = &proof.legacy {
             let command = ImportLegacyReservation::new(
                 stream_id.clone(),
@@ -86,7 +86,7 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
                 },
             )
             .map_err(|_| StaticReservationStoreError::Codec)?;
-            CommandExecution::new(history, &command).execute().await
+            runtime.execute(&command).await
         } else {
             let command = AcceptReservation::new(
                 stream_id.clone(),
@@ -97,7 +97,7 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
                 },
             )
             .map_err(|_| StaticReservationStoreError::Codec)?;
-            CommandExecution::new(history, &command).execute().await
+            runtime.execute(&command).await
         };
         match executed {
             Ok(result) => entry_from_state(&proof.reservation, &result.state, Some(result.stream_position))?
@@ -127,9 +127,9 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
             },
         )
         .map_err(|_| StaticReservationStoreError::Codec)?;
-        match CommandExecution::new(self.store.history(), &command)
+        match DeciderRuntime::new(self.store.history(), Native)
+            .execute(&command)
             .with_expected_revision(entry.revision)
-            .execute()
             .await
         {
             Ok(result) => {
@@ -202,9 +202,9 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
     ) -> Result<(), StaticReservationStoreError> {
         let command =
             UpdateReservation::new(key.storage_key(), transition).map_err(|_| StaticReservationStoreError::Codec)?;
-        CommandExecution::new(self.store.history(), &command)
+        DeciderRuntime::new(self.store.history(), Native)
+            .execute(&command)
             .with_expected_revision(entry.revision)
-            .execute()
             .await
             .map(|_| ())
             .map_err(|_| StaticReservationStoreError::Unavailable)

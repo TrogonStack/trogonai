@@ -12,7 +12,7 @@ use trogon_decider::{
     Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
     WritePrecondition,
 };
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, EventIdentity};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, EventIdentity, Native};
 use trogonai_board_threads_proto::threads::v1::{
     BatchItemPlan, BatchItemPlanChunkRecorded, BatchThreadReady, TaskBatchManifest, TaskBatchReservationAttempt,
 };
@@ -481,15 +481,15 @@ impl Store {
             event,
             cancellation,
         };
-        match CommandExecution::new(&adapter, &command)
+        match DeciderRuntime::new(&adapter, Native)
             .with_snapshot(trogon_decider_runtime::Snapshots::new(
                 progress,
                 trogon_decider_runtime::SnapshotCadence::Never,
             ))
             .with_task_runtime(trogon_decider_runtime::TokioSnapshotTaskScheduler)
-            .with_headers(headers)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-            .execute()
+            .execute(&command)
+            .with_headers(headers)
             .await
         {
             Ok(result) => {

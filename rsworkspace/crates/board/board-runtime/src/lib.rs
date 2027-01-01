@@ -533,8 +533,7 @@ impl Store {
     pub async fn board(&self, cmd: &BoardCommand<'_>) -> Result<CommandSuccess<Board, BoardEvent>> {
         let adapter = self.aggregate(cmd.stream_id(), Family::Board)?;
         let snapshots = self.snapshot(cmd.stream_id());
-        let execution = snapshots.command(&adapter, cmd);
-        Ok(Box::pin(execution.execute()).await?)
+        Ok(Box::pin(snapshots.runtime(&adapter).execute(cmd).into_future()).await?)
     }
 
     pub async fn thread(&self, board: &str, cmd: &ThreadCommand) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
@@ -640,7 +639,7 @@ impl Store {
         }
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
-        let mut execution = snapshots.command(&adapter, write).with_expected_revision(expected);
+        let mut runtime = snapshots.runtime(&adapter);
         // Live reports, renewal, cancellation and decisions can race on the same
         // thread. Re-decide against the winner so the lease and call fences
         // still apply. Never relax an explicit revision supplied by a caller.
@@ -649,10 +648,7 @@ impl Store {
             && (command.lease_epoch().is_some()
                 || matches!(command, TaskCommand::AnswerPermission { .. } | TaskCommand::Cancel))
         {
-            execution = execution.with_conflict_retry(ConflictRetryLimit::try_new(3)?);
-        }
-        if let Some(command_id) = ids.command_id {
-            execution = execution.with_command_id(command_id);
+            runtime = runtime.with_conflict_retry(ConflictRetryLimit::try_new(3)?);
         }
         let mut headers = vec![("board", board)];
         if let Some(actor) = recorded_actor {
@@ -675,8 +671,12 @@ impl Store {
         if let Some(occurrence) = occurrence.as_deref() {
             headers.push(("schedule", occurrence));
         }
-        execution = execution.with_headers(trogon_decider_runtime::Headers::from_entries(headers)?);
-        let result = Box::pin(execution.execute()).await?;
+        let execution = runtime
+            .execute(write)
+            .with_expected_revision(expected)
+            .with_command_id(ids.command_id)
+            .with_headers(trogon_decider_runtime::Headers::from_entries(headers)?);
+        let result = Box::pin(execution.into_future()).await?;
         if let Err(error) = Box::pin(self.observe_attachment_imports(board, cmd, result.events.as_slice())).await {
             tracing::warn!(%error, "attachment import observation will be retried");
         }

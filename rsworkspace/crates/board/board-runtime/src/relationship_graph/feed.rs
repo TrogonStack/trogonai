@@ -15,23 +15,17 @@ use board_domain::issue_relationships::RelationshipEvent;
 use trogon_decider::{EventData, EventDecode, EventEncode};
 use trogon_decider_nats::{StreamStoreError, TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE, record_stream_message};
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandExecution, DiscardAndReplaySnapshotFailure,
-    ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, ReadStreamResponse, ReplayChunkSize,
-    Snapshot, SnapshotCadence, SnapshotPayloadEncode, SnapshotRead, SnapshotType, SnapshotWrite, Snapshots,
-    StreamAppend, StreamPosition, StreamRead, StreamWritePrecondition, TokioSnapshotTaskScheduler,
-    WriteSnapshotRequest, WriteSnapshotResponse,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse,
+    ReadStreamRequest, ReadStreamResponse, Snapshot, SnapshotPayloadEncode, SnapshotRead, SnapshotType, SnapshotWrite,
+    StreamAppend, StreamPosition, StreamRead, StreamWritePrecondition, WriteSnapshotRequest, WriteSnapshotResponse,
     snapshot::{EncodedSnapshot, decode_snapshot},
 };
-use trogon_std::UuidV7Generator;
 use trogonai_board_proto::relationships::state_v1::IssueGraphSnapshot;
 
 use super::constants::{EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT, FILTER, MAX_SNAPSHOT_BYTES, SNAPSHOT};
 use crate::Store;
 use crate::relationship_scope::{IssueRef, map_references};
-use crate::snapshot::{PAGE, SNAPSHOT_CADENCE};
-
-type FeedSnapshots<'a> =
-    Snapshots<'a, Feed, SnapshotCadence, TokioSnapshotTaskScheduler, DiscardAndReplaySnapshotFailure>;
+use crate::snapshot::{SnapshotRuntime, paged_runtime};
 
 /// The tenant-wide relationship feed: every board's relationship subject read as one ordered stream.
 ///
@@ -86,18 +80,8 @@ impl Store {
 }
 
 impl Feed {
-    pub(crate) fn command<'a, C>(
-        &'a self,
-        command: &'a C,
-    ) -> CommandExecution<'a, Feed, C, FeedSnapshots<'a>, UuidV7Generator>
-    where
-        C: trogon_decider::Decider<StreamId = str>,
-    {
-        CommandExecution::new(self, command)
-            .with_snapshot(Snapshots::new(self, SNAPSHOT_CADENCE))
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-            .with_replay_chunk_size(ReplayChunkSize::new(PAGE))
+    pub(crate) fn runtime(&self) -> SnapshotRuntime<'_, Self, Self> {
+        paged_runtime(self, self)
     }
 
     fn subject(&self) -> String {

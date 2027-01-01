@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use buffa::MessageField;
-use trogon_decider_runtime::CommandExecution;
+use trogon_decider_runtime::{DeciderRuntime, Native};
 use trogon_scheduler::{
     CreateSchedule, GetScheduleCommand, ListSchedulesCommand, PauseSchedule, PostgresSchedulesProjection, PostgresUrl,
     RemoveSchedule, ResumeSchedule, ScheduleEventStatus, ScheduleId, SchedulesProjector,
@@ -95,12 +95,10 @@ async fn projector_folds_event_stream_into_postgres() {
     projector.catch_up(&js).await.expect("catch up empty stream");
     assert_eq!(pg.read_checkpoint().await.unwrap(), 0);
 
-    CommandExecution::new(&store.event_store, &base_schedule("orders"))
-        .execute()
-        .await
-        .expect("create orders");
-    CommandExecution::new(&store.event_store, &base_schedule("reports"))
-        .execute()
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
+    runtime.execute(&base_schedule("orders")).await.expect("create orders");
+    runtime
+        .execute(&base_schedule("reports"))
         .await
         .expect("create reports");
 
@@ -140,8 +138,8 @@ async fn projector_folds_event_stream_into_postgres() {
 
     let checkpoint = pg.read_checkpoint().await.unwrap();
     let orders_id = command_domain::ScheduleId::from_recorded(&fixture_schedule_id("orders")).unwrap();
-    CommandExecution::new(&store.event_store, &PauseSchedule::new(orders_id.clone()))
-        .execute()
+    runtime
+        .execute(&PauseSchedule::new(orders_id.clone()))
         .await
         .expect("pause orders");
     projector
@@ -160,13 +158,12 @@ async fn projector_folds_event_stream_into_postgres() {
     assert_eq!(orders.status, ScheduleEventStatus::Paused);
     assert!(pg.read_checkpoint().await.unwrap() > checkpoint);
 
-    CommandExecution::new(
-        &store.event_store,
-        &RemoveSchedule::new(command_domain::ScheduleId::from_recorded(&fixture_schedule_id("reports")).unwrap()),
-    )
-    .execute()
-    .await
-    .expect("remove reports");
+    runtime
+        .execute(&RemoveSchedule::new(
+            command_domain::ScheduleId::from_recorded(&fixture_schedule_id("reports")).unwrap(),
+        ))
+        .await
+        .expect("remove reports");
     projector.catch_up(&js).await.expect("project removal");
     assert!(
         pg.get_projection(&ScheduleId::from(
@@ -181,8 +178,8 @@ async fn projector_folds_event_stream_into_postgres() {
     let live_projector = projector.clone();
     let live_js = js.clone();
     tail.spawn(async move { live_projector.run(&live_js).await });
-    CommandExecution::new(&store.event_store, &ResumeSchedule::new(orders_id))
-        .execute()
+    runtime
+        .execute(&ResumeSchedule::new(orders_id))
         .await
         .expect("resume orders");
     let target = js
@@ -263,8 +260,8 @@ async fn malformed_delivery_does_not_block_later_valid_events_or_checkpointing()
         .unwrap()
         .await
         .unwrap();
-        CommandExecution::new(&store.event_store, &base_schedule(label))
-            .execute()
+        DeciderRuntime::new(&store.event_store, Native)
+            .execute(&base_schedule(label))
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(10), projector.catch_up(&js))
@@ -308,10 +305,8 @@ async fn database_failure_leaves_the_event_available_for_retry() {
     let store = connect_store(client.clone()).await.unwrap();
     let js = async_nats::jetstream::new(client);
     let projector = SchedulesProjector::new(pg.clone());
-    CommandExecution::new(&store.event_store, &base_schedule("orders"))
-        .execute()
-        .await
-        .unwrap();
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
+    runtime.execute(&base_schedule("orders")).await.unwrap();
     sqlx::query("ALTER TABLE schedules_projection RENAME TO unavailable_projection")
         .execute(pg.pool())
         .await
@@ -328,13 +323,12 @@ async fn database_failure_leaves_the_event_available_for_retry() {
         .unwrap();
     projector.catch_up(&js).await.unwrap();
     let checkpoint = pg.read_checkpoint().await.unwrap();
-    CommandExecution::new(
-        &store.event_store,
-        &PauseSchedule::new(command_domain::ScheduleId::from_recorded(&fixture_schedule_id("orders")).unwrap()),
-    )
-    .execute()
-    .await
-    .unwrap();
+    runtime
+        .execute(&PauseSchedule::new(
+            command_domain::ScheduleId::from_recorded(&fixture_schedule_id("orders")).unwrap(),
+        ))
+        .await
+        .unwrap();
 
     sqlx::query("ALTER TABLE schedules_projection RENAME TO unavailable_projection")
         .execute(pg.pool())
@@ -383,8 +377,8 @@ async fn a_checkpoint_from_another_event_stream_is_rebuilt_not_served() {
     let first_store = connect_store(first.clone()).await.unwrap();
     let first = async_nats::jetstream::new(first);
     for label in ["orders", "reports"] {
-        CommandExecution::new(&first_store.event_store, &base_schedule(label))
-            .execute()
+        DeciderRuntime::new(&first_store.event_store, Native)
+            .execute(&base_schedule(label))
             .await
             .unwrap();
     }
@@ -403,8 +397,8 @@ async fn a_checkpoint_from_another_event_stream_is_rebuilt_not_served() {
 
     // The checkpoint is ahead of the stream's tail.
     projector.catch_up(&first).await.unwrap();
-    CommandExecution::new(&second_store.event_store, &base_schedule("ghost"))
-        .execute()
+    DeciderRuntime::new(&second_store.event_store, Native)
+        .execute(&base_schedule("ghost"))
         .await
         .unwrap();
     projector.catch_up(&second).await.unwrap();
@@ -428,14 +422,9 @@ async fn an_event_postgres_cannot_store_does_not_block_later_events() {
     let projector = SchedulesProjector::new(pg.clone());
     let mut unstorable = base_schedule("ghost");
     unstorable.message.content = command_domain::MessageContent::with_content_type("{}", "text/\0plain");
-    CommandExecution::new(&store.event_store, &unstorable)
-        .execute()
-        .await
-        .unwrap();
-    CommandExecution::new(&store.event_store, &base_schedule("orders"))
-        .execute()
-        .await
-        .unwrap();
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
+    runtime.execute(&unstorable).await.unwrap();
+    runtime.execute(&base_schedule("orders")).await.unwrap();
 
     projector.catch_up(&js).await.expect("rebuild past the event");
     let ids = |schedules: Vec<trogon_scheduler::Schedule>| schedules.into_iter().map(|row| row.id).collect::<Vec<_>>();
@@ -453,10 +442,7 @@ async fn an_event_postgres_cannot_store_does_not_block_later_events() {
     pg.write_checkpoint(1).await.unwrap();
     let mut another = base_schedule("reports");
     another.message.content = command_domain::MessageContent::with_content_type("{}", "text/\0plain");
-    CommandExecution::new(&store.event_store, &another)
-        .execute()
-        .await
-        .unwrap();
+    runtime.execute(&another).await.unwrap();
     projector.catch_up(&js).await.expect("resume past the event");
     let listed = projection_queries::list_schedules(&pg, ListSchedulesCommand)
         .await

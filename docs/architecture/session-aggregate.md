@@ -83,14 +83,13 @@ instead of a second copy. See [Session Maintenance](./session-maintenance.md).
 
 `StreamExists` is never used.
 
-`At` needs no trait-level support, and asking for it would be a mistake.
-`CommandExecution` already falls back to `At(current_position)` whenever the
-stream is non-empty and neither the decider nor the caller declared a
-precondition, so a command gets real optimistic concurrency by leaving
-`WRITE_PRECONDITION` unset.
-[ADR#0035](../adr/0035-session-store-decider-aggregate.md) rejects a trait-level
-`At(N)` variant precisely because a compile-time `const` could only weaken that
-default, never strengthen it.
+For the `At` class, the command declares
+`WRITE_PRECONDITION = WritePrecondition::StreamUnchanged`. With no
+caller-supplied revision, `DeciderRuntime` resolves this to
+`At(current_position)` for an existing stream or `NoStream` for an empty
+one. A caller can pin a revision with `with_expected_revision`.
+[ADR#0035](../adr/0035-session-store-decider-aggregate.md) explains why
+the revision is a runtime value.
 
 `Any` is a claim about commutativity, and it is only honest because the fold
 rules below make ordering irrelevant for those events.

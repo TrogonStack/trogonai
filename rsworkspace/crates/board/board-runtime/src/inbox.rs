@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 use trogonai_board_coordination_proto::inbox::v1;
 
 use crate::constants::PERMISSION_REVIEW_SOURCE_PREFIX;
@@ -343,9 +343,10 @@ impl Store {
         let store = self.inbox.store()?;
         let scoped = ScopedInboxCommand { key: &key, command };
         let result = Box::pin(
-            CommandExecution::new(&store, &scoped)
+            DeciderRuntime::new(&store, Native)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute(),
+                .execute(&scoped)
+                .into_future(),
         )
         .await;
         match result {

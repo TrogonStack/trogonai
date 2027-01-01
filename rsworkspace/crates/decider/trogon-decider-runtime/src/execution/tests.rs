@@ -3,6 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::time::Duration;
+use trogon_std::UuidV7Generator;
 
 use chrono::{DateTime, Utc};
 use futures::executor::block_on;
@@ -11,10 +12,12 @@ use uuid::Uuid;
 
 use super::*;
 use crate::{
-    AdmissionLimit, AppendStreamResponse, AuthorizationDeniedError, ConcurrencyAdmission, Decision, EventData,
-    EventDecode, EventEncode, EventIdentity, EventType, InvalidSnapshotTypeNameError, OverloadedError, PrincipalClaim,
-    PrincipalId, PrincipalKind, ReadSnapshotResponse, ReadStreamResponse, SnapshotCadence, SnapshotType,
-    SnapshotTypeName, StreamEvent, UnauthorizedError, WriteSnapshotResponse,
+    AdmissionLimit, AppendFailure, AppendStreamRequest, AppendStreamResponse, AuthorizationDeniedError,
+    CommandAdmission, CommandAuthorizer, CommandId, CommandPrincipal, ConcurrencyAdmission, ConflictRetryLimit,
+    Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType, Headers, InvalidSnapshotTypeNameError,
+    OverloadedError, PrincipalClaim, PrincipalId, PrincipalKind, ReadSnapshotResponse, ReadStreamResponse,
+    ReplayChunkSize, SnapshotCadence, SnapshotType, SnapshotTypeName, StreamEvent, UnauthorizedError,
+    WriteSnapshotResponse,
 };
 
 fn position(value: u64) -> StreamPosition {
@@ -947,7 +950,7 @@ fn executes_from_initial_state_without_snapshot_or_history() {
     };
     let command = TestCommand::new("alpha", TestAction::Register);
 
-    let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    let result = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
 
     assert_eq!(result.stream_position, position(1));
     assert_eq!(result.state, TestState::Present { enabled: true });
@@ -973,7 +976,7 @@ fn executes_act_decisions_with_evolved_step_state() {
     };
     let command = TestCommand::new("alpha", TestAction::RegisterThenDisable);
 
-    let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    let result = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
 
     assert_eq!(result.stream_position, position(2));
     assert_eq!(result.state, TestState::Present { enabled: false });
@@ -1007,9 +1010,10 @@ fn a_redelivered_command_appends_the_same_event_ids_as_its_first_attempt() {
             ..Default::default()
         };
         block_on(
-            CommandExecution::new(&runtime, &command)
+            DeciderRuntime::new(&runtime, Native)
+                .execute(&command)
                 .with_command_id(command_id)
-                .execute(),
+                .into_future(),
         )
         .unwrap();
         let appended = runtime.appended_events.lock().unwrap();
@@ -1032,7 +1036,7 @@ fn without_a_command_id_each_attempt_appends_freshly_generated_event_ids() {
             stream_position: position(1),
             ..Default::default()
         };
-        block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+        block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
         let appended = runtime.appended_events.lock().unwrap();
         appended.iter().map(|event| event.id).collect::<Vec<_>>()
     };
@@ -1066,9 +1070,10 @@ fn restores_from_snapshot_and_reads_only_delta_after_snapshot_position() {
     let command = TestCommand::new("alpha", TestAction::Remove);
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -1100,9 +1105,10 @@ fn a_borrowed_policy_can_cover_multiple_commands_sharing_state() {
     let runtime = FakeRuntime::default();
     let register = RequiredRegisterCommand::new("alpha");
     let registered = block_on(
-        CommandExecution::new(&runtime, &register)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, &policy))
-            .execute(),
+            .execute(&register)
+            .into_future(),
     )
     .unwrap();
     assert!(runtime.written_snapshots.lock().unwrap().is_empty());
@@ -1115,9 +1121,10 @@ fn a_borrowed_policy_can_cover_multiple_commands_sharing_state() {
     };
     let disable = TestCommand::new("alpha", TestAction::Disable);
     let disabled = block_on(
-        CommandExecution::new(&runtime, &disable)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, &policy))
-            .execute(),
+            .execute(&disable)
+            .into_future(),
     )
     .unwrap();
     assert_eq!(
@@ -1139,9 +1146,10 @@ fn errors_when_snapshot_is_ahead_of_stream() {
     let command = TestCommand::new("alpha", TestAction::Remove);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -1164,9 +1172,10 @@ fn errors_when_snapshot_exists_without_stream_history() {
     let command = TestCommand::new("alpha", TestAction::Remove);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -1189,10 +1198,11 @@ fn fail_on_snapshot_failure_policy_still_errors_on_ahead_of_stream() {
     let command = TestCommand::new("alpha", TestAction::Remove);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .with_snapshot_failure_policy(FailOnSnapshotFailure)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -1215,10 +1225,11 @@ fn fail_on_snapshot_failure_policy_still_errors_on_read_failure() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .with_snapshot_failure_policy(FailOnSnapshotFailure)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -1246,10 +1257,11 @@ fn discard_and_replay_recovers_from_snapshot_ahead_of_stream() {
     let command = TestCommand::new("alpha", TestAction::Remove);
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(100)))
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -1291,11 +1303,12 @@ fn discard_and_replay_recovery_rejects_when_the_full_replay_exceeds_the_limit() 
     let limit = ReplayLimit::try_new(1).unwrap();
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_replay_limit(limit)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(100)))
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -1330,11 +1343,12 @@ fn discard_and_replay_recovery_succeeds_when_the_full_replay_is_within_the_limit
     let limit = ReplayLimit::try_new(1).unwrap();
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_replay_limit(limit)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(100)))
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -1363,10 +1377,11 @@ fn discard_and_replay_recovers_from_snapshot_read_failure() {
     let command = TestCommand::new("alpha", TestAction::Disable);
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(100)))
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -1392,7 +1407,7 @@ fn propagates_replay_evolve_failures() {
     };
     let command = TestCommand::new("alpha", TestAction::Register);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -1409,7 +1424,7 @@ fn propagates_stream_decode_failures() {
     };
     let command = TestCommand::new("alpha", TestAction::Register);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(error, CommandError::Replay(ReplayError::Decode(_))));
 }
@@ -1422,7 +1437,7 @@ fn does_not_append_events_that_cannot_evolve() {
     };
     let command = TestCommand::new("alpha", TestAction::EmitBroken);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -1440,7 +1455,7 @@ fn propagates_event_type_failures_without_append() {
     };
     let command = TestCommand::new("alpha", TestAction::EmitUntyped);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -1458,7 +1473,7 @@ fn propagates_event_encode_failures_without_append() {
     };
     let command = TestCommand::new("alpha", TestAction::EmitUnencodable);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -1476,7 +1491,7 @@ fn propagates_act_decide_failures_without_append() {
     };
     let command = TestCommand::new("alpha", TestAction::RegisterThenFail);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -1494,7 +1509,7 @@ fn propagates_act_evolve_failures_without_append() {
     };
     let command = TestCommand::new("alpha", TestAction::RegisterThenBroken);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -1514,9 +1529,10 @@ fn propagates_decision_failures() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(1)))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -1537,9 +1553,10 @@ fn reports_the_observed_position_with_a_decision_failure() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let observed = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .execute_observed(),
+            .execute(&command)
+            .observed(),
     );
 
     assert!(matches!(
@@ -1560,7 +1577,7 @@ fn propagates_missing_decision_failures() {
     };
     let command = TestCommand::new("alpha", TestAction::Disable);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -1578,9 +1595,10 @@ fn propagates_already_disabled_decision_failures() {
     let command = TestCommand::new("alpha", TestAction::Disable);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -1600,10 +1618,11 @@ fn an_empty_cursor_guards_the_entire_act_without_loading_history() {
     };
     let command = TestCommand::new("alpha", TestAction::RegisterThenDisable);
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
-            .expect_empty_stream()
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .execute(),
+            .execute(&command)
+            .expect_empty_stream()
+            .into_future(),
     )
     .unwrap();
 
@@ -1637,10 +1656,11 @@ fn an_empty_cursor_cannot_be_relaxed_by_a_retry() {
     let runtime = ContendedRuntime::losing(1);
     let command = TestCommand::new("alpha", TestAction::Register);
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_conflict_retry(retry_limit(2))
+            .execute(&command)
             .expect_empty_stream()
-            .execute(),
+            .into_future(),
     );
     assert!(matches!(
         result,
@@ -1655,9 +1675,10 @@ fn an_empty_cursor_cannot_override_an_existing_stream_requirement() {
     let runtime = FakeRuntime::default();
     let command = ExistingOnlyCommand::new("alpha");
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
+            .execute(&command)
             .expect_empty_stream()
-            .execute(),
+            .into_future(),
     );
     assert!(matches!(
         result,
@@ -1667,13 +1688,14 @@ fn an_empty_cursor_cannot_override_an_existing_stream_requirement() {
     ));
 
     let command = TestCommand::new("alpha", TestAction::Register);
-    let execution = || CommandExecution::new(&runtime, &command);
+    let executor = DeciderRuntime::new(&runtime, Native);
+    let execution = || executor.execute(&command);
     for guarded in [
         execution().with_expected_revision(position(1)).expect_empty_stream(),
         execution().expect_empty_stream().with_expected_revision(position(1)),
     ] {
         assert!(matches!(
-            block_on(guarded.execute()),
+            block_on(guarded.into_future()),
             Err(CommandError::Admission(AdmissionError::PreconditionConflict(
                 PreconditionConflictError::CreateWithRevision
             )))
@@ -1698,7 +1720,7 @@ fn no_stream_command_rejects_existing_stream_during_append_without_replay() {
     };
     let command = RequiredRegisterCommand::new("alpha");
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -1722,9 +1744,10 @@ fn encodes_emitted_events_and_returns_stream_position() {
     let command = TestCommand::new("alpha", TestAction::Disable);
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
     let appended_events = runtime.appended_events.lock().unwrap();
@@ -1750,11 +1773,12 @@ fn builder_applies_headers_and_event_id_generator_with_snapshots() {
     let event_id = Uuid::from_u128(0x018d_0000_0000_7000_8000_0000_0000_0001);
 
     let _ = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .with_headers(headers)
             .with_event_id_generator(FixedUuidGenerator(event_id))
-            .execute(),
+            .execute(&command)
+            .with_headers(headers)
+            .into_future(),
     )
     .unwrap();
     let appended_events = runtime.appended_events.lock().unwrap();
@@ -1778,7 +1802,7 @@ fn falls_back_to_exact_current_position_when_command_has_no_required_rule() {
     };
     let command = TestCommand::new("alpha", TestAction::Remove);
 
-    let _ = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    let _ = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
 
     assert_eq!(
         runtime.stream_write_preconditions.lock().unwrap().as_slice(),
@@ -1804,7 +1828,7 @@ fn replay_skips_events_outside_the_decider_event_set() {
     };
     let command = TestCommand::new("alpha", TestAction::Disable);
 
-    let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    let result = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
 
     assert_eq!(result.state, TestState::Present { enabled: false });
     assert_eq!(
@@ -1830,9 +1854,10 @@ fn a_stale_expected_revision_is_rejected_even_though_the_stream_is_unchanged() {
     let command = TestCommand::new("alpha", TestAction::Remove);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
+            .execute(&command)
             .with_expected_revision(position(4))
-            .execute(),
+            .into_future(),
     )
     .unwrap_err();
 
@@ -1865,9 +1890,10 @@ fn a_current_expected_revision_reproduces_the_observed_position_guard() {
     let command = TestCommand::new("alpha", TestAction::Remove);
 
     let _ = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
+            .execute(&command)
             .with_expected_revision(position(7))
-            .execute(),
+            .into_future(),
     )
     .unwrap();
 
@@ -1886,9 +1912,10 @@ fn expected_revision_on_a_creation_command_conflicts_before_any_append() {
     let command = RequiredRegisterCommand::new("alpha");
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
+            .execute(&command)
             .with_expected_revision(position(4))
-            .execute(),
+            .into_future(),
     )
     .unwrap_err();
 
@@ -1921,7 +1948,7 @@ fn declared_stream_exists_guards_the_append_without_pinning_a_position() {
     };
     let command = ExistingOnlyCommand::new("alpha");
 
-    let _ = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    let _ = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
 
     assert_eq!(
         runtime.stream_write_preconditions.lock().unwrap().as_slice(),
@@ -1945,9 +1972,10 @@ fn declared_stream_exists_defers_to_an_expected_revision() {
     let command = ExistingOnlyCommand::new("alpha");
 
     let _ = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
+            .execute(&command)
             .with_expected_revision(position(1))
-            .execute(),
+            .into_future(),
     )
     .unwrap();
 
@@ -1968,10 +1996,11 @@ fn expected_revision_on_a_creation_command_conflicts_before_any_snapshot_read() 
     let command = RequiredRegisterCommand::new("alpha");
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
+            .execute(&command)
             .with_expected_revision(position(1))
-            .execute(),
+            .into_future(),
     )
     .unwrap_err();
 
@@ -1998,7 +2027,7 @@ fn required_command_rule_uses_required_stream_write_precondition() {
     };
     let command = RequiredRegisterCommand::new("alpha");
 
-    let _ = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    let _ = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
 
     assert_eq!(
         runtime.stream_write_preconditions.lock().unwrap().as_slice(),
@@ -2051,9 +2080,10 @@ fn no_stream_command_with_snapshots_skips_snapshot_and_stream_reads() {
     let command = RequiredRegisterCommand::new("alpha");
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -2075,9 +2105,10 @@ fn no_stream_command_with_snapshots_writes_snapshot_when_policy_takes() {
     let command = RequiredRegisterCommand::new("alpha");
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(1)))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -2098,7 +2129,7 @@ fn propagates_stream_read_failures() {
     };
     let command = TestCommand::new("alpha", TestAction::Register);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -2115,9 +2146,10 @@ fn propagates_snapshot_read_failures() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -2135,7 +2167,7 @@ fn propagates_append_failures() {
     };
     let command = TestCommand::new("alpha", TestAction::Register);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(matches!(
         error,
@@ -2152,10 +2184,11 @@ fn writes_snapshot_when_policy_requests_it() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(Snapshots::new(&runtime, SnapshotCadence::every_events(1)))
             .with_task_runtime(ImmediateSnapshotTaskScheduler)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -2182,9 +2215,10 @@ fn cadence_changes_snapshot_writes_without_changing_the_command_result() {
             ..Default::default()
         };
         let result = block_on(
-            CommandExecution::new(&runtime, &command)
+            DeciderRuntime::new(&runtime, Native)
                 .with_snapshot(test_snapshots(&runtime, cadence))
-                .execute(),
+                .execute(&command)
+                .into_future(),
         )
         .unwrap();
         let snapshots = runtime.written_snapshots.lock().unwrap().clone();
@@ -2213,9 +2247,10 @@ fn does_not_write_snapshot_when_policy_skips_it() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let _ = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -2232,9 +2267,10 @@ fn does_not_fail_committed_command_when_snapshot_write_fails() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::every_events(1)))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -2260,9 +2296,10 @@ fn command_aware_snapshot_policy_snapshots_based_on_command_action() {
     let register_command = TestCommand::new("alpha", TestAction::Register);
 
     let _ = block_on(
-        CommandExecution::new(&runtime, &disable_command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotOnDisable))
-            .execute(),
+            .execute(&disable_command)
+            .into_future(),
     )
     .unwrap();
 
@@ -2278,9 +2315,10 @@ fn command_aware_snapshot_policy_snapshots_based_on_command_action() {
     };
 
     let _ = block_on(
-        CommandExecution::new(&runtime, &register_command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotOnDisable))
-            .execute(),
+            .execute(&register_command)
+            .into_future(),
     )
     .unwrap();
 
@@ -2297,12 +2335,13 @@ fn snapshot_position_is_none_without_loaded_snapshot() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let _ = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(
                 &runtime,
                 RecordSnapshotPosition(snapshot_position.clone()),
             ))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -2332,12 +2371,13 @@ fn snapshot_position_matches_loaded_snapshot_position() {
     let command = TestCommand::new("alpha", TestAction::Disable);
 
     let _ = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(
                 &runtime,
                 RecordSnapshotPosition(snapshot_position.clone()),
             ))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -2352,7 +2392,7 @@ fn resolves_stream_id_once() {
     };
     let command = TestCommand::new("alpha", TestAction::Register);
 
-    let _ = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    let _ = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
 
     assert_eq!(command.stream_id_calls(), 1);
     assert!(runtime.loaded_stream_ids.lock().unwrap().is_empty());
@@ -2391,9 +2431,10 @@ fn replay_limit_exceeded_fails_before_folding_without_snapshot() {
     let limit = ReplayLimit::try_new(2).unwrap();
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_replay_limit(limit)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -2442,10 +2483,11 @@ fn replay_limit_exceeded_fails_before_folding_with_snapshot() {
     let limit = ReplayLimit::try_new(1).unwrap();
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .with_replay_limit(limit)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -2506,9 +2548,10 @@ fn replay_limit_exceeded_reads_at_most_limit_plus_one_events() {
     let limit = ReplayLimit::try_new(2).unwrap();
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_replay_limit(limit)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -2551,9 +2594,10 @@ fn replay_limit_exactly_at_boundary_succeeds() {
     let limit = ReplayLimit::try_new(2).unwrap();
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_replay_limit(limit)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -2591,7 +2635,7 @@ fn replay_limit_defaults_to_unlimited() {
     };
     let command = TestCommand::new("alpha", TestAction::Disable);
 
-    let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    let result = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
 
     assert_eq!(result.state, TestState::Present { enabled: false });
 }
@@ -2605,7 +2649,7 @@ fn admission_defaults_to_unlimited() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     for _ in 0..8 {
-        block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+        block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
     }
 }
 
@@ -2620,9 +2664,10 @@ fn a_shed_command_reads_nothing_and_appends_nothing() {
     let held = admission.admit().unwrap();
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_admission(&admission)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -2649,9 +2694,10 @@ fn an_execution_releases_its_admission_slot_when_it_ends() {
 
     for _ in 0..3 {
         block_on(
-            CommandExecution::new(&runtime, &command)
+            DeciderRuntime::new(&runtime, Native)
                 .with_admission(&admission)
-                .execute(),
+                .execute(&command)
+                .into_future(),
         )
         .unwrap();
         assert_eq!(admission.in_flight(), 0);
@@ -2668,9 +2714,10 @@ fn a_failed_execution_releases_its_admission_slot() {
     let admission = ConcurrencyAdmission::new(AdmissionLimit::try_new(1).unwrap());
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_admission(&admission)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -2747,6 +2794,46 @@ fn principal(id: &str, claims: &[&str]) -> CommandPrincipal {
     )
 }
 
+#[tokio::test]
+async fn shared_runtime_keeps_principals_headers_and_command_ids_local_to_each_invocation() {
+    let generated = Uuid::from_u128(42);
+    let id = CommandId::new(Uuid::from_u128(7));
+    let runtime = DeciderRuntime::new(FakeRuntime::default(), Native)
+        .with_authorizer(RequireClaim::new("write"))
+        .with_event_id_generator(FixedUuidGenerator(generated));
+    let first = TestCommand::new("first", TestAction::Register);
+    let second = TestCommand::new("second", TestAction::Register);
+    let invocation = runtime
+        .execute(&first)
+        .with_command_id(id)
+        .with_headers(Headers::from_entries([("trace-id", "first")]).unwrap())
+        .with_principal(principal("alice", &["write"]))
+        .expect_empty_stream();
+    assert!(runtime.store().appended_events.lock().unwrap().is_empty());
+    invocation.await.unwrap();
+    assert!(runtime.store().reads_from.lock().unwrap().is_empty());
+    assert!(matches!(
+        runtime.execute(&second).await,
+        Err(CommandError::Admission(AdmissionError::Unauthorized(
+            UnauthorizedError::MissingPrincipal
+        )))
+    ));
+    runtime
+        .execute(&second)
+        .with_principal(principal("bob", &["write"]))
+        .await
+        .unwrap();
+
+    let store = runtime.store();
+    assert_eq!(*store.reads_from.lock().unwrap(), [ReadFrom::Beginning]);
+    let events = store.appended_events.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].id, id.event_id(0));
+    assert_eq!(events[0].headers.get_str("trace-id"), Some("first"));
+    assert_eq!(events[1].id, EventId::new(generated));
+    assert_eq!(events[1].headers, Headers::empty());
+}
+
 #[test]
 fn authorization_defaults_to_absent() {
     let runtime = FakeRuntime {
@@ -2755,7 +2842,7 @@ fn authorization_defaults_to_absent() {
     };
     let command = TestCommand::new("alpha", TestAction::Register);
 
-    block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
 }
 
 #[test]
@@ -2768,10 +2855,11 @@ fn a_denied_command_reads_nothing_and_appends_nothing() {
     let authorizer = RequireClaim::new("decider.write");
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
-            .with_principal(principal("agent-1", &["decider.read"]))
+        DeciderRuntime::new(&runtime, Native)
             .with_authorizer(&authorizer)
-            .execute(),
+            .execute(&command)
+            .with_principal(principal("agent-1", &["decider.read"]))
+            .into_future(),
     )
     .unwrap_err();
 
@@ -2801,10 +2889,11 @@ fn an_authorized_command_runs_as_it_would_unguarded() {
     let authorizer = RequireClaim::new("decider.write");
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
-            .with_principal(principal("agent-1", &["decider.write"]))
+        DeciderRuntime::new(&runtime, Native)
             .with_authorizer(&authorizer)
-            .execute(),
+            .execute(&command)
+            .with_principal(principal("agent-1", &["decider.write"]))
+            .into_future(),
     )
     .unwrap();
 
@@ -2823,9 +2912,10 @@ fn an_execution_with_an_authorizer_and_no_principal_is_denied() {
     let authorizer = RequireClaim::new("decider.write");
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_authorizer(&authorizer)
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -2851,11 +2941,12 @@ fn one_command_is_authorized_once_however_many_conflicts_it_survives() {
     let authorizer = RequireClaim::new("decider.write");
 
     block_on(
-        CommandExecution::new(&runtime, &command)
-            .with_principal(principal("agent-1", &["decider.write"]))
+        DeciderRuntime::new(&runtime, Native)
             .with_authorizer(&authorizer)
             .with_conflict_retry(retry_limit(3))
-            .execute(),
+            .execute(&command)
+            .with_principal(principal("agent-1", &["decider.write"]))
+            .into_future(),
     )
     .unwrap();
 
@@ -3011,9 +3102,10 @@ fn a_conflict_within_the_budget_is_retried_until_the_append_lands() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_conflict_retry(retry_limit(3))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -3047,9 +3139,10 @@ fn a_retry_decides_again_from_what_the_other_writer_left() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_conflict_retry(retry_limit(3))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -3072,9 +3165,10 @@ fn a_conflict_that_outlives_the_budget_reaches_the_caller() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_conflict_retry(retry_limit(2))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -3097,7 +3191,7 @@ fn without_a_configured_limit_the_first_conflict_is_the_answer() {
     let runtime = ContendedRuntime::losing(1);
     let command = TestCommand::new("alpha", TestAction::Register);
 
-    let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
+    let error = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap_err();
 
     assert!(
         matches!(
@@ -3137,9 +3231,10 @@ fn a_store_that_never_classified_its_errors_is_never_retried() {
     let command = TestCommand::new("alpha", TestAction::Register);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_conflict_retry(retry_limit(3))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -3163,9 +3258,10 @@ fn a_creation_command_is_not_retried_past_its_own_precondition() {
     let command = RequiredRegisterCommand::new("alpha");
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_conflict_retry(retry_limit(3))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -3197,10 +3293,11 @@ fn a_caller_supplied_revision_is_not_retried_past() {
     let command = TestCommand::new("alpha", TestAction::Remove);
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_conflict_retry(retry_limit(3))
+            .execute(&command)
             .with_expected_revision(position(1))
-            .execute(),
+            .into_future(),
     )
     .unwrap_err();
 
@@ -3258,9 +3355,10 @@ fn a_replay_chunk_size_walks_the_stream_in_bounded_reads() {
     let command = TestCommand::new("alpha", TestAction::Remove);
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_replay_chunk_size(chunk_size(2))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -3298,9 +3396,10 @@ fn a_chunked_replay_is_pinned_to_the_tail_the_first_read_observed() {
     let command = TestCommand::new("alpha", TestAction::Disable);
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_replay_chunk_size(chunk_size(2))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -3339,10 +3438,11 @@ fn a_chunk_size_and_a_limit_read_by_whichever_is_tighter() {
     let limit = ReplayLimit::try_new(4).unwrap();
 
     let error = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_replay_limit(limit)
             .with_replay_chunk_size(chunk_size(3))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap_err();
 
@@ -3377,7 +3477,7 @@ fn replay_chunking_defaults_to_a_single_read() {
     };
     let command = TestCommand::new("alpha", TestAction::Remove);
 
-    block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
 
     assert_eq!(runtime.reads_from.lock().unwrap().as_slice(), &[ReadFrom::Beginning]);
     assert!(
@@ -3405,10 +3505,11 @@ fn a_chunked_replay_resumes_from_a_snapshot_and_still_walks_the_rest() {
     let command = TestCommand::new("alpha", TestAction::Remove);
 
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_snapshot(test_snapshots(&runtime, SnapshotCadence::Never))
             .with_replay_chunk_size(chunk_size(2))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     )
     .unwrap();
 
@@ -3497,7 +3598,7 @@ impl Decider for RemoveOnce {
 fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_terminal_reason() {
     let runtime = ContendedRuntime::losing(0);
     let command = RemoveOnce::default();
-    let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    let result = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future()).unwrap();
     assert_eq!(result.terminal_reason, Some(RemovalTerminalReason::Removed));
     assert_eq!(result.state.0.as_deref(), Some("alpha"));
     assert_eq!(result.events.len(), 1);
@@ -3505,7 +3606,7 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_terminal_
         result.stream_position,
         vec![stream_event(1, result.events.first().clone())],
     );
-    let outcome = block_on(CommandExecution::new(&runtime, &command).execute_observed());
+    let outcome = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).observed());
     assert_eq!(outcome.observed, Some(result.stream_position));
     let error = outcome.result.unwrap_err();
     assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Rejected);
@@ -3547,7 +3648,12 @@ fn execution_and_recovery_report_only_the_final_terminal_reason_of_an_atomic_act
     }
 
     let runtime = ContendedRuntime::losing(0);
-    let success = block_on(CommandExecution::new(&runtime, &RemoveBatch).execute()).unwrap();
+    let success = block_on(
+        DeciderRuntime::new(&runtime, Native)
+            .execute(&RemoveBatch)
+            .into_future(),
+    )
+    .unwrap();
     assert_eq!(
         success.events.as_slice(),
         &[
@@ -3569,9 +3675,10 @@ fn a_retry_checks_the_terminal_reason_left_by_the_other_writer_before_deciding_a
     let runtime = ContendedRuntime::losing(1).writing(TestEvent::Removed { id: "alpha".into() });
     let command = RemoveOnce::default();
     let result = block_on(
-        CommandExecution::new(&runtime, &command)
+        DeciderRuntime::new(&runtime, Native)
             .with_conflict_retry(retry_limit(1))
-            .execute(),
+            .execute(&command)
+            .into_future(),
     );
     assert!(
         matches!(result, Err(CommandError::Decision(DecisionError::Terminal { state, reason: RemovalTerminalReason::Removed })) if state.0.as_deref() == Some("alpha"))
@@ -3591,7 +3698,7 @@ fn replay_does_not_stop_at_a_terminal_prefix_or_hide_an_evolution_failure() {
         ],
     );
     let command = RemoveOnce::default();
-    let result = block_on(CommandExecution::new(&runtime, &command).execute());
+    let result = block_on(DeciderRuntime::new(&runtime, Native).execute(&command).into_future());
     assert!(matches!(
         result,
         Err(CommandError::Replay(ReplayError::Evolve(TestCommandError::BrokenEvent)))
@@ -3613,11 +3720,11 @@ fn execution_distinguishes_replayed_events_from_proposed_events_with_the_same_fa
         ..Default::default()
     };
     let command = TestCommand::new("alpha", TestAction::Register);
-    let replay = block_on(CommandExecution::new(&history, &command).execute()).unwrap_err();
+    let replay = block_on(DeciderRuntime::new(&history, Native).execute(&command).into_future()).unwrap_err();
 
     let empty = FakeRuntime::default();
     let command = TestCommand::new("alpha", TestAction::EmitBroken);
-    let decision = block_on(CommandExecution::new(&empty, &command).execute()).unwrap_err();
+    let decision = block_on(DeciderRuntime::new(&empty, Native).execute(&command).into_future()).unwrap_err();
 
     assert_ne!(std::mem::discriminant(&replay), std::mem::discriminant(&decision));
     for error in [replay, decision] {

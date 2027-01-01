@@ -1,8 +1,8 @@
 //! Snapshot-derived retention watermarks for decider streams.
 //!
 //! A logical stream's events stop being needed once every snapshot that
-//! resumes from them has moved past them: both `CommandExecution` and
-//! `WasmCommandExecution` resume replay from `ReadFrom::after(snapshot.position)`,
+//! resumes from them has moved past them: both native and WASM runtimes
+//! resume replay from `ReadFrom::after(snapshot.position)`,
 //! so no execution path reads earlier than the oldest outstanding snapshot.
 //! This module turns that observation into a number an operator can act on.
 //!

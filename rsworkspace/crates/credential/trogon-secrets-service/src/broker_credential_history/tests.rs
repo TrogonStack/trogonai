@@ -16,8 +16,8 @@ use trogonai_secrets_credentials_proto::v1alpha1::{
 
 use buffa::MessageField;
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError, ReadFrom,
-    ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, DeciderRuntime, DecisionError, Native,
+    ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead,
     StreamWritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
@@ -129,8 +129,8 @@ async fn app_credentials_follow_their_project_or_platform_history() {
             },
         )
         .expect("valid command");
-        CommandExecution::new(&store, &revoke)
-            .execute()
+        DeciderRuntime::new(&store, Native)
+            .execute(&revoke)
             .await
             .expect("revoke app credential");
         let revoked = source
@@ -321,10 +321,7 @@ fn stream_id() -> String {
 
 async fn promote(store: &CredentialHistoryStore<TestStore>) {
     let command = PromoteTokenSet::new(&parent(), promote_command()).expect("valid command");
-    CommandExecution::new(store.inner(), &command)
-        .execute()
-        .await
-        .expect("append promotion");
+    store.commands.execute(&command).await.expect("append promotion");
 }
 
 fn dispatch_command(operation: &str, fence: u64) -> DispatchRefreshCommand {
@@ -356,8 +353,9 @@ fn sender_expiry_timestamp() -> Timestamp {
 }
 
 async fn dispatch(store: &CredentialHistoryStore<TestStore>, operation: &str, fence: u64) {
-    CommandExecution::new(store.inner(), &dispatch_command(operation, fence))
-        .execute()
+    store
+        .commands
+        .execute(&dispatch_command(operation, fence))
         .await
         .expect("append dispatch");
 }
@@ -409,8 +407,9 @@ async fn refuses_a_second_dispatch_and_a_non_monotonic_fence() {
     promote(&store).await;
     dispatch(&store, "refresh-1", 2).await;
 
-    let error = CommandExecution::new(store.inner(), &dispatch_command("refresh-2", 3))
-        .execute()
+    let runtime = &store.commands;
+    let error = runtime
+        .execute(&dispatch_command("refresh-2", 3))
         .await
         .expect_err("second dispatch must be refused");
     assert!(matches!(
@@ -418,8 +417,8 @@ async fn refuses_a_second_dispatch_and_a_non_monotonic_fence() {
         CommandError::Decision(DecisionError::Rejected(CredentialHistoryCommandError::RefreshPending))
     ));
 
-    let error = CommandExecution::new(store.inner(), &dispatch_command("refresh-2", 2))
-        .execute()
+    let error = runtime
+        .execute(&dispatch_command("refresh-2", 2))
         .await
         .expect_err("stale fence must be refused");
     assert!(matches!(
@@ -468,10 +467,8 @@ async fn outcome_unknown_holds_the_family_until_a_matching_commit() {
         },
     )
     .expect("valid command");
-    CommandExecution::new(store.inner(), &unknown)
-        .execute()
-        .await
-        .expect("append outcome unknown");
+    let runtime = &store.commands;
+    runtime.execute(&unknown).await.expect("append outcome unknown");
 
     let snapshot = store.load(&secret_ref()).await.expect("load");
     let unsettled = snapshot
@@ -492,7 +489,7 @@ async fn outcome_unknown_holds_the_family_until_a_matching_commit() {
     ordinary.recovery_settlement = false;
     let ordinary = CommitRefreshCommand::new(&parent(), ordinary).expect("ordinary commit");
     assert!(matches!(
-        CommandExecution::new(store.inner(), &ordinary).execute().await,
+        runtime.execute(&ordinary).await,
         Err(CommandError::Decision(DecisionError::Rejected(
             CredentialHistoryCommandError::RefreshPending
         )))
@@ -503,7 +500,7 @@ async fn outcome_unknown_holds_the_family_until_a_matching_commit() {
         let non_successor = CommitRefreshCommand::new(&parent(), non_successor).expect("valid bundle");
         assert!(
             matches!(
-                CommandExecution::new(store.inner(), &non_successor).execute().await,
+                runtime.execute(&non_successor).await,
                 Err(CommandError::Decision(DecisionError::Rejected(
                     CredentialHistoryCommandError::VersionMismatch
                 )))
@@ -512,10 +509,7 @@ async fn outcome_unknown_holds_the_family_until_a_matching_commit() {
         );
     }
     let commit = CommitRefreshCommand::new(&parent(), commit).expect("valid commit");
-    CommandExecution::new(store.inner(), &commit)
-        .execute()
-        .await
-        .expect("append commit");
+    runtime.execute(&commit).await.expect("append commit");
 
     let snapshot = store.load(&secret_ref()).await.expect("load");
     let credential = snapshot.present().expect("present");
@@ -568,24 +562,21 @@ async fn recovery_unknown_requires_the_exact_generation_after_sender_expiry() {
         ..Default::default()
     };
     assert!(matches!(
-        CommandExecution::new(store.inner(), &command(before_expiry, 1, 2))
-            .execute()
-            .await,
+        store.commands.execute(&command(before_expiry, 1, 2)).await,
         Err(CommandError::Decision(DecisionError::Rejected(
             CredentialHistoryCommandError::SenderActive
         )))
     ));
     assert!(matches!(
-        CommandExecution::new(store.inner(), &command(sender_expiry_timestamp(), 1, 3))
-            .execute()
-            .await,
+        store.commands.execute(&command(sender_expiry_timestamp(), 1, 3)).await,
         Err(CommandError::Decision(DecisionError::Rejected(
             CredentialHistoryCommandError::OperationMismatch
         )))
     ));
 
-    CommandExecution::new(store.inner(), &command(sender_expiry_timestamp(), 1, 2))
-        .execute()
+    store
+        .commands
+        .execute(&command(sender_expiry_timestamp(), 1, 2))
         .await
         .expect("exact expired sender outcome");
     let snapshot = store.load(&secret_ref()).await.expect("load");
@@ -615,10 +606,7 @@ async fn invalid_grant_rejection_atomically_invalidates() {
         },
     )
     .expect("valid command");
-    CommandExecution::new(store.inner(), &command)
-        .execute()
-        .await
-        .expect("append rejection");
+    store.commands.execute(&command).await.expect("append rejection");
 
     let snapshot = store.load(&secret_ref()).await.expect("load");
     let credential = snapshot.present().expect("present");
@@ -658,10 +646,7 @@ async fn authority_widened_records_cleanup_debt_in_the_same_append() {
         },
     )
     .expect("valid command");
-    CommandExecution::new(store.inner(), &command)
-        .execute()
-        .await
-        .expect("append invalidation");
+    store.commands.execute(&command).await.expect("append invalidation");
 
     let snapshot = store.load(&secret_ref()).await.expect("load");
     let credential = snapshot.present().expect("present");
@@ -696,10 +681,7 @@ async fn revoke_clears_an_unsettled_refresh() {
         },
     )
     .expect("valid command");
-    CommandExecution::new(store.inner(), &command)
-        .execute()
-        .await
-        .expect("append revoke");
+    store.commands.execute(&command).await.expect("append revoke");
 
     let snapshot = store.load(&secret_ref()).await.expect("load");
     let credential = snapshot.present().expect("present");
@@ -750,19 +732,14 @@ async fn reconnect_promotes_the_next_generation_over_an_unusable_token_set() {
         },
     )
     .expect("valid command");
-    CommandExecution::new(store.inner(), &invalidate)
-        .execute()
-        .await
-        .expect("invalidate");
+    let runtime = &store.commands;
+    runtime.execute(&invalidate).await.expect("invalidate");
 
     let mut reconnect = promote_command();
     reconnect.bundle_generation = 2;
     reconnect.bundle = MessageField::some(bundle(&secret_ref(), 2, &["read"]));
     let reconnect = ReconnectTokenSet::new(&parent(), reconnect).expect("valid command");
-    CommandExecution::new(store.inner(), &reconnect)
-        .execute()
-        .await
-        .expect("reconnect");
+    runtime.execute(&reconnect).await.expect("reconnect");
 
     let snapshot = store.load(&secret_ref()).await.expect("load");
     let credential = snapshot.present().expect("present");
@@ -861,10 +838,8 @@ async fn recovery_dispatch_supersedes_an_unknown_outcome_on_provider_evidence() 
         },
     )
     .expect("valid command");
-    CommandExecution::new(store.inner(), &unknown)
-        .execute()
-        .await
-        .expect("outcome unknown");
+    let runtime = &store.commands;
+    runtime.execute(&unknown).await.expect("outcome unknown");
 
     let mut recovery = dispatch_input("refresh-2", 3);
     recovery.trigger = RefreshTrigger::Recovery.into();
@@ -882,10 +857,7 @@ async fn recovery_dispatch_supersedes_an_unknown_outcome_on_provider_evidence() 
         "evidence-backed supersession must use a distinct operation id"
     );
     let recovery = DispatchRefreshCommand::new(&parent(), recovery).expect("valid recovery");
-    CommandExecution::new(store.inner(), &recovery)
-        .execute()
-        .await
-        .expect("recovery dispatch");
+    runtime.execute(&recovery).await.expect("recovery dispatch");
 
     let snapshot = store.load(&secret_ref()).await.expect("load");
     let credential = snapshot.present().expect("present");
@@ -951,10 +923,7 @@ async fn journal_appends_write_ahead_and_settlement_to_protected_jetstream() {
         .expect("open history store");
     let stream_id = credential_history_stream_id(&parent(), &secret_ref()).expect("stream id");
     let promote = PromoteTokenSet::new(&parent(), promote_command()).expect("valid command");
-    CommandExecution::new(store.inner(), &promote)
-        .execute()
-        .await
-        .expect("append promotion");
+    store.commands.execute(&promote).await.expect("append promotion");
 
     let admission = store.admit_refresh(&secret_ref()).await.expect("admit");
     assert_eq!(admission.bundle_generation, 1);
@@ -1079,13 +1048,11 @@ async fn journal_appends_invalid_grant_and_authority_widened_atomically() {
     let store = CredentialHistoryStore::open(server.jetstream().await, CredentialHistoryStoreConfig::new(parent()))
         .await
         .expect("open history store");
-    CommandExecution::new(
-        store.inner(),
-        &PromoteTokenSet::new(&parent(), promote_command()).expect("valid command"),
-    )
-    .execute()
-    .await
-    .expect("append promotion");
+    let runtime = &store.commands;
+    runtime
+        .execute(&PromoteTokenSet::new(&parent(), promote_command()).expect("valid command"))
+        .await
+        .expect("append promotion");
     store
         .append_dispatched(RefreshDispatch {
             secret_ref: secret_ref(),
@@ -1133,13 +1100,10 @@ async fn journal_appends_invalid_grant_and_authority_widened_atomically() {
     let mut promote_other = promote_command();
     promote_other.secret_ref = MessageField::some(other.clone());
     promote_other.bundle = MessageField::some(bundle(&other, 1, &["read"]));
-    CommandExecution::new(
-        store.inner(),
-        &PromoteTokenSet::new(&parent(), promote_other).expect("valid command"),
-    )
-    .execute()
-    .await
-    .expect("append other promotion");
+    runtime
+        .execute(&PromoteTokenSet::new(&parent(), promote_other).expect("valid command"))
+        .await
+        .expect("append other promotion");
     let widened = AuthorityWidened {
         secret_ref: other.clone(),
         operation_id: operation_id("refresh-other"),

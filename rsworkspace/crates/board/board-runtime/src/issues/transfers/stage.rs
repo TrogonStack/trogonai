@@ -11,9 +11,9 @@ use trogon_decider::{
 };
 use trogon_decider_nats::{StreamSubject, record_stream_message, subject_current_position};
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, ConflictRetryLimit,
-    DecisionError, EventIdentity, Headers, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent,
-    StreamPosition, StreamRead, StreamWritePrecondition,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, ConflictRetryLimit, DeciderRuntime,
+    DecisionError, EventIdentity, Headers, Native, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend,
+    StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogonai_board_issues_proto::v1::TransferStageSeal;
 
@@ -312,12 +312,9 @@ async fn apply(store: &Store, subject: &str, records: &[Record], seal: Option<&s
         digests: &digests,
         seal,
     };
+    let runtime = DeciderRuntime::new(&journal, Native).with_conflict_retry(ConflictRetryLimit::try_new(32)?);
     loop {
-        match CommandExecution::new(&journal, &command)
-            .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
-            .execute()
-            .await
-        {
+        match runtime.execute(&command).await {
             Ok(_) => continue,
             Err(CommandError::Decision(DecisionError::Rejected(PrefixError::Recorded))) => return Ok(()),
             Err(CommandError::Decision(
@@ -388,9 +385,9 @@ pub(super) async fn append_fence(store: &Store, subject: &str, transfer_id: &str
         subject: StreamSubject::new(subject)?,
     };
     let command = FencePrefix { subject, transfer_id };
-    match CommandExecution::new(&journal, &command)
+    match DeciderRuntime::new(&journal, Native)
         .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
-        .execute()
+        .execute(&command)
         .await
     {
         Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(PrefixError::Recorded))) => Ok(()),

@@ -29,9 +29,10 @@ runtime onto domain, domain onto the shared engine and codecs.
   evaluates decisions for the native runtime, the WASM guest and domain tests.
 - **[trogon-decider-testing](./trogon-decider-testing/README.md)** supplies the
   given/when/then builder and direct evaluation to domain tests only.
-- **[trogon-decider-runtime](./trogon-decider-runtime/README.md)** is the native execution boundary:
-  `CommandExecution` over the storage-neutral `StreamRead`, `StreamAppend`, `SnapshotRead`, and
-  `SnapshotWrite` ports. It picks no backend, so an adapter stays a thin translation to its own SDK.
+- **[trogon-decider-runtime](./trogon-decider-runtime/README.md)** provides
+  `DeciderRuntime` and the `Native` adapter. The runtime coordinates admission,
+  retries and appends through the storage-neutral `StreamRead`, `StreamAppend`,
+  `SnapshotRead` and `SnapshotWrite` ports.
 - **[trogon-decider-nats](./trogon-decider-nats/README.md)** implements those ports against NATS
   JetStream and adds the `Projector` and `Processor` read-side primitives. It sits on the runtime
   rather than the domain, since the domain types it needs arrive through the runtime's re-exports.
@@ -46,9 +47,8 @@ runtime onto domain, domain onto the shared engine and codecs.
   functions the macro's output calls into. Component authors depend on this one.
 - **[trogon-decider-wasm-runtime](./trogon-decider-wasm-runtime/README.md)** is the production WASM
   host: it loads compiled components, enforces the engine budgets, and routes command types to
-  modules. It drives the WIT `session` resource rather than the native `Decider` trait, because a
-  guest's state lives behind a `wasmtime::Store` and a resource handle, not a value the trait's
-  static `evolve`/`decide` functions could address.
+  modules. Its `Wasm` adapter drives a WIT `session` for each attempt.
+  The guest's state lives behind a `wasmtime::Store` and a resource handle.
 - **[trogon-decider-sim](./trogon-decider-sim/README.md)** is the testing-only host, and the one
   crate that depends on both the native and WASM sides at once, which is what comparing them
   requires and what neither side may do without breaking its own boundary.

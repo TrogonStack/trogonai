@@ -31,7 +31,7 @@ use board_domain::reservation::{
     ReleaseCommand, ReservationCommand, ReservationError, ReservationState, ShareReservation,
 };
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, Headers};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Headers, Native};
 use trogonai_board_coordination_proto::reservations::v1::ReservationEvent;
 
 use crate::{Family, Store, thread_revision::is_revision_conflict};
@@ -131,48 +131,33 @@ impl Store {
         owner: &str,
         fingerprint: Option<[u8; 32]>,
     ) -> Result<Reserved> {
-        let key = reservation_id(identity);
-        let adapter = self.aggregate(board, Family::Reservation)?;
-        for _ in 0..constants::ATTEMPTS {
-            if let Some(outcome) = self.reserve_once(board, &adapter, &key, owner, fingerprint).await? {
-                return Ok(outcome);
-            }
-        }
-        Err(anyhow!("reservation kept changing under concurrent claims"))
-    }
-
-    /// One decision. `None` means a concurrent claimant moved the subject and the caller decides again.
-    async fn reserve_once(
-        &self,
-        board: &str,
-        adapter: &crate::aggregate::Aggregate,
-        key: &str,
-        owner: &str,
-        fingerprint: Option<[u8; 32]>,
-    ) -> Result<Option<Reserved>> {
+        let runtime = DeciderRuntime::new(self.aggregate(board, Family::Reservation)?, Native);
         let command = ReservationCommand {
-            key: key.to_owned(),
+            key: reservation_id(identity),
             owner: owner.to_owned(),
             fingerprint,
         };
-        match CommandExecution::new(adapter, &command)
-            .with_headers(Headers::from_entries([("board", board)])?)
-            .execute()
-            .await
-        {
-            Ok(_) => Ok(Some(Reserved::Acquired)),
-            Err(error) => {
-                let error = anyhow::Error::from(error);
-                match decided(&error) {
-                    Some(ReservationError::AlreadyHeld) => Ok(Some(Reserved::Held)),
-                    Some(ReservationError::AlreadyReserved { owner }) => {
-                        Ok(Some(Reserved::Taken { owner: owner.clone() }))
+        for _ in 0..constants::ATTEMPTS {
+            match runtime
+                .execute(&command)
+                .with_headers(Headers::from_entries([("board", board)])?)
+                .await
+            {
+                Ok(_) => return Ok(Reserved::Acquired),
+                Err(error) => {
+                    let error = anyhow::Error::from(error);
+                    match decided(&error) {
+                        Some(ReservationError::AlreadyHeld) => return Ok(Reserved::Held),
+                        Some(ReservationError::AlreadyReserved { owner }) => {
+                            return Ok(Reserved::Taken { owner: owner.clone() });
+                        }
+                        _ if is_revision_conflict(&error) => {}
+                        _ => return Err(error),
                     }
-                    _ if is_revision_conflict(&error) => Ok(None),
-                    _ => Err(error),
                 }
             }
         }
+        Err(anyhow!("reservation kept changing under concurrent claims"))
     }
 
     /// Claims `identity` for `owner` so the claim can be given back with [`Self::release_exclusive`].
@@ -239,10 +224,10 @@ impl Store {
     async fn share(&self, board: &str, identity: &str, owner: &str) -> Result<Option<Claimed>> {
         let adapter = self.aggregate(board, Family::Reservation)?;
         let key = reservation_id(identity);
-        match CommandExecution::new(&adapter, &ShareReservation { key: &key, owner })
-            .with_headers(Headers::from_entries([("board", board)])?)
+        match DeciderRuntime::new(&adapter, Native)
             .with_conflict_retry(ConflictRetryLimit::try_new(constants::SHARE_CONFLICT_RETRIES)?)
-            .execute()
+            .execute(&ShareReservation { key: &key, owner })
+            .with_headers(Headers::from_entries([("board", board)])?)
             .await
         {
             Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(ReservationError::AlreadyHeld))) => {
@@ -271,16 +256,16 @@ impl Store {
         owner: &str,
         fingerprint: Option<[u8; 32]>,
     ) -> Result<()> {
-        let adapter = self.aggregate(board, Family::Reservation)?;
+        let runtime = DeciderRuntime::new(self.aggregate(board, Family::Reservation)?, Native);
         let command = ReleaseCommand {
             key: reservation_id(identity),
             owner: owner.to_owned(),
             fingerprint,
         };
         for _ in 0..constants::ATTEMPTS {
-            match CommandExecution::new(&adapter, &command)
+            match runtime
+                .execute(&command)
                 .with_headers(Headers::from_entries([("board", board)])?)
-                .execute()
                 .await
             {
                 Ok(_) => return Ok(()),

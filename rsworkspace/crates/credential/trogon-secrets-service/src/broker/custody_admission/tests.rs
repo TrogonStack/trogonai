@@ -6,7 +6,7 @@ use std::time::Duration;
 use buffa::MessageField;
 use sha2::{Digest as _, Sha256};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandExecution, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    AppendStreamRequest, AppendStreamResponse, DeciderRuntime, Native, ReadFrom, ReadStreamRequest, ReadStreamResponse,
     StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
@@ -336,7 +336,10 @@ where
             Event = crate::broker::codec::AcquisitionEvent,
         > + Sync,
 {
-    CommandExecution::new(store, command).execute().await.expect("append");
+    DeciderRuntime::new(store, Native)
+        .execute(command)
+        .await
+        .expect("append");
 }
 
 #[tokio::test]

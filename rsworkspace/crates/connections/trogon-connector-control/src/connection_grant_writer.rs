@@ -25,9 +25,9 @@ use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, ProtectedHistoryError, SubjectScope, require_protected_history,
 };
 use trogon_decider_runtime::{
-    AdmissionError, CommandError, CommandExecution, CommandId, DecisionError, EventId, EventIdentity,
-    EventPayloadError, ReadFrom, ReadStreamRequest, ReplayLimit, StoreError, StreamEvent, StreamPosition,
-    StreamRead as _, VerificationError, verify_recorded_event,
+    AdmissionError, CommandError, CommandId, DeciderRuntime, DecisionError, EventId, EventIdentity, EventPayloadError,
+    Native, ReadFrom, ReadStreamRequest, ReplayLimit, StoreError, StreamEvent, StreamPosition, StreamRead as _,
+    VerificationError, verify_recorded_event,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{self as types, ConnectionUseMode};
 use trogonai_connections_proto::admission::v1alpha1::ResolvedConnectionUse;
@@ -1497,18 +1497,21 @@ impl ConnectionGrantWriter {
     {
         let store = self.store(scope.resource_parent())?;
         let scoped_command_id = self.scoped_command_id(scope, command_id, command.stream_id());
-        let mut execution = CommandExecution::new(&store, command).with_command_id(scoped_command_id);
-        if let Some(expected_revision) = expected_revision {
-            let expected = StreamPosition::try_new(expected_revision)
-                .map_err(|_| ConnectionGrantWriteError::InvalidExpectedRevision)?;
-            execution = execution.with_expected_revision(expected);
-        }
-        if self.max_events > 0 {
-            let limit = ReplayLimit::try_new(self.max_events)
-                .map_err(|_| ConnectionGrantWriteError::InvalidConfiguration("max events must be positive"))?;
-            execution = execution.with_replay_limit(limit);
-        }
-        match execution.execute().await {
+        let expected = expected_revision
+            .map(StreamPosition::try_new)
+            .transpose()
+            .map_err(|_| ConnectionGrantWriteError::InvalidExpectedRevision)?;
+        let limit = (self.max_events > 0)
+            .then(|| ReplayLimit::try_new(self.max_events))
+            .transpose()
+            .map_err(|_| ConnectionGrantWriteError::InvalidConfiguration("max events must be positive"))?;
+        match DeciderRuntime::new(&store, Native)
+            .with_replay_limit(limit)
+            .execute(command)
+            .with_command_id(scoped_command_id)
+            .with_expected_revision(expected)
+            .await
+        {
             Ok(result) => Ok(ConnectionGrantWrite {
                 stream_revision: result.stream_position.as_u64(),
                 event_id: Some(scoped_command_id.event_id(0)),

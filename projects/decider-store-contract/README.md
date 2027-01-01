@@ -150,7 +150,7 @@ and requires a write conflict with unchanged history.
 
 ### Open application decisions
 
-`CommandExecution` still stops its conflict retry loop on
+`DeciderRuntime` still stops its conflict retry loop on
 `AppendFailure::Fatal`. Recovery is opt-in. We don't know yet where
 each caller will persist pending requests or when an unresolved outcome
 requires human review. The [RRULE wakeup journal](JOURNAL.md) records the

@@ -74,11 +74,16 @@ impl Store {
         let command = board_domain::board::BoardCommand::new(board, &action)?;
         let adapter = self.aggregate(board, Family::Board)?;
         let snapshots = self.snapshot(board);
-        let execution = snapshots
-            .command(&adapter, &command)
-            .with_headers(Headers::from_entries([("actor", actor)])?)
+        let runtime = snapshots
+            .runtime(&adapter)
             .with_conflict_retry(ConflictRetryLimit::try_new(3)?);
-        let result = Box::pin(execution.execute()).await;
+        let result = Box::pin(
+            runtime
+                .execute(&command)
+                .with_headers(Headers::from_entries([("actor", actor)])?)
+                .into_future(),
+        )
+        .await;
         if let Err(error) = result
             && !self.board_state(board).await?.channels().contains(&path)
         {

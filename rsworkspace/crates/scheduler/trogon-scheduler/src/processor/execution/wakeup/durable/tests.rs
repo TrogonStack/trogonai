@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, TimeZone, Utc};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandExecution, InMemoryStore, ReadFrom, ReadStreamRequest,
+    AppendStreamRequest, AppendStreamResponse, DeciderRuntime, InMemoryStore, Native, ReadFrom, ReadStreamRequest,
     ReadStreamResponse, StreamAppendError, StreamPosition,
 };
 use trogon_std::time::FixedEpochClock;
@@ -96,9 +96,10 @@ async fn seed() -> (MemoryStore, ScheduleId) {
             headers: ScheduleHeaders::default(),
         },
     };
-    CommandExecution::new(&store, &create).execute().await.unwrap();
-    CommandExecution::new(&store, &ScheduleNextOccurrence::new(id.clone(), at()))
-        .execute()
+    let runtime = DeciderRuntime::new(&store, Native);
+    runtime.execute(&create).await.unwrap();
+    runtime
+        .execute(&ScheduleNextOccurrence::new(id.clone(), at()))
         .await
         .unwrap();
     (store, id)
@@ -346,8 +347,8 @@ async fn journal_confirmed_original_is_found_before_later_writes_without_a_clock
         .process(subject.as_str(), &payload)
         .await
         .unwrap();
-    CommandExecution::new(&store, &PauseSchedule::new(id.clone()))
-        .execute()
+    DeciderRuntime::new(&store, Native)
+        .execute(&PauseSchedule::new(id.clone()))
         .await
         .unwrap();
     let before = retained(&store, &id).await;
@@ -378,8 +379,8 @@ async fn journal_superseded_original_requires_review_without_redeciding() {
     .await;
     assert_unavailable(&result);
     let original = journal.0.lock().unwrap().clone().unwrap();
-    CommandExecution::new(&store, &PauseSchedule::new(id.clone()))
-        .execute()
+    DeciderRuntime::new(&store, Native)
+        .execute(&PauseSchedule::new(id.clone()))
         .await
         .unwrap();
     let before = retained(&store, &id).await;

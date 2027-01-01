@@ -7,7 +7,9 @@ use trogon_decider_nats::{
     JetStreamStore, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, ensure_bucket, ensure_stream,
     require_protected_history, subject_current_position,
 };
-use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamAppend, StreamEvent, StreamPosition, StreamRead};
+use trogon_decider_runtime::{
+    DeciderRuntime, Native, ReadFrom, ReadStreamRequest, StreamAppend, StreamEvent, StreamPosition, StreamRead,
+};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CredentialResourceParent, credential_resource_parent,
 };
@@ -133,14 +135,17 @@ impl StreamSubjectResolver<str> for CredentialHistorySubjects {
 /// A native credential history store scoped to one custody resource parent.
 #[derive(Clone)]
 pub struct CredentialHistoryStore<S> {
-    store: S,
+    pub(crate) commands: DeciderRuntime<S, Native>,
     resource_parent: CredentialResourceParent,
 }
 
 impl<S> CredentialHistoryStore<S> {
     /// Wraps an existing stream store and its immutable custody parent.
     pub fn new(store: S, resource_parent: CredentialResourceParent) -> Self {
-        Self { store, resource_parent }
+        Self {
+            commands: DeciderRuntime::new(store, Native),
+            resource_parent,
+        }
     }
 
     /// Returns the custody parent this adapter is scoped to.
@@ -150,7 +155,7 @@ impl<S> CredentialHistoryStore<S> {
 
     /// Returns the underlying stream store.
     pub fn inner(&self) -> &S {
-        &self.store
+        self.commands.store()
     }
 }
 
@@ -189,10 +194,7 @@ impl CredentialHistoryStore<JetStreamStore<CredentialHistorySubjects>> {
         .await?;
         let store = JetStreamStore::builder(jetstream, events, snapshots)
             .with_subject_resolver(CredentialHistorySubjects::new()?);
-        Ok(Self {
-            store,
-            resource_parent: config.resource_parent,
-        })
+        Ok(Self::new(store, config.resource_parent))
     }
 }
 
@@ -212,7 +214,7 @@ where
     ) -> Result<(CredentialHistorySnapshot, Vec<StreamEvent>), CredentialHistoryStoreError> {
         let stream_id = credential_history_stream_id(&self.resource_parent, secret_ref)?;
         let response = self
-            .store
+            .inner()
             .read_stream(ReadStreamRequest {
                 stream_id: &stream_id,
                 from: ReadFrom::Beginning,

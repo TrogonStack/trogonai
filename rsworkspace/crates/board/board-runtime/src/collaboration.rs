@@ -7,7 +7,7 @@ use board_domain::{
 };
 use sha2::{Digest, Sha256};
 use trogon_decider::Decider;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 use trogonai_board_coordination_proto::subscriptions::v1;
 
 impl Store {
@@ -32,9 +32,10 @@ impl Store {
     {
         let store = self.subscriptions.store()?;
         let result = Box::pin(
-            CommandExecution::new(&store, command)
+            DeciderRuntime::new(&store, Native)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute(),
+                .execute(command)
+                .into_future(),
         )
         .await;
         match result {

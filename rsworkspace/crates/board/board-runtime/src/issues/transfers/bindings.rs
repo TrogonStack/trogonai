@@ -9,7 +9,7 @@ use trogon_decider::{
     WritePrecondition,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, EventIdentity, Headers,
+    CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, EventIdentity, Headers, Native,
 };
 use trogonai_board_issues_proto::v1;
 
@@ -163,10 +163,10 @@ impl Store {
         };
         let adapter = self.aggregate(board, family)?;
         let command = Bind { issue, binding };
-        match CommandExecution::new(&adapter, &command)
-            .with_headers(Headers::from_entries([("actor", actor)])?)
+        match DeciderRuntime::new(&adapter, Native)
             .with_conflict_retry(ConflictRetryLimit::try_new(16)?)
-            .execute()
+            .execute(&command)
+            .with_headers(Headers::from_entries([("actor", actor)])?)
             .await
         {
             Ok(_)

@@ -11,10 +11,15 @@
 //!
 //! # Command Execution
 //!
-//! [`CommandExecution`] is the runtime boundary for applying one [`Decider`]
+//! [`DeciderRuntime`] is the runtime boundary for applying one [`Decider`]
 //! command to one stream. It rebuilds command state from snapshots and stream
 //! history, asks the decider for the next events, encodes those events into
 //! storage envelopes, and appends them through the [`StreamAppend`] contract.
+//!
+//! Use [`Native`] with a typed command or the WASM host's `Wasm` adapter
+//! with a command envelope. Both return an [`Invocation`] that can be awaited
+//! directly. Set the principal, command ID, headers and revision on each
+//! invocation so commands can safely share one configured runtime.
 //!
 //! The execution API keeps domain errors, codec errors, stream-read errors,
 //! snapshot errors, and stream-append errors separated by phase. That
@@ -36,10 +41,10 @@
 //!
 //! # Snapshot Policy
 //!
-//! The application selects a [`SnapshotPolicy`] when starting an execution.
+//! The application selects a [`SnapshotPolicy`] when configuring the runtime.
 //! Pass [`Snapshots::new`] a store and a [`SnapshotCadence`] to reuse the
 //! same threshold across commands. [`SnapshotCadence::Never`] still allows
-//! reads from an attached store. Omit [`CommandExecution::with_snapshot`]
+//! reads from an attached store. Omit [`DeciderRuntime::with_snapshot`]
 //! to replay from the beginning without accessing a snapshot store.
 //!
 //! # Event Replay Boundaries
@@ -134,10 +139,10 @@ pub use event::{Event, EventId, EventIdentity, StreamEvent};
 #[cfg(any(test, feature = "test-support"))]
 pub use execution::ImmediateSnapshotTaskScheduler;
 pub use execution::{
-    AdmissionError, CommandError, CommandExecution, CommandResult, CommandSuccess, DiscardAndReplaySnapshotFailure,
-    DrainableSnapshotTaskScheduler, EncodeError, ExecutionSnapshots, FailOnSnapshotFailure, LoadReplayError,
-    LoadReplayResult, ObservedExecution, PreconditionConflictError, ReplayContext, ReplayError,
-    ReplayLimitExceededError, RevisionAheadOfStream, SnapshotAheadOfStreamError, SnapshotFailure,
+    AdmissionError, CommandError, CommandResult, CommandSuccess, DeciderRuntime, DiscardAndReplaySnapshotFailure,
+    DrainableSnapshotTaskScheduler, EncodeError, ExecutionSnapshots, FailOnSnapshotFailure, Invocation,
+    LoadReplayError, LoadReplayResult, Native, ObservedExecution, PreconditionConflictError, ReplayContext,
+    ReplayError, ReplayLimitExceededError, RevisionAheadOfStream, SnapshotAheadOfStreamError, SnapshotFailure,
     SnapshotFailureContext, SnapshotFailureDecision, SnapshotFailurePolicy, SnapshotTaskScheduler, Snapshots,
     StoreError, TokioSnapshotTaskScheduler, WithoutSnapshotTaskScheduler, WithoutSnapshots, ensure_replay_within_limit,
     ensure_snapshot_not_ahead, read_stream_for_execution, resolve_write_precondition,

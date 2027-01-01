@@ -15,7 +15,7 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventId, ReadFrom, ReadStreamRequest, StreamEvent, StreamPosition, StreamRead,
+    CommandId, DeciderRuntime, EventId, Native, ReadFrom, ReadStreamRequest, StreamEvent, StreamPosition, StreamRead,
     VerificationError, verify_recorded_event,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
@@ -448,13 +448,9 @@ impl ConnectorRuntime {
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
         let store = self.catalog_store(&command.as_ref().resource_parent)?;
-        let execution = CommandExecution::new(&store, command);
-        let execution = match command_id {
-            Some(command_id) => execution.with_command_id(command_id),
-            None => execution,
-        };
-        let result = execution
-            .execute()
+        let result = DeciderRuntime::new(&store, Native)
+            .execute(command)
+            .with_command_id(command_id)
             .await
             .map_err(|error| RuntimeError::Command(error.to_string()))?;
         let revision = result.stream_position.as_u64();
@@ -487,14 +483,10 @@ impl ConnectorRuntime {
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
         let store = self.catalog_store(&command.as_ref().resource_parent)?;
-        let execution = CommandExecution::new(&store, command);
-        let execution = match command_id {
-            Some(command_id) => execution.with_command_id(command_id),
-            None => execution,
-        };
-        let result = execution
+        let result = DeciderRuntime::new(&store, Native)
+            .execute(command)
+            .with_command_id(command_id)
             .with_expected_revision(expected_position(Some(expected_revision))?)
-            .execute()
             .await
             .map_err(|error| RuntimeError::Command(error.to_string()))?;
         let revision = result.stream_position.as_u64();
@@ -523,14 +515,10 @@ impl ConnectorRuntime {
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
         let store = self.catalog_store(&command.as_ref().resource_parent)?;
-        let execution = CommandExecution::new(&store, command);
-        let execution = match command_id {
-            Some(command_id) => execution.with_command_id(command_id),
-            None => execution,
-        };
-        let result = execution
+        let result = DeciderRuntime::new(&store, Native)
+            .execute(command)
+            .with_command_id(command_id)
             .with_expected_revision(expected_position(Some(expected_revision))?)
-            .execute()
             .await
             .map_err(|error| RuntimeError::Command(error.to_string()))?;
         let revision = result.stream_position.as_u64();
@@ -557,13 +545,9 @@ impl ConnectorRuntime {
     ) -> Result<u64, RuntimeError> {
         let parent = &command.as_ref().resource_parent;
         let store = self.app_store(parent)?;
-        let execution = CommandExecution::new(&store, command);
-        let execution = match command_id {
-            Some(command_id) => execution.with_command_id(command_id),
-            None => execution,
-        };
-        let result = execution
-            .execute()
+        let result = DeciderRuntime::new(&store, Native)
+            .execute(command)
+            .with_command_id(command_id)
             .await
             .map_err(|error| RuntimeError::Command(error.to_string()))?;
         let revision = result.stream_position.as_u64();
@@ -593,14 +577,10 @@ impl ConnectorRuntime {
     ) -> Result<u64, RuntimeError> {
         let (parent, _) = command.target();
         let store = self.app_store(parent)?;
-        let execution = CommandExecution::new(&store, command);
-        let execution = match command_id {
-            Some(command_id) => execution.with_command_id(command_id),
-            None => execution,
-        };
-        let result = execution
+        let result = DeciderRuntime::new(&store, Native)
+            .execute(command)
+            .with_command_id(command_id)
             .with_expected_revision(expected_position(Some(expected_revision))?)
-            .execute()
             .await
             .map_err(|error| RuntimeError::Command(error.to_string()))?;
         let revision = result.stream_position.as_u64();
@@ -660,12 +640,11 @@ impl ConnectorRuntime {
     ) -> Result<u64, RuntimeError> {
         let parent = &command.as_ref().resource_parent;
         let store = self.connection_store(parent)?;
-        let execution = CommandExecution::new(&store, command);
-        let execution = match command_id {
-            Some(command_id) => execution.with_command_id(command_id),
-            None => execution,
-        };
-        let revision = match execution.execute().await {
+        let revision = match DeciderRuntime::new(&store, Native)
+            .execute(command)
+            .with_command_id(command_id)
+            .await
+        {
             Ok(result) => result.stream_position.as_u64(),
             Err(error) => {
                 let Some(command_id) = command_id else {
@@ -715,14 +694,10 @@ impl ConnectorRuntime {
     ) -> Result<u64, RuntimeError> {
         let (parent, _) = command.target();
         let store = self.connection_store(parent)?;
-        let execution = CommandExecution::new(&store, command);
-        let execution = match command_id {
-            Some(command_id) => execution.with_command_id(command_id),
-            None => execution,
-        };
-        let revision = match execution
+        let revision = match DeciderRuntime::new(&store, Native)
+            .execute(command)
+            .with_command_id(command_id)
             .with_expected_revision(expected_position(Some(expected_revision))?)
-            .execute()
             .await
         {
             Ok(result) => result.stream_position.as_u64(),

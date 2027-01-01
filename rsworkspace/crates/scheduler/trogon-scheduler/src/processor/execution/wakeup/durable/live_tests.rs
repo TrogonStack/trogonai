@@ -7,7 +7,7 @@ use chrono::{TimeZone, Timelike, Utc};
 use futures::StreamExt;
 use tokio::sync::{Barrier, Notify};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandExecution, CommandId, Event, Headers, ReadFrom,
+    AppendStreamRequest, AppendStreamResponse, CommandId, DeciderRuntime, Event, Headers, Native, ReadFrom,
     ReadStreamRequest, ReadStreamResponse, StreamPosition, StreamWritePrecondition,
 };
 use trogon_nats::test_support::RestartableTestServer;
@@ -143,9 +143,10 @@ async fn seed(store: &EventStore, id: &ScheduleId) {
             headers: ScheduleHeaders::default(),
         },
     };
-    CommandExecution::new(store, &create).execute().await.unwrap();
-    CommandExecution::new(store, &ScheduleNextOccurrence::new(id.clone(), at()))
-        .execute()
+    let runtime = DeciderRuntime::new(store, Native);
+    runtime.execute(&create).await.unwrap();
+    runtime
+        .execute(&ScheduleNextOccurrence::new(id.clone(), at()))
         .await
         .unwrap();
 }
@@ -341,10 +342,8 @@ async fn runtime_isolates_a_superseded_wakeup_and_preserves_its_journal() {
     }
     let prepared = journal.load(command_id, &id).await.unwrap().unwrap();
     assert!(prepared.confirmed().is_none());
-    CommandExecution::new(&store.event_store, &PauseSchedule::new(id.clone()))
-        .execute()
-        .await
-        .unwrap();
+    let commands = DeciderRuntime::new(&store.event_store, Native);
+    commands.execute(&PauseSchedule::new(id.clone())).await.unwrap();
     let paused = history(&store.event_store, &id).await;
     let client = async_nats::connect(server.address()).await.unwrap();
     let mut deliveries = client.subscribe("agent.run").await.unwrap();
@@ -389,10 +388,7 @@ async fn runtime_isolates_a_superseded_wakeup_and_preserves_its_journal() {
             },
             catchup_window: None,
         };
-        CommandExecution::new(&store.event_store, &other)
-            .execute()
-            .await
-            .unwrap();
+        commands.execute(&other).await.unwrap();
         let delivery = deliveries.next().await.unwrap();
         assert_eq!(
             delivery.headers.unwrap().get("Trogon-Schedule-Id").unwrap().as_str(),

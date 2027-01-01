@@ -2,7 +2,7 @@
 
 use buffa::MessageField;
 use nkeys::KeyPair;
-use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamRead as _};
+use trogon_decider_runtime::{DeciderRuntime, Native, ReadFrom, ReadStreamRequest, StreamRead as _};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secrets_service::broker::admission::{NativeAdmission, UnavailableFacts};
 use trogon_secrets_service::broker::codec::CustodyOperationEventEnvelope;
@@ -185,8 +185,8 @@ async fn refresh_dispatch_links_through_the_protected_custody_store() {
         },
     )
     .expect("valid command");
-    CommandExecution::new(&stores.custody, &claim)
-        .execute()
+    DeciderRuntime::new(&stores.custody, Native)
+        .execute(&claim)
         .await
         .expect("claim operation");
 

@@ -65,11 +65,10 @@ Before this decision was implemented, the decider host bound one subject,
 `{prefix}.DeciderService.Decide`
 (`rsworkspace/crates/decider/trogon-decider-nats-server/src/endpoint.rs`),
 decoded each request before anything else, and built every execution with
-neither a principal nor an authorizer (`runtime.rs`). `WasmCommandExecution`
-defaults to `WithoutAuthorization`
-(`rsworkspace/crates/decider/trogon-decider-wasm-runtime/src/execution.rs:306`
-and `342`), so any connection allowed to publish on that subject ran any
-command. [ADR#0026](./0026-command-authorization-principal.md) shipped the
+neither a principal nor an authorizer (`runtime.rs`). The default policy in
+`DeciderRuntime` is `WithoutAuthorization`, so any connection allowed to
+publish on that subject ran any command.
+[ADR#0026](./0026-command-authorization-principal.md) shipped the
 seam and left its ingress half unbuilt, and the module documentation said
 that its Decision 4 mapping was not implemented anywhere. That documentation
 (`rsworkspace/crates/decider/trogon-decider-runtime/src/authorization.rs`)
@@ -224,14 +223,13 @@ The `directed_principal` of
 [ADR#0026](./0026-command-authorization-principal.md) Decision 4 stays the
 untrusted hint that decision describes; it has no subject position.
 
-The `authorization.rs` seam is mandatory in the host. Every execution is
-built with `with_principal` and `with_authorizer`, never with
-`WithoutAuthorization`. A deployment without its own policy gets the host's
-default authorizer, `AdmitAnyPrincipal` (`authorizer.rs`), which admits any
-derived principal and refuses an execution that has none, as the trait's
-default `CommandAuthorizer::authorize_execution` does; a deployment's own
-policy replaces it through `DeciderHost::with_authorizer` and never removes
-it. A denial is `PERMISSION_DENIED` and `PRINCIPAL_UNAUTHORIZED`
+The host must configure `with_authorizer` on the runtime and supply
+`with_principal` on every invocation. A deployment without its own policy
+gets the default authorizer, `AdmitAnyPrincipal` (`authorizer.rs`). It admits
+any derived principal and refuses an execution that has none, following
+`CommandAuthorizer::authorize_execution`. A deployment can replace the
+policy through `DeciderHost::with_authorizer` but cannot remove it.
+A denial is `PERMISSION_DENIED` and `PRINCIPAL_UNAUTHORIZED`
 (`status::denied` in `status.rs`). Execution paths the host does not
 serve, such as the `trogon-scheduler` worker processor that
 [ADR#0026](./0026-command-authorization-principal.md) cites, are outside this

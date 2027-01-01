@@ -12,9 +12,9 @@ date: 2026-07-15
 Nothing in `trogon-decider-nats` computes the minimum [JetStream](../glossary/jetstream) [stream](../glossary/stream)
 sequence still needed for a logical stream. A [snapshot](../glossary/snapshot)'s recorded
 `StreamPosition` is, in principle, exactly the value that makes earlier
-events safe to discard for that stream: both `CommandExecution` and
-`WasmCommandExecution` resume replay from `ReadFrom::after(snapshot_position)`
-after loading a snapshot, so nothing before the newest snapshot's position is
+events safe to discard for that stream. With either adapter, `DeciderRuntime`
+resumes replay from `ReadFrom::after(snapshot_position)` after loading a
+snapshot, so nothing before the newest snapshot's position is
 ever read again in the normal execution path. But nothing aggregates this
 across the snapshot ids and [checkpoints](../glossary/checkpoint) (`snapshots.checkpoint.*` keys,
 tracked via `NatsSnapshotConfig`) that share the one physical stream and [KV

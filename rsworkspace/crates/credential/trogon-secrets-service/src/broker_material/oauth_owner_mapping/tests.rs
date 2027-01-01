@@ -2,7 +2,6 @@ use std::convert::Infallible;
 
 use buffa::MessageField;
 use trogon_credential_domain::{CredentialOwnerId, CredentialVersion};
-use trogon_decider_runtime::CommandExecution;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::{TokenSetId, TokenSetLocator, TokenSetRef};
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
@@ -173,10 +172,8 @@ async fn jetstream_owner_resolution_proves_the_requested_custody_project() {
     }
     let resolver = registry.resolver(&history);
 
-    CommandExecution::new(history.inner(), &promotion_for(project(), 1))
-        .execute()
-        .await
-        .unwrap();
+    let runtime = &history.commands;
+    runtime.execute(&promotion_for(project(), 1)).await.unwrap();
     let scoped_history = ScopedCustodyCredentialHistory::new(history.inner().clone());
     let first_state = OAuthCredentialStateSource::load(&scoped_history, &first.resource_parent, &secret())
         .await
@@ -195,10 +192,7 @@ async fn jetstream_owner_resolution_proves_the_requested_custody_project() {
         LiveTokenSetOwnerError::NotPromoted
     );
 
-    CommandExecution::new(history.inner(), &promotion_for(other_project(), 2))
-        .execute()
-        .await
-        .unwrap();
+    runtime.execute(&promotion_for(other_project(), 2)).await.unwrap();
     let second_state = OAuthCredentialStateSource::load(&scoped_history, &second.resource_parent, &secret())
         .await
         .unwrap()

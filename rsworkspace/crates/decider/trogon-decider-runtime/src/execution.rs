@@ -15,35 +15,35 @@
 mod admission_error;
 mod encode_error;
 mod replay_error;
+/// Shared command coordination and adapter contracts.
+pub mod runtime;
 mod store_error;
+use runtime::{Attempt, ExecutionAdapter, Prepared};
+pub use runtime::{DeciderRuntime, Invocation};
 
 pub use admission_error::AdmissionError;
 pub use encode_error::EncodeError;
 pub use replay_error::ReplayError;
 pub use store_error::StoreError;
 
-use crate::admission::{CommandAdmission, WithoutAdmission};
-use crate::authorization::{CommandAuthorizer, CommandPrincipal, WithoutAuthorization};
 use crate::constants::METER_NAME;
 use crate::snapshot::{
     DecideSnapshot, ReadSnapshotRequest, Snapshot, SnapshotDecision, SnapshotPolicy, SnapshotRead, SnapshotType,
     SnapshotWrite, WriteSnapshotRequest,
 };
 use crate::stream::{
-    AppendFailure, AppendStreamRequest, ReadAfterOverflowError, ReadFrom, ReadStreamRequest, ReadStreamResponse,
-    StreamAppend, StreamPosition, StreamRead, StreamWritePrecondition,
+    ReadAfterOverflowError, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamPosition, StreamRead,
+    StreamWritePrecondition,
 };
 use crate::{
-    ConflictRetryLimit, Decider, Event, EventDecode, EventEncode, EventId, EventIdentity, EventType, Events, Evolve,
-    EvolveError, Headers, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, StreamEvent, WritePrecondition,
+    Decider, Event, EventDecode, EventEncode, EventId, EventIdentity, EventType, Events, Evolve, EvolveError,
+    ReplayBounds, ReplayCursor, ReplayLimit, StreamEvent, WritePrecondition,
 };
 use std::convert::Infallible;
 use trogon_decider::{DecisionError, SnapshotRestoreError, StateSnapshot, Terminal};
 use trogon_decider_engine::{evaluate_decision, terminal_reason};
 use trogon_semconv::{attribute, metric, span};
-use trogon_std::{NowV7, UuidV7Generator};
-
-use crate::CommandId;
+use trogon_std::NowV7;
 
 use opentelemetry::metrics::Counter;
 use opentelemetry::{KeyValue, global};
@@ -291,7 +291,7 @@ impl SnapshotTaskScheduler for DrainableSnapshotTaskScheduler {
 /// Runs snapshot tasks to completion before returning.
 ///
 /// This scheduler is test support. It runs the task on a helper thread so sync
-/// tests can call `block_on(command.execute())` without entering the futures
+/// tests can call `block_on(runtime.execute(&command).into_future())` without entering the futures
 /// executor recursively. Tokio-backed stores should use
 /// `TokioSnapshotTaskScheduler` so their async I/O runs inside the runtime they
 /// require.
@@ -370,13 +370,13 @@ impl<State: Terminal, Event> CommandSuccess<State, Event> {
 /// last replay observed, `None` when the stream was empty or never read.
 #[derive(Debug)]
 pub struct ObservedExecution<R> {
-    /// What [`CommandExecution::execute`] returns.
+    /// What [`DeciderRuntime::execute`] returns.
     pub result: R,
     /// The high-watermark the last replay decided against.
     pub observed: Option<StreamPosition>,
 }
 
-/// [`CommandExecution::execute`] returns either a [`CommandSuccess`] or a [`CommandError`].
+/// [`DeciderRuntime::execute`] returns either a [`CommandSuccess`] or a [`CommandError`].
 ///
 /// Command execution is the first layer that knows which phase failed, so this
 /// type keeps phase information here instead of forcing storage traits to wrap
@@ -404,11 +404,16 @@ pub type CommandResult<
     >,
 >;
 
-type ExecutionResult<C, E, S> = CommandResult<
-    C,
+type NativeError<C, E, S> = CommandError<
+    <C as Decider>::DecideError,
+    EvolveError<C>,
     <S as ExecutionSnapshots<C>>::ReadError,
     CommandReadStreamError<E, C>,
     CommandAppendStreamError<E, C>,
+    CommandEventTypeError<C>,
+    CommandEventPayloadEncodeError<C>,
+    CommandEventDecodeError<C>,
+    <C as Decider>::State,
     <S as ExecutionSnapshots<C>>::RestoreError,
 >;
 
@@ -636,7 +641,7 @@ pub enum SnapshotFailureDecision {
     DiscardAndReplay,
 }
 
-/// Chooses how a [`CommandExecution`] reacts to a snapshot it cannot trust.
+/// Chooses how a [`DeciderRuntime`] reacts to a snapshot it cannot trust.
 ///
 /// This mirrors [`SnapshotPolicy`]: it lets callers plug in per-command or
 /// per-store logic instead of hard-coding one reaction for every decider.
@@ -699,7 +704,7 @@ pub struct ReplayContext<State> {
     discarded_snapshot: bool,
 }
 
-/// What [`ExecutionSnapshots::load_replay_context`] hands back to the execution skeleton.
+/// The result of loading the initial state and first chunk of history.
 pub type LoadReplayResult<State, ReadSnapshotError, ReadStreamError, RestoreError = std::convert::Infallible> =
     Result<ReplayContext<State>, LoadReplayError<ReadSnapshotError, ReadStreamError, RestoreError>>;
 
@@ -761,23 +766,15 @@ impl<
     }
 }
 
-/// The snapshot half of a command execution.
+/// Loads replay state and schedules snapshot writes for the native adapter.
 ///
-/// [`CommandExecution::execute`] runs one skeleton for every configuration: resolve the stream id,
-/// load what to replay, fold it, decide, append, persist. This trait is the only part of that
-/// skeleton that varies, so a change to the shared phases (a retry loop, an admission gate, an
-/// authorization step) is a change in one place rather than one per configuration.
-///
-/// It stays a trait rather than an `Option` because the two configurations do not accept the same
-/// deciders. Snapshotting needs a sendable state with a clonable, named snapshot payload;
-/// a decider that never snapshots owes none of that. Those bounds therefore live on the
-/// [`Snapshots`] implementation, and the skeleton inherits whichever set applies.
+/// Only [`Snapshots`] requires a named, cloneable snapshot payload.
+/// [`WithoutSnapshots`] can replay a state that does not support snapshots.
 pub trait ExecutionSnapshots<C>: sealed::Sealed
 where
     C: Decider,
 {
-    /// How a snapshot read can fail. [`Infallible`](std::convert::Infallible) when there is no
-    /// store to read from.
+    /// The snapshot store's read error, or [`Infallible`] without a store.
     type ReadError;
     /// How a decoded snapshot can fail to produce valid state.
     type RestoreError;
@@ -803,7 +800,7 @@ where
     fn store(&self, stream_id: &C::StreamId, context: DecideSnapshot<'_, C>);
 }
 
-/// Marks a [`CommandExecution`] that has not been configured with a
+/// Marks a [`DeciderRuntime`] that has not been configured with a
 /// snapshot store, so it always replays from the beginning of the stream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WithoutSnapshots;
@@ -858,7 +855,7 @@ where
 pub struct WithoutSnapshotTaskScheduler;
 
 /// Snapshot store, policy, task scheduler, and failure policy configured for
-/// a [`CommandExecution`].
+/// a [`DeciderRuntime`].
 pub struct Snapshots<'a, S, P, Spawn = WithoutSnapshotTaskScheduler, F = FailOnSnapshotFailure> {
     snapshot_store: &'a S,
     policy: P,
@@ -1060,519 +1057,58 @@ where
     }
 }
 
-/// Runtime boundary that applies one [`Decider`] command to one stream: reads
-/// the stream (and optionally a snapshot), replays state, decides the next
-/// events, and appends them with the configured write precondition.
-///
-/// Build one with [`CommandExecution::new`] and configure it with the
-/// builder methods before calling `execute`, which is available when `S` is
-/// [`WithoutSnapshots`] or a [`Snapshots`] configuration whose store and
-/// policy satisfy the trait bounds that method requires.
-pub struct CommandExecution<'a, E, C, S, G, A = WithoutAdmission, Auth = WithoutAuthorization> {
-    event_store: &'a E,
-    command: &'a C,
-    expected_revision: Option<StreamPosition>,
-    expect_empty: bool,
-    snapshots: S,
-    headers: Headers,
-    command_id: Option<CommandId>,
-    event_id_generator: G,
-    replay_limit: Option<ReplayLimit>,
-    replay_chunk_size: Option<ReplayChunkSize>,
-    conflict_retry_limit: Option<ConflictRetryLimit>,
-    admission: A,
-    principal: Option<CommandPrincipal>,
-    authorizer: Auth,
+/// Runs typed Rust commands using the native Decider engine.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Native;
+
+#[doc(hidden)]
+pub struct NativeDecision<C: Decider> {
+    state: C::State,
+    terminal_reason: Option<<C::State as Terminal>::Reason>,
+    events: Events<C::Event>,
+    discarded_snapshot: bool,
+    snapshot_position: Option<StreamPosition>,
+    replayed_event_count: u64,
 }
 
-impl<'a, E, C> CommandExecution<'a, E, C, WithoutSnapshots, UuidV7Generator>
-where
-    C: Decider,
-{
-    /// Starts building an execution for `command` against `event_store`, with
-    /// no snapshot store, no explicit write precondition, no headers, no
-    /// admission limit, no authorization, and the default UUIDv7 event id
-    /// generator.
-    pub fn new(event_store: &'a E, command: &'a C) -> Self {
-        Self {
-            event_store,
-            command,
-            expected_revision: None,
-            expect_empty: false,
-            snapshots: WithoutSnapshots,
-            headers: Headers::empty(),
-            command_id: None,
-            event_id_generator: UuidV7Generator,
-            replay_limit: None,
-            replay_chunk_size: None,
-            conflict_retry_limit: None,
-            admission: WithoutAdmission,
-            principal: None,
-            authorizer: WithoutAuthorization,
-        }
-    }
-}
-
-impl<'a, E, C, G, A, Auth> CommandExecution<'a, E, C, WithoutSnapshots, G, A, Auth>
-where
-    C: Decider,
-{
-    /// Configures the snapshot store and policy for this execution and all its retries.
-    /// Set the write scheduler with [`with_task_runtime`](CommandExecution::with_task_runtime).
-    pub fn with_snapshot<S, P, Spawn, F>(
-        self,
-        snapshots: Snapshots<'a, S, P, Spawn, F>,
-    ) -> CommandExecution<'a, E, C, Snapshots<'a, S, P, Spawn, F>, G, A, Auth>
-    where
-        P: SnapshotPolicy<C>,
-    {
-        CommandExecution {
-            event_store: self.event_store,
-            command: self.command,
-            expected_revision: self.expected_revision,
-            expect_empty: self.expect_empty,
-            snapshots,
-            headers: self.headers,
-            command_id: self.command_id,
-            event_id_generator: self.event_id_generator,
-            replay_limit: self.replay_limit,
-            replay_chunk_size: self.replay_chunk_size,
-            conflict_retry_limit: self.conflict_retry_limit,
-            admission: self.admission,
-            principal: self.principal,
-            authorizer: self.authorizer,
-        }
-    }
-}
-
-impl<'a, E, C, S, G, A, Auth> CommandExecution<'a, E, C, S, G, A, Auth> {
-    /// Requires the stream to still be empty when the batch is appended.
-    ///
-    /// Use this when a client observed an empty stream. The execution skips
-    /// replay and never retries a conflicting append. An expected revision or
-    /// a command requiring an existing stream causes [`AdmissionError::PreconditionConflict`].
-    pub fn expect_empty_stream(mut self) -> Self {
-        self.expect_empty = true;
-        self
-    }
-
-    /// Records the stream revision a client observed before issuing this command.
-    ///
-    /// Use this when the request carries a client's own read position, such as an `If-Match`
-    /// header. It strengthens the command's declared [`WritePrecondition`] rather than replacing
-    /// it: the append is guarded on that exact revision, so a stream that has advanced since the
-    /// client read it rejects the write. A command declaring
-    /// [`WritePrecondition::NoStream`] fails with
-    /// [`AdmissionError::PreconditionConflict`] instead, because it can only create a stream that
-    /// has no revision yet.
-    pub fn with_expected_revision<R>(mut self, expected_revision: R) -> Self
-    where
-        R: Into<Option<StreamPosition>>,
-    {
-        self.expected_revision = expected_revision.into();
-        self
-    }
-
-    /// Sets metadata headers attached to every event this execution appends.
-    pub fn with_headers(mut self, headers: Headers) -> Self {
-        self.headers = headers;
-        self
-    }
-
-    /// Caps the number of stream events this execution may replay.
-    ///
-    /// Defaults to unlimited. When set, a stream read that returns more than
-    /// `replay_limit` events fails the command with
-    /// [`ReplayError::LimitExceeded`] before folding any of them into
-    /// state.
-    pub fn with_replay_limit(mut self, replay_limit: ReplayLimit) -> Self {
-        self.replay_limit = Some(replay_limit);
-        self
-    }
-
-    /// Replays history in reads of at most `replay_chunk_size` events, folding
-    /// and dropping each before fetching the next.
-    ///
-    /// Defaults to unset, which reads the whole history after the snapshot at
-    /// once and holds all of it while folding, so peak memory follows the
-    /// stream. Set this to make peak memory follow the chunk instead.
-    ///
-    /// This does not change what a command decides. The walk is pinned to the
-    /// position the first read observed, so a stream that grows while the chunks
-    /// are being read contributes nothing to this execution and conflicts on the
-    /// append exactly as it would have unchunked.
-    ///
-    /// It composes with [`with_replay_limit`](Self::with_replay_limit), with one
-    /// consequence worth naming: an unchunked replay rejects an over-limit
-    /// stream before folding anything, while a chunked one has already folded
-    /// the chunks before the limit was reached. The command still fails with
-    /// [`ReplayError::LimitExceeded`] and still appends nothing.
-    pub fn with_replay_chunk_size(mut self, replay_chunk_size: ReplayChunkSize) -> Self {
-        self.replay_chunk_size = Some(replay_chunk_size);
-        self
-    }
-
-    /// The replay limit and chunk size this execution was configured with.
-    fn replay_bounds(&self) -> ReplayBounds {
-        ReplayBounds::new(self.replay_limit, self.replay_chunk_size)
-    }
-
-    /// Re-reads and re-decides in place when another writer beats this
-    /// execution to the stream, up to `conflict_retry_limit` extra attempts.
-    ///
-    /// Defaults to unset, which is the behaviour every caller has today: the
-    /// conflict comes back as [`StoreError::Append`] and re-running the
-    /// command is the caller's decision. Set this where the caller would only
-    /// re-issue the same command anyway, so two writers on one stream stop
-    /// producing caller-visible errors that the runtime could have resolved.
-    ///
-    /// Three conditions must all hold before an attempt is retried, and the
-    /// limit only controls the last of them.
-    ///
-    /// The store must say the failure was a conflict, through
-    /// [`StreamAppend::classify_append_failure`]. A store that has not
-    /// classified its errors reports every append failure as
-    /// [`AppendFailure::Fatal`], so setting this changes nothing for it.
-    ///
-    /// The command must declare [`WritePrecondition::StreamUnchanged`], and
-    /// this execution must carry no
-    /// [`with_expected_revision`](Self::with_expected_revision). Those are the
-    /// cases where the guard came from the state this execution read, so
-    /// reading again produces a genuinely new decision. Every other
-    /// precondition asserts something about the stream that a re-read cannot
-    /// change: `NoStream` conflicts because the stream now exists,
-    /// `StreamExists` because it does not, `Any` never conflicts at all, and a
-    /// caller-supplied revision is the caller's own assertion to keep or
-    /// abandon.
-    ///
-    /// A retried attempt repeats the whole round: the snapshot read, the
-    /// stream read, the fold, and the decide. The decider may therefore reject
-    /// the command on a later attempt, having seen state it had not seen
-    /// before, and that rejection is the answer. Events keep their identity
-    /// across attempts when
-    /// [`with_command_id`](Self::with_command_id) is set, so a store that
-    /// deduplicates on event id still recognizes a redelivery of the same
-    /// command.
-    pub fn with_conflict_retry(mut self, conflict_retry_limit: ConflictRetryLimit) -> Self {
-        self.conflict_retry_limit = Some(conflict_retry_limit);
-        self
-    }
-
-    /// Assigns event ids by deriving them from the command's own identity instead of generating
-    /// fresh ones.
-    ///
-    /// Set this whenever the command arrives over an at-least-once transport. The events a
-    /// redelivered command decides then carry the same ids as its first attempt, which is what lets
-    /// a storage adapter keyed on event identity (`trogon-decider-nats` publishes it as the
-    /// JetStream `Nats-Msg-Id`) recognize the retry and drop the duplicate append.
-    ///
-    /// Left unset, ids come from the UUIDv7 generator and differ on every attempt, which is only
-    /// safe for a command constructed in-process where no redelivery exists.
-    pub fn with_command_id<I>(mut self, command_id: I) -> Self
-    where
-        I: Into<Option<CommandId>>,
-    {
-        self.command_id = command_id.into();
-        self
-    }
-
-    /// Replaces the generator used to assign ids to newly decided events that
-    /// don't already carry one, and that no [`with_command_id`](Self::with_command_id) derivation
-    /// covers.
-    pub fn with_event_id_generator<NextG>(
-        self,
-        event_id_generator: NextG,
-    ) -> CommandExecution<'a, E, C, S, NextG, A, Auth>
-    where
-        NextG: NowV7,
-    {
-        CommandExecution {
-            event_store: self.event_store,
-            command: self.command,
-            expected_revision: self.expected_revision,
-            expect_empty: self.expect_empty,
-            snapshots: self.snapshots,
-            headers: self.headers,
-            command_id: self.command_id,
-            event_id_generator,
-            replay_limit: self.replay_limit,
-            replay_chunk_size: self.replay_chunk_size,
-            conflict_retry_limit: self.conflict_retry_limit,
-            admission: self.admission,
-            principal: self.principal,
-            authorizer: self.authorizer,
-        }
-    }
-
-    /// Gates this execution on a [`CommandAdmission`] limiter.
-    ///
-    /// Defaults to [`WithoutAdmission`]: execution is unbounded, exactly as it
-    /// was before admission control existed. Once set, the limiter is
-    /// consulted before any stream read, decide, or append, and a command it
-    /// cannot admit fails immediately with [`AdmissionError::Overloaded`]
-    /// instead of queueing.
-    ///
-    /// Pass a shared [`ConcurrencyAdmission`] (or a reference to one) so every
-    /// execution in the process counts against one host budget. See
-    /// [ADR#0028](https://github.com/TrogonStack/trogonai/blob/main/docs/adr/0028-decider-admission-control-and-backpressure.md)
-    /// for why no bound is chosen here.
-    pub fn with_admission<NextA>(self, admission: NextA) -> CommandExecution<'a, E, C, S, G, NextA, Auth>
-    where
-        NextA: CommandAdmission,
-    {
-        CommandExecution {
-            event_store: self.event_store,
-            command: self.command,
-            expected_revision: self.expected_revision,
-            expect_empty: self.expect_empty,
-            snapshots: self.snapshots,
-            headers: self.headers,
-            command_id: self.command_id,
-            event_id_generator: self.event_id_generator,
-            replay_limit: self.replay_limit,
-            replay_chunk_size: self.replay_chunk_size,
-            conflict_retry_limit: self.conflict_retry_limit,
-            admission,
-            principal: self.principal,
-            authorizer: self.authorizer,
-        }
-    }
-
-    /// Names the [`CommandPrincipal`] this command is executed on behalf of.
-    ///
-    /// Only read by a configured [`CommandAuthorizer`]. It is not persisted:
-    /// [`Headers`] remains the envelope metadata contract, so an application
-    /// that wants an audit trail of who acted derives its own header from the
-    /// principal and sets it with [`with_headers`](Self::with_headers).
-    ///
-    /// Setting this without an authorizer configured changes nothing, and
-    /// configuring an authorizer without setting this fails every execution
-    /// with [`crate::UnauthorizedError::MissingPrincipal`].
-    pub fn with_principal<P>(mut self, principal: P) -> Self
-    where
-        P: Into<Option<CommandPrincipal>>,
-    {
-        self.principal = principal.into();
-        self
-    }
-
-    /// Gates this execution on a [`CommandAuthorizer`].
-    ///
-    /// Defaults to [`WithoutAuthorization`]: any caller able to build an
-    /// execution may run any command, exactly as it was before authorization
-    /// existed. Once set, the authorizer is consulted after the admission
-    /// permit and before the first snapshot read, stream read, decide, or
-    /// append, and a command it refuses fails with
-    /// [`AdmissionError::Unauthorized`].
-    ///
-    /// The call happens once per execution, outside the conflict-retry loop, so
-    /// a command that re-reads and decides again is still authorized once.
-    ///
-    /// Pass a shared authorizer (a reference or an [`Arc`](std::sync::Arc)) to
-    /// evaluate every execution in the process against one policy. See
-    /// [ADR#0026](https://github.com/TrogonStack/trogonai/blob/main/docs/adr/0026-command-authorization-principal.md)
-    /// for why no policy is chosen here.
-    pub fn with_authorizer<NextAuth>(self, authorizer: NextAuth) -> CommandExecution<'a, E, C, S, G, A, NextAuth>
-    where
-        NextAuth: CommandAuthorizer<C>,
-    {
-        CommandExecution {
-            event_store: self.event_store,
-            command: self.command,
-            expected_revision: self.expected_revision,
-            expect_empty: self.expect_empty,
-            snapshots: self.snapshots,
-            headers: self.headers,
-            command_id: self.command_id,
-            event_id_generator: self.event_id_generator,
-            replay_limit: self.replay_limit,
-            replay_chunk_size: self.replay_chunk_size,
-            conflict_retry_limit: self.conflict_retry_limit,
-            admission: self.admission,
-            principal: self.principal,
-            authorizer,
-        }
-    }
-}
-
-impl<'a, E, S, C, P, Spawn, F, G, A, Auth> CommandExecution<'a, E, C, Snapshots<'a, S, P, Spawn, F>, G, A, Auth> {
-    /// Replaces the scheduler used to run snapshot write tasks.
-    pub fn with_task_runtime<NextSpawn>(
-        self,
-        schedule_snapshot_task: NextSpawn,
-    ) -> CommandExecution<'a, E, C, Snapshots<'a, S, P, NextSpawn, F>, G, A, Auth> {
-        CommandExecution {
-            event_store: self.event_store,
-            command: self.command,
-            expected_revision: self.expected_revision,
-            expect_empty: self.expect_empty,
-            snapshots: self.snapshots.schedule_snapshot_tasks_with(schedule_snapshot_task),
-            headers: self.headers,
-            command_id: self.command_id,
-            event_id_generator: self.event_id_generator,
-            replay_limit: self.replay_limit,
-            replay_chunk_size: self.replay_chunk_size,
-            conflict_retry_limit: self.conflict_retry_limit,
-            admission: self.admission,
-            principal: self.principal,
-            authorizer: self.authorizer,
-        }
-    }
-
-    /// Sets how this execution reacts to a snapshot it cannot trust.
-    ///
-    /// Defaults to [`FailOnSnapshotFailure`], which fails the command exactly
-    /// as before this policy existed. Use [`DiscardAndReplaySnapshotFailure`]
-    /// or a custom [`SnapshotFailurePolicy`] to recover instead.
-    pub fn with_snapshot_failure_policy<NextF>(
-        self,
-        failure_policy: NextF,
-    ) -> CommandExecution<'a, E, C, Snapshots<'a, S, P, Spawn, NextF>, G, A, Auth> {
-        CommandExecution {
-            event_store: self.event_store,
-            command: self.command,
-            expected_revision: self.expected_revision,
-            expect_empty: self.expect_empty,
-            snapshots: self.snapshots.with_snapshot_failure_policy(failure_policy),
-            headers: self.headers,
-            command_id: self.command_id,
-            event_id_generator: self.event_id_generator,
-            replay_limit: self.replay_limit,
-            replay_chunk_size: self.replay_chunk_size,
-            conflict_retry_limit: self.conflict_retry_limit,
-            admission: self.admission,
-            principal: self.principal,
-            authorizer: self.authorizer,
-        }
-    }
-}
-
-impl<E, C, S, G, A, Auth> CommandExecution<'_, E, C, S, G, A, Auth>
+impl<E, C, S, G> ExecutionAdapter<E, C, S, G> for Native
 where
     C: Decider + Sync,
     C::Event: EventType + EventIdentity + EventEncode + EventDecode,
     C::StreamId: std::fmt::Display + Sync,
     E: StreamRead<C::StreamId> + StreamAppend<C::StreamId>,
-    S: ExecutionSnapshots<C>,
-    G: NowV7,
-    A: CommandAdmission,
-    Auth: CommandAuthorizer<C>,
+    S: ExecutionSnapshots<C> + Sync,
+    G: NowV7 + Sync,
+    C::State: Send,
     CommandEventTypeError<C>: std::error::Error + Send + Sync + 'static,
     CommandEventPayloadEncodeError<C>: std::error::Error + Send + Sync + 'static,
     CommandEventDecodeError<C>: std::error::Error + Send + Sync + 'static,
 {
-    /// Applies the command to its stream: loads the state to resume from,
-    /// replays the events recorded after it, decides, and appends the result
-    /// under the resolved write precondition.
-    ///
-    /// Without [`with_snapshot`](Self::with_snapshot), replay starts at the beginning.
-    /// With a store attached, replay can resume from a snapshot. [`SnapshotFailurePolicy`]
-    /// controls recovery from unusable snapshots. After a successful append,
-    /// [`SnapshotPolicy`] controls all writes, including repairs.
-    ///
-    /// A [`with_admission`](Self::with_admission) limiter, if one is
-    /// configured, gates all of that: the permit is taken before the first
-    /// read and released when this future resolves. A
-    /// [`with_authorizer`](Self::with_authorizer) authorizer, if one is
-    /// configured, is consulted immediately after that permit, so a denied
-    /// command reads nothing and appends nothing.
-    pub async fn execute(self) -> ExecutionResult<C, E, S> {
-        self.execute_observed().await.result
+    type StreamId = C::StreamId;
+    type Pending = NativeDecision<C>;
+    type Success = CommandSuccess<C::State, C::Event>;
+    type Error = NativeError<C, E, S>;
+
+    fn write_precondition(&self, _: &C) -> WritePrecondition {
+        C::WRITE_PRECONDITION
     }
 
-    /// Runs [`execute`](Self::execute) and also reports the stream
-    /// high-watermark its last replay observed.
-    ///
-    /// A host that answers some refusals as success, such as a command that
-    /// finds its own effect already recorded, can acknowledge it at the
-    /// position the decision was made against instead of reading the stream
-    /// a second time.
-    pub async fn execute_observed(self) -> ObservedExecution<ExecutionResult<C, E, S>> {
-        let span = tracing::info_span!(
-            span::DECIDER_EXECUTE_COMMAND,
-            stream_id = tracing::field::Empty,
-            write_precondition = tracing::field::Empty,
-            decision_outcome = tracing::field::Empty,
-        );
-
-        let mut observed = None;
-        let result = self.execute_inner(&mut observed).instrument(span.clone()).await;
-        let decision_outcome = match &result {
-            Ok(_) => attribute::DecisionOutcome::Decided,
-            Err(error) => decision_outcome_for_error(error),
-        };
-        span.record(attribute::DECISION_OUTCOME, decision_outcome.as_str());
-        ObservedExecution { result, observed }
+    fn failure_outcome(error: &Self::Error) -> attribute::DecisionOutcome {
+        decision_outcome_for_error(error)
     }
 
-    async fn execute_inner(self, observed: &mut Option<StreamPosition>) -> ExecutionResult<C, E, S> {
-        // Held until this execution ends, so the slot covers the reads, the
-        // decide, and the append rather than only the moment of admission.
-        // Held across retries too: a command that re-reads is still one
-        // command occupying one slot.
-        let _permit = self.admission.admit().map_err(AdmissionError::Overloaded)?;
-
-        // Before the first read and outside the retry loop below: a denied
-        // command costs one call, and a command that re-reads is still one
-        // command answering to one authorization decision.
-        self.authorizer
-            .authorize_execution(self.principal.as_ref(), self.command)
-            .map_err(AdmissionError::Unauthorized)?;
-
-        let stream_id = self.command.stream_id();
-        tracing::Span::current().record(attribute::STREAM_ID, tracing::field::display(stream_id));
-
-        let precondition = match (self.expect_empty, C::WRITE_PRECONDITION) {
-            (false, declared) => declared,
-            (true, WritePrecondition::StreamExists) => {
-                return Err(
-                    AdmissionError::PreconditionConflict(PreconditionConflictError::ExistingWithEmptyStream).into(),
-                );
-            }
-            (true, _) => WritePrecondition::NoStream,
-        };
-        let mut retries_left = self.resolved_conflict_retry_budget(precondition);
-        loop {
-            let result = self.attempt(stream_id, observed, precondition).await;
-
-            let Err(CommandError::Store(StoreError::Append(append_error))) = &result else {
-                return result;
-            };
-            if retries_left == 0
-                || self.event_store.classify_append_failure(append_error) != AppendFailure::WriteConflict
-            {
-                return result;
-            }
-
-            retries_left -= 1;
-            metrics().conflict_retries.add(1, &[]);
-            tracing::debug!(
-                stream_id = %stream_id,
-                retries_left,
-                "another writer advanced the stream; re-reading and deciding again"
-            );
-        }
+    fn append_error(error: CommandAppendStreamError<E, C>) -> Self::Error {
+        StoreError::Append(error).into()
     }
 
-    /// How many retries this execution may spend, once the configured limit is
-    /// checked against the preconditions that make a retry meaningful.
-    ///
-    /// Resolved once rather than per attempt, because none of its inputs can
-    /// change while the command runs.
-    fn resolved_conflict_retry_budget(&self, precondition: WritePrecondition) -> u32 {
-        let retryable = precondition == WritePrecondition::StreamUnchanged && self.expected_revision.is_none();
-        match self.conflict_retry_limit {
-            Some(limit) if retryable => limit.as_u32(),
-            _ => 0,
-        }
-    }
-
-    async fn attempt(
+    async fn prepare(
         &self,
-        stream_id: &C::StreamId,
+        context: &Attempt<'_, E, C, S, G>,
         observed: &mut Option<StreamPosition>,
-        precondition: WritePrecondition,
-    ) -> ExecutionResult<C, E, S> {
+    ) -> Result<Prepared<impl Borrow<Self::StreamId> + Send, Self::Pending>, Self::Error> {
+        let stream_id = context.command.stream_id();
+        tracing::Span::current().record(attribute::STREAM_ID, tracing::field::display(stream_id));
+        let precondition = context.declared;
         // A command that may only create its stream has no history to load: any history at all
         // would already violate the precondition the append is about to be guarded on. Skipping
         // both reads keeps creation a single round trip.
@@ -1591,19 +1127,21 @@ where
                 discarded_snapshot: false,
             }
         } else {
-            self.snapshots
-                .load_replay_context(self.event_store, self.command, stream_id, self.replay_bounds())
+            context
+                .snapshots
+                .load_replay_context(context.store, context.command, stream_id, context.bounds)
                 .await?
         };
 
         *observed = current_position;
-        let mut cursor = ReplayCursor::new(self.replay_bounds(), current_position);
+        let mut cursor = ReplayCursor::new(context.bounds, current_position);
         let mut state = state;
         let mut chunk = stream_events;
         loop {
             cursor.truncate_to_tail(&mut chunk);
             let replayed_event_count = cursor.advance(&chunk);
-            ensure_replay_within_limit(self.replay_limit, replayed_event_count).map_err(ReplayError::LimitExceeded)?;
+            ensure_replay_within_limit(context.bounds.limit(), replayed_event_count)
+                .map_err(ReplayError::LimitExceeded)?;
             state = evolve_state_from_stream_events::<C, S::RestoreError>(state, chunk)?;
 
             let Some(next_read) = cursor.next_read() else {
@@ -1611,7 +1149,7 @@ where
             };
             let from = next_read.map_err(ReplayError::ReadAfterOverflow)?;
             chunk = read_stream_for_execution(
-                self.event_store,
+                context.store,
                 ReadStreamRequest { stream_id, from },
                 cursor.read_bound(),
             )
@@ -1626,73 +1164,71 @@ where
         let replayed_event_count = cursor.replayed_event_count();
         metrics().replay_events.add(replayed_event_count, &[]);
 
-        let success = self
-            .append_decision(precondition, current_position, stream_id, state)
-            .await?;
-
-        self.snapshots.store(
-            stream_id,
-            DecideSnapshot {
-                discarded_snapshot,
-                command: self.command,
-                stream_position: success.stream_position,
-                snapshot_position,
-                state: &success.state,
-                events: &success.events,
-                replayed_event_count,
-            },
-        );
-
-        Ok(success)
-    }
-
-    async fn append_decision(
-        &self,
-        precondition: WritePrecondition,
-        current_position: Option<StreamPosition>,
-        stream_id: &C::StreamId,
-        state: C::State,
-    ) -> ExecutionResult<C, E, S> {
-        let stream_write_precondition =
-            resolve_write_precondition(precondition, self.expected_revision, current_position)
-                .map_err(AdmissionError::PreconditionConflict)?;
-        tracing::Span::current().record(
-            attribute::WRITE_PRECONDITION,
-            write_precondition_attribute(stream_write_precondition).as_str(),
-        );
-
-        let (state, events) = evaluate_decision(state, self.command)?;
+        let stream_write_precondition = context.resolve_precondition(current_position)?;
+        let (state, events) = evaluate_decision(state, context.command)?;
         let terminal_reason = terminal_reason(&state);
         let mut encoded_events = Vec::with_capacity(events.len());
         for (index, event) in events.iter().enumerate() {
-            let id = event.event_id().unwrap_or_else(|| match self.command_id {
+            let id = event.event_id().unwrap_or_else(|| match context.command_id {
                 Some(command_id) => command_id.event_id(index),
-                None => EventId::new(self.event_id_generator.now_v7()),
+                None => EventId::new(context.generator.now_v7()),
             });
             encoded_events.push(Event {
                 id,
                 r#type: event.event_type().map_err(EncodeError::EventType)?.to_string(),
                 content: event.encode().map_err(EncodeError::Payload)?,
-                headers: self.headers.clone(),
+                headers: context.headers.clone(),
             });
         }
 
-        let append_outcome = self
-            .event_store
-            .append_stream(AppendStreamRequest {
-                stream_id,
-                stream_write_precondition,
-                events: encoded_events,
-            })
-            .await
-            .map_err(StoreError::Append)?;
+        Ok(Prepared {
+            stream: stream_id,
+            precondition: stream_write_precondition,
+            events: encoded_events,
+            pending: NativeDecision {
+                state,
+                terminal_reason,
+                events,
+                discarded_snapshot,
+                snapshot_position,
+                replayed_event_count,
+            },
+        })
+    }
 
-        Ok(CommandSuccess {
-            stream_position: append_outcome.stream_position,
-            events,
+    fn committed(
+        &self,
+        context: &Attempt<'_, E, C, S, G>,
+        stream_id: &C::StreamId,
+        pending: Self::Pending,
+        stream_position: StreamPosition,
+    ) -> Self::Success {
+        let NativeDecision {
             state,
             terminal_reason,
-        })
+            events,
+            discarded_snapshot,
+            snapshot_position,
+            replayed_event_count,
+        } = pending;
+        context.snapshots.store(
+            stream_id,
+            DecideSnapshot {
+                discarded_snapshot,
+                command: context.command,
+                stream_position,
+                snapshot_position,
+                state: &state,
+                events: &events,
+                replayed_event_count,
+            },
+        );
+        CommandSuccess {
+            stream_position,
+            terminal_reason,
+            events,
+            state,
+        }
     }
 }
 

@@ -4,7 +4,7 @@ use crate::{Family, Store};
 use anyhow::Result;
 use std::collections::BTreeSet;
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 use trogonai_board_issues_proto::v1;
 
 #[derive(Default)]
@@ -148,9 +148,9 @@ pub(super) async fn change_phase(store: &Store, board: &str, issue: &str, next: 
     #[cfg(test)]
     let adapter = super::state_write_test_hook::Observed::new(adapter, issue, next.phase == ContentPhase::Staging);
     let command = ChangePhase { issue, next };
-    match CommandExecution::new(&adapter, &command)
+    match DeciderRuntime::new(&adapter, Native)
         .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
-        .execute()
+        .execute(&command)
         .await
     {
         Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(LifecycleError::Recorded))) => Ok(()),
@@ -195,9 +195,9 @@ impl Decider for Cancel<'_> {
 pub(super) async fn cancel(store: &Store, board: &str, issue: &str, transfer: &str) -> Result<()> {
     let adapter = store.aggregate(board, Family::TransferContent)?;
     let cmd = Cancel { issue, transfer };
-    match CommandExecution::new(&adapter, &cmd)
+    match DeciderRuntime::new(&adapter, Native)
         .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
-        .execute()
+        .execute(&cmd)
         .await
     {
         Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(LifecycleError::Recorded))) => Ok(()),

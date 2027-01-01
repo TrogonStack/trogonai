@@ -95,21 +95,21 @@ async fn relationship_write_conflicts_only_with_another_relationship_write() {
     assert!(matches!(stale, super::Guarded::Moved));
     let observed = StreamPosition::try_new(cursor(&store).await).unwrap();
     let feed = store.relationship_feed(BOARD);
+    let runtime = feed.runtime();
     let headers = || Headers::from_entries([("actor", caller.actor())]).unwrap();
 
     issue(&store, &caller, "unrelated").await;
-    feed.command(&blocks(&c, &a))
+    runtime
+        .execute(&blocks(&c, &a))
         .with_headers(headers())
         .with_expected_revision(observed)
-        .execute()
         .await
         .expect("a write on another subject of the stream must not conflict");
 
-    let moved = feed
-        .command(&blocks(&c, &b))
+    let moved = runtime
+        .execute(&blocks(&c, &b))
         .with_headers(headers())
         .with_expected_revision(observed)
-        .execute()
         .await;
     assert!(
         matches!(moved, Err(CommandError::Store(StoreError::Append(FeedError::Conflict)))),

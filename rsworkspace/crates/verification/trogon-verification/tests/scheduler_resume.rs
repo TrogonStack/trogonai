@@ -3,10 +3,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use tokio::sync::Notify;
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, Decider, DecisionError, EventData,
-    EventDecode, Evolve, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, ReadStreamResponse,
-    Snapshot, SnapshotRead, SnapshotWrite, Snapshots, StoreError, StreamAppend, StreamEvent, StreamPosition,
-    StreamRead, StreamWritePrecondition, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
+    AppendStreamRequest, AppendStreamResponse, CommandError, Decider, DeciderRuntime, DecisionError, EventData,
+    EventDecode, Evolve, Native, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest,
+    ReadStreamResponse, Snapshot, SnapshotRead, SnapshotWrite, Snapshots, StoreError, StreamAppend, StreamEvent,
+    StreamPosition, StreamRead, StreamWritePrecondition, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_scheduler::constants::DEFAULT_SNAPSHOT_CADENCE;
@@ -104,16 +104,15 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
             headers: ScheduleHeaders::default(),
         },
     };
-    CommandExecution::new(&first, &create).execute().await?;
+    let runtime = DeciderRuntime::new(&first, Native);
+    runtime.execute(&create).await?;
     let resume = ResumeSchedule::new(id.clone());
-    let positive = CommandExecution::new(&first, &resume).execute().await?;
+    let positive = runtime.execute(&resume).await?;
     assert_eq!(
         positive.state.state.as_ref().and_then(|v| v.as_known()),
         Some(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED)
     );
-    let paused = CommandExecution::new(&first, &PauseSchedule::new(id.clone()))
-        .execute()
-        .await?;
+    let paused = runtime.execute(&PauseSchedule::new(id.clone())).await?;
     let snapshot: Snapshot<state_v1::State> = Snapshot::new(paused.stream_position, paused.state.into());
     first
         .write_snapshot(WriteSnapshotRequest {
@@ -128,15 +127,14 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
         decided: Notify::new(),
         release: Notify::new(),
     };
-    let stale = CommandExecution::new(&held, &resume).execute_observed();
+    let contender = DeciderRuntime::new(&held, Native);
+    let stale = contender.execute(&resume).observed();
     tokio::pin!(stale);
     tokio::select! {
         _ = held.decided.notified() => {}
         _ = &mut stale => bail!("resume completed before reaching the append barrier"),
     }
-    let removed = CommandExecution::new(&first, &RemoveSchedule::new(id.clone()))
-        .execute()
-        .await?;
+    let removed = runtime.execute(&RemoveSchedule::new(id.clone())).await?;
     assert!(removed.stream_position > paused.stream_position);
     assert_eq!(
         removed.state.state.as_ref().and_then(|v| v.as_known()),
@@ -187,10 +185,11 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
     };
     assert!(!agrees_with_history(&persisted, &omitted, &history)?);
 
-    let recovered = CommandExecution::new(&fresh, &resume)
+    let recovered = DeciderRuntime::new(&fresh, Native)
         .with_snapshot(Snapshots::new(&fresh, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
-        .execute_observed()
+        .execute(&resume)
+        .observed()
         .await;
     assert_eq!(recovered.observed, Some(removed.stream_position));
     assert!(matches!(

@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use trogon_decider_runtime::{CommandExecution, ImmediateSnapshotTaskScheduler, Snapshots, StreamPosition};
+use trogon_decider_runtime::{DeciderRuntime, ImmediateSnapshotTaskScheduler, Native, Snapshots, StreamPosition};
 use trogon_scheduler::constants::DEFAULT_SNAPSHOT_CADENCE;
 use trogon_scheduler::{
     CreateSchedule, GetScheduleCommand, ListSchedulesCommand, MessageContent, MessageEnvelope, MessageHeaders,
@@ -83,7 +83,7 @@ async fn client_register_then_get() {
     let store = MockSchedulerStore::new();
 
     let job = command_base_schedule("backup");
-    CommandExecution::new(&store, &job).execute().await.unwrap();
+    DeciderRuntime::new(&store, Native).execute(&job).await.unwrap();
 
     let got = store
         .get_schedule(GetScheduleCommand::new(query_schedule_id("backup")))
@@ -96,14 +96,14 @@ async fn client_register_then_get() {
 async fn client_pause_job_toggles_job() {
     let store = MockSchedulerStore::new();
 
-    CommandExecution::new(&store, &command_base_schedule("toggle"))
-        .execute()
+    DeciderRuntime::new(&store, Native)
+        .execute(&command_base_schedule("toggle"))
         .await
         .unwrap();
-    CommandExecution::new(&store, &PauseSchedule::new(command_schedule_id("toggle")))
+    DeciderRuntime::new(&store, Native)
         .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(ImmediateSnapshotTaskScheduler)
-        .execute()
+        .execute(&PauseSchedule::new(command_schedule_id("toggle")))
         .await
         .unwrap();
 
@@ -119,22 +119,17 @@ async fn client_pause_job_toggles_job() {
 async fn client_remove_and_list_schedules_use_store_paths() {
     let store = MockSchedulerStore::new();
 
-    CommandExecution::new(&store, &command_base_schedule("alpha"))
-        .execute()
-        .await
-        .unwrap();
-    CommandExecution::new(&store, &command_base_schedule("beta"))
-        .execute()
-        .await
-        .unwrap();
+    let runtime = DeciderRuntime::new(&store, Native);
+    runtime.execute(&command_base_schedule("alpha")).await.unwrap();
+    runtime.execute(&command_base_schedule("beta")).await.unwrap();
 
     let listed = store.list_schedules(ListSchedulesCommand).await.unwrap();
     assert_eq!(listed.len(), 2);
 
-    CommandExecution::new(&store, &RemoveSchedule::new(command_schedule_id("beta")))
+    DeciderRuntime::new(&store, Native)
         .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(ImmediateSnapshotTaskScheduler)
-        .execute()
+        .execute(&RemoveSchedule::new(command_schedule_id("beta")))
         .await
         .unwrap();
 

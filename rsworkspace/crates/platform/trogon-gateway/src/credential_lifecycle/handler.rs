@@ -13,7 +13,7 @@ use trogon_credential_domain::{
     CredentialKey, CredentialRef, CredentialVersion, SourceKind,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandSuccess, DecisionError, ReadFrom, ReadStreamRequest, ReplayError,
+    CommandError, CommandSuccess, DeciderRuntime, DecisionError, Native, ReadFrom, ReadStreamRequest, ReplayError,
     SnapshotCadence, SnapshotRead, SnapshotWrite, Snapshots, StreamAppend, StreamPosition, StreamRead,
     TokioSnapshotTaskScheduler,
 };
@@ -227,8 +227,13 @@ impl<EventStore, Secrets> CredentialHandler<EventStore, Secrets> {
         }
     }
 
-    fn snapshots(&self) -> Snapshots<'_, EventStore, SnapshotCadence> {
-        Snapshots::new(&self.event_store, CREDENTIAL_SNAPSHOT_CADENCE)
+    fn runtime(
+        &self,
+    ) -> DeciderRuntime<&EventStore, Native, Snapshots<'_, EventStore, SnapshotCadence, TokioSnapshotTaskScheduler>>
+    {
+        DeciderRuntime::new(&self.event_store, Native)
+            .with_snapshot(Snapshots::new(&self.event_store, CREDENTIAL_SNAPSHOT_CADENCE))
+            .with_task_runtime(TokioSnapshotTaskScheduler)
     }
 }
 
@@ -546,15 +551,14 @@ where
             Ok(metadata) => metadata,
             Err(source @ SecretStoreError::Missing { .. }) => {
                 let reason = failure_reason(&source);
-                let result = CommandExecution::new(
-                    &self.event_store,
-                    &RecordCredentialWriteFailure::new(CredentialKey::from(&credential_ref), reason),
-                )
-                .with_snapshot(self.snapshots())
-                .with_task_runtime(TokioSnapshotTaskScheduler)
-                .execute()
-                .await
-                .map_err(|source| CredentialHandlerError::RecordWriteFailure { source })?;
+                let result = self
+                    .runtime()
+                    .execute(&RecordCredentialWriteFailure::new(
+                        CredentialKey::from(&credential_ref),
+                        reason,
+                    ))
+                    .await
+                    .map_err(|source| CredentialHandlerError::RecordWriteFailure { source })?;
                 return Ok(result.into());
             }
             Err(source) => return Err(CredentialHandlerError::SecretMetadata { source }),
@@ -571,10 +575,9 @@ where
             }
         }
         let activation = ActivateCredentialWrite::new(metadata)?;
-        let result = CommandExecution::new(&self.event_store, &activation)
-            .with_snapshot(self.snapshots())
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .execute()
+        let result = self
+            .runtime()
+            .execute(&activation)
             .await
             .map_err(|source| CredentialHandlerError::RecoverWriteActivation { source })?;
 
@@ -590,24 +593,19 @@ where
             Ok(metadata) => metadata,
             Err(source @ SecretStoreError::Missing { .. }) => {
                 let reason = failure_reason(&source);
-                let result = CommandExecution::new(
-                    &self.event_store,
-                    &RecordCredentialRotationFailure::new(command.active_ref, reason),
-                )
-                .with_snapshot(self.snapshots())
-                .with_task_runtime(TokioSnapshotTaskScheduler)
-                .execute()
-                .await
-                .map_err(|source| CredentialHandlerError::RecordRotationFailure { source })?;
+                let result = self
+                    .runtime()
+                    .execute(&RecordCredentialRotationFailure::new(command.active_ref, reason))
+                    .await
+                    .map_err(|source| CredentialHandlerError::RecordRotationFailure { source })?;
                 return Ok(result.into());
             }
             Err(source) => return Err(CredentialHandlerError::SecretMetadata { source }),
         };
         let activation = ActivateCredentialRotation::new(metadata)?;
-        let result = CommandExecution::new(&self.event_store, &activation)
-            .with_snapshot(self.snapshots())
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .execute()
+        let result = self
+            .runtime()
+            .execute(&activation)
             .await
             .map_err(|source| CredentialHandlerError::RecoverRotationActivation { source })?;
 
@@ -650,10 +648,9 @@ where
             .await
             .map_err(|source| CredentialHandlerError::SecretMetadata { source })?;
         let activation = ActivateCredentialWrite::new(metadata)?;
-        let result = CommandExecution::new(&self.event_store, &activation)
-            .with_snapshot(self.snapshots())
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .execute()
+        let result = self
+            .runtime()
+            .execute(&activation)
             .await
             .map_err(|source| CredentialHandlerError::ActivateWrite { source })?;
 
@@ -672,12 +669,7 @@ where
             AppendError<EventStore>,
         >,
     > {
-        match CommandExecution::new(&self.event_store, command)
-            .with_snapshot(self.snapshots())
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .execute()
-            .await
-        {
+        match self.runtime().execute(command).await {
             Ok(_) => Ok(()),
             Err(source @ CommandError::Replay(ReplayError::InvalidSnapshot(_))) => {
                 Err(CredentialHandlerError::RequestWrite { source })
@@ -706,10 +698,8 @@ where
             AppendError<EventStore>,
         >,
     > {
-        CommandExecution::new(&self.event_store, &RecordCredentialWriteFailure::new(stream_id, reason))
-            .with_snapshot(self.snapshots())
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .execute()
+        self.runtime()
+            .execute(&RecordCredentialWriteFailure::new(stream_id, reason))
             .await
             .map(|_| ())
             .map_err(|source| CredentialHandlerError::RecordWriteFailure { source })
@@ -762,10 +752,9 @@ where
             .await
             .map_err(|source| CredentialHandlerError::SecretMetadata { source })?;
         let activation = ActivateCredentialRotation::new(metadata)?;
-        let result = CommandExecution::new(&self.event_store, &activation)
-            .with_snapshot(self.snapshots())
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .execute()
+        let result = self
+            .runtime()
+            .execute(&activation)
             .await
             .map_err(|source| CredentialHandlerError::ActivateRotation { source })?;
 
@@ -784,12 +773,7 @@ where
             AppendError<EventStore>,
         >,
     > {
-        match CommandExecution::new(&self.event_store, command)
-            .with_snapshot(self.snapshots())
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .execute()
-            .await
-        {
+        match self.runtime().execute(command).await {
             Ok(_) => Ok(false),
             Err(source @ CommandError::Replay(ReplayError::InvalidSnapshot(_))) => {
                 Err(CredentialHandlerError::RequestRotation { source })
@@ -820,16 +804,11 @@ where
             AppendError<EventStore>,
         >,
     > {
-        CommandExecution::new(
-            &self.event_store,
-            &RecordCredentialRotationFailure::new(credential_ref, reason),
-        )
-        .with_snapshot(self.snapshots())
-        .with_task_runtime(TokioSnapshotTaskScheduler)
-        .execute()
-        .await
-        .map(|_| ())
-        .map_err(|source| CredentialHandlerError::RecordRotationFailure { source })
+        self.runtime()
+            .execute(&RecordCredentialRotationFailure::new(credential_ref, reason))
+            .await
+            .map(|_| ())
+            .map_err(|source| CredentialHandlerError::RecordRotationFailure { source })
     }
 }
 
@@ -866,15 +845,10 @@ where
             CredentialHandlerError::SecretRevoke { source }
         })?;
 
+        let runtime = self.runtime();
         let mut expected = stream_position;
         loop {
-            match CommandExecution::new(&self.event_store, &revoke)
-                .with_snapshot(self.snapshots())
-                .with_task_runtime(TokioSnapshotTaskScheduler)
-                .with_expected_revision(expected)
-                .execute()
-                .await
-            {
+            match runtime.execute(&revoke).with_expected_revision(expected).await {
                 Ok(result) => return Ok(result.into()),
                 Err(source @ CommandError::Replay(ReplayError::InvalidSnapshot(_))) => {
                     return Err(CredentialHandlerError::Revoke { source });
@@ -936,15 +910,11 @@ where
             }
         }
 
-        let result = CommandExecution::new(
-            &self.event_store,
-            &CompleteCredentialDestroy::new(command.credential_ref),
-        )
-        .with_snapshot(self.snapshots())
-        .with_task_runtime(TokioSnapshotTaskScheduler)
-        .execute()
-        .await
-        .map_err(|source| CredentialHandlerError::CompleteDestroy { source })?;
+        let result = self
+            .runtime()
+            .execute(&CompleteCredentialDestroy::new(command.credential_ref))
+            .await
+            .map_err(|source| CredentialHandlerError::CompleteDestroy { source })?;
 
         Ok(result.into())
     }
@@ -961,12 +931,7 @@ where
             AppendError<EventStore>,
         >,
     > {
-        match CommandExecution::new(&self.event_store, command)
-            .with_snapshot(self.snapshots())
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .execute()
-            .await
-        {
+        match self.runtime().execute(command).await {
             Ok(_) => Ok(DestroyRequestOutcome::Proceed),
             Err(source @ CommandError::Replay(ReplayError::InvalidSnapshot(_))) => {
                 Err(CredentialHandlerError::RequestDestroy { source })
@@ -1007,16 +972,11 @@ where
             AppendError<EventStore>,
         >,
     > {
-        CommandExecution::new(
-            &self.event_store,
-            &RecordCredentialDestroyFailure::new(credential_ref, reason),
-        )
-        .with_snapshot(self.snapshots())
-        .with_task_runtime(TokioSnapshotTaskScheduler)
-        .execute()
-        .await
-        .map(|_| ())
-        .map_err(|source| CredentialHandlerError::RecordDestroyFailure { source })
+        self.runtime()
+            .execute(&RecordCredentialDestroyFailure::new(credential_ref, reason))
+            .await
+            .map(|_| ())
+            .map_err(|source| CredentialHandlerError::RecordDestroyFailure { source })
     }
 }
 

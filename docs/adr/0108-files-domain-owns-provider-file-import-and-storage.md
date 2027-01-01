@@ -216,7 +216,7 @@ an automatic retry; transient retries happen before a failure is recorded
 
 ### 5. Commands are authorized by principal kind and type, carry the requester as payload, and answer the same way when they arrive again
 
-All commands run through `CommandExecution` with a caller-supplied
+All commands run through `DeciderRuntime` with a caller-supplied
 `command_id` ([ADR#0057](./0057-decider-command-nats-binding.md), section 6), and every Files command declares
 `WritePrecondition::StreamUnchanged`: the host appends the decided events
 only if the import's stream is still at the revision its replay observed
@@ -229,7 +229,7 @@ the sweeper's `AbandonFileImportAttempt`, cannot both append. The second
 fails as a write conflict, is sent again, and is decided against the attempt
 the first one closed. A weaker precondition such as `Any` would let both
 append, and an attempt would record two terminal results. The command id only makes event ids deterministic
-(`CommandExecution::with_command_id`), so a redelivered command that decides
+(`runtime.execute(&command).with_command_id(id)`), so a redelivered command that decides
 the same events again is dropped as a duplicate append. It is not a reply
 cache: a retried command is decided again against current state, which by then
 may include its own effect. Every command below is therefore written so that,

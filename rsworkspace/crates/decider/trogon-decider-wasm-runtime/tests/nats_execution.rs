@@ -11,12 +11,12 @@ use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectState, subject_current_position,
 };
 use trogon_decider_runtime::{
-    DrainableSnapshotTaskScheduler, ReadFrom, ReadSnapshotRequest, ReadStreamRequest, SnapshotCadence, SnapshotRead,
-    SnapshotTaskScheduler, StreamRead,
+    DeciderRuntime, DrainableSnapshotTaskScheduler, ReadFrom, ReadSnapshotRequest, ReadStreamRequest, SnapshotCadence,
+    SnapshotRead, SnapshotTaskScheduler, StreamRead,
 };
 use trogon_decider_wasm_runtime::{
-    OpaqueSnapshotPayload, WasmCommandError, WasmCommandExecution, WasmDeciderEngine, WasmDeciderModule,
-    WasmEngineConfig, WasmSnapshotId,
+    OpaqueSnapshotPayload, Wasm, WasmCommandError, WasmDeciderEngine, WasmDeciderModule, WasmEngineConfig,
+    WasmSnapshotId, WithSnapshotStore,
 };
 use trogon_decider_wit::host::CommandEnvelope;
 use trogon_nats::test_support::JetStreamTestServer;
@@ -152,13 +152,13 @@ async fn a_no_stream_precondition_skips_live_jetstream_replay_and_conflicts_at_a
     let module = schedules_module();
     let (_server, store) = live_store().await;
 
-    WasmCommandExecution::new(&module, &store, &create_command(WITHOUT_SNAPSHOT_SCHEDULE_ID))
-        .execute()
+    DeciderRuntime::new(&store, Wasm::new(&module))
+        .execute(&create_command(WITHOUT_SNAPSHOT_SCHEDULE_ID))
         .await
         .expect("seed schedule history in JetStream");
 
-    let Err(error) = WasmCommandExecution::new(&module, &store, &create_command(WITHOUT_SNAPSHOT_SCHEDULE_ID))
-        .execute()
+    let Err(error) = DeciderRuntime::new(&store, Wasm::new(&module))
+        .execute(&create_command(WITHOUT_SNAPSHOT_SCHEDULE_ID))
         .await
     else {
         panic!("second create unexpectedly succeeded");
@@ -173,9 +173,13 @@ async fn a_no_stream_precondition_skips_the_live_jetstream_snapshot_read_and_rep
     let (_server, store) = live_store().await;
 
     let snapshot_scheduler = DrainableSnapshotTaskScheduler::new();
-    WasmCommandExecution::new(&module, &store, &create_command(WITH_SNAPSHOT_SCHEDULE_ID))
-        .with_snapshot_store(&store, &snapshot_scheduler, SnapshotCadence::every_events(1))
-        .execute()
+    DeciderRuntime::new(&store, Wasm::new(&module))
+        .with_snapshot(WithSnapshotStore::new(
+            &store,
+            &snapshot_scheduler,
+            SnapshotCadence::every_events(1),
+        ))
+        .execute(&create_command(WITH_SNAPSHOT_SCHEDULE_ID))
         .await
         .expect("seed schedule history and snapshot in JetStream");
     snapshot_scheduler.drain().await;
@@ -190,9 +194,13 @@ async fn a_no_stream_precondition_skips_the_live_jetstream_snapshot_read_and_rep
     .expect("read seeded snapshot from JetStream");
     assert!(snapshot.snapshot.is_some());
 
-    let Err(error) = WasmCommandExecution::new(&module, &store, &create_command(WITH_SNAPSHOT_SCHEDULE_ID))
-        .with_snapshot_store(&store, &snapshot_scheduler, SnapshotCadence::Never)
-        .execute()
+    let Err(error) = DeciderRuntime::new(&store, Wasm::new(&module))
+        .with_snapshot(WithSnapshotStore::new(
+            &store,
+            &snapshot_scheduler,
+            SnapshotCadence::Never,
+        ))
+        .execute(&create_command(WITH_SNAPSHOT_SCHEDULE_ID))
         .await
     else {
         panic!("second create unexpectedly succeeded");

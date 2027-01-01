@@ -13,7 +13,7 @@ use crate::projection::{AuthoritativeRegistration, AuthoritativeRegistrationRead
 use crate::state::{EvolveError, KeyCustodyState};
 use trogon_decider::{Decider, EventPayloadError, Events, Evolve};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, CommandSuccess, ReadFrom, ReadStreamRequest, StreamAppend,
+    CommandError, CommandId, CommandSuccess, DeciderRuntime, Native, ReadFrom, ReadStreamRequest, StreamAppend,
     StreamPosition, StreamRead,
 };
 
@@ -153,9 +153,9 @@ where
         command_id: impl Into<Option<CommandId>>,
     ) -> Result<CustodyExecution, CustodyCommandError<<S as StreamRead<str>>::Error, <S as StreamAppend<str>>::Error>>
     {
-        CommandExecution::new(&self.store, command)
+        DeciderRuntime::new(&self.store, Native)
+            .execute(command)
             .with_command_id(command_id)
-            .execute()
             .await
     }
 
@@ -192,10 +192,10 @@ where
                 DecideError = KeyCustodyDecideError,
             > + Sync,
     {
-        CommandExecution::new(&self.store, command)
+        DeciderRuntime::new(&self.store, Native)
+            .execute(command)
             .with_expected_revision(expected_revision)
             .with_command_id(command_id)
-            .execute()
             .await
     }
 }

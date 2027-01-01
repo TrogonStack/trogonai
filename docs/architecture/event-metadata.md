@@ -10,7 +10,7 @@ The [decider](../glossary/decider) runtime should not derive required headers fr
 events through a generic callback. If a workflow requires a fixed header set,
 make that requirement explicit before command execution with a typed input owned
 by the application boundary, validate it there, then pass the validated
-`Headers` into `CommandExecution::with_headers`.
+`Headers` into `runtime.execute(&command).with_headers(headers)`.
 
 This keeps metadata policy close to the caller that knows why the metadata is
 mandatory, while the runtime stays responsible for execution and storage

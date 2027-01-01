@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, TimeZone, Utc};
 use trogon_decider_runtime::{
     AdmissionError, AppendFailure, AppendStreamRequest, AppendStreamResponse, AuthorizationDeniedError,
-    CommandAuthorizer, CommandError, CommandPrincipal, DecisionError, InMemoryStore, PrincipalKind, ReadFrom,
-    ReadStreamRequest, ReadStreamResponse, ReplayError, StoreError, StreamAppend, StreamRead, UnauthorizedError,
+    CommandAuthorizer, CommandError, CommandPrincipal, DeciderRuntime, DecisionError, InMemoryStore, Native,
+    PrincipalKind, ReadFrom, ReadStreamRequest, ReadStreamResponse, ReplayError, StoreError, StreamAppend, StreamRead,
+    UnauthorizedError,
 };
 use trogon_peer::{
     CallerId, CollaborationRef, Enroll, EnrollmentIdentity, InstallationId, NativeSessionId, PeerId, PeerValueError,
@@ -477,13 +478,13 @@ async fn live_connector_resume_refuses_valid_history_beyond_the_4096_event_ceili
         now(),
     )
     .unwrap();
-    trogon_decider_runtime::CommandExecution::new(&store, &heartbeat)
+    DeciderRuntime::new(&store, Native)
+        .with_authorizer(&grant)
+        .execute(&heartbeat)
         .with_principal(CommandPrincipal::new(
             PrincipalKind::Agent,
             trogon_decider_runtime::PrincipalId::new(owner().caller().as_str()).unwrap(),
         ))
-        .with_authorizer(&grant)
-        .execute()
         .await
         .unwrap();
     let before = store
@@ -1315,13 +1316,13 @@ async fn live_resume_refuses_detach_or_foreign_replacement_during_its_response_r
                 .unwrap();
                 let grant = ReloadDetachGrant(reference.clone());
                 let detach = trogon_peer::Detach::new(owner(), reference, now()).unwrap();
-                trogon_decider_runtime::CommandExecution::new(&interleaved_store, &detach)
+                DeciderRuntime::new(&interleaved_store, Native)
+                    .with_authorizer(&grant)
+                    .execute(&detach)
                     .with_principal(CommandPrincipal::new(
                         PrincipalKind::Agent,
                         trogon_decider_runtime::PrincipalId::new(owner().caller().as_str()).unwrap(),
                     ))
-                    .with_authorizer(&grant)
-                    .execute()
                     .await
                     .unwrap();
                 let concurrent = PeerService::new(interleaved_store, policy(), FixedClock(now()));

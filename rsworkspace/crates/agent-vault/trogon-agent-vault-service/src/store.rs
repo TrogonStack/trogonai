@@ -11,8 +11,8 @@ use trogon_agent_vault_domain::vault::VaultState;
 use trogon_decider::{Decider, EvolveError, Terminal};
 use trogon_decider_runtime::EventIdentity;
 use trogon_decider_runtime::{
-    AppendFailure, CommandAuthorizer, CommandExecution, CommandId, CommandPrincipal, CommandSuccess, EventDecode,
-    EventEncode, EventType, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
+    AppendFailure, CommandAuthorizer, CommandId, CommandPrincipal, CommandSuccess, DeciderRuntime, EventDecode,
+    EventEncode, EventType, Evolve, Native, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
 };
 
 use crate::constants::CONFLICT_RETRIES;
@@ -130,7 +130,7 @@ where
     C::State: Send,
     <C::State as Terminal>::Reason: Into<ServiceError>,
     C::DecideError: Refusal,
-    C::Event: EventType + EventIdentity + EventEncode + EventDecode,
+    C::Event: EventType + EventIdentity + EventEncode + EventDecode + Send,
     C::StreamId: Display + Sync,
     S: StreamRead<C::StreamId> + StreamAppend<C::StreamId>,
     crate::authorization::VaultAuthorizer: CommandAuthorizer<C>,
@@ -139,12 +139,12 @@ where
     <C::Event as EventEncode>::Error: Error + Send + Sync + 'static,
     <C::Event as EventDecode>::Error: Error + Send + Sync + 'static,
 {
-    let outcome = CommandExecution::new(store, command)
-        .with_principal(principal.clone())
+    let outcome = DeciderRuntime::new(store, Native)
         .with_authorizer(crate::authorization::VaultAuthorizer)
-        .with_command_id(command_id)
         .with_conflict_retry(CONFLICT_RETRIES)
-        .execute()
+        .execute(command)
+        .with_principal(principal.clone())
+        .with_command_id(command_id)
         .await;
     outcome.map_err(|error| {
         map_command_error(error, |append| {

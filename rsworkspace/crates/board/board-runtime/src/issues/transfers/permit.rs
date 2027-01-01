@@ -7,7 +7,7 @@ use board_domain::{
     issue_book::{IssueLocation, TransferCommand, TransferDecision, TransferIdentity, TransferLock, TransferRejection},
 };
 use trogon_decider::Decider;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 use trogonai_board_proto::v1::{ChannelPath, TransferPermit};
 
 use super::ledger::commit_transfer_at;
@@ -36,9 +36,9 @@ pub(super) fn evidence(lock: &TransferLock) -> TransferPermit {
 impl Store {
     async fn permit_command(&self, command: PermitCommand<'_>) -> Result<()> {
         let aggregate = self.aggregate(command.stream_id(), Family::Board)?;
-        match CommandExecution::new(&aggregate, &command)
+        match DeciderRuntime::new(&aggregate, Native)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-            .execute()
+            .execute(&command)
             .await
         {
             Ok(_)

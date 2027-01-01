@@ -19,8 +19,8 @@ use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, DecisionError, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ProtectedHistoryError};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError,
-    EventType, ReadFrom, ReadStreamRequest, StoreError, StreamEvent, StreamPosition, StreamRead as _,
+    CommandError, CommandId, DeciderRuntime, EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError,
+    EventType, Native, ReadFrom, ReadStreamRequest, StoreError, StreamEvent, StreamPosition, StreamRead as _,
     VerificationError, verify_recorded_event,
 };
 use trogon_identity_types::{PrincipalId as IdentityPrincipalId, SubjectPrincipalId};
@@ -484,7 +484,7 @@ impl<B, R, O, S> ConnectionPermissionAuthorities<B, R, O, S> {
 /// Service-owned writer for one protected ConnectionPermission event stream.
 pub struct ConnectionPermissionWriter<B, R, O, S> {
     reader: ConnectionPermissionReader,
-    store: JetStreamStore<ConnectionPermissionSubjects>,
+    runtime: DeciderRuntime<JetStreamStore<ConnectionPermissionSubjects>, Native>,
     subject_authority: B,
     connection_owners: R,
     owner_administration: O,
@@ -519,7 +519,7 @@ where
         let store = JetStreamStore::builder(js, events_stream, snapshots).with_subject_resolver(resolver);
         Ok(Self {
             reader,
-            store,
+            runtime: DeciderRuntime::new(store, Native),
             subject_authority: authorities.subject_binding,
             connection_owners: authorities.connection_owners,
             owner_administration: authorities.owner_administration,
@@ -614,11 +614,7 @@ where
             return Ok(revision);
         }
         let scoped_command_id = self.scoped_command_id(command_id, stream_id);
-        match CommandExecution::new(&self.store, &command)
-            .with_command_id(scoped_command_id)
-            .execute()
-            .await
-        {
+        match self.runtime.execute(&command).with_command_id(scoped_command_id).await {
             Ok(result) => Ok(result.stream_position.as_u64()),
             Err(error) => {
                 if let Some(revision) = self.recover_command(stream_id, command_id, &command, None).await? {
@@ -673,10 +669,11 @@ where
             return Ok(expected_revision);
         }
 
-        match CommandExecution::new(&self.store, &command)
+        match self
+            .runtime
+            .execute(&command)
             .with_command_id(self.scoped_command_id(command_id, stream_id))
             .with_expected_revision(Some(expected))
-            .execute()
             .await
         {
             Ok(result) => Ok(result.stream_position.as_u64()),
@@ -735,10 +732,11 @@ where
             return Ok(expected_revision);
         }
 
-        match CommandExecution::new(&self.store, &command)
+        match self
+            .runtime
+            .execute(&command)
             .with_command_id(self.scoped_command_id(command_id, stream_id))
             .with_expected_revision(Some(expected))
-            .execute()
             .await
         {
             Ok(result) => Ok(result.stream_position.as_u64()),
@@ -943,7 +941,8 @@ where
             > + Sync,
     {
         let response = self
-            .store
+            .runtime
+            .store()
             .read_stream(ReadStreamRequest {
                 stream_id,
                 from: ReadFrom::Beginning,

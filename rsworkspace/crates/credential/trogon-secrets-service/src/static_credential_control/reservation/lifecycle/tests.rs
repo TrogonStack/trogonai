@@ -1,4 +1,4 @@
-use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, Evolve as _, InMemoryStore};
+use trogon_decider_runtime::{CommandError, DeciderRuntime, DecisionError, Evolve as _, InMemoryStore, Native};
 
 use super::{
     AcceptReservation, ControlRequestPhase, ControlRequestRecord, ImportLegacyReservation, LifecycleError,
@@ -62,22 +62,18 @@ async fn expired_claim_cannot_settle_after_takeover() {
         snapshot(ControlRequestPhase::Accepted, ReservationState::Accepted),
     )
     .expect("valid reservation command");
-    CommandExecution::new(&store, &acceptance)
-        .execute()
-        .await
-        .expect("accept");
-    CommandExecution::new(&store, &claim(stream_id, b"first-owner", 100))
-        .execute()
+    let runtime = DeciderRuntime::new(&store, Native);
+    runtime.execute(&acceptance).await.expect("accept");
+    runtime
+        .execute(&claim(stream_id, b"first-owner", 100))
         .await
         .expect("claim");
     assert!(matches!(
-        CommandExecution::new(&store, &claim(stream_id, b"second-owner", 129))
-            .execute()
-            .await,
+        runtime.execute(&claim(stream_id, b"second-owner", 129)).await,
         Err(CommandError::Decision(DecisionError::Rejected(LifecycleError::Busy)))
     ));
-    CommandExecution::new(&store, &claim(stream_id, b"second-owner", 130))
-        .execute()
+    runtime
+        .execute(&claim(stream_id, b"second-owner", 130))
         .await
         .expect("take over at expiry");
 
@@ -94,7 +90,7 @@ async fn expired_claim_cannot_settle_after_takeover() {
     )
     .expect("valid reservation command");
     assert!(matches!(
-        CommandExecution::new(&store, &stale_settlement).execute().await,
+        runtime.execute(&stale_settlement).await,
         Err(CommandError::Decision(DecisionError::Rejected(
             LifecycleError::OwnerMismatch
         )))
@@ -107,10 +103,7 @@ async fn expired_claim_cannot_settle_after_takeover() {
         },
     )
     .expect("valid reservation command");
-    let execution = CommandExecution::new(&store, &settlement)
-        .execute()
-        .await
-        .expect("settle");
+    let execution = runtime.execute(&settlement).await.expect("settle");
     assert_eq!(
         execution.terminal_reason,
         Some(StaticCredentialReservationTerminalReason::Committed)
@@ -130,7 +123,8 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
         snapshot(ControlRequestPhase::Committed, ReservationState::Settled),
     )
     .expect("valid reservation command");
-    let recorded = CommandExecution::new(&store, &import).execute().await.expect("import");
+    let runtime = DeciderRuntime::new(&store, Native);
+    let recorded = runtime.execute(&import).await.expect("import");
     assert_eq!(recorded.state.present(), Some(&import.snapshot));
     assert_eq!(
         recorded.terminal_reason,
@@ -138,7 +132,7 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
     );
     let reclaim = claim(stream_id, b"later-owner", 100);
     assert!(matches!(
-        CommandExecution::new(&store, &reclaim).execute().await,
+        runtime.execute(&reclaim).await,
         Err(CommandError::Decision(DecisionError::Terminal {
             state,
             reason: StaticCredentialReservationTerminalReason::Committed,
@@ -146,5 +140,5 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
     ));
     let event = LifecycleEvent::Updated(Box::new(reclaim.transition));
     assert_eq!(recorded.state.evolve(&event), Err(LifecycleError::Settled));
-    assert!(CommandExecution::new(&store, &import).execute().await.is_err());
+    assert!(runtime.execute(&import).await.is_err());
 }

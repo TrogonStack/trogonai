@@ -5,22 +5,40 @@ use std::sync::{
 };
 
 use async_nats::jetstream::kv;
-use trogon_decider::{Decider, SnapshotRestoreError, StateSnapshot};
+use trogon_decider::{SnapshotRestoreError, StateSnapshot};
 use trogon_decider_runtime::{
-    CommandExecution, DiscardAndReplaySnapshotFailure, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse,
+    DeciderRuntime, DiscardAndReplaySnapshotFailure, Native, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse,
     ReplayChunkSize, Snapshot, SnapshotCadence, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotRead,
     SnapshotType, SnapshotWrite, Snapshots, StreamPosition, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
     WriteSnapshotResponse,
     snapshot::{EncodedSnapshot, decode_snapshot},
 };
-use trogon_std::UuidV7Generator;
 
 use crate::Store;
 
 mod constants;
-pub(super) use constants::{PAGE, SNAPSHOT_CADENCE};
-type CommandSnapshots<'a> =
-    Snapshots<'a, AggregateSnapshot, SnapshotCadence, TokioSnapshotTaskScheduler, DiscardAndReplaySnapshotFailure>;
+pub(super) use constants::PAGE;
+
+pub(super) type SnapshotRuntime<'a, E, S> = DeciderRuntime<
+    &'a E,
+    Native,
+    Snapshots<'a, S, SnapshotCadence, TokioSnapshotTaskScheduler, DiscardAndReplaySnapshotFailure>,
+>;
+
+fn snapshot_runtime<'a, E, S>(events: &'a E, snapshots: &'a S) -> SnapshotRuntime<'a, E, S> {
+    DeciderRuntime::new(events, Native)
+        .with_snapshot(Snapshots::new(snapshots, constants::SNAPSHOT_CADENCE))
+        .with_task_runtime(TokioSnapshotTaskScheduler)
+        .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
+}
+
+pub(super) fn paged_runtime<'a, E, S>(events: &'a E, snapshots: &'a S) -> SnapshotRuntime<'a, E, S> {
+    snapshot_runtime(events, snapshots).with_replay_chunk_size(ReplayChunkSize::new(PAGE))
+}
+
+pub(super) fn tenant_runtime<S>(store: &S) -> SnapshotRuntime<'_, S, S> {
+    snapshot_runtime(store, store).with_conflict_retry(constants::TENANT_RETRIES)
+}
 
 /// A single load and its possible deferred write share the observed KV revision.
 #[derive(Clone)]
@@ -41,16 +59,8 @@ impl Store {
 }
 
 impl AggregateSnapshot {
-    pub(super) fn command<'a, E, C: Decider<StreamId = str>>(
-        &'a self,
-        adapter: &'a E,
-        command: &'a C,
-    ) -> CommandExecution<'a, E, C, CommandSnapshots<'a>, UuidV7Generator> {
-        CommandExecution::new(adapter, command)
-            .with_snapshot(Snapshots::new(self, SNAPSHOT_CADENCE))
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-            .with_replay_chunk_size(ReplayChunkSize::new(PAGE))
+    pub(super) fn runtime<'a, E>(&'a self, adapter: &'a E) -> SnapshotRuntime<'a, E, Self> {
+        paged_runtime(adapter, self)
     }
 
     fn key(&self, id: &str) -> String {

@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, CommandId, DecisionError,
+    AppendStreamRequest, AppendStreamResponse, CommandError, CommandId, DeciderRuntime, DecisionError, Native,
     ReadStreamRequest, ReadStreamResponse, StoreError, StreamAppend, StreamRead,
     stream::{AppendRecoveryError, recover_append},
 };
@@ -82,9 +82,9 @@ where
         }
         let recorded_at = DateTime::<Utc>::from(self.clock.system_time());
         let command = RecordScheduleOccurrence::new(schedule_id.clone(), wakeup.occurrence_at(), recorded_at);
-        match CommandExecution::new(&store, &command)
+        match DeciderRuntime::new(&store, Native)
+            .execute(&command)
             .with_command_id(command_id)
-            .execute()
             .await
         {
             Ok(result) => Ok(RRuleWakeupOutcome::Recorded {

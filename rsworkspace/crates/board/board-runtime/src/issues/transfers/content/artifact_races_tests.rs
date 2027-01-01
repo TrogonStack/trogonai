@@ -4,7 +4,7 @@ use board_domain::artifact::{
     task_outputs::{SaveTaskOutputs, SaveTaskOutputsError},
 };
 use tokio::sync::Barrier;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 
 use crate::{Family, Store, test_support::Server};
 
@@ -13,11 +13,12 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await?;
     let board = "brd_01jd0000000000000000000060";
+    let runtime = DeciderRuntime::new(store.aggregate(board, Family::Artifacts)?, Native)
+        .with_conflict_retry(ConflictRetryLimit::try_new(16)?);
     for (issue, outputs) in [
         ("iss_01jd0000000000000000000060", false),
         ("iss_01jd0000000000000000000061", true),
     ] {
-        let adapter = store.aggregate(board, Family::Artifacts)?;
         let stream = format!("artifacts-{issue}");
         let value = NewArtifact {
             kind: ArtifactKind::Generic,
@@ -40,11 +41,7 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
                     1,
                     vec![("art_00000000000000000000000001".into(), value)],
                 )?;
-                match CommandExecution::new(&adapter, &cmd)
-                    .with_conflict_retry(ConflictRetryLimit::try_new(16)?)
-                    .execute()
-                    .await
-                {
+                match runtime.execute(&cmd).await {
                     Ok(_) => Ok(true),
                     Err(CommandError::Decision(DecisionError::Rejected(SaveTaskOutputsError::Artifact(
                         ArtifactError::TransferFenceConflict,
@@ -60,11 +57,7 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
                     1,
                     None,
                 )?;
-                match CommandExecution::new(&adapter, &cmd)
-                    .with_conflict_retry(ConflictRetryLimit::try_new(16)?)
-                    .execute()
-                    .await
-                {
+                match runtime.execute(&cmd).await {
                     Ok(_) => Ok(true),
                     Err(CommandError::Decision(DecisionError::Rejected(ArtifactError::TransferFenceConflict))) => {
                         Ok(false)

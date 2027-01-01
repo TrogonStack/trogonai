@@ -13,7 +13,7 @@ pub use board_domain::github_automation::{
 
 use anyhow::Result;
 use board_domain::github_automation::{GitHubAutomationCommand, GitHubAutomationEvent};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 
 use crate::Store;
 
@@ -76,9 +76,10 @@ impl Store {
         let store = self.github_automation.store()?;
         let command = GitHubAutomationCommand::new(board, intent)?;
         let result = Box::pin(
-            CommandExecution::new(&store, &command)
+            DeciderRuntime::new(&store, Native)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute(),
+                .execute(&command)
+                .into_future(),
         )
         .await;
         match result {

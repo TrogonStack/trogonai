@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use buffa::{Message as _, MessageField, MessageName as _};
 use trogon_decider_runtime::{
-    Active, AdmissionError, AppendFailure, CommandError, CommandExecution, CommandId, Decider, Decision, DecisionError,
-    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom,
+    Active, AdmissionError, AppendFailure, CommandError, CommandId, Decider, DeciderRuntime, Decision, DecisionError,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, Native, ReadFrom,
     ReadStreamRequest, StoreError, StreamAppend, StreamPosition, StreamRead, Terminal, TerminalCheck,
     WritePrecondition,
 };
@@ -185,9 +185,9 @@ impl InitializeEgressHistory {
         store: &S,
         command_id: CommandId,
     ) -> Result<StreamPosition, EgressPermissionDispatchError> {
-        match CommandExecution::new(store, self)
+        match DeciderRuntime::new(store, Native)
+            .execute(self)
             .with_command_id(command_id)
-            .execute()
             .await
         {
             Ok(result) => Ok(result.stream_position),
@@ -224,7 +224,7 @@ impl Decider for InitializeEgressHistory {
 }
 
 /// Replaces or clears the permission while retaining its genesis receipt.
-/// Dispatch supplies the original expected stream revision to CommandExecution.
+/// Dispatch supplies the original expected stream revision to the Decider runtime.
 pub struct ChangeEgressHistory {
     subject: Subject,
     subject_wire: PolicySubject,
@@ -266,10 +266,10 @@ impl ChangeEgressHistory {
         command_id: CommandId,
         expected_revision: StreamPosition,
     ) -> Result<StreamPosition, EgressPermissionDispatchError> {
-        match CommandExecution::new(store, self)
+        match DeciderRuntime::new(store, Native)
+            .execute(self)
             .with_command_id(command_id)
             .with_expected_revision(expected_revision)
-            .execute()
             .await
         {
             Ok(result) => Ok(result.stream_position),

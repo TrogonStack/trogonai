@@ -10,14 +10,13 @@ date: 2026-07-15
 ## Context
 
 `trogon_decider_wasm_runtime::engine::WasmDeciderEngine::new_store` creates a
-fresh `wasmtime::Store<GuestState>` for every [command](../glossary/command) execution, with a fixed
+fresh `wasmtime::Store<GuestState>` for each [command](../glossary/command) attempt, with a fixed
 per-store memory ceiling (`DEFAULT_MAX_MEMORY_BYTES`, 64 MiB) and a [fuel](../glossary/fuel)
-budget consumed per guest export call. `WasmCommandExecution::execute` calls
-`engine.new_store()` unconditionally on every execution, with no check on how
-many stores already exist concurrently. The
-per-store limiter bounds one store's worst case; it says nothing about how
-many worst cases can exist at once. A burst of concurrent [WASM](../glossary/wasm)-routed
-commands can pin `N x 64 MiB` of linear memory well before any individual
+budget consumed per guest export call. Before admission control, the WASM
+adapter called `engine.new_store()` without checking how many stores already
+existed concurrently. The per-store limiter bounds one store's worst case.
+It places no limit on how many stores can run at once. A burst of concurrent
+[WASM](../glossary/wasm) commands can pin `N x 64 MiB` of linear memory well before any individual
 guest ever hits its own limiter.
 
 `DeciderRegistry` routes command types to an `Arc<WasmDeciderModule>` and is,
@@ -25,20 +24,17 @@ by its own doc comment, "built once at startup... shared read-only across
 command executions" -- it holds no state about in-flight work and has no
 natural place to track or reject on load.
 
-The native path is equally unbounded: nothing in
-`trogon_decider_runtime::execution::CommandExecution::execute` gates how many
-concurrent executions run against the same event store. Every command
-execution, native or WASM, is accepted and run immediately, with no host-level
-mechanism to shed load when concurrency spikes.
+The native path also lacked a concurrency bound. Hosts needed a way to shed
+load before new commands could consume resources on either path.
 
 ## Decision
 
 ### 1. A configurable admission limiter at the execution layer
 
-Introduce a `CommandAdmission`-shaped hook (a bounded-concurrency permit,
-semaphore-shaped) acquired at the top of `CommandExecution::execute` and
-`WasmCommandExecution::execute`, released on completion (RAII permit), before
-any I/O or [wasmtime](../glossary/wasmtime) work begins.
+Configure `CommandAdmission` on `DeciderRuntime` with `with_admission`.
+When the caller awaits `runtime.execute(&command)`, the runtime acquires
+one permit before any I/O or [wasmtime](../glossary/wasmtime) work begins.
+The invocation holds that permit across retries and releases it on completion.
 
 The hook is a **seam, not a policy**. The shared crates own the trait, the
 `AdmissionLimit` value object, the `OverloadedError` rejection, and one
@@ -48,9 +44,8 @@ worth choosing is `admission_limit x max_memory_bytes` against a specific
 host's memory budget, which is a deployment fact and not a property of any
 decider.
 
-Admission is therefore **opt-in and no-op by default** (Open Question 2,
-resolved): the hook is a type parameter on the execution builder defaulting
-to a no-op that admits unconditionally, so an execution nobody configured
+Admission is **opt-in and no-op by default**. The runtime's admission
+type parameter defaults to `WithoutAdmission`. An unconfigured runtime
 carries no limiter, no counter, and no runtime branch. Mandatory-on was
 rejected because it forces the crate to invent the one number it has no basis
 to invent, and because it would change the runtime behavior of every existing
@@ -77,10 +72,9 @@ already funnel every command through.
 
 ### 2. A distinguishable overloaded/retry error
 
-Add an `Overloaded` variant to `CommandError` and `WasmCommandError`,
-parallel to the existing phase-tagged variants (`Decide`, `Evolve`,
-`ReadStream`, `Append`, and so on). A caller can pattern-match it apart from
-a domain rejection (`Decide`) or an infrastructure failure (`Append`) and
+Return `CommandError::Admission(AdmissionError::Overloaded(_))` for native
+commands and `WasmCommandError::Overloaded(_)` for WASM. A caller can
+distinguish overload from a domain rejection or an append failure and
 translate it into a retry-with-backoff or a shed-load response. Rejection is
 immediate, not queued: an admission limiter that queues without a bound just
 relocates the same memory pressure into the queue and trades a fast,
@@ -116,8 +110,8 @@ stay independently testable.
 Rejected as the sole location. The engine is process-global and per-module; a
 limiter placed only there cannot distinguish "no room for any WASM command"
 from "no room for this specific command type," and it does nothing for the
-native `CommandExecution` path, which is not wasmtime-based and needs the
-same protection. An engine-scoped limiter remains a reasonable additional
+native `DeciderRuntime` path, which needs the same protection without
+depending on Wasmtime. An engine-scoped limiter remains a reasonable additional
 layer specifically for guest store count, but not a replacement for a limiter
 at the execution layer that covers both paths uniformly.
 
@@ -175,7 +169,7 @@ operational concerns injected by the caller.
    policy and its sizing stay with the consumer. See the consumer-boundary
    alternative above for the rebuttal.
 2. **Default behavior.** Resolved: opt-in, no-op by default, as a defaulted
-   type parameter on the execution builder. See the Decision above.
+   type parameter on the runtime. See the Decision above.
 
 Both readings of question 2 were source-breaking for exhaustive matches on
 `CommandError`/`WasmCommandError`, and the accepted one still is. That cost

@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
-use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, Headers};
+use trogon_decider_runtime::{CommandError, DeciderRuntime, DecisionError, Headers, Native};
 use trogonai_board_coordination_proto::tasks::v1::{self, __buffa::oneof::task_claim_event::Event};
 
 use super::{ClaimNext, Claimant, TaskQueue, clock_ms};
@@ -218,9 +218,9 @@ impl TaskQueue<'_> {
         };
         let command = OpenTaskClaim::new(id.into(), opening(req), candidate)?;
         let adapter = self.store.aggregate(board, Family::TaskClaim)?;
-        match CommandExecution::new(&adapter, &command)
+        match DeciderRuntime::new(&adapter, Native)
+            .execute(&command)
             .with_headers(Headers::from_entries([("board", board)])?)
-            .execute()
             .await
         {
             Ok(_) => Ok(true),
@@ -253,9 +253,9 @@ impl TaskQueue<'_> {
             transition: transition.into(),
         };
         let adapter = self.store.aggregate(board, Family::TaskClaim)?;
-        if let Err(error) = CommandExecution::new(&adapter, &command)
+        if let Err(error) = DeciderRuntime::new(&adapter, Native)
+            .execute(&command)
             .with_headers(Headers::from_entries([("board", board)])?)
-            .execute()
             .await
         {
             if let CommandError::Decision(DecisionError::Terminal {

@@ -7,7 +7,7 @@ use board_domain::attachment_upload::{
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::{fs::File, io::AsyncSeekExt};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 use trogonai_board_threads_proto::uploads::v1;
 
 use super::{
@@ -78,9 +78,10 @@ impl Store {
     async fn run_upload(&self, command: &UploadCommand) -> Result<Result<(), UploadError>> {
         let store = self.uploads.store()?;
         let result = Box::pin(
-            CommandExecution::new(&store, command)
+            DeciderRuntime::new(&store, Native)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute(),
+                .execute(command)
+                .into_future(),
         )
         .await;
         match result {

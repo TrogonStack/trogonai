@@ -17,7 +17,7 @@ use sha2::{Digest as _, Sha256};
 use tokio_util::sync::CancellationToken;
 use trogon_credential_domain::{CredentialOwnerId, CredentialVersion};
 use trogon_decider_nats::JetStreamStore;
-use trogon_decider_runtime::CommandExecution;
+use trogon_decider_runtime::{DeciderRuntime, Native};
 use trogon_key_management::{
     KeyAdmission, KeyAdmissionView, KeyBackendLifecycle, KeyBinding, KeyCapability, KeyOperationError, KeyPurpose,
     KeyRef, KeyState, TenantId,
@@ -823,8 +823,8 @@ async fn promote(
         },
     )
     .map_err(|_| ())?;
-    CommandExecution::new(history.inner(), &command)
-        .execute()
+    DeciderRuntime::new(history.inner(), Native)
+        .execute(&command)
         .await
         .map_err(|_| ())?;
     Ok(())

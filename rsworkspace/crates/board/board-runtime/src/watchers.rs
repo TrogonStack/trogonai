@@ -27,7 +27,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Mutex;
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::ensure_stream;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 pub use worker::RetryPolicy;
 
 /// One watcher lane step and what it needs to run its command.
@@ -67,7 +67,7 @@ pub struct Watchers {
     reactor: ProcessManager,
     /// How long a step holds a delivery before another worker may take it over.
     attempt_lease: Duration,
-    dead_letters: Journal,
+    dead_letters: DeciderRuntime<Journal, Native>,
     egress: Egress,
     audit: Option<Arc<audit::WatcherAudit>>,
     registrations: Arc<Mutex<Registrations>>,
@@ -97,7 +97,8 @@ impl Watchers {
             store: store.clone(),
             reactor: ProcessManager::open(store, ReactorKind::Watchers).await?,
             attempt_lease: ATTEMPT_LEASE,
-            dead_letters: Journal::new(store.js.clone(), dead_letters, DEAD_LETTER_STREAM),
+            dead_letters: DeciderRuntime::new(Journal::new(store.js.clone(), dead_letters, DEAD_LETTER_STREAM), Native)
+                .with_conflict_retry(ConflictRetryLimit::try_new(DEAD_LETTER_RETRIES)?),
             egress,
             audit: None,
             registrations: Default::default(),
@@ -478,9 +479,7 @@ impl Watchers {
 
     /// Records a dead letter once per delivery id, however often a step retries it.
     async fn dead_letter(&self, command: DeadLetterDelivery) -> Result<()> {
-        let execution = CommandExecution::new(&self.dead_letters, &command)
-            .with_conflict_retry(ConflictRetryLimit::try_new(DEAD_LETTER_RETRIES)?);
-        match Box::pin(execution.execute()).await {
+        match Box::pin(self.dead_letters.execute(&command).into_future()).await {
             Ok(_)
             | Err(CommandError::Decision(DecisionError::Rejected(DeadLetterDecideError::AlreadyDeadLettered))) => {
                 Ok(())

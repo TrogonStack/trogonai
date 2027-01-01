@@ -22,8 +22,8 @@ use trogon_decider_nats::{
     SubjectState, ensure_stream, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, CommandSuccess, EventId, ReadFrom, ReadStreamRequest, StreamAppend,
-    StreamPosition, StreamRead,
+    CommandError, CommandId, CommandSuccess, DeciderRuntime, EventId, Native, ReadFrom, ReadStreamRequest,
+    StreamAppend, StreamPosition, StreamRead,
 };
 use trogon_key_management::{
     KeyAdmissionView, KeyOperationError, KeyPurpose, KeyRef, KeyUsage, KeyUseDenialReason, TenantId,
@@ -487,9 +487,9 @@ where
             initial_only: true,
             ..command.clone()
         };
-        CommandExecution::new(&self.store, &command)
+        DeciderRuntime::new(&self.store, Native)
+            .execute(&command)
             .with_command_id(command_id)
-            .execute()
             .await
     }
 
@@ -515,10 +515,10 @@ where
         DefaultKeyExecution,
         DefaultKeyCommandError<<S as StreamRead<str>>::Error, <S as StreamAppend<str>>::Error>,
     > {
-        CommandExecution::new(&self.store, command)
+        DeciderRuntime::new(&self.store, Native)
+            .execute(command)
             .with_expected_revision(expected_revision)
             .with_command_id(command_id)
-            .execute()
             .await
     }
 }

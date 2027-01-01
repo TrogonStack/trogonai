@@ -299,11 +299,17 @@ impl Store {
         };
         let adapter = self.aggregate(board, Family::Issues)?;
         let snapshots = self.snapshot(board);
-        let execution = snapshots
-            .command(&adapter, &command)
-            .with_headers(Headers::from_entries([("actor", caller.actor())])?)
+        let runtime = snapshots
+            .runtime(&adapter)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
-        match Box::pin(execution.execute()).await {
+        match Box::pin(
+            runtime
+                .execute(&command)
+                .with_headers(Headers::from_entries([("actor", caller.actor())])?)
+                .into_future(),
+        )
+        .await
+        {
             Ok(result) => Ok(result.state.workflow),
             Err(CommandError::Decision(DecisionError::Rejected(WorkflowMutationError::Workflow(error)))) => {
                 Err(error.into())

@@ -186,7 +186,7 @@ impl DeciderRegistryBuilder {
 /// command `v2` executes against a stream `v1` had already snapshotted reads
 /// the snapshot store under `v2`'s id, finds nothing, and falls back to a
 /// full replay of that stream's history from the beginning (the same
-/// fallback `execution::WasmCommandExecution` already takes for a stream
+/// fallback `Wasm` already takes for a stream
 /// that was never snapshotted at all). That replay reconstructs the exact
 /// same guest state a snapshot would have, only cold: every prior event is
 /// read and replayed once more instead of resuming from a saved position.

@@ -35,8 +35,8 @@ use trogon_decider_nats_server::{
     CommandEndpoint, CommandEndpointError, CommandRequest, FaultClass, TenantPosition, status,
 };
 use trogon_decider_runtime::{
-    AdmissionError, CommandError, CommandExecution, CommandPrincipal, DecisionError, EventEncode, EventId, EventType,
-    Headers, StoreError, StreamPosition,
+    AdmissionError, CommandError, CommandPrincipal, DeciderRuntime, DecisionError, EventEncode, EventId, EventType,
+    Headers, Native, StoreError, StreamPosition,
 };
 use trogon_scheduler_domain::{CommandWireError, ScheduleState, ScheduleTerminalReason};
 use trogonai_base_proto::google::rpc::Status;
@@ -239,13 +239,13 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
                 &history.digest,
             )
             .map_err(|error| status::faulted(FaultClass::Internal, &error))?;
-        let outcome = CommandExecution::new(&history, &command)
-            .with_principal(principal)
+        let outcome = DeciderRuntime::new(&history, Native)
             .with_authorizer(&self.policy)
+            .execute(&command)
+            .with_principal(principal)
             .with_expected_revision(input.expected_revision())
             .with_headers(metadata)
             .with_command_id(history.command_id)
-            .execute()
             .await;
 
         let result = match outcome {

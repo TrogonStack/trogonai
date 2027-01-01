@@ -6,9 +6,9 @@ use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
 use trogon_decider_runtime::{
-    AppendStreamRequest, CommandError, CommandExecution, Decider, Decision, DiscardAndReplaySnapshotFailure, Event,
+    AppendStreamRequest, CommandError, Decider, DeciderRuntime, Decision, DiscardAndReplaySnapshotFailure, Event,
     EventData, EventDecode, EventEncode, EventId, EventIdentity, EventType, Evolve, Headers,
-    ImmediateSnapshotTaskScheduler, InMemoryStore, InvalidSnapshotTypeNameError, ReadSnapshotRequest,
+    ImmediateSnapshotTaskScheduler, InMemoryStore, InvalidSnapshotTypeNameError, Native, ReadSnapshotRequest,
     ReadSnapshotResponse, ReplayError, ReplayLimit, Snapshot, SnapshotCadence, SnapshotPayloadData,
     SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotRead, SnapshotType, SnapshotTypeName, SnapshotWrite,
     Snapshots, StateSnapshot, StoreError, StreamAppend, StreamAppendError, StreamPosition, StreamWritePrecondition,
@@ -190,13 +190,13 @@ async fn restores_payload_and_replays_suffix_before_persisting_the_next_payload(
         .await
         .unwrap();
 
+    let runtime = DeciderRuntime::new(&store, Native)
+        .with_snapshot(Snapshots::new(&store, SnapshotCadence::EveryEvents(NonZeroU64::MIN)))
+        .with_task_runtime(ImmediateSnapshotTaskScheduler)
+        .with_replay_limit(ReplayLimit::new(NonZeroU64::MIN));
     for (amount, expected_total, expected_position) in [(5, 38, 3), (7, 45, 4)] {
         let command = Add { amount };
-        let execution = CommandExecution::new(&store, &command)
-            .with_snapshot(Snapshots::new(&store, SnapshotCadence::EveryEvents(NonZeroU64::MIN)))
-            .with_task_runtime(ImmediateSnapshotTaskScheduler)
-            .with_replay_limit(ReplayLimit::new(NonZeroU64::MIN))
-            .execute();
+        let execution = runtime.execute(&command).into_future();
         assert_send(&execution);
         let result = execution.await.unwrap();
 
@@ -254,18 +254,18 @@ async fn invalid_snapshot_at_stream_head_fails_before_append_and_can_be_rebuilt(
     let store = store_with_invalid_snapshot().await;
     let command = Add { amount: 5 };
     let execution = || {
-        CommandExecution::new(&store, &command)
+        DeciderRuntime::new(&store, Native)
             .with_snapshot(Snapshots::new(&store, SnapshotCadence::EveryEvents(NonZeroU64::MAX)))
             .with_task_runtime(ImmediateSnapshotTaskScheduler)
     };
     assert!(matches!(
-        execution().execute().await,
+        execution().execute(&command).await,
         Err(CommandError::Replay(ReplayError::InvalidSnapshot(InvalidTotalError(3))))
     ));
 
     let recovered = execution()
         .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-        .execute()
+        .execute(&command)
         .await
         .unwrap();
     assert_eq!(recovered.stream_position.as_u64(), 2);
@@ -280,11 +280,11 @@ async fn invalid_snapshot_at_stream_head_fails_before_append_and_can_be_rebuilt(
 async fn never_cadence_allows_recovery_without_repairing_an_invalid_snapshot() {
     let store = store_with_invalid_snapshot().await;
     let before = read_counter_snapshot(&store).await;
-    let recovered = CommandExecution::new(&store, &Add { amount: 5 })
+    let recovered = DeciderRuntime::new(&store, Native)
         .with_snapshot(Snapshots::new(&store, SnapshotCadence::Never))
         .with_task_runtime(ImmediateSnapshotTaskScheduler)
         .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-        .execute()
+        .execute(&Add { amount: 5 })
         .await
         .unwrap();
 
@@ -306,12 +306,12 @@ async fn a_failed_append_does_not_repair_an_invalid_snapshot() {
         .await
         .unwrap();
 
-    let result = CommandExecution::new(&store, &Add { amount: 5 })
+    let result = DeciderRuntime::new(&store, Native)
         .with_snapshot(Snapshots::new(&store, SnapshotCadence::every_events(1)))
         .with_task_runtime(ImmediateSnapshotTaskScheduler)
         .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
+        .execute(&Add { amount: 5 })
         .with_expected_revision(before.position)
-        .execute()
         .await;
     assert!(matches!(
         result,

@@ -15,7 +15,7 @@ use board_domain::project::{
     ProjectIntent, ProjectLifecycle, ProjectMembership, ProjectMilestone, ProjectProgress, ProjectState,
 };
 use std::collections::BTreeMap;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 
 pub use board_domain::project::{
     PROJECT_CALCULATION_SCOPE_VISIBLE_MEMBERS, ProjectHealth as Health, ProjectLifecycle as Lifecycle,
@@ -87,9 +87,10 @@ impl Store {
         let command = ProjectCommand::try_from(input)?;
         let store = self.tenant_store().projects.store()?;
         let result = Box::pin(
-            CommandExecution::new(&store, &command)
+            DeciderRuntime::new(&store, Native)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute(),
+                .execute(&command)
+                .into_future(),
         )
         .await;
         match result {

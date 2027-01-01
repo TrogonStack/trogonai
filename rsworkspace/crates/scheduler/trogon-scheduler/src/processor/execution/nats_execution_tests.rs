@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_nats::jetstream::{self, AckKind, consumer, stream};
 use chrono::{Duration as ChronoDuration, SecondsFormat, Timelike, Utc};
 use futures::StreamExt;
-use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{DeciderRuntime, Native, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_nats::jetstream::JetStreamSubjectPurger;
 use trogon_std::{NowV7, UuidV7Generator};
 
@@ -208,8 +208,8 @@ async fn create_command_event_is_processed_into_a_live_execution_schedule() {
         .expect("initial purge");
 
     let command = create_schedule(id.clone());
-    let result = CommandExecution::new(&store, &command)
-        .execute()
+    let result = DeciderRuntime::new(&store, Native)
+        .execute(&command)
         .await
         .expect("create command writes event");
     assert_eq!(result.events.len(), 1);
@@ -296,8 +296,8 @@ async fn rrule_command_event_is_processed_and_continued_against_live_nats() {
         .expect("create wakeup consumer");
 
     let command = create_rrule_schedule(id.clone(), &first_occurrence_text, "FREQ=SECONDLY;INTERVAL=2;COUNT=2");
-    let result = CommandExecution::new(&store, &command)
-        .execute()
+    let result = DeciderRuntime::new(&store, Native)
+        .execute(&command)
         .await
         .expect("create command writes event");
     assert_eq!(result.events.len(), 1);
@@ -584,7 +584,7 @@ async fn every_kind_delivers_its_recorded_slot_on_first_delivery_and_redelivery(
             schedule,
             ..create_schedule(id.clone())
         };
-        CommandExecution::new(&store, &command).execute().await.unwrap();
+        DeciderRuntime::new(&store, Native).execute(&command).await.unwrap();
         let history = || {
             store.read_stream(ReadStreamRequest {
                 stream_id: &id,
