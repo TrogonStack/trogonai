@@ -959,6 +959,20 @@ fn detaching_worker_routes_retires_them_and_refuses_the_next_one() {
 }
 
 #[test]
+fn an_oversized_grant_offer_cannot_register_a_pending_review() {
+    let registry = Registry::new(FakePersistence::default());
+    let waiter = FakeWaiter::waiting_on(51);
+    waiter.review_pending.set(true);
+    let request = PermissionRequest::new(51, "write_file").unwrap();
+    let mut registration = tool_registration(&request, &waiter);
+    registration.grants = vec![SessionGrant::new("write_file", "/w/note.txt"); AdmissionGrants::MAX_ITEMS + 1];
+    let result = futures_executor::block_on(registry.register_tool(&Tracer::disabled(), registration));
+    assert_eq!(result, Err(RegistryError::CommitFailed));
+    assert!(registry.persistence().held().registered.is_empty());
+    assert!(registry.pending_routes(0, 8).routes.is_empty());
+}
+
+#[test]
 fn a_pending_grant_review_rejects_always_without_consuming_the_route() {
     futures_executor::block_on(async {
         let tracer = Tracer::disabled();

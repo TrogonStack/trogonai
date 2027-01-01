@@ -440,6 +440,16 @@ fn grant_review_survives_reload_and_cannot_be_stripped_from_an_offer() {
     let encoded = encode(&record).unwrap();
     let restored = decode(encoded.as_bytes()).unwrap();
     assert!(restored.approvals()[0].subject.requires_grant_review());
+    let grants = restored.approvals()[0].subject.admission_grants().unwrap();
+    assert!(!grants.is_empty());
+    assert_eq!(grants.len(), 1);
+    let mut oversized: Value = serde_json::from_slice(&encode_transport(&restored).unwrap()).unwrap();
+    let offered = &mut oversized["ledger"]["approvals"][0]["grants"];
+    *offered = Value::Array(vec![offered[0].clone(); AdmissionGrants::MAX_ITEMS + 1]);
+    assert_eq!(
+        decode_transport(&serde_json::to_vec(&oversized).unwrap(), &session("child")).unwrap_err(),
+        LoadError::Invalid
+    );
     for replacement in [
         "",
         r#""requires_grant_review":false,"#,
