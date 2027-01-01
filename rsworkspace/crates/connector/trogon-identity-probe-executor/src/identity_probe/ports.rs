@@ -1,8 +1,9 @@
 use std::future::Future;
 use std::time::SystemTime;
 
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
-    AuditCorrelationId, AuthorizationAttemptRef, ConnectorReleaseRef, Issuer,
+    AuditCorrelationId, AuthorizationAttemptRef, ConnectionId, ConnectorReleaseRef, Issuer, PrincipalId,
 };
 use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
@@ -13,6 +14,14 @@ use trogonai_secrets_exchange_proto::v1alpha1::{
 use super::profile::IdentityQuery;
 use trogon_connector_control::authorization_attempts::{AccountIdentity, IdentityError, IdentityProbeRequest};
 
+/// Non-secret attribution derived from the authoritative attempt and its target.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IdentityProbeAuditContext {
+    pub tenant: NodeId,
+    pub initiating_principal: PrincipalId,
+    pub connection_id: ConnectionId,
+}
+
 /// Live facts for one registered identity-probe worker and its exact attempt.
 ///
 /// Implementations must derive these from authoritative worker, attempt,
@@ -22,6 +31,7 @@ use trogon_connector_control::authorization_attempts::{AccountIdentity, Identity
 pub struct AuthorizedIdentityProbe {
     pub worker_id: String,
     pub worker_xkey: String,
+    pub audit: IdentityProbeAuditContext,
     pub attempt_ref: AuthorizationAttemptRef,
     pub staged_bundle_ref: SecretVersionRef,
     pub connector_release: ConnectorRelease,
@@ -42,6 +52,8 @@ pub trait IdentityProbeAuthority: Send + Sync + 'static {
 /// The non-secret audit record that must be durably accepted before resolve.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IdentityProbeAuditRequest {
+    pub context: IdentityProbeAuditContext,
+    pub accepted_at: SystemTime,
     pub worker_id: String,
     pub attempt_ref: AuthorizationAttemptRef,
     pub staged_bundle_ref: SecretVersionRef,
