@@ -51,7 +51,7 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           install: false
           cache: false
@@ -64,7 +64,7 @@ jobs:
           tags: tag:ci
 
       - name: Google Cloud auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           project_id: ${{ secrets.GCP_PULLFROG_PROJECT_ID }}
           workload_identity_provider: ${{ secrets.GCP_PULLFROG_WORKLOAD_IDENTITY_PROVIDER }}
@@ -83,7 +83,7 @@ jobs:
         run: mise run --skip-tools github:workflows:pullfrog:drop-google-credentials
 
       - name: Run agent
-        uses: pullfrog/pullfrog@35514cbaca5cde5e2e5d54a85b423a6b234fa621 # v0.1.172
+        uses: pullfrog/pullfrog@39235bdf70edcf27216aeae4a53a3054635413dd # v0.1.212
         with:
           prompt: ${{ inputs.prompt }}
           push: disabled

@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   relay-install:
-    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    uses: relayrunner/actions/.github/workflows/relay.yml@7e8bba7687219be009cea922b5f41e77f04703e6 # v1.11.0
     with:
       # One runner per matrix leg: a routed label runs one job, so legs
       # sharing a single runner output would leave all but the first queued.
@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Node and pnpm
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           install_args: node pnpm
           cache_save: ${{ github.ref == 'refs/heads/main' }}

@@ -91,7 +91,7 @@ permissions:
 jobs:
   relay-checks:
     if: github.event_name != 'schedule'
-    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    uses: relayrunner/actions/.github/workflows/relay.yml@7e8bba7687219be009cea922b5f41e77f04703e6 # v1.11.0
     with:
       os: linux
 
@@ -143,7 +143,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           install_args: python
           cache_save: ${{ github.ref == 'refs/heads/main' }}
@@ -153,7 +153,7 @@ jobs:
 
   relay-wasm:
     if: github.event_name != 'schedule'
-    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    uses: relayrunner/actions/.github/workflows/relay.yml@7e8bba7687219be009cea922b5f41e77f04703e6 # v1.11.0
     with:
       os: linux
 
@@ -187,7 +187,7 @@ jobs:
 
   relay-agent-tests:
     if: github.event_name != 'schedule'
-    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    uses: relayrunner/actions/.github/workflows/relay.yml@7e8bba7687219be009cea922b5f41e77f04703e6 # v1.11.0
     with:
       os: linux
 
@@ -224,7 +224,7 @@ jobs:
 
   relay-sdk-consumer:
     if: github.event_name != 'schedule'
-    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    uses: relayrunner/actions/.github/workflows/relay.yml@7e8bba7687219be009cea922b5f41e77f04703e6 # v1.11.0
     with:
       os: linux
 
@@ -260,7 +260,7 @@ jobs:
 
   relay-fuzz-check:
     if: github.event_name != 'schedule'
-    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    uses: relayrunner/actions/.github/workflows/relay.yml@7e8bba7687219be009cea922b5f41e77f04703e6 # v1.11.0
     with:
       os: linux
 
@@ -302,7 +302,7 @@ jobs:
 
   relay-bench:
     if: github.event_name != 'schedule'
-    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    uses: relayrunner/actions/.github/workflows/relay.yml@7e8bba7687219be009cea922b5f41e77f04703e6 # v1.11.0
     with:
       os: linux
 
@@ -348,7 +348,7 @@ jobs:
 
   relay-tla-traces:
     if: github.event_name != 'schedule'
-    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    uses: relayrunner/actions/.github/workflows/relay.yml@7e8bba7687219be009cea922b5f41e77f04703e6 # v1.11.0
     with:
       os: linux
 
