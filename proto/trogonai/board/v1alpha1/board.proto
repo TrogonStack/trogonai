@@ -12,7 +12,10 @@ service BoardService {
   option (trogon.nats.micro.v1alpha1.service) = {
     version: "0.1.0"
     description: "Board coordination API"
-    subject_layouts: [SUBJECT_LAYOUT_PACKAGE_METHOD]
+    subject_layouts: [
+      SUBJECT_LAYOUT_PACKAGE_METHOD,
+      SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD
+    ]
   };
   // Reorder an issue's artifacts: place one before another artifact (beforeNumber) or at the end.
   // Needs boardId, issueId and the artifact number.
@@ -611,6 +614,10 @@ service BoardService {
     };
   }
   rpc NarrowHandle(NarrowHandleRequest) returns (NarrowHandleResponse) {
+    // Keep credential issuance on its existing subject.
+    option (trogon.nats.micro.v1alpha1.method) = {
+      endpoint_subjects: ["trogonai.board.v1alpha1.NarrowHandle"]
+    };
     option (google.api.http) = {
       post: "/v1alpha1/boards/{board_id}/handles:narrow"
       body: "*"
