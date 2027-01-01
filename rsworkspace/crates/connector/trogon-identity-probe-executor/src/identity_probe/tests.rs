@@ -655,7 +655,7 @@ async fn durable_attempt_audit_allows_only_one_probe_even_without_an_active_conn
     assert_eq!(harness.resolver.requests.lock().unwrap().len(), 1);
 
     let attempt = &harness.request.attempt_ref;
-    let key = IdentityProbeAccepted::subject_for(
+    let key = IdentityProbeAccepted::nats_subject_for(
         "tenant-1",
         &attempt.resource_parent.project_id.value,
         &attempt.attempt_id.value,

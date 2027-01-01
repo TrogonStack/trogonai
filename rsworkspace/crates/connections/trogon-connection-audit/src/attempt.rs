@@ -33,12 +33,12 @@ pub struct IdentityProbeAccepted {
 }
 
 impl IdentityProbeAccepted {
-    pub fn subject(&self) -> Result<String, IdentityProbeAuditError> {
-        Self::subject_for(&self.tenant_id, &self.project_id, &self.attempt_id)
+    pub fn nats_subject(&self) -> Result<String, IdentityProbeAuditError> {
+        Self::nats_subject_for(&self.tenant_id, &self.project_id, &self.attempt_id)
     }
 
     /// Locates the record even when verification never activated a connection.
-    pub fn subject_for(tenant: &str, project: &str, attempt: &str) -> Result<String, IdentityProbeAuditError> {
+    pub fn nats_subject_for(tenant: &str, project: &str, attempt: &str) -> Result<String, IdentityProbeAuditError> {
         if ![tenant, project, attempt].into_iter().all(valid_identifier) {
             return Err(IdentityProbeAuditError::InvalidFact);
         }
@@ -121,7 +121,7 @@ impl IdentityProbeAuditWriter {
     /// another caller to act on the stored record.
     pub async fn append(&self, fact: &IdentityProbeAccepted) -> Result<(), IdentityProbeAuditError> {
         fact.validate()?;
-        let subject = fact.subject()?;
+        let subject = fact.nats_subject()?;
         let payload = serde_json::to_vec(fact).map_err(|_| IdentityProbeAuditError::InvalidFact)?;
         let mut headers = HeaderMap::new();
         headers.insert(NATS_EXPECTED_STREAM, IDENTITY_PROBE_AUDIT_STREAM_NAME);
