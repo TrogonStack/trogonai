@@ -65,10 +65,7 @@ build:dylint --@rules_rust//rust/toolchain/channel=nightly
 # repository's own Rust crates are instrumented, as `cargo cov` measures only
 # the rsworkspace members.
 build:coverage --collect_code_coverage
-# trogonai-proto is left out: instrumenting its 1.3M generated lines pushed one rustc
-# past 5 GB, and the report already ignores src/gen. Its 20k hand-written lines
-# are covered by the Cargo coverage job.
-build:coverage --instrumentation_filter=^//rsworkspace[/:],-^//rsworkspace/crates/platform/trogonai-proto[/:]
+build:coverage --instrumentation_filter=^//rsworkspace[/:]
 # Integration tests are test targets, which Bazel leaves uninstrumented by default,
 # so the library code they exercise would count as never run. cargo llvm-cov
 # instruments every test binary.

@@ -13,7 +13,7 @@ impl Wire {
     pub fn new() -> Result<Self, SessionError> {
         Ok(Self {
             schema: WireSchemaPool::from_descriptor_set_json(
-                trogonai_proto::session_contracts::FILE_DESCRIPTOR_SET_JSON,
+                trogonai_session_contracts_proto::FILE_DESCRIPTOR_SET_JSON,
             )
             .map_err(|_| SessionError::MalformedWire)?,
         })
