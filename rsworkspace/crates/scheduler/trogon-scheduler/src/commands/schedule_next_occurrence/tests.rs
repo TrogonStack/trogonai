@@ -309,7 +309,7 @@ fn restore_rejects_invalid_occurrence_timestamps() {
     };
     assert_eq!(
         OccurrenceState::try_from(state.clone()).unwrap_err(),
-        OccurrenceStateError::LastRecordedAt(source.clone())
+        OccurrenceStateError::LastRecordedAt(source)
     );
     let mut pending = state;
     pending.pending_occurrence_at = std::mem::take(&mut pending.last_occurrence_at);

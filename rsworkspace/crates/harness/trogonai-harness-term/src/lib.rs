@@ -1386,7 +1386,7 @@ impl Runtime {
             .then(|| Arc::new(trogonai_harness_guest_backend::terminal_backend::WitMcpBroker::new()));
         let language = trogonai_harness_guest_backend::terminal_backend::open_language(&workspace_root);
         let scripts = (mcp.is_some() || language.is_some())
-            .then(|| trogonai_harness_guest_backend::terminal_backend::script_sandbox())
+            .then(trogonai_harness_guest_backend::terminal_backend::script_sandbox)
             .flatten();
         let lifecycle_view =
             trogonai_harness_guest_backend::host_policies::lifecycle_view(Arc::new(Tracer::new(clock.clone()))).await?;

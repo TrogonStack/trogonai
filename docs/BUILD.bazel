@@ -44,7 +44,8 @@ js_run_binary(
         # target it cannot find.
         "//experiments:readmes",
         "//rsworkspace/crates/board/board-server:terminal_md",
-        "//rsworkspace:wit_readmes",
+        "//rsworkspace:wit_doc_links",
+        "//rsworkspace/crates/harness/trogonai-harness-sdk:readme",
         "//rsworkspace/crates/platform/sandbox-command-supervisor:readme",
         "//rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy:readme",
         "//rsworkspace/crates/sandbox/trogon-sandbox-ws-gateway:terminal_tools_source",

@@ -1,5 +1,6 @@
 //! Integration tests for opt-in typed policy services and capability grants on
 //! actual direct Rust SDK turns.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::VecDeque;
 use std::future::Future;

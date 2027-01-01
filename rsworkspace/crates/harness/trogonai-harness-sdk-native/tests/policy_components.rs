@@ -1,5 +1,6 @@
 //! Integration tests for native policy component loaders and `LocalHost`
 //! opt-in capability preservation.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::future::Future;
 use std::num::{NonZeroU32, NonZeroU64};

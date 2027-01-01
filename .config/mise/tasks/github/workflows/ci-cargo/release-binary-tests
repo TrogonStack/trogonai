@@ -57,5 +57,5 @@ if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
   agent="bazel-bin/rsworkspace/crates/harness/trogonai-harness-cli/trogonai-agent"
   python3 -B experiments/harness-benchmarks/hosted-comparison/compare.py \
     "$agent" --embedded --verify-supervisor --rounds 3 --timeout 30 \
-    | tee "$health/hosted-linux-x86_64.jsonl"
+    | tee "$RUNNER_TEMP/hosted-linux-x86_64.jsonl"
 fi
