@@ -475,7 +475,8 @@ async fn live_connector_resume_refuses_valid_history_beyond_the_4096_event_ceili
         reference,
         trogon_peer::PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None).unwrap(),
         now(),
-    );
+    )
+    .unwrap();
     trogon_decider_runtime::CommandExecution::new(&store, &heartbeat)
         .with_principal(CommandPrincipal::new(
             PrincipalKind::Agent,
@@ -1313,7 +1314,7 @@ async fn live_resume_refuses_detach_or_foreign_replacement_during_its_response_r
                 )
                 .unwrap();
                 let grant = ReloadDetachGrant(reference.clone());
-                let detach = trogon_peer::Detach::new(owner(), reference, now());
+                let detach = trogon_peer::Detach::new(owner(), reference, now()).unwrap();
                 trogon_decider_runtime::CommandExecution::new(&interleaved_store, &detach)
                     .with_principal(CommandPrincipal::new(
                         PrincipalKind::Agent,

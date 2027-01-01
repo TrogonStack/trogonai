@@ -5,7 +5,7 @@ use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 use crate::event_codec::KeyBackendEvent;
 use crate::state::KeyCustodyState;
 
-use super::{KeyCustodyDecideError, backend_id_message, required_backend_id, required_validation};
+use super::{BackendValidation, KeyCustodyDecideError, KeyCustodyInputError, backend_id_message, required_backend_id};
 
 /// Completes validation of a pending registration. Dispatch has already
 /// resolved the receipt against its trusted validation record; this decider
@@ -13,21 +13,21 @@ use super::{KeyCustodyDecideError, backend_id_message, required_backend_id, requ
 #[derive(Clone, Debug)]
 pub struct ValidateKeyBackendCommand {
     key_backend_id: String,
-    validation: pb::KeyBackendValidation,
+    validation: BackendValidation,
 }
 
 impl ValidateKeyBackendCommand {
     pub fn new(
         key_backend_id: impl Into<String>,
         validation: pb::KeyBackendValidation,
-    ) -> Result<Self, KeyCustodyDecideError> {
+    ) -> Result<Self, KeyCustodyInputError> {
         let key_backend_id = key_backend_id.into();
         if key_backend_id.is_empty() {
-            return Err(KeyCustodyDecideError::Invalid("key_backend_id"));
+            return Err(KeyCustodyInputError("key_backend_id"));
         }
         Ok(Self {
             key_backend_id,
-            validation,
+            validation: validation.try_into()?,
         })
     }
 }
@@ -49,41 +49,32 @@ impl Decider for ValidateKeyBackendCommand {
         if registration.lifecycle != pb::KeyBackendLifecycle::PendingValidation {
             return Err(KeyCustodyDecideError::NotPending);
         }
-        required_validation(&command.validation, registration.revision.value)?;
-        let observation = command
-            .validation
-            .observation
-            .as_option()
-            .ok_or(KeyCustodyDecideError::Invalid("validation.observation"))?;
+        command.validation.require_revision(registration.revision.value)?;
         let key_backend_id = backend_id_message(command.key_backend_id.clone());
-        let validation = MessageField::some(command.validation.clone());
-        let event = match observation.status {
-            Some(pb::key_backend_health::Status::Connected(_)) => {
+        let event = match &command.validation {
+            BackendValidation::Connected(validation) => {
                 pb::key_backend_event::Event::Validated(Box::new(pb::KeyBackendValidated {
                     key_backend_id,
-                    validation,
+                    validation: MessageField::some(validation.clone()),
                 }))
             }
-            Some(pb::key_backend_health::Status::Failed(_)) => {
+            BackendValidation::Failed(validation) => {
                 pb::key_backend_event::Event::ValidationFailed(Box::new(pb::KeyBackendValidationFailed {
                     key_backend_id,
-                    validation,
+                    validation: MessageField::some(validation.clone()),
                 }))
             }
-            _ => return Err(KeyCustodyDecideError::Invalid("validation.observation")),
         };
         Ok(Decision::event(KeyBackendEvent::from_event(event)))
     }
 }
 
-pub fn command_from_proto(
-    command: &pb::ValidateKeyBackend,
-) -> Result<ValidateKeyBackendCommand, KeyCustodyDecideError> {
+pub fn command_from_proto(command: &pb::ValidateKeyBackend) -> Result<ValidateKeyBackendCommand, KeyCustodyInputError> {
     let key_backend_id = required_backend_id(&command.key_backend_id)?;
     let validation = command
         .validation
         .as_option()
         .cloned()
-        .ok_or(KeyCustodyDecideError::Invalid("validation"))?;
+        .ok_or(KeyCustodyInputError("validation"))?;
     ValidateKeyBackendCommand::new(key_backend_id, validation)
 }

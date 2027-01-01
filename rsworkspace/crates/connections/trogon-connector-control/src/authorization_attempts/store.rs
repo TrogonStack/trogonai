@@ -170,7 +170,7 @@ impl AuthorizationAttemptStore {
         command_id: CommandId,
         command: &BeginAuthorization,
     ) -> Result<u64, AuthorizationAttemptStoreError> {
-        self.require_project(command.0.resource_parent.as_option())?;
+        self.require_project(Some(command.parent()))?;
         let attempt_id = command.stream_id();
         if let Some(revision) = self.recover_command(attempt_id, command_id, command, None).await? {
             return Ok(revision);
@@ -202,7 +202,7 @@ impl AuthorizationAttemptStore {
         command: &AttemptTransition,
         expected_revision: u64,
     ) -> Result<u64, AuthorizationAttemptStoreError> {
-        self.require_project(command.parent())?;
+        self.require_project(Some(command.parent()))?;
         let attempt_id = command.stream_id();
         let expected = trogon_decider_runtime::StreamPosition::try_new(expected_revision)
             .map_err(|error| AuthorizationAttemptStoreError::Append(error.to_string()))?;

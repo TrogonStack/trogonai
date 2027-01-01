@@ -4,9 +4,7 @@ use board_domain::{
     reservation::ClaimAction,
     transfer_process::{RecordTransferProgress, reservation_digest},
 };
-use trogonai_board_issues_proto::v1::{
-    TransferProcessEvent, TransferReservationManifest, TransferReservationsCancelled,
-};
+use trogonai_board_issues_proto::v1::{TransferReservationManifest, TransferReservationsCancelled};
 
 use super::errors::Rejection;
 use crate::{
@@ -43,16 +41,8 @@ impl Store {
             input_digest: Vec::new(),
         };
         manifest.input_digest = reservation_digest(&manifest);
-        self.record_transfer_progress(
-            board,
-            &RecordTransferProgress {
-                id: lock.id.clone(),
-                event: TransferProcessEvent {
-                    event: Some(manifest.clone().into()),
-                },
-            },
-        )
-        .await?;
+        self.record_transfer_progress(board, &RecordTransferProgress::new(&lock.id, manifest.clone().into())?)
+            .await?;
         destination
             .apply_claims(&lock.id, &manifest, ClaimAction::Acquire)
             .await
@@ -80,16 +70,8 @@ impl Store {
         let cancelled = TransferReservationsCancelled {
             decision: transfer_rejection_to_proto(rejection).into(),
         };
-        self.record_transfer_progress(
-            board,
-            &RecordTransferProgress {
-                id: rejection.id.clone(),
-                event: TransferProcessEvent {
-                    event: Some(cancelled.into()),
-                },
-            },
-        )
-        .await?;
+        self.record_transfer_progress(board, &RecordTransferProgress::new(&rejection.id, cancelled.into())?)
+            .await?;
         if let Some(plan) = self.reservation_plan(board, &rejection.id).await? {
             ensure!(
                 destination

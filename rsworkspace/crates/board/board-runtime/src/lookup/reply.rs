@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use board_domain::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState};
+use board_domain::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, ThreadWrite};
 use trogon_decider_runtime::CommandSuccess;
 
 use super::Lookups;
@@ -82,15 +82,16 @@ async fn execute(
         ))
         .await;
     }
+    let write = ThreadWrite::new(cmd, store.live_run_details)?;
     let mut completion = matches!(cmd.action, ThreadAction::Task { .. }).then(|| cmd.clone());
     for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
         // A message id is unique across threads, which no one Thread subject decides. Reserve it
         // for this thread only once the decider would accept the reply, so a reply that fails its
         // own validation never holds the id.
         let seen = store.observe_thread(board, &cmd.thread_id).await?;
-        if seen.state.decide(cmd).is_ok() {
+        if seen.state.decide(&write).is_ok() {
             store
-                .reserve_message_id(board, &cmd.thread_id, id, Some(cmd.fingerprint()?))
+                .reserve_message_id(board, &cmd.thread_id, id, Some(write.fingerprint()?))
                 .await?;
         }
         #[cfg(test)]

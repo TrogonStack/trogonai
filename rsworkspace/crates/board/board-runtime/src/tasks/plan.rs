@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result, anyhow, ensure};
 use board_domain::board::{ChannelPath, Permission};
 use board_domain::task_plan::{PlanError, RecordTaskPlan, TaskPlanState, plan_id};
-use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadState};
+use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadWrite};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, Headers};
@@ -71,9 +71,7 @@ fn plan_commands(
             idempotency_key: Some(format!("board.plan.{}", ids[i])),
             action,
         };
-        ThreadState::default()
-            .decide(&cmd)
-            .with_context(|| format!("invalid task at plan index {i}"))?;
+        ThreadWrite::new(&cmd, true).with_context(|| format!("invalid task at plan index {i}"))?;
         actions.push(cmd);
     }
     Ok(actions)
@@ -241,14 +239,14 @@ impl TaskQueue<'_> {
             fingerprint: fingerprint.to_vec(),
             threads,
         };
-        let command = RecordTaskPlan::new(receipt);
+        let command = RecordTaskPlan::new(receipt)?;
         for _ in 0..PLAN_ATTEMPTS {
             match CommandExecution::new(&adapter, &command)
                 .with_headers(Headers::from_entries([("board", board)])?)
                 .execute()
                 .await
             {
-                Ok(_) => return Ok(command.receipt.threads),
+                Ok(written) => return Ok(written.state.into_recorded().ok_or(PlanError::Invalid)?.threads),
                 Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
                     let recorded = state.into_recorded().ok_or(PlanError::Invalid)?;
                     return Ok(command.resolve(recorded)?);

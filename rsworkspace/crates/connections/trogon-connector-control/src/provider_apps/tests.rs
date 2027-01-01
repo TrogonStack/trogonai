@@ -17,7 +17,7 @@ fn parent() -> types::ProviderAppParent {
 }
 
 fn reserve() -> ReserveApp {
-    ReserveApp(v1::ReserveProviderApp {
+    ReserveApp::try_from(v1::ReserveProviderApp {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
         }
@@ -33,6 +33,7 @@ fn reserve() -> ReserveApp {
         .into(),
         resource_parent: parent().into(),
     })
+    .expect("valid command")
 }
 
 fn oauth_kind() -> v1::ProviderAppKind {
@@ -55,7 +56,7 @@ fn oauth_kind() -> v1::ProviderAppKind {
 }
 
 fn activate() -> UpdateApp {
-    UpdateApp::Activate(v1::ActivateProviderApp {
+    UpdateApp::try_from(v1::ActivateProviderApp {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
         }
@@ -64,6 +65,7 @@ fn activate() -> UpdateApp {
         discovery: Default::default(),
         resource_parent: parent().into(),
     })
+    .expect("valid command")
 }
 
 fn active_state() -> ProviderAppState {
@@ -83,23 +85,25 @@ fn reserves_and_activates_an_app() {
 #[test]
 fn disable_enable_and_rotate_keep_identity() {
     let state = active_state();
-    let disable = UpdateApp::Disable(v1::DisableProviderApp {
+    let disable = UpdateApp::try_from(v1::DisableProviderApp {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
         }
         .into(),
         resource_parent: parent().into(),
-    });
+    })
+    .expect("valid command");
     let (state, _) = evaluate_decision(state, &disable).expect("disabled");
-    let enable = UpdateApp::Enable(v1::EnableProviderApp {
+    let enable = UpdateApp::try_from(v1::EnableProviderApp {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
         }
         .into(),
         resource_parent: parent().into(),
-    });
+    })
+    .expect("valid command");
     let (state, _) = evaluate_decision(state, &enable).expect("enabled");
-    let rotate = UpdateApp::RotateCredential(v1::RotateProviderAppCredential {
+    let rotate = UpdateApp::try_from(v1::RotateProviderAppCredential {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
         }
@@ -110,7 +114,8 @@ fn disable_enable_and_rotate_keep_identity() {
         }
         .into(),
         resource_parent: parent().into(),
-    });
+    })
+    .expect("valid command");
     let (state, _) = evaluate_decision(state, &rotate).expect("rotated");
     let app = state.present().expect("present app");
     let Some(v1::provider_app_kind::Kind::OauthClient(client)) = app.kind.as_option().and_then(|k| k.kind.as_ref())
@@ -123,16 +128,17 @@ fn disable_enable_and_rotate_keep_identity() {
 #[test]
 fn revokes_and_records_cleanup_once() {
     let state = active_state();
-    let revoke = UpdateApp::Revoke(v1::RevokeProviderApp {
+    let revoke = UpdateApp::try_from(v1::RevokeProviderApp {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
         }
         .into(),
         reason: v1::ProviderAppRevocationReason::IdentityAbandoned.into(),
         resource_parent: parent().into(),
-    });
+    })
+    .expect("valid command");
     let (state, _) = evaluate_decision(state, &revoke).expect("revoked");
-    let cleanup = UpdateApp::RecordCleanup(v1::RecordProviderAppCleanup {
+    let cleanup = UpdateApp::try_from(v1::RecordProviderAppCleanup {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
         }
@@ -142,7 +148,8 @@ fn revokes_and_records_cleanup_once() {
             .into(),
         obligation: Default::default(),
         resource_parent: parent().into(),
-    });
+    })
+    .expect("valid command");
     let (state, _) = evaluate_decision(state, &cleanup).expect("cleanup");
     let app = state.present().expect("present app");
     assert_eq!(app.cleanup.len(), 1);
@@ -165,10 +172,9 @@ fn codec_round_trips_reservation() {
 #[test]
 fn missing_registration_kind_is_rejected_on_command_and_invalid_on_replay() {
     let (pending, _) = evaluate_decision(ProviderAppState::default(), &reserve()).expect("reserved");
-    let command = UpdateApp::Activate(v1::ActivateProviderApp::default());
     assert!(matches!(
-        evaluate_decision(pending.clone(), &command),
-        Err(DecisionError::Rejected(ProviderAppDecideError::MissingKind))
+        UpdateApp::try_from(v1::ActivateProviderApp::default()),
+        Err(ProviderAppDecideError::MissingKind)
     ));
     let event = ProviderAppEvent(v1::ProviderAppEvent {
         event: Some(v1::provider_app_event::Event::Activated(Box::default())),

@@ -81,7 +81,8 @@ fn an_expired_attachment_advances_generation_without_replacing_mailbox_history()
         ConnectorId::new("new_connector").unwrap(),
         CollaborationRef::new("collaboration").unwrap(),
         now,
-    );
+    )
+    .unwrap();
     assert_eq!(command.identity(), &identity());
     assert_eq!(command.connector_id().as_str(), "new_connector");
     assert_eq!(command.collaboration().as_str(), "collaboration");
@@ -130,13 +131,16 @@ fn replacement_does_not_report_the_previous_connectors_blocked_condition() {
         .then_state(expected.try_into().unwrap());
 }
 
-fn command(connector: &str, collaboration: &str, now: DateTime<Utc>) -> Attach {
+fn try_command(connector: &str, collaboration: &str, now: DateTime<Utc>) -> Result<Attach, trogon_peer::PeerTimeError> {
     Attach::new(
         identity(),
         ConnectorId::new(connector).unwrap(),
         CollaborationRef::new(collaboration).unwrap(),
         now,
     )
+}
+fn command(connector: &str, collaboration: &str, now: DateTime<Utc>) -> Attach {
+    try_command(connector, collaboration, now).unwrap()
 }
 
 #[test]
@@ -168,12 +172,15 @@ fn attachment_cannot_change_immutable_identity_or_collaboration() {
     );
     TestCase::<Attach>::new()
         .given_state(state(start))
-        .when(Attach::new(
-            other,
-            ConnectorId::new("new_connector").unwrap(),
-            CollaborationRef::new("collaboration").unwrap(),
-            now,
-        ))
+        .when(
+            Attach::new(
+                other,
+                ConnectorId::new("new_connector").unwrap(),
+                CollaborationRef::new("collaboration").unwrap(),
+                now,
+            )
+            .unwrap(),
+        )
         .then_error(AttachError::IdentityMismatch);
     TestCase::<Attach>::new()
         .given_no_history()
@@ -267,13 +274,12 @@ fn attachment_timestamp_preserves_valid_nanoseconds() {
 
 #[test]
 fn attachment_timestamp_rejects_leap_seconds_before_protobuf_conversion() {
-    let start = DateTime::from_timestamp(1_483_228_779, 0).unwrap();
     for nanos in [1_000_000_000, 1_500_000_000, 1_999_999_999] {
         let now = DateTime::from_timestamp(1_483_228_799, nanos).unwrap();
-        TestCase::<Attach>::new()
-            .given(enrollment_history(start))
-            .when(command("new_connector", "collaboration", now))
-            .then_error(AttachError::LeaseDeadlineOverflow);
+        assert!(matches!(
+            try_command("new_connector", "collaboration", now),
+            Err(trogon_peer::PeerTimeError::TimestampRange { .. })
+        ));
     }
 }
 
@@ -350,10 +356,10 @@ fn attachment_lease_deadline_must_fit_the_protobuf_timestamp_range() {
         DateTime::from_timestamp(253_402_300_790, 0).unwrap(),
         DateTime::<Utc>::MAX_UTC,
     ] {
-        TestCase::<Attach>::new()
-            .given(enrollment_history(start))
-            .when(command("new_connector", "collaboration", now))
-            .then_error(AttachError::LeaseDeadlineOverflow);
+        assert!(matches!(
+            try_command("new_connector", "collaboration", now),
+            Err(trogon_peer::PeerTimeError::TimestampRange { .. })
+        ));
     }
 }
 

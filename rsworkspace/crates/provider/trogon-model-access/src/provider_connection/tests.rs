@@ -5,8 +5,8 @@ use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest;
 use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::commands::domain::{
-    CredentialBindingId, ProviderConnectionId, ProviderSubject, ProviderValidationEvidence, Sha256Digest,
-    TrustedProviderValidationReceipt, VerifiedProviderValidation,
+    CredentialBindingId, ProviderConnectionId, ProviderSubject, ProviderValidationEvidence,
+    ProviderValidationEvidenceError, Sha256Digest, TrustedProviderValidationReceipt, VerifiedProviderValidation,
 };
 use super::commands::{
     ActivateProviderConnection, ActivateProviderConnectionError, EvolveError, ProviderConnectionOutcome,
@@ -109,7 +109,7 @@ fn receipt_for(registration: &v1alpha1::ProviderConnectionRegistration) -> Trust
 }
 
 pub(super) fn activation_for(registration: &v1alpha1::ProviderConnectionRegistration) -> ActivateProviderConnection {
-    ActivateProviderConnection::from_trusted_receipt(connection_id(), receipt_for(registration))
+    ActivateProviderConnection::from_trusted_receipt(&connection_id(), receipt_for(registration))
         .expect("trusted receipt is valid")
 }
 
@@ -207,12 +207,22 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
 }
 
 #[test]
+fn activation_rejects_evidence_for_another_connection_at_construction() {
+    let receipt = receipt_for(&registration());
+    let other = ProviderConnectionId::parse("connection-2").unwrap();
+    assert_eq!(
+        ActivateProviderConnection::from_trusted_receipt(&other, receipt),
+        Err(ProviderValidationEvidenceError::ConnectionMismatch)
+    );
+}
+
+#[test]
 fn activation_requires_verified_evidence_for_the_exact_pending_state() {
     let registration = registration();
 
     let mut wrong_configuration = receipt_for(&registration);
     wrong_configuration.evidence.configuration_digest = Sha256Digest::of(b"other configuration");
-    let command = ActivateProviderConnection::from_trusted_receipt(connection_id(), wrong_configuration)
+    let command = ActivateProviderConnection::from_trusted_receipt(&connection_id(), wrong_configuration)
         .expect("receipt has valid shape");
     TestCase::<ActivateProviderConnection>::new()
         .given([registered_event(&registration)])
@@ -221,7 +231,7 @@ fn activation_requires_verified_evidence_for_the_exact_pending_state() {
 
     let mut wrong_subject = receipt_for(&registration);
     wrong_subject.evidence.provider_subject = Some(ProviderSubject::parse("another-subject").expect("nonempty"));
-    let command = ActivateProviderConnection::from_trusted_receipt(connection_id(), wrong_subject)
+    let command = ActivateProviderConnection::from_trusted_receipt(&connection_id(), wrong_subject)
         .expect("receipt has valid shape");
     TestCase::<ActivateProviderConnection>::new()
         .given([registered_event(&registration)])
@@ -230,7 +240,7 @@ fn activation_requires_verified_evidence_for_the_exact_pending_state() {
 
     let mut wrong_binding = receipt_for(&registration);
     wrong_binding.evidence.binding_id = CredentialBindingId::parse("another-binding").expect("nonempty");
-    let command = ActivateProviderConnection::from_trusted_receipt(connection_id(), wrong_binding)
+    let command = ActivateProviderConnection::from_trusted_receipt(&connection_id(), wrong_binding)
         .expect("receipt has valid shape");
     TestCase::<ActivateProviderConnection>::new()
         .given([registered_event(&registration)])
@@ -266,7 +276,7 @@ fn activation_requires_provider_subject_presence_to_match() {
     ] {
         let mut receipt = receipt_for(registration);
         receipt.evidence.provider_subject = subject;
-        let command = ActivateProviderConnection::from_trusted_receipt(connection_id(), receipt)
+        let command = ActivateProviderConnection::from_trusted_receipt(&connection_id(), receipt)
             .expect("receipt has valid shape");
         TestCase::<ActivateProviderConnection>::new()
             .given([registered_event(registration)])

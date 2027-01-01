@@ -83,11 +83,14 @@ impl ProviderAppEvent {
 
 /// Reserve command for a new ProviderApp stream.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ReserveApp(pub v1::ReserveProviderApp);
+pub struct ReserveApp(v1::ReserveProviderApp);
 
 /// Any command that advances an existing ProviderApp stream.
 #[derive(Clone, Debug, PartialEq)]
-pub enum UpdateApp {
+pub struct UpdateApp(AppAction);
+
+#[derive(Clone, Debug, PartialEq)]
+enum AppAction {
     Activate(v1::ActivateProviderApp),
     FailRegistration(v1::FailProviderAppRegistration),
     RecordDiscovery(v1::RecordProviderAppDiscovery),
@@ -143,17 +146,13 @@ fn kind_issuer(kind: &v1::ProviderAppKind) -> Option<&types::Issuer> {
     }
 }
 
-fn validate_activation(
-    app: &ProviderApp,
+fn registration_kind(
     kind: Option<&v1::ProviderAppKind>,
     has_discovery: bool,
-) -> Result<(), ProviderAppDecideError> {
+) -> Result<&v1::ProviderAppKind, ProviderAppDecideError> {
     let kind = kind
         .filter(|kind| kind.kind.is_some())
         .ok_or(ProviderAppDecideError::MissingKind)?;
-    if kind_issuer(kind) != app.issuer.as_option() {
-        return Err(ProviderAppDecideError::IssuerMismatch);
-    }
     let needs_discovery = matches!(
         kind.kind,
         Some(v1::provider_app_kind::Kind::DynamicClient(_))
@@ -161,6 +160,13 @@ fn validate_activation(
     );
     if needs_discovery != has_discovery {
         return Err(ProviderAppDecideError::MissingDiscovery);
+    }
+    Ok(kind)
+}
+
+fn require_issuer(app: &ProviderApp, kind: &v1::ProviderAppKind) -> Result<(), ProviderAppDecideError> {
+    if kind_issuer(kind) != app.issuer.as_option() {
+        return Err(ProviderAppDecideError::IssuerMismatch);
     }
     Ok(())
 }
@@ -307,7 +313,8 @@ impl Evolve<ProviderAppEvent> for ProviderAppState {
                 if lifecycle(app) != v1::ProviderAppLifecycle::Pending as i32 {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
-                validate_activation(app, activated.kind.as_option(), activated.discovery.is_set())
+                registration_kind(activated.kind.as_option(), activated.discovery.is_set())
+                    .and_then(|kind| require_issuer(app, kind))
                     .map_err(|error| ProviderAppEvolveError::Invalid(error.to_string()))?;
                 app.lifecycle = v1::ProviderAppLifecycle::Active.into();
                 app.kind = activated.kind.clone();
@@ -422,9 +429,16 @@ impl Evolve<ProviderAppEvent> for ProviderAppState {
     }
 }
 
-impl ReserveApp {
-    fn validate(&self) -> Result<(), ProviderAppDecideError> {
-        let command = &self.0;
+impl AsRef<v1::ReserveProviderApp> for ReserveApp {
+    fn as_ref(&self) -> &v1::ReserveProviderApp {
+        &self.0
+    }
+}
+
+impl TryFrom<v1::ReserveProviderApp> for ReserveApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::ReserveProviderApp) -> Result<Self, Self::Error> {
         app_id(
             command
                 .provider_app_id
@@ -453,7 +467,7 @@ impl ReserveApp {
         if !parent_matches_origin(command.origin.to_i32(), parent) {
             return Err(ProviderAppDecideError::ParentMismatch);
         }
-        Ok(())
+        Ok(Self(command))
     }
 }
 
@@ -466,18 +480,13 @@ impl Decider for ReserveApp {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
     fn stream_id(&self) -> &Self::StreamId {
-        self.0
-            .provider_app_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+        &self.0.provider_app_id.value
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ProviderAppDecideError::AlreadyExists);
         }
-        command.validate()?;
         Ok(Decision::event(ProviderAppEvent(v1::ProviderAppEvent {
             event: Some(v1::provider_app_event::Event::Reserved(Box::new(
                 v1::ProviderAppReserved {
@@ -492,6 +501,135 @@ impl Decider for ReserveApp {
     }
 }
 
+fn require_update_target(
+    id: Option<&types::ProviderAppId>,
+    parent: Option<&types::ProviderAppParent>,
+) -> Result<(), ProviderAppDecideError> {
+    app_id(id.ok_or(ProviderAppDecideError::MissingAppId)?)?;
+    parent.ok_or(ProviderAppDecideError::ParentMismatch)?;
+    Ok(())
+}
+
+impl UpdateApp {
+    pub(crate) fn target(&self) -> (&types::ProviderAppParent, &types::ProviderAppId) {
+        match &self.0 {
+            AppAction::Activate(command) => (&command.resource_parent, &command.provider_app_id),
+            AppAction::FailRegistration(command) => (&command.resource_parent, &command.provider_app_id),
+            AppAction::RecordDiscovery(command) => (&command.resource_parent, &command.provider_app_id),
+            AppAction::Disable(command) => (&command.resource_parent, &command.provider_app_id),
+            AppAction::Enable(command) => (&command.resource_parent, &command.provider_app_id),
+            AppAction::Degrade(command) => (&command.resource_parent, &command.provider_app_id),
+            AppAction::Recover(command) => (&command.resource_parent, &command.provider_app_id),
+            AppAction::RotateCredential(command) => (&command.resource_parent, &command.provider_app_id),
+            AppAction::Revoke(command) => (&command.resource_parent, &command.provider_app_id),
+            AppAction::RecordCleanup(command) => (&command.resource_parent, &command.provider_app_id),
+        }
+    }
+}
+
+impl TryFrom<v1::ActivateProviderApp> for UpdateApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::ActivateProviderApp) -> Result<Self, Self::Error> {
+        registration_kind(command.kind.as_option(), command.discovery.is_set())?;
+        require_update_target(command.provider_app_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(AppAction::Activate(command)))
+    }
+}
+
+impl TryFrom<v1::FailProviderAppRegistration> for UpdateApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::FailProviderAppRegistration) -> Result<Self, Self::Error> {
+        if command.reason.to_i32() == v1::ProviderAppRegistrationFailureReason::Unspecified as i32 {
+            return Err(ProviderAppDecideError::LifecycleConflict);
+        }
+        require_update_target(command.provider_app_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(AppAction::FailRegistration(command)))
+    }
+}
+
+impl TryFrom<v1::RecordProviderAppDiscovery> for UpdateApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::RecordProviderAppDiscovery) -> Result<Self, Self::Error> {
+        if command.discovery.is_unset() {
+            return Err(ProviderAppDecideError::MissingDiscovery);
+        }
+        require_update_target(command.provider_app_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(AppAction::RecordDiscovery(command)))
+    }
+}
+
+impl TryFrom<v1::DisableProviderApp> for UpdateApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::DisableProviderApp) -> Result<Self, Self::Error> {
+        require_update_target(command.provider_app_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(AppAction::Disable(command)))
+    }
+}
+
+impl TryFrom<v1::EnableProviderApp> for UpdateApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::EnableProviderApp) -> Result<Self, Self::Error> {
+        require_update_target(command.provider_app_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(AppAction::Enable(command)))
+    }
+}
+
+impl TryFrom<v1::DegradeProviderApp> for UpdateApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::DegradeProviderApp) -> Result<Self, Self::Error> {
+        if command.reason.to_i32() == v1::ProviderAppDegradationReason::Unspecified as i32 {
+            return Err(ProviderAppDecideError::LifecycleConflict);
+        }
+        require_update_target(command.provider_app_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(AppAction::Degrade(command)))
+    }
+}
+
+impl TryFrom<v1::RecoverProviderApp> for UpdateApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::RecoverProviderApp) -> Result<Self, Self::Error> {
+        require_update_target(command.provider_app_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(AppAction::Recover(command)))
+    }
+}
+
+impl TryFrom<v1::RotateProviderAppCredential> for UpdateApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::RotateProviderAppCredential) -> Result<Self, Self::Error> {
+        require_update_target(command.provider_app_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(AppAction::RotateCredential(command)))
+    }
+}
+
+impl TryFrom<v1::RevokeProviderApp> for UpdateApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::RevokeProviderApp) -> Result<Self, Self::Error> {
+        if command.reason.to_i32() == v1::ProviderAppRevocationReason::Unspecified as i32 {
+            return Err(ProviderAppDecideError::LifecycleConflict);
+        }
+        require_update_target(command.provider_app_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(AppAction::Revoke(command)))
+    }
+}
+
+impl TryFrom<v1::RecordProviderAppCleanup> for UpdateApp {
+    type Error = ProviderAppDecideError;
+
+    fn try_from(command: v1::RecordProviderAppCleanup) -> Result<Self, Self::Error> {
+        require_update_target(command.provider_app_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(AppAction::RecordCleanup(command)))
+    }
+}
+
 impl Decider for UpdateApp {
     type StreamId = str;
     type State = ProviderAppState;
@@ -501,19 +639,7 @@ impl Decider for UpdateApp {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        let id = match self {
-            UpdateApp::Activate(command) => &command.provider_app_id,
-            UpdateApp::FailRegistration(command) => &command.provider_app_id,
-            UpdateApp::RecordDiscovery(command) => &command.provider_app_id,
-            UpdateApp::Disable(command) => &command.provider_app_id,
-            UpdateApp::Enable(command) => &command.provider_app_id,
-            UpdateApp::Degrade(command) => &command.provider_app_id,
-            UpdateApp::Recover(command) => &command.provider_app_id,
-            UpdateApp::RotateCredential(command) => &command.provider_app_id,
-            UpdateApp::Revoke(command) => &command.provider_app_id,
-            UpdateApp::RecordCleanup(command) => &command.provider_app_id,
-        };
-        id.as_option().map(|id| id.value.as_str()).unwrap_or_default()
+        &self.target().1.value
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -524,12 +650,12 @@ impl Decider for UpdateApp {
         let disabled = v1::ProviderAppLifecycle::Disabled as i32;
         let degraded = v1::ProviderAppLifecycle::Degraded as i32;
         let revoked = v1::ProviderAppLifecycle::Revoked as i32;
-        let event = match command {
-            UpdateApp::Activate(command) => {
+        let event = match &command.0 {
+            AppAction::Activate(command) => {
                 if current != pending {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }
-                validate_activation(app, command.kind.as_option(), command.discovery.is_set())?;
+                require_issuer(app, &command.kind)?;
                 v1::provider_app_event::Event::Activated(Box::new(v1::ProviderAppActivated {
                     provider_app_id: command.provider_app_id.clone(),
                     kind: command.kind.clone(),
@@ -537,11 +663,8 @@ impl Decider for UpdateApp {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateApp::FailRegistration(command) => {
+            AppAction::FailRegistration(command) => {
                 if current != pending {
-                    return Err(ProviderAppDecideError::LifecycleConflict);
-                }
-                if command.reason.to_i32() == v1::ProviderAppRegistrationFailureReason::Unspecified as i32 {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }
                 v1::provider_app_event::Event::RegistrationFailed(Box::new(v1::ProviderAppRegistrationFailed {
@@ -551,12 +674,9 @@ impl Decider for UpdateApp {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateApp::RecordDiscovery(command) => {
+            AppAction::RecordDiscovery(command) => {
                 if !matches!(current, x if x == active || x == disabled || x == degraded) {
                     return Err(ProviderAppDecideError::LifecycleConflict);
-                }
-                if command.discovery.is_unset() {
-                    return Err(ProviderAppDecideError::MissingDiscovery);
                 }
                 v1::provider_app_event::Event::DiscoveryRecorded(Box::new(v1::ProviderAppDiscoveryRecorded {
                     provider_app_id: command.provider_app_id.clone(),
@@ -565,7 +685,7 @@ impl Decider for UpdateApp {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateApp::Disable(command) => {
+            AppAction::Disable(command) => {
                 if current != active {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }
@@ -574,7 +694,7 @@ impl Decider for UpdateApp {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateApp::Enable(command) => {
+            AppAction::Enable(command) => {
                 if current != disabled {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }
@@ -583,11 +703,8 @@ impl Decider for UpdateApp {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateApp::Degrade(command) => {
+            AppAction::Degrade(command) => {
                 if current != active {
-                    return Err(ProviderAppDecideError::LifecycleConflict);
-                }
-                if command.reason.to_i32() == v1::ProviderAppDegradationReason::Unspecified as i32 {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }
                 v1::provider_app_event::Event::Degraded(Box::new(v1::ProviderAppDegraded {
@@ -596,7 +713,7 @@ impl Decider for UpdateApp {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateApp::Recover(command) => {
+            AppAction::Recover(command) => {
                 if current != degraded {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }
@@ -606,7 +723,7 @@ impl Decider for UpdateApp {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateApp::RotateCredential(command) => {
+            AppAction::RotateCredential(command) => {
                 if !matches!(current, x if x == active || x == disabled || x == degraded) {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }
@@ -620,11 +737,8 @@ impl Decider for UpdateApp {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateApp::Revoke(command) => {
+            AppAction::Revoke(command) => {
                 if current == revoked {
-                    return Err(ProviderAppDecideError::LifecycleConflict);
-                }
-                if command.reason.to_i32() == v1::ProviderAppRevocationReason::Unspecified as i32 {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }
                 v1::provider_app_event::Event::Revoked(Box::new(v1::ProviderAppRevoked {
@@ -633,7 +747,7 @@ impl Decider for UpdateApp {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateApp::RecordCleanup(command) => {
+            AppAction::RecordCleanup(command) => {
                 if current != revoked {
                     return Err(ProviderAppDecideError::LifecycleConflict);
                 }

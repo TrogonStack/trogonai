@@ -1,3 +1,4 @@
+use buffa::Inline;
 use trogon_decider_runtime::{AppendStreamRequest, AppendStreamResponse, InMemoryStore, ReadStreamResponse};
 use trogon_decider_testing::TestCase;
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;

@@ -289,7 +289,7 @@ async fn batch_grants_bind_selection_budget_and_exact_acknowledgement_before_sto
     let f = Fixture::new().await?;
     let accepted = accepted(&f, "batch_grant").await?;
     let principal = principal(&f.bob)?;
-    CommandExecution::new(&f.store, &IntakeMessage::new(accepted.evidence.clone(), f.clock.now()))
+    CommandExecution::new(&f.store, &IntakeMessage::new(accepted.evidence.clone(), f.clock.now())?)
         .with_principal(principal.clone())
         .with_authorizer(&f.policy)
         .with_replay_limit(ReplayLimit::try_new(4096)?)
@@ -302,7 +302,7 @@ async fn batch_grants_bind_selection_budget_and_exact_acknowledgement_before_sto
         batch.clone(),
         TrustedBatchPlan::from_renderer(vec![accepted.message.clone()], 20)?,
         f.clock.now(),
-    );
+    )?;
     let allowed = PreparationGrant {
         base: f.policy.clone(),
         batch: batch.clone(),
@@ -338,7 +338,7 @@ async fn batch_grants_bind_selection_budget_and_exact_acknowledgement_before_sto
         vec![accepted.message.as_str().to_owned()]
     );
     assert!(!prepared.batches[0].acknowledged_at.is_set());
-    let command = AcknowledgeBatch::new(f.bob.clone(), reference(&f.b)?, batch.clone(), f.clock.now());
+    let command = AcknowledgeBatch::new(f.bob.clone(), reference(&f.b)?, batch.clone(), f.clock.now())?;
     let denied = AcknowledgementGrant {
         base: f.policy.clone(),
         batch: BatchId::new("different_batch")?,
@@ -365,7 +365,7 @@ async fn terminal_and_settlement_grants_bind_authoritative_outcomes_before_stora
     let f = Fixture::new().await?;
     let accepted = accepted(&f, "terminal_grant").await?;
     let recipient_principal = principal(&f.bob)?;
-    let command = DisposeMessage::new(accepted.evidence, TerminalDisposition::Unavailable, f.clock.now());
+    let command = DisposeMessage::new(accepted.evidence, TerminalDisposition::Unavailable, f.clock.now())?;
     let allowed = DispositionGrant {
         base: f.policy.clone(),
         actor: f.bob.clone(),
@@ -393,7 +393,7 @@ async fn terminal_and_settlement_grants_bind_authoritative_outcomes_before_stora
     let recipient = history(&f, &accepted.recipient).await?;
     assert!(recipient.inbox.is_empty());
     let proof = AuthoritativeReceipt::from_recipient_history(&recipient, &accepted.message)?;
-    let command = SettleMessage::new(accepted.sender.clone(), proof);
+    let command = SettleMessage::new(&accepted.sender, proof)?;
     let principal = principal(&f.alice)?;
     let allowed = SettlementGrant {
         base: f.policy.clone(),
@@ -457,7 +457,7 @@ async fn public_fixture_shared_enrollment_and_resume_reject_other_collaborations
         CollaborationRef::new("other")?,
         PeerDisplayName::new("Shared policy control")?,
         f.clock.now(),
-    );
+    )?;
     denied_before_storage!(&f, &denied, actor, &f.policy);
     let allowed = Enroll::new(
         identity.clone(),
@@ -465,7 +465,7 @@ async fn public_fixture_shared_enrollment_and_resume_reject_other_collaborations
         CollaborationRef::new("shared")?,
         PeerDisplayName::new("Shared policy control")?,
         f.clock.now(),
-    );
+    )?;
     let enrolled = CommandExecution::new(&f.store, &allowed)
         .with_principal(actor.clone())
         .with_authorizer(&f.policy)
@@ -491,14 +491,14 @@ async fn public_fixture_shared_enrollment_and_resume_reject_other_collaborations
         ConnectorId::new("replacement")?,
         CollaborationRef::new("other")?,
         expires,
-    );
+    )?;
     denied_before_storage!(&f, &denied, actor, &f.policy);
     let allowed = Attach::new(
         identity.clone(),
         ConnectorId::new("replacement")?,
         CollaborationRef::new("shared")?,
         expires,
-    );
+    )?;
     let before = storage_calls(&f);
     let resumed = CommandExecution::new(&f.store, &allowed)
         .with_principal(actor)
@@ -538,7 +538,7 @@ async fn public_isolated_fixture_authorizes_real_expired_resume_and_denies_other
         CollaborationRef::new("shared")?,
         PeerDisplayName::new("Isolated policy control")?,
         f.clock.now(),
-    );
+    )?;
     denied_before_storage!(&f, &denied, actor, &isolated);
     let service = PeerService::new(
         f.store.clone(),
@@ -569,7 +569,7 @@ async fn public_isolated_fixture_authorizes_real_expired_resume_and_denies_other
         ConnectorId::new("replacement")?,
         CollaborationRef::new("shared")?,
         expires,
-    );
+    )?;
     denied_before_storage!(&f, &denied, actor, &isolated);
     let events_before = f
         .store
@@ -623,9 +623,9 @@ async fn public_fixture_owner_grant_rejects_another_peers_heartbeat_before_stora
     let f = Fixture::new().await?;
     let actor = principal(&f.alice)?;
     let observation = PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None)?;
-    let denied = Heartbeat::new(f.alice.clone(), reference(&f.b)?, observation.clone(), f.clock.now());
+    let denied = Heartbeat::new(f.alice.clone(), reference(&f.b)?, observation.clone(), f.clock.now())?;
     denied_before_storage!(&f, &denied, actor, &f.policy);
-    let command = Heartbeat::new(f.alice.clone(), reference(&f.a)?, observation, f.clock.now());
+    let command = Heartbeat::new(f.alice.clone(), reference(&f.a)?, observation, f.clock.now())?;
     let before = storage_calls(&f);
     let updated = CommandExecution::new(&f.store, &command)
         .with_principal(actor)
@@ -650,12 +650,12 @@ async fn public_fixture_revoked_peer_grants_block_evidence_and_settlement_before
     let f = Fixture::new().await?;
     let accepted = accepted(&f, "base_evidence_grants").await?;
     let recipient_actor = principal(&f.bob)?;
-    let intake = IntakeMessage::new(accepted.evidence.clone(), f.clock.now());
+    let intake = IntakeMessage::new(accepted.evidence.clone(), f.clock.now())?;
     let disposition = DisposeMessage::new(
         accepted.evidence.clone(),
         TerminalDisposition::Unavailable,
         f.clock.now(),
-    );
+    )?;
     for peer in [&accepted.sender, &accepted.recipient] {
         let owner = f
             .policy
@@ -699,7 +699,7 @@ async fn public_fixture_revoked_peer_grants_block_evidence_and_settlement_before
         Some(proto::PreparationOutcome::PREPARATION_OUTCOME_UNAVAILABLE)
     );
     let receipt = AuthoritativeReceipt::from_recipient_history(&disposed, &accepted.message)?;
-    let settlement = SettleMessage::new(accepted.sender.clone(), receipt);
+    let settlement = SettleMessage::new(&accepted.sender, receipt)?;
     let sender_actor = principal(&f.alice)?;
     let owner = f
         .policy
@@ -817,7 +817,7 @@ async fn public_fixture_batch_id_grants_reject_preparation_and_ack_before_storag
     let f = Fixture::new().await?;
     let accepted = accepted(&f, "base_batch_grants").await?;
     let actor = principal(&f.bob)?;
-    CommandExecution::new(&f.store, &IntakeMessage::new(accepted.evidence.clone(), f.clock.now()))
+    CommandExecution::new(&f.store, &IntakeMessage::new(accepted.evidence.clone(), f.clock.now())?)
         .with_principal(actor.clone())
         .with_authorizer(&f.policy)
         .with_replay_limit(ReplayLimit::try_new(4096)?)
@@ -844,9 +844,9 @@ async fn public_fixture_batch_id_grants_reject_preparation_and_ack_before_storag
         BatchId::new("denied")?,
         plan.clone(),
         f.clock.now(),
-    );
+    )?;
     denied_before_storage!(&f, &denied, actor, &f.policy);
-    let allowed = PrepareBatch::new(f.bob.clone(), reference(&f.b)?, batch.clone(), plan, f.clock.now());
+    let allowed = PrepareBatch::new(f.bob.clone(), reference(&f.b)?, batch.clone(), plan, f.clock.now())?;
     CommandExecution::new(&f.store, &allowed)
         .with_principal(actor.clone())
         .with_authorizer(&f.policy)
@@ -861,9 +861,9 @@ async fn public_fixture_batch_id_grants_reject_preparation_and_ack_before_storag
         vec![accepted.message.as_str().to_owned()]
     );
     assert!(!prepared.batches[0].acknowledged_at.is_set());
-    let denied = AcknowledgeBatch::new(f.bob.clone(), reference(&f.b)?, BatchId::new("denied")?, f.clock.now());
+    let denied = AcknowledgeBatch::new(f.bob.clone(), reference(&f.b)?, BatchId::new("denied")?, f.clock.now())?;
     denied_before_storage!(&f, &denied, actor, &f.policy);
-    let allowed = AcknowledgeBatch::new(f.bob.clone(), reference(&f.b)?, batch, f.clock.now());
+    let allowed = AcknowledgeBatch::new(f.bob.clone(), reference(&f.b)?, batch, f.clock.now())?;
     let before = storage_calls(&f);
     CommandExecution::new(&f.store, &allowed)
         .with_principal(actor)

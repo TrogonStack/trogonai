@@ -618,6 +618,8 @@ pub enum JournaledMcpError {
     Journal(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("relay invocation key is invalid")]
     Key(#[from] RelayInvocationKeyError),
+    #[error("invalid relay journal command: {0}")]
+    Command(#[from] crate::RelayCommandError),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -716,7 +718,7 @@ where
         }
 
         let key = authority.journal_key()?;
-        let claim = ClaimInvocation::new(key.clone(), authority.binding_id().as_str(), authority.owner_fence())
+        let claim = ClaimInvocation::new(key.clone(), authority.binding_id().as_str(), authority.owner_fence())?
             .with_restore_epoch(authority.restore_epoch())
             .with_max_acknowledged_expiry(authority.grant_expires_at());
         if let Err(error) = self.journal.claim(claim).await {
@@ -780,7 +782,7 @@ where
         if let Err(error) = self
             .journal
             .record_acceptance(
-                RecordAcceptance::new(key.clone(), authority.owner_fence(), acknowledgement)
+                RecordAcceptance::new(key.clone(), authority.owner_fence(), acknowledgement)?
                     .with_restore_epoch(authority.restore_epoch()),
             )
             .await
@@ -841,7 +843,7 @@ where
         let send_intent_position = match self
             .journal
             .record_send_intent(
-                RecordSendIntent::new(key.clone(), authority.owner_fence())
+                RecordSendIntent::new(key.clone(), authority.owner_fence())?
                     .with_restore_epoch(authority.restore_epoch()),
             )
             .await
@@ -959,7 +961,7 @@ where
                             RelayCompletionDetails::NotSent {
                                 reason: "durable acceptance was not acknowledged".to_owned(),
                             },
-                        )
+                        )?
                         .with_restore_epoch(state.restore_epoch()),
                     )
                     .await
@@ -1003,7 +1005,7 @@ where
                             RelayCompletionDetails::NotSent {
                                 reason: "send intent was not acknowledged".to_owned(),
                             },
-                        )
+                        )?
                         .with_restore_epoch(state.restore_epoch()),
                     )
                     .await
@@ -1021,7 +1023,7 @@ where
                             RelayCompletionDetails::OutcomeUnknown {
                                 reason: "send intent acknowledgement was lost; no provider request was sent".to_owned(),
                             },
-                        )
+                        )?
                         .with_restore_epoch(state.restore_epoch()),
                     )
                     .await
@@ -1052,7 +1054,7 @@ where
                         RelayCompletionDetails::NotSent {
                             reason: reason.to_owned(),
                         },
-                    )
+                    )?
                     .with_restore_epoch(state.restore_epoch()),
                 )
                 .await
@@ -1070,7 +1072,7 @@ where
         let key = authority.journal_key()?;
         self.journal
             .record_terminal(
-                RecordTerminal::new(key, authority.owner_fence(), outcome).with_restore_epoch(restore_epoch),
+                RecordTerminal::new(key, authority.owner_fence(), outcome)?.with_restore_epoch(restore_epoch),
             )
             .await
             .map_err(|error| JournaledMcpError::Journal(Box::new(error)))
@@ -1104,7 +1106,7 @@ where
                     RelayCompletionDetails::OutcomeUnknown {
                         reason: reason.to_owned(),
                     },
-                )
+                )?
                 .with_restore_epoch(restore_epoch),
             )
             .await
@@ -1126,12 +1128,12 @@ where
                 return JournaledMcpOutcome::OutcomeUnknown(McpUnknownOutcomeReason::TerminalNotAcknowledged);
             }
         };
+        let Ok(command) = RecordTerminal::new(key.clone(), authority.owner_fence(), terminal) else {
+            return JournaledMcpOutcome::OutcomeUnknown(McpUnknownOutcomeReason::TerminalNotAcknowledged);
+        };
         if self
             .journal
-            .record_terminal(
-                RecordTerminal::new(key.clone(), authority.owner_fence(), terminal)
-                    .with_restore_epoch(authority.restore_epoch()),
-            )
+            .record_terminal(command.with_restore_epoch(authority.restore_epoch()))
             .await
             .is_ok()
         {

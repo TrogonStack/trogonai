@@ -31,7 +31,8 @@ fn acknowledgment_stops_replay_and_releases_recipient_quota_exactly_once() {
         BatchId::new("next_batch").unwrap(),
         TrustedBatchPlan::from_renderer(vec![MessageId::new("message_4").unwrap()], 2048).unwrap(),
         time(5),
-    );
+    )
+    .unwrap();
     assert_eq!(run(state, &cmd).batches.len(), 2);
 }
 #[test]
@@ -50,7 +51,8 @@ fn acknowledgment_requires_assigned_batch_owner_live_current_attachment() {
         reference("recipient", 1),
         BatchId::new("batch").unwrap(),
         time(4),
-    );
+    )
+    .unwrap();
     assert_eq!(
         error(state.clone(), &foreign),
         MessageError::Guard(HeartbeatError::OwnerMismatch)
@@ -71,7 +73,7 @@ fn authoritative_settlement_retains_metadata_and_releases_sender_only_once() {
             None => run(inbox(&[0], 2048), &prepare(&[0], 2048, 3)),
             Some(d) => run(
                 enrolled("recipient", 0),
-                &DisposeMessage::new(evidence(0, 2048), d, time(3601)),
+                &DisposeMessage::new(evidence(0, 2048), d, time(3601)).unwrap(),
             ),
         };
         let mut sender = enrolled("sender", 0);
@@ -112,7 +114,7 @@ fn conflicting_receipt_cannot_replace_original_outcome_or_release_again() {
     let prepared = run(inbox(&[0], 1), &prepare(&[0], 20, 3));
     let expired = run(
         enrolled("recipient", 0),
-        &DisposeMessage::new(evidence(0, 1), TerminalDisposition::Expired, time(3601)),
+        &DisposeMessage::new(evidence(0, 1), TerminalDisposition::Expired, time(3601)).unwrap(),
     );
     let sender = run(run(enrolled("sender", 0), &send(0, 1, 1)), &settle(&prepared, 0));
     assert_eq!(error(sender, &settle(&expired, 0)), MessageError::Conflict);
@@ -127,7 +129,7 @@ fn same_session_replacement_preserves_inbox_retry_and_fences_old_effects() {
     let sender = run(enrolled("sender", 0), &send(0, 1, 1));
     let sender = run(
         sender,
-        &Detach::new(identity("sender").owner().clone(), reference("sender", 1), time(2)),
+        &Detach::new(identity("sender").owner().clone(), reference("sender", 1), time(2)).unwrap(),
     );
     let sender = run(
         sender,
@@ -136,7 +138,8 @@ fn same_session_replacement_preserves_inbox_retry_and_fences_old_effects() {
             ConnectorId::new("connector").unwrap(),
             CollaborationRef::new("collaboration").unwrap(),
             time(3),
-        ),
+        )
+        .unwrap(),
     );
     assert_eq!(
         error(sender.clone(), &send(0, 4, 1)),
@@ -162,7 +165,8 @@ fn same_session_replacement_preserves_inbox_retry_and_fences_old_effects() {
             identity("recipient").owner().clone(),
             reference("recipient", 1),
             time(4),
-        ),
+        )
+        .unwrap(),
     );
     let recipient = run(
         recipient,
@@ -171,7 +175,8 @@ fn same_session_replacement_preserves_inbox_retry_and_fences_old_effects() {
             ConnectorId::new("connector").unwrap(),
             CollaborationRef::new("collaboration").unwrap(),
             time(5),
-        ),
+        )
+        .unwrap(),
     );
     assert_eq!(
         error(recipient.clone(), &acknowledge("batch", 6)),
@@ -183,7 +188,8 @@ fn same_session_replacement_preserves_inbox_retry_and_fences_old_effects() {
         reference("recipient", 2),
         BatchId::new("batch").unwrap(),
         time(6),
-    );
+    )
+    .unwrap();
     assert!(run(recipient, &ack).batches[0].acknowledged_at.is_set());
 }
 #[test]
@@ -253,7 +259,7 @@ fn core761_routed_ack_and_authoritative_settlement_replay_preserve_message() {
     assert_eq!(proof.tenant(), identity("recipient").owner().tenant());
     assert_eq!(proof.receipt(), &acknowledged.dispositions[0]);
     let expected = proof.receipt().clone();
-    let settle = SettleMessage::new(identity("sender").peer_id().clone(), proof);
+    let settle = SettleMessage::new(identity("sender").peer_id(), proof).unwrap();
     assert_eq!(settle.stream_id(), identity("sender").peer_id());
     let initial = trogon_peer::commands::state::initial_state();
     assert_eq!(initial, trogon_peer::commands::state::initial_state());
@@ -263,7 +269,8 @@ fn core761_routed_ack_and_authoritative_settlement_replay_preserve_message() {
         CollaborationRef::new("collaboration").unwrap(),
         PeerDisplayName::new("Peer").unwrap(),
         time(0),
-    );
+    )
+    .unwrap();
     let (_, events) = evaluate_decision(initial.clone(), &enroll).unwrap();
     let mut sender = initial;
     for event in events.iter() {
@@ -312,13 +319,13 @@ fn core761_authority_rejects_missing_batch_membership_or_changed_preparation_clo
 
 #[test]
 fn core761_settlement_cannot_route_to_other_sender_or_import_foreign_tenant_receipt() {
-    let local_sender = run(enrolled("sender", 0), &send(0, 1, 1));
     let local_recipient = run(inbox(&[0], 1), &prepare(&[0], 20, 3));
-    let wrong_route = SettleMessage::new(identity("recipient").peer_id().clone(), receipt(&local_recipient, 0));
     assert_eq!(
-        error(local_sender.clone(), &wrong_route),
-        MessageError::RecipientMismatch
+        SettleMessage::new(identity("recipient").peer_id(), receipt(&local_recipient, 0)).unwrap_err(),
+        MessageError::Conflict
     );
+    let local = SettleMessage::new(identity("sender").peer_id(), receipt(&local_recipient, 0)).unwrap();
+    assert_eq!(error(local_recipient, &local), MessageError::RecipientMismatch);
     let foreign_owner = TrustedPeerOwner::new(TenantId::new("foreign").unwrap(), CallerId::new("caller").unwrap());
     let foreign_sender = EnrollmentIdentity::new(
         foreign_owner.clone(),
@@ -338,6 +345,7 @@ fn core761_settlement_cannot_route_to_other_sender_or_import_foreign_tenant_rece
             PeerDisplayName::new("Peer").unwrap(),
             time(0),
         )
+        .unwrap()
     };
     let command = SendMessage::new(
         foreign_sender.owner().clone(),
@@ -365,16 +373,13 @@ fn core761_settlement_cannot_route_to_other_sender_or_import_foreign_tenant_rece
             trogon_peer::commands::state::initial_state(),
             &enroll(foreign_recipient),
         ),
-        &DisposeMessage::new(accepted, TerminalDisposition::Unavailable, time(3)),
+        &DisposeMessage::new(accepted, TerminalDisposition::Unavailable, time(3)).unwrap(),
     );
     let proof = receipt(&recipient, 0);
     assert_eq!(proof.tenant().as_str(), "foreign");
     assert_eq!(
-        error(
-            local_sender,
-            &SettleMessage::new(identity("sender").peer_id().clone(), proof)
-        ),
-        MessageError::TenantMismatch
+        SettleMessage::new(identity("sender").peer_id(), proof).unwrap_err(),
+        MessageError::Conflict
     );
 }
 
@@ -393,7 +398,8 @@ fn core761_ack_and_settlement_replay_reject_duplicate_or_fenced_effects() {
             identity("recipient").owner().clone(),
             reference("recipient", 1),
             time(4),
-        ),
+        )
+        .unwrap(),
     );
     assert_eq!(
         trogon_peer::commands::state::evolve(detached, ack),
@@ -464,7 +470,8 @@ fn settlement_binding_rejects_another_sender_or_foreign_tenant_receipt() {
             CollaborationRef::new("collaboration").unwrap(),
             PeerDisplayName::new("Peer").unwrap(),
             time(0),
-        ),
+        )
+        .unwrap(),
     );
     let mut receipt = recipient.dispositions[0].clone();
     receipt.recipient_peer_id = Some(foreign.peer_id().to_string());
@@ -487,7 +494,7 @@ fn settlement_binding_rejects_another_sender_or_foreign_tenant_receipt() {
     assert_eq!(
         error(
             run(enrolled("sender", 0), &send(0, 1, 1)),
-            &SettleMessage::new(identity("sender").peer_id().clone(), foreign_evidence)
+            &SettleMessage::new(identity("sender").peer_id(), foreign_evidence).unwrap()
         ),
         MessageError::TenantMismatch
     );
@@ -568,7 +575,8 @@ fn acknowledgment_replay_cannot_use_an_expired_or_detached_attachment() {
             identity("recipient").owner().clone(),
             reference("recipient", 1),
             time(4),
-        ),
+        )
+        .unwrap(),
     );
     assert_eq!(
         trogon_peer::commands::state::evolve(detached, &event(5)),
@@ -580,7 +588,10 @@ fn acknowledgment_replay_cannot_use_an_expired_or_detached_attachment() {
 fn acknowledgment_rejects_a_leap_clock_before_serializing_receipt_time() {
     let sender = run(enrolled("sender", -3), &send(0, -2, 1));
     let evidence = AcceptedMessage::from_sender_history(&sender, &MessageId::new("message_0").unwrap()).unwrap();
-    let recipient = run(enrolled("recipient", -3), &IntakeMessage::new(evidence, time(-1)));
+    let recipient = run(
+        enrolled("recipient", -3),
+        &IntakeMessage::new(evidence, time(-1)).unwrap(),
+    );
     let prepared = run(recipient, &prepare(&[0], 20, -1));
     let leap = chrono::Utc
         .timestamp_opt(time(-1).timestamp(), 1_500_000_000)
@@ -593,7 +604,7 @@ fn acknowledgment_rejects_a_leap_clock_before_serializing_receipt_time() {
         leap,
     );
     assert_eq!(
-        error(prepared.clone(), &command),
+        command.unwrap_err(),
         MessageError::TimestampRange {
             field: "acknowledged_at"
         }
@@ -633,15 +644,11 @@ fn assert_receipt_cannot_settle_another_sender(recipient: trogon_peer::PeerState
     let proof = receipt(&recipient, 0);
     let settled = run(
         original,
-        &SettleMessage::new(identity("sender").peer_id().clone(), proof.clone()),
+        &SettleMessage::new(identity("sender").peer_id(), proof.clone()).unwrap(),
     );
     assert_eq!(settled.outbox[0].settlement.as_option(), Some(proof.receipt()));
     assert!(
-        evaluate_decision(
-            other_sender,
-            &SettleMessage::new(other_identity.peer_id().clone(), proof),
-        )
-        .is_err(),
+        SettleMessage::new(other_identity.peer_id(), proof).is_err(),
         "a recipient disposition must retain the original sending peer's authority"
     );
 }
@@ -656,7 +663,7 @@ fn prepared_receipt_cannot_settle_another_senders_same_message_id() {
 fn expired_receipt_without_intake_cannot_settle_another_senders_same_message_id() {
     let recipient = run(
         enrolled("recipient", 0),
-        &DisposeMessage::new(evidence(0, 1), TerminalDisposition::Expired, time(3601)),
+        &DisposeMessage::new(evidence(0, 1), TerminalDisposition::Expired, time(3601)).unwrap(),
     );
     assert!(recipient.inbox.is_empty());
     assert_receipt_cannot_settle_another_sender(recipient);
@@ -666,7 +673,7 @@ fn expired_receipt_without_intake_cannot_settle_another_senders_same_message_id(
 fn unavailable_receipt_without_intake_cannot_settle_another_senders_same_message_id() {
     let recipient = run(
         enrolled("recipient", 0),
-        &DisposeMessage::new(evidence(0, 1), TerminalDisposition::Unavailable, time(3)),
+        &DisposeMessage::new(evidence(0, 1), TerminalDisposition::Unavailable, time(3)).unwrap(),
     );
     assert!(recipient.inbox.is_empty());
     assert_receipt_cannot_settle_another_sender(recipient);
@@ -684,7 +691,7 @@ fn legacy_intaken_receipts_recover_sender_without_rewriting_recipient_history() 
             None => evaluate_decision(before.clone(), &prepare(&[0], 20, 3)).unwrap(),
             Some(disposition) => evaluate_decision(
                 before.clone(),
-                &DisposeMessage::new(evidence(0, 1), disposition, time(3601)),
+                &DisposeMessage::new(evidence(0, 1), disposition, time(3601)).unwrap(),
             )
             .unwrap(),
         };
@@ -715,7 +722,7 @@ fn legacy_terminal_receipts_replay_without_granting_unproven_sender_authority() 
         let before = enrolled("recipient", 0);
         let (_, events) = evaluate_decision(
             before.clone(),
-            &DisposeMessage::new(evidence(0, 1), disposition, time(3601)),
+            &DisposeMessage::new(evidence(0, 1), disposition, time(3601)).unwrap(),
         )
         .unwrap();
         let mut event = events.iter().next().unwrap().clone();

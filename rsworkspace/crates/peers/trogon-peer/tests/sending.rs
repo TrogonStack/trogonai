@@ -204,7 +204,8 @@ fn exact_retry_does_not_require_a_new_representable_lifetime() {
             ConnectorId::new("connector").unwrap(),
             CollaborationRef::new("collaboration").unwrap(),
             now,
-        ),
+        )
+        .unwrap(),
     );
     let retry = SendMessage::new(
         identity("sender").owner().clone(),
@@ -541,7 +542,7 @@ fn intact_accepted_metadata_cannot_be_replayed_to_a_different_sender_or_lease() 
     );
     let detached = run(
         enrolled("sender", 0),
-        &Detach::new(identity("sender").owner().clone(), reference("sender", 1), time(0)),
+        &Detach::new(identity("sender").owner().clone(), reference("sender", 1), time(0)).unwrap(),
     );
     assert_eq!(
         trogon_peer::commands::state::evolve(detached, &acceptance(entry)),

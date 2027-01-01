@@ -30,7 +30,8 @@ fn admitted_content_retains_both_wire_purposes_and_drives_exact_retry_after_sett
         CollaborationRef::new("collaboration").unwrap(),
         PeerDisplayName::new("Peer").unwrap(),
         time(0),
-    );
+    )
+    .unwrap();
     let history = execute(execute(PeerHistory::initial(), &enroll), &send(0, 1, 7));
     let key = IdempotencyKey::new("key_0").unwrap();
     let before = history.accepted(&key).unwrap().content().clone();

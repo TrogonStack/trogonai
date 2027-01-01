@@ -12989,6 +12989,7 @@ dependencies = [
  "trogon-credential-domain",
  "trogon-decider-nats",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-nats",
  "trogon-proto-preflight",
  "trogon-secrets-service",

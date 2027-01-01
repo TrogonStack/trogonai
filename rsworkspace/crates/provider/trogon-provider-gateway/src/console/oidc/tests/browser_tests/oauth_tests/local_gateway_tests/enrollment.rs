@@ -118,7 +118,7 @@ async fn published(
     let (mut state, _) = read().await.map_err(|_| ())?;
     if create && state.present().is_none() {
         runtime
-            .publish_release(&PublishRelease(command.clone()))
+            .publish_release(&PublishRelease::try_from(command.clone()).map_err(|_| ())?)
             .await
             .map_err(|_| ())?;
         state = read().await.map_err(|_| ())?.0;
@@ -136,13 +136,16 @@ async fn published(
 
 async fn activate(runtime: &ConnectorRuntime, expected: &Connection, claim: Option<&Claim>) -> Result<(), ()> {
     let revision = runtime
-        .reserve_connection(&ReserveConnection(connection::ReserveConnection {
-            connection_id: expected.id.clone(),
-            resource_parent: expected.resource_parent.clone(),
-            owner: expected.owner.clone(),
-            connector_release_ref: expected.connector_release_ref.clone(),
-            provider_app_ref: expected.provider_app_ref.clone(),
-        }))
+        .reserve_connection(
+            &ReserveConnection::try_from(connection::ReserveConnection {
+                connection_id: expected.id.clone(),
+                resource_parent: expected.resource_parent.clone(),
+                owner: expected.owner.clone(),
+                connector_release_ref: expected.connector_release_ref.clone(),
+                provider_app_ref: expected.provider_app_ref.clone(),
+            })
+            .map_err(|_| ())?,
+        )
         .await
         .map_err(|_| ())?;
     if let Some(claim) = claim {
@@ -150,13 +153,14 @@ async fn activate(runtime: &ConnectorRuntime, expected: &Connection, claim: Opti
     }
     runtime
         .update_connection(
-            &UpdateConnection::Activate(connection::ActivateConnection {
+            &UpdateConnection::try_from(connection::ActivateConnection {
                 connection_id: expected.id.clone(),
                 resource_parent: expected.resource_parent.clone(),
                 configuration: expected.configuration.clone(),
                 authorization: expected.authorization.clone(),
                 ..Default::default()
-            }),
+            })
+            .map_err(|_| ())?,
             revision,
         )
         .await

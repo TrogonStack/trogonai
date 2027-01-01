@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use buffa::{Inline, Message as _, MessageField, MessageName as _};
+use buffa::{Message as _, MessageField, MessageName as _};
 use trogon_decider_runtime::{
     Active, AdmissionError, AppendFailure, CommandError, CommandExecution, CommandId, Decider, Decision, DecisionError,
     EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom,
@@ -226,26 +226,34 @@ impl Decider for InitializeEgressHistory {
 /// Dispatch supplies the original expected stream revision to CommandExecution.
 pub struct ChangeEgressHistory {
     subject: Subject,
-    subject_wire: MessageField<PolicySubject, Inline<PolicySubject>>,
+    subject_wire: PolicySubject,
     policy: Option<EgressPermissionPolicy>,
 }
 
 impl ChangeEgressHistory {
     pub fn replace(command: SetEgressPermission) -> Result<Self, EgressPermissionError> {
-        let subject = parse_subject(command.subject.as_option())?;
+        let subject_wire = command
+            .subject
+            .into_option()
+            .ok_or(EgressPermissionError::InvalidSubject)?;
+        let subject = parse_subject(Some(&subject_wire))?;
         destinations(command.policy.as_option())?;
         Ok(Self {
             subject,
-            subject_wire: command.subject,
+            subject_wire,
             policy: command.policy.into_option(),
         })
     }
 
     pub fn clear(command: ClearEgressPermission) -> Result<Self, EgressPermissionError> {
-        let subject = parse_subject(command.subject.as_option())?;
+        let subject_wire = command
+            .subject
+            .into_option()
+            .ok_or(EgressPermissionError::InvalidSubject)?;
+        let subject = parse_subject(Some(&subject_wire))?;
         Ok(Self {
             subject,
-            subject_wire: command.subject,
+            subject_wire,
             policy: None,
         })
     }
@@ -309,21 +317,16 @@ impl Decider for ChangeEgressHistory {
     }
 
     fn decide(state: Active<EgressPermissionState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        state.require_subject(
-            command
-                .subject_wire
-                .as_option()
-                .ok_or(EgressPermissionError::InvalidSubject)?,
-        )?;
+        state.require_subject(&command.subject_wire)?;
         let event = match command.policy.as_ref() {
             Some(policy) => {
                 if let Some(current) = state.policy()
-                    && destinations(Some(current))? == destinations(Some(policy))?
+                    && same_destinations(current, policy)
                 {
                     return Err(EgressPermissionError::Unchanged);
                 }
                 EgressPermissionEvent::Set(EgressPermissionSet {
-                    subject: command.subject_wire.clone(),
+                    subject: MessageField::some(command.subject_wire.clone()),
                     policy: MessageField::some(policy.clone()),
                 })
             }
@@ -332,7 +335,7 @@ impl Decider for ChangeEgressHistory {
                     return Err(EgressPermissionError::Unchanged);
                 }
                 EgressPermissionEvent::Cleared(EgressPermissionCleared {
-                    subject: command.subject_wire.clone(),
+                    subject: MessageField::some(command.subject_wire.clone()),
                 })
             }
         };
@@ -350,6 +353,26 @@ fn require_provisioning_origin(subject: &Subject, origin: Option<&str>) -> Resul
         return Err(EgressPermissionError::InvalidProvisioning);
     }
     Ok(())
+}
+
+// Both policies have unique, exact hosts and ports from construction or replay.
+fn same_destinations(current: &EgressPermissionPolicy, requested: &EgressPermissionPolicy) -> bool {
+    use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::__buffa::oneof::egress_destination::Destination;
+
+    fn keys(policy: &EgressPermissionPolicy) -> impl Iterator<Item = (&str, u32)> {
+        policy
+            .permitted
+            .iter()
+            .filter_map(|destination| match destination.destination.as_ref()? {
+                Destination::Host(host) => Some((host.host.as_str(), host.port)),
+            })
+    }
+
+    if current.permitted.len() != requested.permitted.len() {
+        return false;
+    }
+    let existing = keys(current).collect::<BTreeSet<_>>();
+    keys(requested).all(|key| existing.contains(&key))
 }
 
 fn destinations(policy: Option<&EgressPermissionPolicy>) -> Result<BTreeSet<EgressDestination>, EgressPermissionError> {

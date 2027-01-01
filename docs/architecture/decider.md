@@ -306,11 +306,29 @@ Borrow a field with `&` or move it out directly. Neither operation clones the
 value. A background snapshot write owns a separate payload only when the
 runtime schedules a write.
 
-Before a dependent operation such as an OAuth exchange, `validate_command`
-can check a command against supplied state. To confirm a redelivery after
-checking its identity and preceding revision, `verify_recorded_event` compares
-the recorded type and bytes with the entire single-event decision. Both
-return `()` on success. Neither exposes a proposed batch or authorizes an append.
+Parse input and check relationships between fields when constructing a command.
+For example, `SetConnectionPermissionCommand::try_from` requires a policy
+and a matching subject and parent. The caller can then execute the command.
+
+```rust
+let command = SetConnectionPermissionCommand::try_from(request)?;
+let success = CommandExecution::new(&store, &command).execute().await?;
+```
+
+`decide` checks that the stream already has an initialized policy. Each
+execution attempt evolves its accepted events once. Replay checks recorded
+events independently. If a rule applies only to a new write, check for an
+exact retry first. For example, redelivering an accepted message preserves
+its original timestamp.
+
+Before a dependent operation such as an OAuth exchange, check the caller's
+authority and the operation's prerequisites directly. Bind the subsequent
+write to the observed revision so a concurrent change invalidates the write.
+
+For recovery, first check the redelivery's identity and preceding revision.
+`verify_recorded_event` then compares the recorded type and bytes with the
+entire single-event decision. It returns `()` on a match and grants no write
+authority.
 
 When a host recovers a previously acknowledged write, it can use
 `CommandSuccess::recover(prior_state, events, position)`. The host identifies

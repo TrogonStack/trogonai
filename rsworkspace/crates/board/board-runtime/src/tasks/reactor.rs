@@ -3,7 +3,7 @@ use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
     task::TaskCommand,
     task_reactor::{React, StaleReactionError, TaskReactor},
-    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent},
+    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadWrite},
 };
 use sha2::{Digest, Sha256};
 use trogon_decider::{EventData, EventDecode};
@@ -113,7 +113,7 @@ impl TaskQueue<'_> {
     async fn reaction_transition(&self, board: &str, position: u64, event: impl Into<Event>) -> Result<()> {
         let adapter = self.store.aggregate(board, Family::TaskReactor)?;
         let snapshots = self.store.family_snapshot(board, Family::TaskReactor);
-        let command = React(event.into());
+        let command = React::new(event.into())?;
         let expected = if position == 0 {
             None
         } else {
@@ -289,10 +289,11 @@ impl TaskQueue<'_> {
         {
             return Ok(());
         }
+        let write = ThreadWrite::new(&command, self.store.live_run_details)?;
         let adapter = self.store.aggregate(board, Family::Thread)?;
         let snapshots = self.store.snapshot(board);
         if let Err(error) = snapshots
-            .command(&adapter, &command)
+            .command(&adapter, &write)
             .with_expected_revision(head)
             .with_command_id(command_id)
             .with_headers(Headers::from_entries([("board", board)])?)
@@ -300,7 +301,7 @@ impl TaskQueue<'_> {
             .await
         {
             let error = anyhow::Error::from(error);
-            match self.store.thread_state(board, &target.thread).await?.decide(&command) {
+            match self.store.thread_state(board, &target.thread).await?.decide(&write) {
                 Ok(events) if events.is_empty() => (),
                 Err(
                     ThreadError::AlreadyApplied { .. }

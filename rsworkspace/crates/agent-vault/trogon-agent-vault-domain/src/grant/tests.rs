@@ -9,7 +9,7 @@ use crate::evidence::{EvidenceError, GrantEvidence};
 use crate::test_support::*;
 
 fn grant_cmd(id: &ItemId, kind: ItemKind, use_kind: UseKind, events: Vec<v1alpha1::VaultItemEvent>) -> GrantVaultUse {
-    GrantVaultUse::new(grant_evidence(id, kind, events), agent(), use_kind)
+    GrantVaultUse::new(grant_evidence(id, kind, events), agent(), use_kind).unwrap()
 }
 
 #[test]
@@ -58,13 +58,14 @@ fn every_item_kind_has_its_own_grant() {
 #[test]
 fn reject_a_use_that_does_not_fit_the_item() {
     let id = item(1);
-    TestCase::<GrantVaultUse>::new()
-        .given_no_history()
-        .when(grant_cmd(&id, ItemKind::Login, UseKind::CardCharge, active_login(&id)))
-        .then_error(GrantVaultUseError::UseKindMismatch {
+    let evidence = grant_evidence(&id, ItemKind::Login, active_login(&id));
+    assert_eq!(
+        GrantVaultUse::new(evidence, agent(), UseKind::CardCharge),
+        Err(GrantVaultUseError::UseKindMismatch {
             use_kind: "card_charge",
             item_kind: "login",
-        });
+        })
+    );
 }
 
 #[test]

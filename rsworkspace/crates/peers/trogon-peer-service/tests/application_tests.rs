@@ -767,7 +767,7 @@ async fn status_reports_terminal_backend_dispositions_without_claiming_sender_se
             .time
             .lock()
             .map_err(|_| trogon_peer_service::PeerPortError::Unavailable)?;
-        let command = trogon_peer::DisposeMessage::new(evidence, disposition, now);
+        let command = trogon_peer::DisposeMessage::new(evidence, disposition, now)?;
         let principal = trogon_decider_runtime::CommandPrincipal::new(
             trogon_decider_runtime::PrincipalKind::Agent,
             trogon_decider_runtime::PrincipalId::new(f.alice.caller().as_str())?,
@@ -1557,7 +1557,7 @@ async fn public_preparation_receipts_drive_status_and_preserve_the_exact_present
     )?;
     let evidence = AcceptedMessage::from_sender_history(&service_coverage_public_history(&f, &sender).await?, &id)?;
     let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(f.bob.caller().as_str())?);
-    CommandExecution::new(&f.store, &IntakeMessage::new(evidence, f.clock.now()))
+    CommandExecution::new(&f.store, &IntakeMessage::new(evidence, f.clock.now())?)
         .with_principal(principal.clone())
         .with_authorizer(&f.policy)
         .execute()
@@ -1591,7 +1591,7 @@ async fn public_preparation_receipts_drive_status_and_preserve_the_exact_present
     let plan = TrustedBatchPlan::from_renderer(vec![id], frame.as_str().len())?;
     let prepared = CommandExecution::new(
         &f.store,
-        &PrepareBatch::new(f.bob.clone(), reference.clone(), batch_id.clone(), plan, f.clock.now()),
+        &PrepareBatch::new(f.bob.clone(), reference.clone(), batch_id.clone(), plan, f.clock.now())?,
     )
     .with_principal(principal.clone())
     .with_authorizer(&f.policy)
@@ -1622,7 +1622,7 @@ async fn public_preparation_receipts_drive_status_and_preserve_the_exact_present
     );
     CommandExecution::new(
         &f.store,
-        &AcknowledgeBatch::new(f.bob.clone(), reference, batch_id, f.clock.now()),
+        &AcknowledgeBatch::new(f.bob.clone(), reference, batch_id, f.clock.now())?,
     )
     .with_principal(principal)
     .with_authorizer(&f.policy)
@@ -1785,7 +1785,8 @@ impl trogon_peer_service::PresentationInsert for ConcurrentPreparationCache {
             batch.prepared_at.as_option().ok_or(PeerPortError::Integrity)?,
         )
         .map_err(|_| PeerPortError::Integrity)?;
-        let command = trogon_peer::PrepareBatch::new(self.owner.clone(), self.attachment.clone(), batch_id, plan, now);
+        let command = trogon_peer::PrepareBatch::new(self.owner.clone(), self.attachment.clone(), batch_id, plan, now)
+            .map_err(|_| PeerPortError::Integrity)?;
         let principal = trogon_decider_runtime::CommandPrincipal::new(
             trogon_decider_runtime::PrincipalKind::Agent,
             trogon_decider_runtime::PrincipalId::new(self.owner.caller().as_str())
@@ -3954,7 +3955,7 @@ async fn a_full_recipient_defers_only_its_obligation_and_retries_after_capacity_
     let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(f.alice.caller().as_str())?);
     let appends = f.store.appends.load(Ordering::SeqCst);
     assert!(matches!(
-        CommandExecution::new(&f.store, &IntakeMessage::new(evidence, f.clock.now()))
+        CommandExecution::new(&f.store, &IntakeMessage::new(evidence, f.clock.now())?)
             .with_principal(principal)
             .with_authorizer(&f.policy)
             .with_replay_limit(ReplayLimit::try_new(4096)?)
@@ -4175,23 +4176,12 @@ async fn public_preparation_rejects_a_leap_clock_before_allocating_or_opening_co
         .single()
         .ok_or(PeerPortError::Integrity)?;
     assert_eq!(leap.timestamp_subsec_nanos(), 1_500_000_000);
-    let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(f.bob.caller().as_str())?);
     let appends = f.store.appends.load(Ordering::SeqCst);
     assert!(matches!(
-        CommandExecution::new(
-            &f.store,
-            &PrepareBatch::new(f.bob.clone(), reference, batch_id, plan, leap)
-        )
-        .with_principal(principal)
-        .with_authorizer(&f.policy)
-        .with_replay_limit(ReplayLimit::try_new(4096)?)
-        .execute()
-        .await,
-        Err(CommandError::Decision(DecisionError::Rejected(
-            MessageError::TimestampRange {
-                field: "receipt.decided_at"
-            }
-        )))
+        PrepareBatch::new(f.bob.clone(), reference, batch_id, plan, leap),
+        Err(MessageError::TimestampRange {
+            field: "receipt.decided_at"
+        })
     ));
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
     *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? = leap;

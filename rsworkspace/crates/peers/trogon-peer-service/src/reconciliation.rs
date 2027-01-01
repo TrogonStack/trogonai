@@ -91,7 +91,7 @@ where
                 };
                 if let Some(disposition) = disposition {
                     match self
-                        .execute_message(owner, &DisposeMessage::new(evidence, disposition, observed_at))
+                        .execute_message(owner, &DisposeMessage::new(evidence, disposition, observed_at)?)
                         .await
                     {
                         Ok(_)
@@ -102,7 +102,7 @@ where
                     }
                 } else {
                     match self
-                        .execute_message(owner, &IntakeMessage::new(evidence, observed_at))
+                        .execute_message(owner, &IntakeMessage::new(evidence, observed_at)?)
                         .await
                     {
                         Ok(_)
@@ -123,10 +123,7 @@ where
                 .any(|r| r.message_id.as_deref() == Some(id.as_str()))
             {
                 let receipt = AuthoritativeReceipt::from_recipient_history(&winner, id)?;
-                match self
-                    .execute_message(owner, &SettleMessage::new(sender.clone(), receipt))
-                    .await
-                {
+                match self.execute_message(owner, &SettleMessage::new(sender, receipt)?).await {
                     Ok(_)
                     | Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
                         MessageError::AlreadySettled(_),

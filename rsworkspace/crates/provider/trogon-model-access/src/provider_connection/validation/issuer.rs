@@ -243,7 +243,7 @@ impl ApprovedModel {
             && route.catalog_model_id == self.catalog_model_id
             && route.catalog_version == self.catalog_version
             && route.catalog_digest == self.catalog_digest
-            && route.provider_subject == SubjectEvidence::Unavailable
+            && route.provider_subject.is_none()
     }
 }
 

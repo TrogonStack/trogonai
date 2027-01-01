@@ -100,7 +100,7 @@ fn file_import_rules_require_a_declared_get_only_destination() {
 fn publish() -> PublishRelease {
     let definition = definition();
     let definition_bytes = definition.encode_to_vec();
-    PublishRelease(v1::PublishConnectorRelease {
+    PublishRelease::try_from(v1::PublishConnectorRelease {
         release_id: types::ConnectorReleaseId { value: "v1".to_owned() }.into(),
         definition: definition.into(),
         definition_digest: digest(&definition_bytes).into(),
@@ -113,6 +113,7 @@ fn publish() -> PublishRelease {
         }
         .into(),
     })
+    .expect("valid command")
 }
 
 #[test]
@@ -129,11 +130,11 @@ fn publishes_and_folds_a_release() {
 
 #[test]
 fn rejects_a_digest_over_different_bytes() {
-    let mut command = publish();
-    command.0.definition_digest = digest(b"other").into();
+    let mut command = publish().0;
+    command.definition_digest = digest(b"other").into();
     assert!(matches!(
-        evaluate_decision(ReleaseState::default(), &command),
-        Err(DecisionError::Rejected(ConnectorReleaseDecideError::DigestMismatch))
+        PublishRelease::try_from(command),
+        Err(ConnectorReleaseDecideError::DigestMismatch)
     ));
 }
 
@@ -142,7 +143,7 @@ fn deprecates_then_blocks_a_release() {
     let publish = publish();
     let (state, _) = evaluate_decision(ReleaseState::default(), &publish).expect("publish release");
     let definition = state.present().expect("published").definition_bytes.as_ptr();
-    let deprecate = DeprecateRelease(v1::DeprecateConnectorRelease {
+    let deprecate = DeprecateRelease::try_from(v1::DeprecateConnectorRelease {
         release_id: publish.0.release_id.clone(),
         notice: v1::DeprecationNotice {
             reason: v1::ConnectorReleaseDeprecationReason::Superseded.into(),
@@ -151,17 +152,19 @@ fn deprecates_then_blocks_a_release() {
         }
         .into(),
         resource_parent: publish.0.resource_parent.clone(),
-    });
+    })
+    .expect("valid command");
     let (state, _) = evaluate_decision(state, &deprecate).expect("deprecate release");
     assert_eq!(
         state.present().expect("deprecated").definition_bytes.as_ptr(),
         definition
     );
-    let block = BlockRelease(v1::BlockConnectorRelease {
+    let block = BlockRelease::try_from(v1::BlockConnectorRelease {
         release_id: publish.0.release_id,
         reason: v1::ConnectorReleaseBlockReason::Defect.into(),
         resource_parent: publish.0.resource_parent,
-    });
+    })
+    .expect("valid command");
     let (state, _) = evaluate_decision(state, &block).expect("block release");
     let release = state.present().expect("present release");
     assert_eq!(release.definition_bytes.as_ptr(), definition);
@@ -184,11 +187,12 @@ fn deprecates_then_blocks_a_release() {
 fn refuses_standing_changes_for_a_different_release_identity() {
     let publish = publish();
     let (state, _) = evaluate_decision(ReleaseState::default(), &publish).expect("publish release");
-    let mut block = BlockRelease(v1::BlockConnectorRelease {
+    let block = BlockRelease::try_from(v1::BlockConnectorRelease {
         release_id: publish.0.release_id.clone(),
         reason: v1::ConnectorReleaseBlockReason::Defect.into(),
         resource_parent: publish.0.resource_parent.clone(),
-    });
+    })
+    .expect("valid command");
     let (_, events) = evaluate_decision(state.clone(), &block).expect("block release");
     let [event]: [_; 1] = events.into_vec().try_into().expect("one block event");
     let v1::connector_release_event::Event::Blocked(mut blocked) = event.0.event.expect("event") else {
@@ -207,8 +211,12 @@ fn refuses_standing_changes_for_a_different_release_identity() {
             types::ConnectorReleaseId { value: "v2".into() }.into(),
         ),
     ] {
-        block.0.resource_parent = parent;
-        block.0.release_id = id;
+        let block = BlockRelease::try_from(v1::BlockConnectorRelease {
+            resource_parent: parent,
+            release_id: id,
+            reason: block.0.reason,
+        })
+        .expect("foreign release");
         assert!(matches!(
             evaluate_decision(state.clone(), &block),
             Err(DecisionError::Rejected(ConnectorReleaseDecideError::IdentityMismatch))

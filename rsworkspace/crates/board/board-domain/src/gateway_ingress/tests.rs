@@ -67,7 +67,7 @@ fn stream_ids_are_stable_and_separate_integrations_and_locations() {
 #[test]
 fn binding_decide_binds_once_unbinds_and_rebinds() {
     let location = slack_location();
-    let bind = || BindGatewayLocation::new(integration(), location.clone(), "brd_one");
+    let bind = || BindGatewayLocation::new(integration(), location.clone(), "brd_one").unwrap();
 
     let first = TestCase::new()
         .given_no_history()
@@ -85,13 +85,13 @@ fn binding_decide_binds_once_unbinds_and_rebinds() {
 
     let released = TestCase::new()
         .given([bound(&location, "brd_one")])
-        .when(UnbindGatewayLocation::new(integration(), location.clone(), "brd_one"))
+        .when(UnbindGatewayLocation::new(integration(), location.clone(), "brd_one").unwrap())
         .then([unbound(&location, "brd_one")]);
     assert!(released.resulting_state().binding().unwrap().is_none());
 
     let rebound = TestCase::new()
         .given([bound(&location, "brd_one"), unbound(&location, "brd_one")])
-        .when(BindGatewayLocation::new(integration(), location.clone(), "brd_two"))
+        .when(BindGatewayLocation::new(integration(), location.clone(), "brd_two").unwrap())
         .then([bound(&location, "brd_two")]);
     assert_eq!(
         rebound.resulting_state().binding().unwrap().unwrap().board_id(),
@@ -105,20 +105,43 @@ fn unbind_rejects_a_different_board() {
 
     TestCase::new()
         .given([bound(&location, "brd_one")])
-        .when(UnbindGatewayLocation::new(integration(), location, "brd_two"))
+        .when(UnbindGatewayLocation::new(integration(), location, "brd_two").unwrap())
         .then_error(GatewayIngressError::WrongBoard);
 }
 
 #[test]
-fn binding_decide_rejects_a_stream_id_for_another_location() {
-    let integration = integration();
-    let mut bind = BindGatewayLocation::new(integration.clone(), slack_location(), "brd_one");
-    bind.stream_id = gateway_binding_stream_id(&integration, &github_location());
-
+fn binding_derives_its_stream_and_rejects_history_for_another_location() {
+    let bind = BindGatewayLocation::new(integration(), slack_location(), "brd_one").unwrap();
+    assert_eq!(
+        bind.stream_id(),
+        gateway_binding_stream_id(&integration(), &slack_location())
+    );
     TestCase::new()
-        .given_no_history()
+        .given([bound(&github_location(), "brd_one")])
         .when(bind)
         .then_error(GatewayIngressError::StreamMismatch);
+}
+
+#[test]
+fn invalid_gateway_commands_fail_before_execution() {
+    assert_eq!(
+        BindGatewayLocation::new(integration(), slack_location(), " ").unwrap_err(),
+        GatewayIngressError::InvalidBoard
+    );
+    assert_eq!(
+        UnbindGatewayLocation::new(integration(), slack_location(), "").unwrap_err(),
+        GatewayIngressError::InvalidBoard
+    );
+    for (id, retention) in [(" ", DEFAULT_GATEWAY_POISON_RETENTION), ("Ev01", Duration::ZERO)] {
+        assert_eq!(
+            RecordGatewayPoison::new(integration(), delivery(id), "malformed", 1_000, retention).unwrap_err(),
+            GatewayIngressError::InvalidEvent
+        );
+    }
+    assert_eq!(
+        LocateGatewayPoison::new(integration(), "Ev01", 1_000, 0).unwrap_err(),
+        GatewayIngressError::InvalidEvent
+    );
 }
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -142,6 +165,7 @@ fn record_command(delivery_id: &str, recorded_at_ms: u64) -> RecordGatewayPoison
         recorded_at_ms,
         DEFAULT_GATEWAY_POISON_RETENTION,
     )
+    .unwrap()
 }
 
 fn ingress_event(event: GatewayIngressEventCase) -> GatewayIngressEvent {
@@ -498,7 +522,7 @@ fn recording_a_delivery_again_prunes_its_own_expired_record_past_the_cap() {
 
 #[test]
 fn locating_notes_the_recording_event_position_once() {
-    let locate = LocateGatewayPoison::new(integration(), "Ev01", 1_000, 42);
+    let locate = LocateGatewayPoison::new(integration(), "Ev01", 1_000, 42).unwrap();
     let then = TestCase::<LocateGatewayPoison>::new()
         .given([recorded("Ev01", 1_000)])
         .when(locate.clone())
@@ -519,7 +543,7 @@ fn locating_an_earlier_record_of_a_delivery_is_refused() {
     let later = 2_000 + RETENTION_MS;
     TestCase::<LocateGatewayPoison>::new()
         .given([recorded("Ev01", 1_000), expired("Ev01"), recorded("Ev01", later)])
-        .when(LocateGatewayPoison::new(integration(), "Ev01", 1_000, 42))
+        .when(LocateGatewayPoison::new(integration(), "Ev01", 1_000, 42).unwrap())
         .then_error(GatewayIngressError::NotRecorded);
 }
 

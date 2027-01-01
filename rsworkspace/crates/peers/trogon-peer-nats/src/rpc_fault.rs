@@ -100,7 +100,9 @@ pub(crate) fn application<R, A>(error: PeerApplicationError<R, A>) -> ServiceFau
             }
             PeerPortError::Integrity => fault(Code::INTERNAL, "peer integrity check failed"),
         },
-        PeerApplicationError::Evidence(_) => fault(Code::FAILED_PRECONDITION, "peer precondition failed"),
+        PeerApplicationError::Time(_) | PeerApplicationError::Evidence(_) => {
+            fault(Code::FAILED_PRECONDITION, "peer precondition failed")
+        }
         PeerApplicationError::Context(_) => {
             observed_fault(FaultOrigin::Context, Code::INTERNAL, "peer execution failed")
         }
@@ -109,6 +111,7 @@ pub(crate) fn application<R, A>(error: PeerApplicationError<R, A>) -> ServiceFau
 }
 pub(crate) fn enrollment<R, A>(error: EnrollServiceError<R, A>) -> ServiceFault {
     match error {
+        EnrollServiceError::Time(_) => fault(Code::FAILED_PRECONDITION, "peer precondition failed"),
         EnrollServiceError::Scope => fault(Code::PERMISSION_DENIED, "peer operation denied"),
         EnrollServiceError::MissingInput { .. } | EnrollServiceError::InvalidInput { .. } => {
             fault(Code::INVALID_ARGUMENT, "invalid peer request")

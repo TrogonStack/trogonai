@@ -3,11 +3,7 @@ use super::state::PeerState;
 use super::accepted_message::AcceptedMessage;
 use super::state_values;
 
-pub(super) fn recipient_evidence(
-    state: &PeerState,
-    evidence: &AcceptedMessage,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<(), super::MessageError> {
+pub(super) fn recipient_evidence(state: &PeerState, evidence: &AcceptedMessage) -> Result<(), super::MessageError> {
     let identity = state
         .facts
         .as_ref()
@@ -22,9 +18,15 @@ pub(super) fn recipient_evidence(
     if state.enrollment.collaboration_ref != evidence.message.collaboration_ref {
         return Err(super::MessageError::CollaborationMismatch);
     }
-    if state_values::compare_time(&evidence.message.accepted_at, now).is_gt()
-        || !state_values::timestamp_seconds_supported(now.timestamp())
-    {
+    Ok(())
+}
+
+pub(super) fn observed_at(
+    evidence: &AcceptedMessage,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), super::MessageError> {
+    super::command_time::message_time(now, "receipt.decided_at")?;
+    if state_values::compare_time(&evidence.message.accepted_at, now).is_gt() {
         return Err(super::MessageError::InvalidTransition);
     }
     Ok(())

@@ -59,13 +59,17 @@ fn connector_source_values_enforce_exact_canonical_namespaces_and_utf16_limits()
 
 use board_domain::{
     ConnectorSourceBinding, ConnectorSourceChange,
-    board::{Board, BoardAction, BoardError, BoardEvent, BoardStateError, ConnectorSyncGrant},
+    board::{Board, BoardAction, BoardCommand, BoardError, BoardEvent, BoardStateError, ConnectorSyncGrant},
 };
 use trogon_decider::{EventData, EventDecode, EventEncode, EventType, Evolve};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode};
 
+fn command(action: &BoardAction) -> BoardCommand<'_> {
+    BoardCommand::new("brd_01jd0000000000000000000000", action).unwrap()
+}
+
 fn replay_action(board: Board, action: BoardAction) -> Board {
-    let event = board.decide(&action).unwrap();
+    let event = board.decide(command(&action)).unwrap();
     let event = BoardEvent::decode(EventData::new(event.event_type().unwrap(), &event.encode().unwrap()))
         .unwrap()
         .expect("expected decoded source audit event");
@@ -122,9 +126,9 @@ fn connector_binding_uniqueness_requires_exact_opt_in_and_explicit_unbind() {
     let board = board();
     let source = binding("support/a", "worker", "slack:C123");
     assert!(matches!(
-        board.decide(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(
+        board.decide(command(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(
             source.clone()
-        ))),
+        )))),
         Err(BoardError::ConnectorSourceOptInMissing)
     ));
     let board = opt_in(board, "support/a", "worker", "slack", true);
@@ -144,7 +148,7 @@ fn connector_binding_uniqueness_requires_exact_opt_in_and_explicit_unbind() {
         ConnectorSourceChange::Unbind(conflicting.clone()),
     ] {
         assert!(matches!(
-            board.decide(&BoardAction::SetConnectorSource(change)),
+            board.decide(command(&BoardAction::SetConnectorSource(change))),
             Err(BoardError::ConnectorSourceConflict)
         ));
     }
@@ -239,9 +243,9 @@ fn generated_state_and_events_round_trip_without_legacy_json() {
     assert_eq!(restored, board);
 
     let event = board
-        .decide(&BoardAction::CreateChannel {
+        .decide(command(&BoardAction::CreateChannel {
             path: "support/new".parse().unwrap(),
-        })
+        }))
         .unwrap();
     assert_eq!(event.kind(), "channel.created");
     let encoded = event.encode().unwrap();
@@ -261,7 +265,9 @@ fn bindings_refuse_missing_channels_and_mismatched_workload_or_key_opt_ins() {
     let board = board();
     let missing = binding("support/missing", "worker", "slack:C123");
     assert!(matches!(
-        board.decide(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(missing))),
+        board.decide(command(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(
+            missing
+        )))),
         Err(BoardError::ConnectorSyncChannelMissing)
     ));
     let board = opt_in(board, "support/a", "worker", "slack", true);
@@ -270,7 +276,9 @@ fn bindings_refuse_missing_channels_and_mismatched_workload_or_key_opt_ins() {
         binding("support/a", "worker", "other:C123"),
     ] {
         assert!(matches!(
-            board.decide(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(invalid))),
+            board.decide(command(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(
+                invalid
+            )))),
             Err(BoardError::ConnectorSourceOptInMissing)
         ));
     }
@@ -313,10 +321,8 @@ fn connector_source_snapshot_requires_matching_channel_key_and_workload_opt_in()
 fn replay_rejects_connector_bindings_without_opt_in() {
     let source = opt_in(board(), "support/a", "worker", "slack", true);
     let bind = source
-        .decide(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(binding(
-            "support/a",
-            "worker",
-            "slack:C123",
+        .decide(command(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(
+            binding("support/a", "worker", "slack:C123"),
         ))))
         .unwrap();
     assert!(matches!(

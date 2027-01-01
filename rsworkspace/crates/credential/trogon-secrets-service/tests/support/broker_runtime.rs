@@ -44,7 +44,6 @@ use trogon_secrets_service::broker::store::{
 use trogon_secrets_service::broker::{BrokerRuntime, CommittedCustody, CustodyRuntime};
 use trogon_secrets_service::broker_credential_history::{
     CredentialHistoryStore, CredentialHistoryStoreConfig, CredentialHistorySubjects, PromoteTokenSet,
-    credential_history_stream_id,
 };
 use trogon_secrets_service::broker_material::{
     AdmittedOAuthMaterial, BindingError, CredentialBindingSource, CustodyRefreshDispatch, KvLiveTokenSetOwnerStore,
@@ -799,16 +798,16 @@ async fn promote(
         granted_authority: MessageField::some(authority),
         access_expiry: MessageField::some(expiry),
     };
-    let command = PromoteTokenSet {
-        stream_id: credential_history_stream_id(&parent, &secret_ref).unwrap(),
-        command: PromoteTokenBundle {
+    let command = PromoteTokenSet::new(
+        &parent,
+        PromoteTokenBundle {
             secret_ref: MessageField::some(secret_ref),
             connection_id: MessageField::some(connection_id.clone()),
             attempt_ref: MessageField::some(attempt_ref.clone()),
             staged_secret_ref: MessageField::some(staged_ref.clone()),
             bundle_generation: 1,
             bundle: MessageField::some(bundle),
-            resource_parent: MessageField::some(parent),
+            resource_parent: MessageField::some(parent.clone()),
             promotion_protection: MessageField::some(StagePromotionProtection {
                 binding: MessageField::some(StagePromotionBinding {
                     attempt_ref: MessageField::some(attempt_ref),
@@ -822,7 +821,8 @@ async fn promote(
                 stage_stream_revision: 1,
             }),
         },
-    };
+    )
+    .map_err(|_| ())?;
     CommandExecution::new(history.inner(), &command)
         .execute()
         .await

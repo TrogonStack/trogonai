@@ -154,7 +154,7 @@ pub struct ReviewObservation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ObserveInbox {
+pub struct InboxObservation {
     pub owner: InboxOwner,
     pub issue_id: String,
     pub source_key: String,
@@ -167,8 +167,20 @@ pub struct ObserveInbox {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ObserveScannedInbox {
-    pub expected_cursor: Option<String>,
+pub struct ObserveInbox(InboxObservation);
+
+impl TryFrom<InboxObservation> for ObserveInbox {
+    type Error = InboxError;
+
+    fn try_from(observation: InboxObservation) -> Result<Self, Self::Error> {
+        validate_observation(&observation.issue_id, &observation.source_key)?;
+        Ok(Self(observation))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObserveScannedInbox<'a> {
+    pub expected_cursor: Option<&'a str>,
     pub observation: ObserveInbox,
 }
 
@@ -194,10 +206,21 @@ pub struct SnoozeInbox {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScheduleInboxReminder {
-    pub issue_id: String,
-    pub reminder_id: String,
-    pub remind_at_ms: u64,
+pub struct ScheduleInboxReminder<'a> {
+    issue_id: &'a str,
+    reminder_id: &'a str,
+    remind_at_ms: u64,
+}
+
+impl<'a> ScheduleInboxReminder<'a> {
+    pub fn new(issue_id: &'a str, reminder_id: &'a str, remind_at_ms: u64) -> Result<Self, InboxError> {
+        validate_reminder(reminder_id, remind_at_ms)?;
+        Ok(Self {
+            issue_id,
+            reminder_id,
+            remind_at_ms,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,9 +244,19 @@ pub struct RetractInboxReview {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AdvanceInboxScan {
-    pub expected_cursor: Option<String>,
-    pub cursor: String,
+pub struct AdvanceInboxScan<'a> {
+    expected_cursor: Option<&'a str>,
+    cursor: &'a str,
+}
+
+impl<'a> AdvanceInboxScan<'a> {
+    pub fn new(expected_cursor: Option<&'a str>, cursor: &'a str) -> Result<Self, InboxError> {
+        validate_scan_cursor(cursor)?;
+        Ok(Self {
+            expected_cursor,
+            cursor,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -488,11 +521,11 @@ impl Decider for ObserveInbox {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
-        &self.issue_id
+        &self.0.issue_id
     }
 
     fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        validate_observation(&command.issue_id, &command.source_key)?;
+        let command = &command.0;
         let item = state.items.get(&command.issue_id);
         if item.is_some_and(|item| item.seen_sources.contains(&command.source_key)) {
             return Err(InboxError::AlreadyObserved);
@@ -567,7 +600,7 @@ impl Decider for ObserveInbox {
 }
 
 #[allow(clippy::disallowed_methods)]
-impl Decider for ObserveScannedInbox {
+impl Decider for ObserveScannedInbox<'_> {
     type StreamId = str;
     type State = InboxState;
     type Event = v1::InboxEvent;
@@ -575,11 +608,11 @@ impl Decider for ObserveScannedInbox {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
-        &self.observation.issue_id
+        self.observation.stream_id()
     }
 
     fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if state.cursor != command.expected_cursor {
+        if state.cursor.as_deref() != command.expected_cursor {
             return Err(InboxError::ScanConflict);
         }
         match ObserveInbox::decide(state, &command.observation)? {
@@ -667,7 +700,7 @@ impl Decider for SnoozeInbox {
     }
 }
 
-impl Decider for ScheduleInboxReminder {
+impl Decider for ScheduleInboxReminder<'_> {
     type StreamId = str;
     type State = InboxState;
     type Event = v1::InboxEvent;
@@ -675,14 +708,13 @@ impl Decider for ScheduleInboxReminder {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
-        &self.issue_id
+        self.issue_id
     }
 
     fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        validate_reminder(&command.reminder_id, command.remind_at_ms)?;
         if let Some(reminder) = state
             .items
-            .get(&command.issue_id)
+            .get(command.issue_id)
             .and_then(|item| item.reminder.as_ref())
             && reminder.id == command.reminder_id
         {
@@ -692,8 +724,8 @@ impl Decider for ScheduleInboxReminder {
             return Err(InboxError::RevisionConflict);
         }
         Ok(Decision::event(reminder_scheduled_event(
-            &command.issue_id,
-            &command.reminder_id,
+            command.issue_id,
+            command.reminder_id,
             command.remind_at_ms,
         )))
     }
@@ -804,7 +836,7 @@ impl Decider for RetractInboxReview {
     }
 }
 
-impl Decider for AdvanceInboxScan {
+impl Decider for AdvanceInboxScan<'_> {
     type StreamId = str;
     type State = InboxState;
     type Event = v1::InboxEvent;
@@ -816,19 +848,18 @@ impl Decider for AdvanceInboxScan {
     }
 
     fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        validate_scan_cursor(&command.cursor)?;
-        if state.cursor != command.expected_cursor {
+        if state.cursor.as_deref() != command.expected_cursor {
             return Err(InboxError::ScanConflict);
         }
-        if state.cursor.as_deref() == Some(command.cursor.as_str()) {
+        if state.cursor.as_deref() == Some(command.cursor) {
             return Err(InboxError::NoAttention);
         }
-        Ok(Decision::event(scan_event(&command.cursor)))
+        Ok(Decision::event(scan_event(command.cursor)))
     }
 }
 
-pub(crate) fn attention_event(
-    command: &ObserveInbox,
+fn attention_event(
+    command: &InboxObservation,
     revision: u64,
     reasons: Vec<InboxReason>,
     wake: bool,

@@ -169,16 +169,20 @@ pub enum CredentialDecideError {
         expected: CredentialVersion,
         actual: CredentialVersion,
     },
-    #[error("credential metadata must describe an active credential: {status}")]
-    MetadataNotActive { status: CredentialStatus },
     #[error("rotated credential version must be newer than current version")]
     RotationVersionNotNewer,
 }
 
-pub(crate) fn ensure_active_metadata(metadata: &CredentialMetadata) -> Result<(), CredentialDecideError> {
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("credential metadata must describe an active credential: {status}")]
+pub struct InactiveCredentialMetadataError {
+    pub status: CredentialStatus,
+}
+
+pub(crate) fn ensure_active_metadata(metadata: &CredentialMetadata) -> Result<(), InactiveCredentialMetadataError> {
     let status = metadata.status();
     if status != CredentialStatus::Active {
-        return Err(CredentialDecideError::MetadataNotActive { status });
+        return Err(InactiveCredentialMetadataError { status });
     }
     Ok(())
 }

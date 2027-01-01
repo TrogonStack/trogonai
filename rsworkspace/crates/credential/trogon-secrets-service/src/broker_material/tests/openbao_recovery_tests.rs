@@ -211,9 +211,9 @@ async fn open_history(server: &JetStreamTestServer) -> History {
 }
 
 async fn promote(history: &History) {
-    let command = PromoteTokenSet {
-        stream_id: credential_history_stream_id(&parent(), &secret_ref()).expect("stream id"),
-        command: PromoteTokenBundle {
+    let command = PromoteTokenSet::new(
+        &parent(),
+        PromoteTokenBundle {
             secret_ref: MessageField::some(secret_ref()),
             connection_id: MessageField::some(connection_id()),
             attempt_ref: MessageField::some(attempt_ref()),
@@ -223,7 +223,8 @@ async fn promote(history: &History) {
             resource_parent: MessageField::some(parent()),
             promotion_protection: MessageField::some(protection()),
         },
-    };
+    )
+    .expect("valid command");
     CommandExecution::new(history.inner(), &command)
         .execute()
         .await
@@ -1192,14 +1193,15 @@ async fn openbao_expired_sender_without_a_successor_is_fenced_through_the_broker
         ConnectionHealthReason::CustodyKeyLost,
         ConnectionHealthReason::RefreshOutcomeLost,
     ] {
-        let independent_invalidation = InvalidateCredentialCommand {
-            stream_id: credential_history_stream_id(&parent(), &secret_ref()).expect("stream id"),
-            command: InvalidateCredential {
+        let independent_invalidation = InvalidateCredentialCommand::new(
+            &parent(),
+            InvalidateCredential {
                 secret_ref: MessageField::some(secret_ref()),
                 reason: reason.into(),
                 resource_parent: MessageField::some(parent()),
             },
-        };
+        )
+        .expect("valid command");
         CommandExecution::new(history.inner(), &independent_invalidation)
             .execute()
             .await
@@ -1258,10 +1260,10 @@ async fn native_recovery_resolves_the_pinned_custody_link_before_using_openbao()
     };
     CommandExecution::new(
         &stores.acquisition,
-        &AcceptAcquisition {
-            stream_id: acquisition_stream.clone(),
-            acquisition_ref: acquisition.clone(),
-            acceptance: AcquisitionEvidence {
+        &AcceptAcquisition::new(
+            acquisition_stream.clone(),
+            acquisition.clone(),
+            AcquisitionEvidence {
                 r#use: MessageField::some(ConnectorCredentialUse {
                     binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
                         ProxyBindingRef {
@@ -1291,7 +1293,8 @@ async fn native_recovery_resolves_the_pinned_custody_link_before_using_openbao()
                 }),
                 ..Default::default()
             },
-        },
+        )
+        .expect("valid command"),
     )
     .execute()
     .await
@@ -1316,11 +1319,8 @@ async fn native_recovery_resolves_the_pinned_custody_link_before_using_openbao()
     };
     CommandExecution::new(
         &stores.custody,
-        &ClaimCustodyOperation {
-            stream_id: custody_stream_id(&operation).unwrap(),
-            operation: operation.clone(),
-            correlation_id: correlation(),
-        },
+        &ClaimCustodyOperation::new(custody_stream_id(&operation).unwrap(), operation.clone(), correlation())
+            .expect("valid command"),
     )
     .execute()
     .await

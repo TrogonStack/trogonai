@@ -177,13 +177,14 @@ async fn refresh_dispatch_links_through_the_protected_custody_store() {
     };
     let link = CustodyRefreshLink::new(stores.custody.clone());
     assert!(link.link(&operation, refresh.clone()).await.is_err());
-    let claim = ClaimCustodyOperation {
-        stream_id: stream_id.clone(),
-        operation: operation.clone(),
-        correlation_id: AuditCorrelationId {
+    let claim = ClaimCustodyOperation::new(
+        stream_id.clone(),
+        operation.clone(),
+        AuditCorrelationId {
             value: "audit-1".to_owned(),
         },
-    };
+    )
+    .expect("valid command");
     CommandExecution::new(&stores.custody, &claim)
         .execute()
         .await

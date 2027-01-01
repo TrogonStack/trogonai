@@ -5,7 +5,7 @@ use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 use crate::event_codec::KeyBackendEvent;
 use crate::state::KeyCustodyState;
 
-use super::{KeyCustodyDecideError, backend_id_message, required_backend_id};
+use super::{KeyCustodyDecideError, KeyCustodyInputError, backend_id_message, required_backend_id};
 
 /// Registers a new backend. Dispatch has already authenticated the owner and
 /// authorized the configuration; the decider enforces stream genesis.
@@ -19,10 +19,24 @@ impl RegisterKeyBackendCommand {
     pub fn new(
         key_backend_id: impl Into<String>,
         configuration: pb::KeyBackendConfiguration,
-    ) -> Result<Self, KeyCustodyDecideError> {
+    ) -> Result<Self, KeyCustodyInputError> {
         let key_backend_id = key_backend_id.into();
         if key_backend_id.is_empty() {
-            return Err(KeyCustodyDecideError::Invalid("key_backend_id"));
+            return Err(KeyCustodyInputError("key_backend_id"));
+        }
+        if configuration
+            .owner
+            .as_option()
+            .is_none_or(|owner| owner.owner.is_none())
+        {
+            return Err(KeyCustodyInputError("configuration.owner"));
+        }
+        if configuration
+            .access
+            .as_option()
+            .is_none_or(|access| access.provider.is_none())
+        {
+            return Err(KeyCustodyInputError("configuration.access"));
         }
         Ok(Self {
             key_backend_id,
@@ -47,22 +61,6 @@ impl Decider for RegisterKeyBackendCommand {
         if state.is_registered() {
             return Err(KeyCustodyDecideError::AlreadyExists);
         }
-        let owner = command
-            .configuration
-            .owner
-            .as_option()
-            .ok_or(KeyCustodyDecideError::Invalid("configuration.owner"))?;
-        if owner.owner.is_none() {
-            return Err(KeyCustodyDecideError::Invalid("configuration.owner"));
-        }
-        let access = command
-            .configuration
-            .access
-            .as_option()
-            .ok_or(KeyCustodyDecideError::Invalid("configuration.access"))?;
-        if access.provider.is_none() {
-            return Err(KeyCustodyDecideError::Invalid("configuration.access"));
-        }
         let registered = pb::KeyBackendRegistered {
             key_backend_id: backend_id_message(command.key_backend_id.clone()),
             configuration: MessageField::some(command.configuration.clone()),
@@ -73,14 +71,12 @@ impl Decider for RegisterKeyBackendCommand {
     }
 }
 
-pub fn command_from_proto(
-    command: &pb::RegisterKeyBackend,
-) -> Result<RegisterKeyBackendCommand, KeyCustodyDecideError> {
+pub fn command_from_proto(command: &pb::RegisterKeyBackend) -> Result<RegisterKeyBackendCommand, KeyCustodyInputError> {
     let key_backend_id = required_backend_id(&command.key_backend_id)?;
     let configuration = command
         .configuration
         .as_option()
         .cloned()
-        .ok_or(KeyCustodyDecideError::Invalid("configuration"))?;
+        .ok_or(KeyCustodyInputError("configuration"))?;
     RegisterKeyBackendCommand::new(key_backend_id, configuration)
 }

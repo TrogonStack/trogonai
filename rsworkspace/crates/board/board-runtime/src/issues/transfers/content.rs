@@ -390,14 +390,7 @@ impl Store {
         release: bool,
     ) -> Result<()> {
         let aggregate = self.aggregate(board, Family::TransferArtifacts)?;
-        let stream = format!("artifacts-{issue}");
-        let command = ChangeTransferFence {
-            stream: &stream,
-            issue,
-            transfer,
-            actor: "transfer",
-            release,
-        };
+        let command = ChangeTransferFence::new(issue, transfer, "transfer", release);
         match CommandExecution::new(&aggregate, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
             .execute()

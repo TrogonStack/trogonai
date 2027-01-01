@@ -78,8 +78,11 @@ fn reference(connector: &str, generation: u64) -> AttachmentRef {
     .unwrap()
 }
 
-fn command(connector: &str, generation: u64, now: DateTime<Utc>) -> Detach {
+fn try_command(connector: &str, generation: u64, now: DateTime<Utc>) -> Result<Detach, trogon_peer::PeerTimeError> {
     Detach::new(identity().owner().clone(), reference(connector, generation), now)
+}
+fn command(connector: &str, generation: u64, now: DateTime<Utc>) -> Detach {
+    try_command(connector, generation, now).unwrap()
 }
 fn detached_state(before: PeerState, now: DateTime<Utc>) -> PeerState {
     let mut before: state::PeerState = before.into();
@@ -135,7 +138,7 @@ fn detach_is_idempotent_and_old_connectors_cannot_detach_a_successor() {
     let other = TrustedPeerOwner::new(TenantId::new("tenant").unwrap(), CallerId::new("other").unwrap());
     TestCase::<Detach>::new()
         .given_state(state(start))
-        .when(Detach::new(other, reference("old_connector", 1), now))
+        .when(Detach::new(other, reference("old_connector", 1), now).unwrap())
         .then_error(DetachError::OwnerMismatch);
 }
 
@@ -165,12 +168,15 @@ fn detached_attachment_can_be_replaced_without_waiting_for_its_old_lease() {
     expected.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
     let reattached = TestCase::<Attach>::new()
         .given_state(detached.clone())
-        .when(Attach::new(
-            identity(),
-            ConnectorId::new("new_connector").unwrap(),
-            CollaborationRef::new("collaboration").unwrap(),
-            now,
-        ))
+        .when(
+            Attach::new(
+                identity(),
+                ConnectorId::new("new_connector").unwrap(),
+                CollaborationRef::new("collaboration").unwrap(),
+                now,
+            )
+            .unwrap(),
+        )
         .then([proto::PeerEvent {
             event: Some(
                 proto::PeerAttached {
@@ -187,7 +193,8 @@ fn detached_attachment_can_be_replaced_without_waiting_for_its_old_lease() {
         reference("old_connector", 1),
         PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None).unwrap(),
         now,
-    );
+    )
+    .unwrap();
     TestCase::<Heartbeat>::new()
         .given_state(detached)
         .when(heartbeat.clone())
@@ -209,14 +216,14 @@ fn detach_checks_service_time_but_can_retire_its_own_expired_lease() {
         .given_state(state(start))
         .when(command("old_connector", 1, start - chrono::Duration::seconds(1)))
         .then_error(DetachError::ClockRegression);
-    TestCase::<Detach>::new()
-        .given_state(state(start))
-        .when(command(
+    assert!(matches!(
+        try_command(
             "old_connector",
             1,
             DateTime::<Utc>::from_timestamp(253_402_300_800, 0).unwrap(),
-        ))
-        .then_error(DetachError::TimestampRange);
+        ),
+        Err(trogon_peer::PeerTimeError::TimestampRange { .. })
+    ));
     let now = start + chrono::Duration::seconds(20);
     let before = state(start);
     TestCase::<Detach>::new()
@@ -289,12 +296,12 @@ fn detach_binding_fences_a_missing_history_and_rejects_an_unrepresentable_servic
         .given_no_history()
         .when(command)
         .then_error(DetachError::MissingEnrollment);
-    TestCase::<Detach>::new()
-        .given_state(state(start))
-        .when(Detach::new(
+    assert!(matches!(
+        Detach::new(
             identity().owner().clone(),
             reference("old_connector", 1),
             DateTime::<Utc>::MAX_UTC,
-        ))
-        .then_error(DetachError::TimestampRange);
+        ),
+        Err(trogon_peer::PeerTimeError::TimestampRange { .. })
+    ));
 }

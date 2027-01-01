@@ -10,6 +10,8 @@ pub type EnrollExecutionError<ReadError, AppendError> = ExecutionError<EnrollErr
 
 #[derive(Debug, thiserror::Error)]
 pub enum EnrollServiceError<ReadError, AppendError> {
+    #[error(transparent)]
+    Time(#[from] trogon_peer::PeerTimeError),
     #[error("peer enrollment is outside the injected store tenant scope")]
     Scope,
     #[error("peer attachment changed during resume: {0}")]

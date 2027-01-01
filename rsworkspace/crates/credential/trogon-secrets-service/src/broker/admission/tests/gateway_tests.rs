@@ -114,12 +114,11 @@ async fn session_and_model_genesis_preserve_distinct_wire_types_and_replay_evide
         let admission = test_admission(&facts);
         let context = context();
         let admitted = admission.admit(&context, &request()).await.unwrap();
-        let mut command = AcceptAcquisition {
-            stream_id: "acquisition".into(),
-            acquisition_ref: context.acquisition_ref().clone(),
-            acceptance: admitted.acceptance,
-        };
-        let (decided, events) = evaluate_decision(AcquisitionState::default(), &command).unwrap();
+        let mut acceptance = admitted.acceptance;
+        let command =
+            |evidence| AcceptAcquisition::new("acquisition".into(), context.acquisition_ref().clone(), evidence);
+        let accepted = command(acceptance.clone()).expect("valid evidence");
+        let (decided, events) = evaluate_decision(AcquisitionState::default(), &accepted).unwrap();
         let event = events.first();
         assert_eq!(event.event_type().unwrap(), expected);
         let bytes = event.encode().unwrap();
@@ -128,17 +127,14 @@ async fn session_and_model_genesis_preserve_distinct_wire_types_and_replay_evide
         };
         let replayed = AcquisitionState::default().evolve(&decoded).unwrap();
         assert_eq!(decided, replayed);
-        assert_eq!(
-            replayed.present().unwrap().acceptance.as_option(),
-            Some(&command.acceptance)
-        );
+        assert_eq!(replayed.present().unwrap().acceptance.as_option(), Some(&acceptance));
 
-        command.acceptance.granted_use = MessageField::some(GrantedUse::default());
-        command.acceptance.workload_use = MessageField::some(Default::default());
-        assert!(evaluate_decision(AcquisitionState::default(), &command).is_err());
-        command.acceptance.granted_use = MessageField::none();
-        command.acceptance.workload_use = MessageField::none();
-        assert!(evaluate_decision(AcquisitionState::default(), &command).is_err());
+        acceptance.granted_use = MessageField::some(GrantedUse::default());
+        acceptance.workload_use = MessageField::some(Default::default());
+        assert!(command(acceptance.clone()).is_err());
+        acceptance.granted_use = MessageField::none();
+        acceptance.workload_use = MessageField::none();
+        assert!(command(acceptance.clone()).is_err());
     }
 }
 

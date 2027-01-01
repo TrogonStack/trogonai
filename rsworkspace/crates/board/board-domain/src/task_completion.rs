@@ -9,28 +9,18 @@ use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_board_threads_proto::threads::v1::TaskOutputIntent;
 
 use crate::task::TaskCommand;
-use crate::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState};
+use crate::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, ThreadWrite};
 
 /// Completes a claimed task and records the outputs it delivers.
-pub struct CompleteTaskWithOutputs {
-    pub command: ThreadCommand,
-    pub outputs: TaskOutputIntent,
+pub struct CompleteTaskWithOutputs<'a> {
+    write: ThreadWrite<'a>,
+    outputs: TaskOutputIntent,
 }
 
-impl Decider for CompleteTaskWithOutputs {
-    type StreamId = str;
-    type State = ThreadState;
-    type Event = ThreadEvent;
-    type DecideError = ThreadError;
-    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-
-    fn stream_id(&self) -> &str {
-        &self.command.thread_id
-    }
-
-    fn decide(state: Active<ThreadState>, command: &Self) -> Result<Decision<Self>, ThreadError> {
+impl<'a> CompleteTaskWithOutputs<'a> {
+    pub fn new(command: &'a ThreadCommand, outputs: TaskOutputIntent) -> Result<Self, ThreadError> {
         if !matches!(
-            command.command.action,
+            command.action,
             ThreadAction::Task {
                 command: TaskCommand::Complete { .. },
                 ..
@@ -38,15 +28,38 @@ impl Decider for CompleteTaskWithOutputs {
         ) {
             return Err(ThreadError::Invalid("task completion command"));
         }
-        let mut events = state.decide(&command.command)?;
-        let [event] = events.as_mut_slice() else {
-            return Err(ThreadError::Invalid("task completion event"));
-        };
+        Ok(Self {
+            write: ThreadWrite::new(command, true)?,
+            outputs,
+        })
+    }
+
+    pub fn thread_command(&self) -> &ThreadCommand {
+        self.write.command()
+    }
+}
+
+impl Decider for CompleteTaskWithOutputs<'_> {
+    type StreamId = str;
+    type State = ThreadState;
+    type Event = ThreadEvent;
+    type DecideError = ThreadError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &str {
+        self.write.stream_id()
+    }
+
+    fn decide(state: Active<ThreadState>, command: &Self) -> Result<Decision<Self>, ThreadError> {
+        let [mut event]: [ThreadEvent; 1] = state
+            .decide(&command.write)?
+            .try_into()
+            .map_err(|_| ThreadError::Invalid("task completion event"))?;
         event
             .completed_mut()
             .ok_or(ThreadError::Invalid("task completion event"))?
             .outputs = command.outputs.clone().into();
-        Ok(Decision::event(event.clone()))
+        Ok(Decision::event(event))
     }
 }
 

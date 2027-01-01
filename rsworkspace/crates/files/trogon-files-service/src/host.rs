@@ -162,8 +162,17 @@ impl FilesHost {
                 self.run(command, principal, &input).await
             }
             v1alpha1::RecordFileStored::TYPE_URL => {
-                let command = RecordFileStored::try_from(&decode::<v1alpha1::RecordFileStored>(value)?)?;
-                self.run(command, principal, &input).await
+                let wire = decode::<v1alpha1::RecordFileStored>(value)?;
+                match RecordFileStored::try_from(&wire) {
+                    Ok(command) => self.run(command, principal, &input).await,
+                    Err(CommandWireError::ForeignStorageRef(error)) => {
+                        match self.inner.authorizer.authorize_command::<RecordFileStored>(&principal) {
+                            Ok(()) => FilesReply::refused(&error),
+                            Err(denied) => FilesReply::denied(&UnauthorizedError::Denied(denied)),
+                        }
+                    }
+                    Err(error) => return Err(error.into()),
+                }
             }
             v1alpha1::RecordFileFetchFailure::TYPE_URL => {
                 let command = RecordFileFetchFailure::try_from(&decode::<v1alpha1::RecordFileFetchFailure>(value)?)?;

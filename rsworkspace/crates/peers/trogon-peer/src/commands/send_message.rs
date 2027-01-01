@@ -6,15 +6,15 @@ use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct SendMessage {
-    pub(crate) owner: TrustedPeerOwner,
-    pub(crate) attachment: AttachmentRef,
-    pub(crate) key: IdempotencyKey,
-    pub(crate) message_id: MessageId,
-    pub(crate) recipient: PeerId,
-    pub(crate) collaboration: CollaborationRef,
-    pub(crate) content: TrustedContent,
-    pub(crate) reply_to: Option<MessageId>,
-    pub(crate) now: DateTime<Utc>,
+    owner: TrustedPeerOwner,
+    attachment: AttachmentRef,
+    key: IdempotencyKey,
+    message_id: MessageId,
+    recipient: PeerId,
+    collaboration: CollaborationRef,
+    content: TrustedContent,
+    reply_to: Option<MessageId>,
+    now: DateTime<Utc>,
 }
 impl SendMessage {
     pub fn owner(&self) -> &TrustedPeerOwner {
@@ -93,14 +93,13 @@ impl Decider for SendMessage {
         if state.enrollment.collaboration_ref.as_deref() != Some(command.collaboration.as_str()) {
             return Err(MessageError::CollaborationMismatch);
         }
+        // An exact retry keeps its original acceptance time and lifetime.
+        super::command_time::message_time(command.now, "accepted_at")?;
         let expires = command
             .now
             .checked_add_signed(chrono::Duration::hours(1))
             .filter(|at| state::timestamp_seconds_supported(at.timestamp()))
             .ok_or(MessageError::TimestampRange { field: "expires_at" })?;
-        if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
-            return Err(MessageError::TimestampRange { field: "accepted_at" });
-        }
         message.accepted_at =
             buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&command.now));
         message.expires_at = buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&expires));

@@ -7,15 +7,16 @@ use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct IntakeMessage {
-    pub(crate) evidence: AcceptedMessage,
-    pub(crate) now: DateTime<Utc>,
+    evidence: AcceptedMessage,
+    now: DateTime<Utc>,
 }
 impl IntakeMessage {
     pub fn evidence(&self) -> &AcceptedMessage {
         &self.evidence
     }
-    pub fn new(evidence: AcceptedMessage, now: DateTime<Utc>) -> Self {
-        Self { evidence, now }
+    pub fn new(evidence: AcceptedMessage, now: DateTime<Utc>) -> Result<Self, MessageError> {
+        super::intake_guard::observed_at(&evidence, now)?;
+        Ok(Self { evidence, now })
     }
 }
 impl Decider for IntakeMessage {
@@ -29,7 +30,7 @@ impl Decider for IntakeMessage {
     }
     fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
         let state = state.into_state();
-        super::intake_guard::recipient_evidence(state, &command.evidence, command.now)?;
+        super::intake_guard::recipient_evidence(state, &command.evidence)?;
         super::intake_guard::prior_intake(state, &command.evidence)?;
         let expired = !state::compare_time(&command.evidence.message.expires_at, command.now).is_gt();
         if expired {

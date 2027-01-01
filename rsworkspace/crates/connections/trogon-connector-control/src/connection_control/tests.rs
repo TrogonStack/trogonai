@@ -100,8 +100,8 @@ impl ConnectionControlStore for FakeStore {
         if *revision != expected_revision {
             return Err(FakeError::Conflict);
         }
-        match &command {
-            UpdateConnection::Revoke(revoke) => {
+        match command.action() {
+            crate::connections::ConnectionAction::Revoke(revoke) => {
                 if connection.lifecycle.to_i32() == connections_v1::ConnectionLifecycle::Revoked as i32 {
                     return Err(FakeError::Conflict);
                 }
@@ -112,7 +112,7 @@ impl ConnectionControlStore for FakeStore {
                 }
                 .into();
             }
-            UpdateConnection::Abort(abort) => {
+            crate::connections::ConnectionAction::Abort(abort) => {
                 if connection.lifecycle.to_i32() != connections_v1::ConnectionLifecycle::Pending as i32 {
                     return Err(FakeError::Conflict);
                 }
@@ -809,8 +809,8 @@ async fn disconnect_revokes_a_live_connection() {
     assert_eq!(status.stream_revision, 5);
     let updates = store.updates();
     assert_eq!(updates.len(), 1);
-    match &updates[0].0 {
-        UpdateConnection::Revoke(revoke) => {
+    match updates[0].0.action() {
+        crate::connections::ConnectionAction::Revoke(revoke) => {
             assert_eq!(
                 revoke.trigger.as_known(),
                 Some(connections_v1::RevocationTrigger::Disconnect)
@@ -844,8 +844,8 @@ async fn disconnect_aborts_a_pending_connection() {
     assert_eq!(status.authorization_generation, None);
     let updates = store.updates();
     assert_eq!(updates.len(), 1);
-    match &updates[0].0 {
-        UpdateConnection::Abort(abort) => assert_eq!(
+    match updates[0].0.action() {
+        crate::connections::ConnectionAction::Abort(abort) => assert_eq!(
             abort.reason.as_known(),
             Some(connections_v1::AbortReason::AuthorizationUncompleted)
         ),

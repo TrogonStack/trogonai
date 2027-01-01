@@ -21,7 +21,7 @@ fn recorded(fingerprint: [u8; 32], threads: &[&str]) -> TaskPlanEvent {
 }
 
 fn record(fingerprint: [u8; 32], threads: &[&str]) -> RecordTaskPlan {
-    RecordTaskPlan::new(receipt(fingerprint, threads))
+    RecordTaskPlan::new(receipt(fingerprint, threads)).unwrap()
 }
 
 #[test]
@@ -71,32 +71,27 @@ fn a_different_fingerprint_is_a_key_conflict() {
 
 #[test]
 fn a_receipt_without_threads_or_with_duplicates_is_refused() {
-    TestCase::<RecordTaskPlan>::new()
-        .given(Vec::<TaskPlanEvent>::new())
-        .when(record(FIRST, &[]))
-        .then_error(PlanError::Invalid);
-    TestCase::<RecordTaskPlan>::new()
-        .given(Vec::<TaskPlanEvent>::new())
-        .when(record(FIRST, &["thr_a", "thr_a"]))
-        .then_error(PlanError::Invalid);
-    TestCase::<RecordTaskPlan>::new()
-        .given(Vec::<TaskPlanEvent>::new())
-        .when(RecordTaskPlan::new(TaskPlanRecorded {
+    for invalid in [
+        receipt(FIRST, &[]),
+        receipt(FIRST, &["thr_a", "thr_a"]),
+        TaskPlanRecorded {
             fingerprint: vec![1; 16],
             ..receipt(FIRST, &["thr_a"])
-        }))
-        .then_error(PlanError::Invalid);
+        },
+    ] {
+        assert_eq!(RecordTaskPlan::new(invalid), Err(PlanError::Invalid));
+    }
 }
 
 #[test]
-fn a_command_addressed_to_another_stream_is_refused() {
-    TestCase::<RecordTaskPlan>::new()
-        .given(Vec::<TaskPlanEvent>::new())
-        .when(RecordTaskPlan {
-            plan_id: plan_id("planner", "other"),
-            ..record(FIRST, &["thr_a"])
-        })
-        .then_error(PlanError::Invalid);
+fn a_command_uses_its_receipt_identity_and_rejects_a_different_stream_on_retry() {
+    let command = record(FIRST, &["thr_a"]);
+    assert_eq!(command.stream_id(), plan_id("planner", "release"));
+    let other = TaskPlanRecorded {
+        key: "other".to_owned(),
+        ..receipt(FIRST, &["thr_a"])
+    };
+    assert_eq!(command.resolve(other), Err(PlanError::Invalid));
 }
 
 #[test]

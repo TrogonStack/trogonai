@@ -5,7 +5,7 @@ use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 use crate::event_codec::KeyBackendEvent;
 use crate::state::KeyCustodyState;
 
-use super::{KeyCustodyDecideError, backend_id_message, required_backend_id};
+use super::{KeyCustodyDecideError, KeyCustodyInputError, backend_id_message, required_backend_id};
 
 /// Binds a new opaque KeyRef to the registration. The locator is validated for
 /// shape here but deliberately not persisted: it belongs to service-private
@@ -15,7 +15,6 @@ pub struct BindExternalKeyCommand {
     key_backend_id: String,
     key_ref: String,
     purpose: String,
-    locator: pb::ProviderKeyLocator,
     required_capabilities: Vec<pb::KeyCapability>,
     validation: pb::KeyBindingValidationRef,
 }
@@ -25,27 +24,35 @@ impl BindExternalKeyCommand {
         key_backend_id: impl Into<String>,
         key_ref: impl Into<String>,
         purpose: impl Into<String>,
-        locator: pb::ProviderKeyLocator,
+        locator: &pb::ProviderKeyLocator,
         required_capabilities: Vec<pb::KeyCapability>,
         validation: pb::KeyBindingValidationRef,
-    ) -> Result<Self, KeyCustodyDecideError> {
+    ) -> Result<Self, KeyCustodyInputError> {
         let key_backend_id = key_backend_id.into();
         let key_ref = key_ref.into();
         let purpose = purpose.into();
         if key_backend_id.is_empty() {
-            return Err(KeyCustodyDecideError::Invalid("key_backend_id"));
+            return Err(KeyCustodyInputError("key_backend_id"));
         }
         if key_ref.is_empty() {
-            return Err(KeyCustodyDecideError::Invalid("key_ref"));
+            return Err(KeyCustodyInputError("key_ref"));
         }
         if purpose.is_empty() {
-            return Err(KeyCustodyDecideError::Invalid("purpose"));
+            return Err(KeyCustodyInputError("purpose"));
+        }
+        if locator.provider.is_none() {
+            return Err(KeyCustodyInputError("locator.provider"));
+        }
+        if validation.validation_id.is_empty() {
+            return Err(KeyCustodyInputError("validation"));
+        }
+        if required_capabilities.is_empty() || required_capabilities.contains(&pb::KeyCapability::Unspecified) {
+            return Err(KeyCustodyInputError("required_capabilities"));
         }
         Ok(Self {
             key_backend_id,
             key_ref,
             purpose,
-            locator,
             required_capabilities,
             validation,
         })
@@ -75,18 +82,6 @@ impl Decider for BindExternalKeyCommand {
         if state.binding(&command.key_ref).is_some() {
             return Err(KeyCustodyDecideError::KeyRefAlreadyBound);
         }
-        if command.locator.provider.is_none() {
-            return Err(KeyCustodyDecideError::Invalid("locator.provider"));
-        }
-        if command.validation.validation_id.is_empty() {
-            return Err(KeyCustodyDecideError::Invalid("validation"));
-        }
-        if command.required_capabilities.is_empty() {
-            return Err(KeyCustodyDecideError::Invalid("required_capabilities"));
-        }
-        if command.required_capabilities.contains(&pb::KeyCapability::Unspecified) {
-            return Err(KeyCustodyDecideError::Invalid("required_capabilities"));
-        }
         let bound = pb::ExternalKeyBound {
             key_backend_id: backend_id_message(command.key_backend_id.clone()),
             key_ref: MessageField::some(pb::KeyRef {
@@ -104,30 +99,26 @@ impl Decider for BindExternalKeyCommand {
     }
 }
 
-pub fn command_from_proto(command: &pb::BindExternalKey) -> Result<BindExternalKeyCommand, KeyCustodyDecideError> {
+pub fn command_from_proto(command: &pb::BindExternalKey) -> Result<BindExternalKeyCommand, KeyCustodyInputError> {
     let key_backend_id = required_backend_id(&command.key_backend_id)?;
     let key_ref = command
         .key_ref
         .as_option()
-        .ok_or(KeyCustodyDecideError::Invalid("key_ref"))?
+        .ok_or(KeyCustodyInputError("key_ref"))?
         .value
         .clone();
     let purpose = command
         .purpose
         .as_option()
-        .ok_or(KeyCustodyDecideError::Invalid("purpose"))?
+        .ok_or(KeyCustodyInputError("purpose"))?
         .value
         .clone();
-    let locator = command
-        .locator
-        .as_option()
-        .cloned()
-        .ok_or(KeyCustodyDecideError::Invalid("locator"))?;
+    let locator = command.locator.as_option().ok_or(KeyCustodyInputError("locator"))?;
     let validation = command
         .validation
         .as_option()
         .cloned()
-        .ok_or(KeyCustodyDecideError::Invalid("validation"))?;
+        .ok_or(KeyCustodyInputError("validation"))?;
     let mut required_capabilities = Vec::with_capacity(command.required_capabilities.len());
     for capability in &command.required_capabilities {
         match capability.as_known() {
@@ -138,7 +129,7 @@ pub fn command_from_proto(command: &pb::BindExternalKey) -> Result<BindExternalK
                 required_capabilities.push(pb::KeyCapability::JwsSigning);
             }
             _ => {
-                return Err(KeyCustodyDecideError::Invalid("required_capabilities"));
+                return Err(KeyCustodyInputError("required_capabilities"));
             }
         }
     }

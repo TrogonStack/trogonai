@@ -244,32 +244,31 @@ fn session_evidence(session: &AcquisitionAcceptance) -> AcquisitionEvidence {
     }
 }
 
-fn session_acceptance(evidence: &AcquisitionEvidence) -> AcquisitionAcceptance {
+fn session_acceptance(evidence: AcquisitionEvidence) -> AcquisitionAcceptance {
     AcquisitionAcceptance {
-        r#use: evidence.r#use.clone(),
-        granted_use: evidence.granted_use.clone(),
-        delegated_use: evidence.delegated_use.clone(),
-        connection_ref: evidence.connection_ref.clone(),
+        r#use: evidence.r#use,
+        granted_use: evidence.granted_use,
+        delegated_use: evidence.delegated_use,
+        connection_ref: evidence.connection_ref,
         authorization_generation: evidence.authorization_generation,
-        credential_role: evidence.credential_role.clone(),
-        destination: evidence.destination.clone(),
-        method: evidence.method.clone(),
-        recipient: evidence.recipient.clone(),
-        correlation_id: evidence.correlation_id.clone(),
-        invocation_id: evidence.invocation_id.clone(),
-        request_digest: evidence.request_digest.clone(),
-        deadline: evidence.deadline.clone(),
-        purpose: evidence.purpose.clone(),
-        permit_ref: evidence.permit_ref.clone(),
-        egress_policy_ref: evidence.egress_policy_ref.clone(),
+        credential_role: evidence.credential_role,
+        destination: evidence.destination,
+        method: evidence.method,
+        recipient: evidence.recipient,
+        correlation_id: evidence.correlation_id,
+        invocation_id: evidence.invocation_id,
+        request_digest: evidence.request_digest,
+        deadline: evidence.deadline,
+        purpose: evidence.purpose,
+        permit_ref: evidence.permit_ref,
+        egress_policy_ref: evidence.egress_policy_ref,
     }
 }
 
-fn accept(
-    acquisition_ref: Option<&AcquisitionRef>,
-    acceptance: AcquisitionEvidence,
-) -> Result<AcquisitionState, AcquisitionEvolveError> {
-    let acquisition_ref = acquisition_ref.ok_or(AcquisitionEvolveError::MissingField)?;
+fn require_acceptance(
+    acquisition_ref: &AcquisitionRef,
+    acceptance: &AcquisitionEvidence,
+) -> Result<(), AcquisitionEvolveError> {
     if acquisition_ref.tenant_id.as_option().is_none()
         || acquisition_ref.resource_parent.as_option().is_none()
         || acquisition_ref
@@ -303,7 +302,7 @@ fn accept(
             binding.grant_ref.as_option()
         }
     };
-    let granted_grant = super::admission::accepted_grant(&acceptance, acquisition_ref.tenant_id.as_option())
+    let granted_grant = super::admission::accepted_grant(acceptance, acquisition_ref.tenant_id.as_option())
         .ok_or(AcquisitionEvolveError::MissingField)?;
     if use_grant != Some(granted_grant) {
         return Err(AcquisitionEvolveError::AcceptanceScopeMismatch);
@@ -332,6 +331,15 @@ fn accept(
             return Err(AcquisitionEvolveError::AcceptanceScopeMismatch);
         }
     }
+    Ok(())
+}
+
+fn accept(
+    acquisition_ref: Option<&AcquisitionRef>,
+    acceptance: AcquisitionEvidence,
+) -> Result<AcquisitionState, AcquisitionEvolveError> {
+    let acquisition_ref = acquisition_ref.ok_or(AcquisitionEvolveError::MissingField)?;
+    require_acceptance(acquisition_ref, &acceptance)?;
     Ok(AcquisitionState::Present(Box::new(Acquisition {
         acquisition_ref: MessageField::some(acquisition_ref.clone()),
         acceptance: MessageField::some(acceptance),
@@ -523,9 +531,37 @@ fn require_ref(state: &AcquisitionState, acquisition_ref: &AcquisitionRef) -> Re
 /// Creates the acquisition stream after live admission.
 #[derive(Clone, Debug)]
 pub struct AcceptAcquisition {
-    pub stream_id: String,
-    pub acquisition_ref: AcquisitionRef,
-    pub acceptance: AcquisitionEvidence,
+    stream_id: String,
+    event: AcquisitionEvent,
+}
+
+impl AcceptAcquisition {
+    pub fn new(
+        stream_id: String,
+        acquisition_ref: AcquisitionRef,
+        acceptance: AcquisitionEvidence,
+    ) -> Result<Self, AcquisitionCommandError> {
+        require_acceptance(&acquisition_ref, &acceptance).map_err(|error| match error {
+            AcquisitionEvolveError::AcceptanceScopeMismatch => AcquisitionCommandError::ScopeMismatch,
+            _ => AcquisitionCommandError::MissingField,
+        })?;
+        let acquisition_ref = MessageField::some(acquisition_ref);
+        let event = if acceptance.workload_use.is_set() {
+            acquisition_event::Event::ModelAccepted(Box::new(ModelAcquisitionAccepted {
+                acquisition_ref,
+                acceptance: MessageField::some(acceptance),
+            }))
+        } else {
+            acquisition_event::Event::Accepted(Box::new(AcquisitionAccepted {
+                acquisition_ref,
+                acceptance: MessageField::some(session_acceptance(acceptance)),
+            }))
+        };
+        Ok(Self {
+            stream_id,
+            event: AcquisitionEvent::from_event(event),
+        })
+    }
 }
 
 impl Decider for AcceptAcquisition {
@@ -544,22 +580,7 @@ impl Decider for AcceptAcquisition {
         if state.present().is_some() {
             return Err(AcquisitionCommandError::AlreadyExists);
         }
-        let acquisition_ref = MessageField::some(command.acquisition_ref.clone());
-        let event = match (
-            command.acceptance.granted_use.is_set(),
-            command.acceptance.workload_use.is_set(),
-        ) {
-            (true, false) => acquisition_event::Event::Accepted(Box::new(AcquisitionAccepted {
-                acquisition_ref,
-                acceptance: MessageField::some(session_acceptance(&command.acceptance)),
-            })),
-            (false, true) => acquisition_event::Event::ModelAccepted(Box::new(ModelAcquisitionAccepted {
-                acquisition_ref,
-                acceptance: MessageField::some(command.acceptance.clone()),
-            })),
-            _ => return Err(AcquisitionCommandError::MissingField),
-        };
-        Ok(Decision::event(AcquisitionEvent::from_event(event)))
+        Ok(Decision::event(command.event.clone()))
     }
 }
 
@@ -684,7 +705,7 @@ impl Decider for RecordSucceeded {
 pub struct RecordFailed {
     pub stream_id: String,
     pub acquisition_ref: AcquisitionRef,
-    pub failure: AcquisitionFailureRecord,
+    pub origin: acquisition_failure_record::Origin,
 }
 
 impl Decider for RecordFailed {
@@ -703,16 +724,15 @@ impl Decider for RecordFailed {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
-        let valid = match (&acquisition.phase, command.failure.origin.as_ref()) {
-            (Some(Phase::Accepted(_)), Some(acquisition_failure_record::Origin::BeforeDispatch(_))) => true,
-            (Some(Phase::Dispatched(operation)), Some(acquisition_failure_record::Origin::Custody(custody)))
-            | (Some(Phase::OutcomeUnknown(operation)), Some(acquisition_failure_record::Origin::Custody(custody))) => {
+        let valid = match (&acquisition.phase, &command.origin) {
+            (Some(Phase::Accepted(_)), acquisition_failure_record::Origin::BeforeDispatch(_)) => true,
+            (Some(Phase::Dispatched(operation)), acquisition_failure_record::Origin::Custody(custody))
+            | (Some(Phase::OutcomeUnknown(operation)), acquisition_failure_record::Origin::Custody(custody)) => {
                 custody.credential_operation_id.as_option() == Some(operation.as_ref())
             }
-            (
-                Some(Phase::Dispatched(operation)),
-                Some(acquisition_failure_record::Origin::DispatchAborted(aborted)),
-            ) => aborted.credential_operation_id.as_option() == Some(operation.as_ref()),
+            (Some(Phase::Dispatched(operation)), acquisition_failure_record::Origin::DispatchAborted(aborted)) => {
+                aborted.credential_operation_id.as_option() == Some(operation.as_ref())
+            }
             _ => false,
         };
         if !valid {
@@ -721,7 +741,9 @@ impl Decider for RecordFailed {
         Ok(Decision::event(AcquisitionEvent::from_event(
             acquisition_event::Event::Failed(Box::new(AcquisitionFailed {
                 acquisition_ref: MessageField::some(command.acquisition_ref.clone()),
-                failure: MessageField::some(command.failure.clone()),
+                failure: MessageField::some(AcquisitionFailureRecord {
+                    origin: Some(command.origin.clone()),
+                }),
             })),
         )))
     }
@@ -800,9 +822,26 @@ impl Decider for RecordReplyPublished {
 /// Records definitive evidence that no reply was sent.
 #[derive(Clone, Debug)]
 pub struct RecordReplyWithheld {
-    pub stream_id: String,
-    pub acquisition_ref: AcquisitionRef,
-    pub reason: ReplyWithholdingReason,
+    stream_id: String,
+    acquisition_ref: AcquisitionRef,
+    reason: ReplyWithholdingReason,
+}
+
+impl RecordReplyWithheld {
+    pub fn new(
+        stream_id: String,
+        acquisition_ref: AcquisitionRef,
+        reason: ReplyWithholdingReason,
+    ) -> Result<Self, AcquisitionCommandError> {
+        if reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
+            return Err(AcquisitionCommandError::MissingField);
+        }
+        Ok(Self {
+            stream_id,
+            acquisition_ref,
+            reason,
+        })
+    }
 }
 
 impl Decider for RecordReplyWithheld {
@@ -821,9 +860,6 @@ impl Decider for RecordReplyWithheld {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
-        if command.reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
-            return Err(AcquisitionCommandError::MissingField);
-        }
         if !matches!(&acquisition.phase, Some(Phase::Succeeded(success)) if success.reply.is_some()) {
             return Err(AcquisitionCommandError::WrongPhase);
         }
@@ -843,9 +879,26 @@ impl Decider for RecordReplyWithheld {
 /// uses after it holds the reservation.
 #[derive(Clone, Debug)]
 pub struct WithholdAwaitingReply {
-    pub stream_id: String,
-    pub acquisition_ref: AcquisitionRef,
-    pub reason: ReplyWithholdingReason,
+    stream_id: String,
+    acquisition_ref: AcquisitionRef,
+    reason: ReplyWithholdingReason,
+}
+
+impl WithholdAwaitingReply {
+    pub fn new(
+        stream_id: String,
+        acquisition_ref: AcquisitionRef,
+        reason: ReplyWithholdingReason,
+    ) -> Result<Self, AcquisitionCommandError> {
+        if reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
+            return Err(AcquisitionCommandError::MissingField);
+        }
+        Ok(Self {
+            stream_id,
+            acquisition_ref,
+            reason,
+        })
+    }
 }
 
 impl Decider for WithholdAwaitingReply {
@@ -864,9 +917,6 @@ impl Decider for WithholdAwaitingReply {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
-        if command.reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
-            return Err(AcquisitionCommandError::MissingField);
-        }
         match &acquisition.phase {
             Some(Phase::Succeeded(success)) if matches!(success.reply, Some(Reply::AwaitingReply(_))) => {}
             _ => return Err(AcquisitionCommandError::WrongPhase),

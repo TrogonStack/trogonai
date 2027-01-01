@@ -4,8 +4,8 @@
 //! already recorded, so the host answers it as an acceptance with no events.
 
 use trogon_files_domain::{
-    AbandonFileImportAttemptError, ImportFileError, RecordFileFetchFailureError, RecordFileStoredError,
-    RetryFileImportError, StartFileImportAttemptError,
+    AbandonFileImportAttemptError, ForeignStorageRefError, ImportFileError, RecordFileFetchFailureError,
+    RecordFileStoredError, RetryFileImportError, StartFileImportAttemptError,
 };
 
 pub trait Refusal: std::error::Error {
@@ -32,6 +32,16 @@ impl Refusal for StartFileImportAttemptError {
 
     fn is_no_change(&self) -> bool {
         StartFileImportAttemptError::is_no_change(self)
+    }
+}
+
+impl Refusal for ForeignStorageRefError {
+    fn code(&self) -> &'static str {
+        Self::REASON_CODE
+    }
+
+    fn is_no_change(&self) -> bool {
+        false
     }
 }
 

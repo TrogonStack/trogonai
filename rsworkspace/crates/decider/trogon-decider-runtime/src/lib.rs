@@ -27,6 +27,10 @@
 //! ```
 //!
 //! ```compile_fail,E0432
+//! use trogon_decider_runtime::validate_command;
+//! ```
+//!
+//! ```compile_fail,E0432
 //! use trogon_decider_runtime::terminal_outcome;
 //! ```
 //!
@@ -158,4 +162,4 @@ pub use trogon_decider::{
     EvolveError, SnapshotRestoreError, StateSnapshot, Terminal, TerminalCheck, TerminalOutcome, WritePrecondition,
 };
 pub use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
-pub use verification::{VerificationError, validate_command, verify_recorded_event};
+pub use verification::{VerificationError, verify_recorded_event};

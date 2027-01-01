@@ -100,8 +100,19 @@ impl Terminal for IssueFormState {
 /// Creates or edits a form. `expected` is the revision the caller last read.
 #[derive(Clone, Debug)]
 pub struct SaveIssueForm {
-    pub expected: u64,
-    pub form: IssueForm,
+    expected: u64,
+    form: IssueForm,
+}
+
+impl SaveIssueForm {
+    pub fn new(expected: u64, form: IssueForm) -> Result<Self, IssueError> {
+        form.validate()?;
+        Ok(Self { expected, form })
+    }
+
+    pub fn form(&self) -> &IssueForm {
+        &self.form
+    }
 }
 
 impl Decider for SaveIssueForm {
@@ -116,7 +127,6 @@ impl Decider for SaveIssueForm {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        command.form.validate()?;
         let revision = state.next_revision(command.expected)?;
         if state
             .channel

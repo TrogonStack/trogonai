@@ -1,4 +1,3 @@
-use super::constants::ATTACHMENT_LEASE;
 use super::domain::{AttachmentRef, PeerId, PeerObservation, TrustedPeerOwner};
 pub use super::heartbeat_error::HeartbeatError;
 use super::state::{self, PeerState};
@@ -14,6 +13,7 @@ pub struct Heartbeat {
     attachment: AttachmentRef,
     observation: PeerObservation,
     now: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
 }
 impl Heartbeat {
     pub fn new(
@@ -21,13 +21,17 @@ impl Heartbeat {
         attachment: AttachmentRef,
         observation: PeerObservation,
         now: DateTime<Utc>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, super::PeerTimeError> {
+        if observation.active_at().is_some_and(|active| active > now) {
+            return Err(super::PeerTimeError::FutureActivity);
+        }
+        Ok(Self {
             owner,
             attachment,
             observation,
             now,
-        }
+            expires_at: super::command_time::lease_deadline(now)?,
+        })
     }
     pub fn owner(&self) -> &TrustedPeerOwner {
         &self.owner
@@ -56,26 +60,15 @@ impl Decider for Heartbeat {
         let previous = guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
         let previous_activity = state.active_at.as_option();
         if command.observation.active_at().is_some_and(|active| {
-            active > command.now
-                || previous_activity.is_some_and(|previous| state::compare_time(previous, active).is_gt())
+            previous_activity.is_some_and(|previous| state::compare_time(previous, active).is_gt())
         }) {
             return Err(HeartbeatError::InvalidActivity);
-        }
-        let deadline = command
-            .now
-            .checked_add_signed(ATTACHMENT_LEASE)
-            .filter(|at| (-62_135_596_800..=253_402_300_799).contains(&at.timestamp()))
-            .ok_or(HeartbeatError::LeaseDeadlineOverflow)?;
-        if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
-            return Err(HeartbeatError::TimestampRange {
-                field: "attachment.observed_at",
-            });
         }
         let attachment = proto::PeerAttachment {
             attachment_ref: previous.attachment_ref.clone(),
             status: previous.status,
             observed_at: MessageField::some(timestamp_from_datetime(&command.now)),
-            expires_at: MessageField::some(timestamp_from_datetime(&deadline)),
+            expires_at: MessageField::some(timestamp_from_datetime(&command.expires_at)),
         };
         let active_at = command
             .observation

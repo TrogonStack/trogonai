@@ -257,8 +257,7 @@ async fn post_with_attachment(store: &Store) -> AccessContext {
             permissions: [Permission::Read].into(),
         }),
     ] {
-        let board_id = BOARD.into();
-        store.board(&BoardCommand { board_id, action }).await.unwrap();
+        store.board(&BoardCommand::new(BOARD, &action).unwrap()).await.unwrap();
     }
     let content = threads_v1::Content {
         markdown: "quarterly report".into(),

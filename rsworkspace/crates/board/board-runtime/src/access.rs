@@ -1,8 +1,8 @@
 use crate::attachments::AttachmentClaims;
 use anyhow::{Context, Result};
 use board_domain::board::{
-    AccessContext, Board, BoardAction, BoardError, BoardEvent, BoardEventCase, ChannelPattern, Grant, GrantBundle,
-    GrantChange, GrantScope, GrantWriteError, Grantee, Permission, Permissions, Principal,
+    AccessContext, Board, BoardAction, BoardCommand, BoardError, BoardEvent, BoardEventCase, ChannelPattern, Grant,
+    GrantBundle, GrantChange, GrantScope, GrantWriteError, Grantee, Permission, Permissions, Principal,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{Active, Decider, Decision, Events, Evolve, WritePrecondition};
@@ -39,6 +39,8 @@ impl Decider for BoardMutation {
         let state = state.into_state();
         let caller = &cmd.caller;
         let access = &caller.access;
+        // Resolve permissions on the current stream before exposing input errors.
+        let command = || BoardCommand::new(&cmd.board, &cmd.action);
         match &cmd.action {
             BoardAction::Create { .. } => {
                 if !caller.can_create_board
@@ -49,7 +51,7 @@ impl Decider for BoardMutation {
                 {
                     return Err(AccessError::Denied);
                 }
-                let created = state.decide(&cmd.action)?;
+                let created = state.decide(command()?)?;
                 // The grant belongs to the stable principal even when a delegated profile created the board.
                 let grant = Grant {
                     id: "creator".into(),
@@ -65,7 +67,11 @@ impl Decider for BoardMutation {
                 };
                 Decision::<Self>::act()
                     .execute(move |_, _| Decision::event(created))
-                    .execute(move |next, _| Ok(Decision::event(next.decide(&BoardAction::Grant(grant))?)))
+                    .execute(move |next, cmd| {
+                        let grant = BoardAction::Grant(grant);
+                        let command = BoardCommand::new(&cmd.board, &grant)?;
+                        Ok(Decision::event(next.decide(command)?))
+                    })
                     .into()
             }
             BoardAction::CreateChannel { path } => {
@@ -75,19 +81,19 @@ impl Decider for BoardMutation {
                 {
                     return Err(AccessError::Denied);
                 }
-                Ok(Decision::event(state.decide(&cmd.action)?))
+                Ok(Decision::event(state.decide(command()?)?))
             }
             BoardAction::SetConnectorSync(change) => {
                 if !caller.manages_connector_sync(state, &change.channel) {
                     return Err(AccessError::Denied);
                 }
-                Ok(Decision::event(state.decide(&cmd.action)?))
+                Ok(Decision::event(state.decide(command()?)?))
             }
             BoardAction::SetConnectorSource(change) => {
                 if !caller.manages_connector_sync(state, change.binding().channel()) {
                     return Err(AccessError::Denied);
                 }
-                Ok(Decision::event(state.decide(&cmd.action)?))
+                Ok(Decision::event(state.decide(command()?)?))
             }
             BoardAction::Grant(_) | BoardAction::Revoke { .. } => {
                 let projected = state.after_pending_changes();
@@ -98,7 +104,7 @@ impl Decider for BoardMutation {
                 {
                     return Err(AccessError::Denied);
                 }
-                let proposed = projected.decide(&cmd.action)?;
+                let proposed = projected.decide(command()?)?;
                 let events = state.stage_authorization_change(vec![proposed])?;
                 Ok(Decision::events(
                     Events::from_vec(events).ok_or(BoardError::InvalidAuthorizationChange)?,
@@ -108,7 +114,7 @@ impl Decider for BoardMutation {
                 if !state.resolve_board(access).permissions.contains(&Permission::Manage) {
                     return Err(AccessError::Denied);
                 }
-                Ok(Decision::event(state.decide(&cmd.action)?))
+                Ok(Decision::event(state.decide(command()?)?))
             }
         }
     }
@@ -354,7 +360,8 @@ use board_domain::task::{
     valid_vercel_assignee,
 };
 use board_domain::thread::{
-    ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, VERCEL_POST_KEY_PREFIX, VercelTaskRoot,
+    ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, ThreadWrite, VERCEL_POST_KEY_PREFIX,
+    VercelTaskRoot,
 };
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 
@@ -1107,7 +1114,9 @@ impl Store {
                 });
                 if !already_applied
                     && !matches!(
-                        self.thread_state(board, thread).await?.decide(&command),
+                        self.thread_state(board, thread)
+                            .await?
+                            .decide(&ThreadWrite::new(&command, self.live_run_details)?),
                         Err(ThreadError::AlreadyApplied { .. })
                     )
                 {

@@ -7,6 +7,19 @@ fn event(value: Event) -> TransferProcessEvent {
 }
 
 #[test]
+fn progress_rejects_a_lock_for_another_transfer_before_execution() {
+    let id = TransferId::parse("a".repeat(64)).unwrap();
+    let lock = TransferLock {
+        transfer_id: "b".repeat(64),
+        ..Default::default()
+    };
+    assert!(matches!(
+        RecordTransferProgress::new(&id, Event::Started(Box::new(lock))),
+        Err(ProcessError::Conflict)
+    ));
+}
+
+#[test]
 fn rejection_replay_requires_every_subject_and_its_original_digest() {
     let id = "a".repeat(64);
     let lock = TransferLock {
@@ -14,7 +27,7 @@ fn rejection_replay_requires_every_subject_and_its_original_digest() {
         ..Default::default()
     };
     let rejection = TransferRejection {
-        transfer_id: id,
+        transfer_id: id.clone(),
         ..Default::default()
     };
     let decision = TransferDecision {
@@ -62,11 +75,13 @@ fn rejection_replay_requires_every_subject_and_its_original_digest() {
     };
     let finished = finished.evolve(&event(cancellation.into())).unwrap();
     assert_eq!(terminal_outcome(&finished), Some(IssueTransferOutcome::Rejected));
-    finished.verify_recorded(&completed).unwrap();
+    let id = TransferId::parse(id).unwrap();
+    let command = RecordTransferProgress::new(&id, completed.event.clone().unwrap()).unwrap();
+    finished.verify_recorded(&command).unwrap();
     let mut divergent = effects[0].clone();
     divergent.input_digest[0] = 2;
     assert_eq!(
-        finished.verify_recorded(&event(Event::Confirmed(Box::new(divergent)))),
+        finished.verify_recorded(&RecordTransferProgress::new(&id, Event::Confirmed(Box::new(divergent))).unwrap()),
         Err(ProcessError::Conflict)
     );
     assert_eq!(finished.evolve(&completed).unwrap_err(), ProcessError::AlreadyRecorded);

@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     request_binding::{BindRequest, RequestBinding, RequestBindingOutcome, RequestBindingState},
-    thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
+    thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, ThreadWrite, VERCEL_POST_KEY_PREFIX},
 };
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
@@ -38,11 +38,12 @@ fn reply_id_mut(action: &mut ThreadAction) -> Option<&mut String> {
 struct Binding(RequestBinding);
 
 impl Binding {
-    fn from_command(command: &ThreadCommand) -> Result<RequestBinding> {
+    fn from_command(write: &ThreadWrite<'_>) -> Result<RequestBinding> {
+        let command = write.command();
         Ok(RequestBinding {
             thread: command.thread_id.clone(),
             reply: reply_id(&command.action).map(str::to_owned),
-            fingerprint: command.fingerprint()?,
+            fingerprint: write.fingerprint()?,
         })
     }
 
@@ -189,7 +190,8 @@ impl Store {
         }
         let candidate = generate_ids(command.clone());
         self.schemas.check_action(&candidate.action).await?;
-        match current.decide(&candidate) {
+        let write = ThreadWrite::new(&candidate, self.live_run_details)?;
+        match current.decide(&write) {
             // Graph execution derives completed dependencies from the current queue projection.
             Ok(events) if events.is_empty() && !crate::tasks::changes_dependencies(&candidate.action) => {
                 return Err(ThreadError::NoChange.into());
@@ -201,7 +203,7 @@ impl Store {
         // The immutable binding survives a crash between reserving a destination and appending.
         let bind = BindRequest {
             key: slot,
-            binding: Binding::from_command(&candidate)?,
+            binding: Binding::from_command(&write)?,
         };
         let winner = Box::pin(self.bind_slot(&bind)).await?;
         if winner == bind.binding {

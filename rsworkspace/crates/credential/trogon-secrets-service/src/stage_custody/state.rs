@@ -153,46 +153,78 @@ fn require_connection_id(connection_id: Option<&ConnectionId>) -> Result<&Connec
     Ok(connection_id)
 }
 
-fn require_binding<'a>(
-    binding: Option<&'a StagePromotionBinding>,
-    staged: &StagedCredential,
-) -> Result<&'a StagePromotionBinding, StageCommandError> {
-    let binding = binding.ok_or_else(|| invalid("promotion binding is required"))?;
+pub(super) fn require_genesis(event: &CredentialBundleStaged) -> Result<(), StageCommandError> {
+    let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
+    let attempt_ref = require_attempt_ref(event.attempt_ref.as_option())?;
+    let project = require_project_parent(event.resource_parent.as_option())?;
+    if attempt_ref.resource_parent.as_option() != Some(project) {
+        return Err(StageCommandError::ScopeMismatch);
+    }
+    require_connection_id(event.connection_id.as_option())?;
+    let bundle = require_bundle(event.bundle.as_option(), secret_ref)?;
+    if bundle.secret_version_ref.version != 1 {
+        return Err(invalid("a staged bundle starts at version 1"));
+    }
+    require_expiry(event.expires_at.as_option())?;
+    Ok(())
+}
+
+pub(super) fn require_binding(
+    binding: &StagePromotionBinding,
+    secret_ref: &SecretRef,
+    parent: &CredentialResourceParent,
+) -> Result<(), StageCommandError> {
     let attempt_ref = require_attempt_ref(binding.attempt_ref.as_option())?;
     let staged_ref = binding
         .staged_bundle_ref
         .as_option()
         .ok_or_else(|| invalid("binding staged_bundle_ref is required"))?;
-    let connection_id = require_connection_id(binding.connection_id.as_option())?;
-    if attempt_ref != &staged.attempt_ref
-        || staged_ref.secret.as_option() != Some(&staged.secret_ref)
-        || staged_ref.version != staged.current_version().version
-        || connection_id != &staged.connection_id
+    require_connection_id(binding.connection_id.as_option())?;
+    if attempt_ref.resource_parent.as_option() != Some(require_project_parent(Some(parent))?)
+        || staged_ref.secret.as_option() != Some(secret_ref)
+        || staged_ref.version == 0
         || binding.authorization_generation == 0
     {
         return Err(StageCommandError::ScopeMismatch);
     }
-    Ok(binding)
+    Ok(())
 }
 
-fn require_protection<'a>(
-    protection: Option<&'a StagePromotionProtection>,
-    staged: &StagedCredential,
-) -> Result<&'a StagePromotionProtection, StageCommandError> {
-    let protection = protection.ok_or_else(|| invalid("promotion protection is required"))?;
+pub(super) fn require_promotion(
+    promoted_to: &SecretRef,
+    protection: &StagePromotionProtection,
+    secret_ref: &SecretRef,
+    parent: &CredentialResourceParent,
+) -> Result<(), StageCommandError> {
     if protection.stage_stream_revision == 0 {
         return Err(invalid("stage_stream_revision is zero"));
     }
-    let binding = require_binding(protection.binding.as_option(), staged)?;
-    if staged
-        .protection
-        .as_ref()
-        .and_then(|existing| existing.binding.as_option())
-        != Some(binding)
+    let binding = protection
+        .binding
+        .as_option()
+        .ok_or_else(|| invalid("promotion binding is required"))?;
+    require_binding(binding, secret_ref, parent)?;
+    require_secret_ref(Some(promoted_to))?;
+    if promoted_to == secret_ref {
+        return Err(invalid("promoted_to must differ from the staged SecretRef"));
+    }
+    Ok(())
+}
+
+pub(super) fn require_discard(
+    reason: StageDiscardReason,
+    evidence: &StageDiscardEvidence,
+    parent: &CredentialResourceParent,
+) -> Result<(), StageCommandError> {
+    let attempt_ref = require_attempt_ref(evidence.attempt_ref.as_option())?;
+    if attempt_ref.resource_parent.as_option() != Some(require_project_parent(Some(parent))?)
+        || evidence.terminal_attempt_revision == 0
+        || evidence.terminal_outcome.as_known().is_none()
+        || !discard_reason_matches(reason, evidence)
     {
         return Err(StageCommandError::ScopeMismatch);
     }
-    Ok(protection)
+    Ok(())
 }
 
 fn discard_reason_matches(reason: StageDiscardReason, evidence: &StageDiscardEvidence) -> bool {
@@ -246,34 +278,83 @@ impl Evolve<CredentialHistoryEvent> for StagedCredentialState {
     }
 }
 
+impl StagedCredential {
+    pub(super) fn require_scope(
+        &self,
+        secret: Option<&SecretRef>,
+        parent: Option<&CredentialResourceParent>,
+    ) -> Result<(), StageCommandError> {
+        if secret != Some(&self.secret_ref) || parent != Some(&self.resource_parent) {
+            return Err(StageCommandError::ScopeMismatch);
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_protectable(&self, binding: &StagePromotionBinding) -> Result<(), StageCommandError> {
+        if self.lifecycle != StagedLifecycle::Staged {
+            return Err(StageCommandError::NotStaged);
+        }
+        if self.protection.is_some() {
+            return Err(StageCommandError::AlreadyApplied);
+        }
+        if binding.attempt_ref.as_option() != Some(&self.attempt_ref)
+            || binding.connection_id.as_option() != Some(&self.connection_id)
+            || binding.staged_bundle_ref != self.bundle.secret_version_ref
+        {
+            return Err(StageCommandError::ScopeMismatch);
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_promotable(&self, protection: &StagePromotionProtection) -> Result<(), StageCommandError> {
+        if self.lifecycle != StagedLifecycle::Staged {
+            return Err(StageCommandError::AlreadyApplied);
+        }
+        if self
+            .protection
+            .as_ref()
+            .and_then(|existing| existing.binding.as_option())
+            != protection.binding.as_option()
+        {
+            return Err(StageCommandError::ScopeMismatch);
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_discardable(&self, evidence: &StageDiscardEvidence) -> Result<(), StageCommandError> {
+        if self.lifecycle != StagedLifecycle::Staged {
+            return Err(StageCommandError::AlreadyApplied);
+        }
+        if self.protection.is_some() {
+            return Err(StageCommandError::Protected);
+        }
+        if evidence.attempt_ref.as_option() != Some(&self.attempt_ref) {
+            return Err(StageCommandError::ScopeMismatch);
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_retired(&self) -> Result<(), StageCommandError> {
+        if self.lifecycle != StagedLifecycle::Retired {
+            return Err(StageCommandError::NotStaged);
+        }
+        Ok(())
+    }
+}
+
 impl StagedCredentialState {
     fn apply_bundle_staged(mut self, event: &CredentialBundleStaged) -> Result<Self, StageCommandError> {
         if self.0.is_some() {
             return Err(StageCommandError::AlreadyExists);
         }
-        let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
-        let attempt_ref = require_attempt_ref(event.attempt_ref.as_option())?;
-        let project = require_project_parent(event.resource_parent.as_option())?;
-        if attempt_ref.resource_parent.as_option() != Some(project) {
-            return Err(StageCommandError::ScopeMismatch);
-        }
-        let connection_id = require_connection_id(event.connection_id.as_option())?;
-        let bundle = require_bundle(event.bundle.as_option(), secret_ref)?;
-        if bundle
-            .secret_version_ref
-            .as_option()
-            .is_none_or(|version| version.version != 1)
-        {
-            return Err(invalid("a staged bundle starts at version 1"));
-        }
-        let expires_at = require_expiry(event.expires_at.as_option())?;
+        require_genesis(event)?;
         self.0 = Some(StagedCredential {
-            secret_ref: secret_ref.clone(),
-            attempt_ref: attempt_ref.clone(),
-            connection_id: connection_id.clone(),
-            bundle: bundle.clone(),
-            expires_at: expires_at.clone(),
-            resource_parent: event.resource_parent.as_option().cloned().unwrap_or_default(),
+            secret_ref: (*event.secret_ref).clone(),
+            attempt_ref: (*event.attempt_ref).clone(),
+            connection_id: (*event.connection_id).clone(),
+            bundle: (*event.bundle).clone(),
+            expires_at: (*event.expires_at).clone(),
+            resource_parent: (*event.resource_parent).clone(),
             protection: None,
             lifecycle: StagedLifecycle::Staged,
             promoted_to: None,
@@ -288,18 +369,13 @@ impl StagedCredentialState {
         event: &CredentialStagePromotionProtected,
     ) -> Result<Self, StageCommandError> {
         let staged = self.0.as_mut().ok_or(StageCommandError::Missing)?;
-        if staged.lifecycle != StagedLifecycle::Staged {
-            return Err(StageCommandError::NotStaged);
-        }
-        if staged.protection.is_some() {
-            return Err(StageCommandError::AlreadyApplied);
-        }
-        if event.secret_ref.as_option() != Some(&staged.secret_ref)
-            || event.resource_parent.as_option() != Some(&staged.resource_parent)
-        {
-            return Err(StageCommandError::ScopeMismatch);
-        }
-        require_binding(event.binding.as_option(), staged)?;
+        staged.require_scope(event.secret_ref.as_option(), event.resource_parent.as_option())?;
+        let binding = event
+            .binding
+            .as_option()
+            .ok_or_else(|| invalid("promotion binding is required"))?;
+        require_binding(binding, &staged.secret_ref, &staged.resource_parent)?;
+        staged.require_protectable(binding)?;
         staged.protection = Some(StagePromotionProtection {
             binding: event.binding.clone(),
             stage_stream_revision: 0,
@@ -309,19 +385,17 @@ impl StagedCredentialState {
 
     fn apply_stage_promoted(mut self, event: &CredentialStagePromoted) -> Result<Self, StageCommandError> {
         let staged = self.0.as_mut().ok_or(StageCommandError::Missing)?;
-        if staged.lifecycle != StagedLifecycle::Staged {
-            return Err(StageCommandError::AlreadyApplied);
-        }
-        if event.secret_ref.as_option() != Some(&staged.secret_ref)
-            || event.resource_parent.as_option() != Some(&staged.resource_parent)
-        {
-            return Err(StageCommandError::ScopeMismatch);
-        }
-        let protection = require_protection(event.promotion_protection.as_option(), staged)?;
-        let promoted_to = require_secret_ref(event.promoted_to.as_option())?;
-        if promoted_to == &staged.secret_ref {
-            return Err(invalid("promoted_to must differ from the staged SecretRef"));
-        }
+        staged.require_scope(event.secret_ref.as_option(), event.resource_parent.as_option())?;
+        let protection = event
+            .promotion_protection
+            .as_option()
+            .ok_or_else(|| invalid("promotion protection is required"))?;
+        let promoted_to = event
+            .promoted_to
+            .as_option()
+            .ok_or_else(|| invalid("secret_ref is required"))?;
+        require_promotion(promoted_to, protection, &staged.secret_ref, &staged.resource_parent)?;
+        staged.require_promotable(protection)?;
         staged.protection = Some(protection.clone());
         staged.promoted_to = Some(promoted_to.clone());
         staged.lifecycle = StagedLifecycle::Retired;
@@ -330,17 +404,7 @@ impl StagedCredentialState {
 
     fn apply_stage_discarded(mut self, event: &CredentialStageDiscarded) -> Result<Self, StageCommandError> {
         let staged = self.0.as_mut().ok_or(StageCommandError::Missing)?;
-        if staged.lifecycle != StagedLifecycle::Staged {
-            return Err(StageCommandError::AlreadyApplied);
-        }
-        if staged.protection.is_some() {
-            return Err(StageCommandError::Protected);
-        }
-        if event.secret_ref.as_option() != Some(&staged.secret_ref)
-            || event.resource_parent.as_option() != Some(&staged.resource_parent)
-        {
-            return Err(StageCommandError::ScopeMismatch);
-        }
+        staged.require_scope(event.secret_ref.as_option(), event.resource_parent.as_option())?;
         let reason = event
             .reason
             .as_known()
@@ -349,13 +413,8 @@ impl StagedCredentialState {
             .discard_evidence
             .as_option()
             .ok_or_else(|| invalid("discard evidence is required"))?;
-        if evidence.attempt_ref.as_option() != Some(&staged.attempt_ref)
-            || evidence.terminal_attempt_revision == 0
-            || evidence.terminal_outcome.as_known().is_none()
-            || !discard_reason_matches(reason, evidence)
-        {
-            return Err(StageCommandError::ScopeMismatch);
-        }
+        require_discard(reason, evidence, &staged.resource_parent)?;
+        staged.require_discardable(evidence)?;
         staged.discard = Some(StageDiscard {
             reason,
             evidence: evidence.clone(),
@@ -366,18 +425,14 @@ impl StagedCredentialState {
 
     fn apply_material_destroyed(mut self, event: &CredentialMaterialDestroyed) -> Result<Self, StageCommandError> {
         let staged = self.0.as_mut().ok_or(StageCommandError::Missing)?;
-        if event.secret_ref.as_option() != Some(&staged.secret_ref)
-            || event.resource_parent.as_option() != Some(&staged.resource_parent)
-        {
-            return Err(StageCommandError::ScopeMismatch);
+        staged.require_scope(event.secret_ref.as_option(), event.resource_parent.as_option())?;
+        if staged.lifecycle == StagedLifecycle::Destroyed {
+            return Ok(self);
         }
-        if staged.lifecycle != StagedLifecycle::Retired
-            || event.scope.as_known()
-                != Some(trogonai_secrets_credentials_proto::v1alpha1::MaterialDestroyScope::AllVersions)
+        staged.require_retired()?;
+        if event.scope.as_known()
+            != Some(trogonai_secrets_credentials_proto::v1alpha1::MaterialDestroyScope::AllVersions)
         {
-            if staged.lifecycle == StagedLifecycle::Destroyed {
-                return Ok(self);
-            }
             return Err(StageCommandError::NotStaged);
         }
         staged.lifecycle = StagedLifecycle::Destroyed;
@@ -389,11 +444,7 @@ impl StagedCredentialState {
 
     fn apply_cleanup_debt(mut self, event: &CredentialCleanupDebtRecorded) -> Result<Self, StageCommandError> {
         let staged = self.0.as_mut().ok_or(StageCommandError::Missing)?;
-        if event.secret_ref.as_option() != Some(&staged.secret_ref)
-            || event.resource_parent.as_option() != Some(&staged.resource_parent)
-        {
-            return Err(StageCommandError::ScopeMismatch);
-        }
+        staged.require_scope(event.secret_ref.as_option(), event.resource_parent.as_option())?;
         if staged.lifecycle == StagedLifecycle::Destroyed {
             return Ok(self);
         }
@@ -401,7 +452,7 @@ impl StagedCredentialState {
             .kind
             .as_known()
             .ok_or_else(|| invalid("cleanup obligation kind is unspecified"))?;
-        if !staged.cleanup_debt.iter().any(|existing| existing == &kind) {
+        if !staged.cleanup_debt.contains(&kind) {
             staged.cleanup_debt.push(kind);
         }
         Ok(self)

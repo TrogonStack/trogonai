@@ -10,10 +10,10 @@
 pub mod assembly;
 pub mod commands;
 pub use commands::{
-    BindExternalKeyCommand, KeyCustodyDecideError, PauseKeyBackendCommand, RegisterKeyBackendCommand,
-    ResumeKeyBackendCommand, RetireKeyBackendCommand, ValidateKeyBackendCommand, bind_external_key_from_proto,
-    pause_key_backend_from_proto, register_key_backend_from_proto, resume_key_backend_from_proto,
-    retire_key_backend_from_proto, validate_key_backend_from_proto,
+    BindExternalKeyCommand, KeyCustodyDecideError, KeyCustodyInputError, PauseKeyBackendCommand,
+    RegisterKeyBackendCommand, ResumeKeyBackendCommand, RetireKeyBackendCommand, ValidateKeyBackendCommand,
+    bind_external_key_from_proto, pause_key_backend_from_proto, register_key_backend_from_proto,
+    resume_key_backend_from_proto, retire_key_backend_from_proto, validate_key_backend_from_proto,
 };
 pub mod data_plane;
 pub mod default_key;

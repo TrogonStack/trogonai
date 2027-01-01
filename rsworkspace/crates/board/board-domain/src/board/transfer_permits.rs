@@ -42,8 +42,9 @@ pub enum PermitError {
     Pending,
 }
 
-pub enum PermitAction<'a> {
+enum PermitAction<'a> {
     Acquire {
+        channel: ChannelPath,
         input: &'a v1::TransferPermit,
         caller: &'a AccessContext,
     },
@@ -56,8 +57,43 @@ pub enum PermitAction<'a> {
 }
 
 pub struct PermitCommand<'a> {
-    pub board: &'a str,
-    pub action: PermitAction<'a>,
+    board: &'a str,
+    action: PermitAction<'a>,
+}
+
+impl<'a> PermitCommand<'a> {
+    pub fn acquire(
+        board: &'a str,
+        input: &'a v1::TransferPermit,
+        caller: &'a AccessContext,
+    ) -> Result<Self, PermitError> {
+        if input.destination_board != board {
+            return Err(PermitError::Conflict);
+        }
+        let channel = ChannelPath::try_from(input.channel.as_option().ok_or(PermitError::Conflict)?)
+            .map_err(|_| PermitError::Conflict)?;
+        Ok(Self {
+            board,
+            action: PermitAction::Acquire { channel, input, caller },
+        })
+    }
+
+    pub fn release(board: &'a str, input: &'a v1::TransferPermit) -> Result<Self, PermitError> {
+        if input.destination_board != board {
+            return Err(PermitError::Conflict);
+        }
+        Ok(Self {
+            board,
+            action: PermitAction::Release { input },
+        })
+    }
+
+    pub fn complete_change(board: &'a str, change_id: u64) -> Self {
+        Self {
+            board,
+            action: PermitAction::CompleteChange { change_id },
+        }
+    }
 }
 
 impl Board {
@@ -90,12 +126,7 @@ impl Decider for PermitCommand<'_> {
     fn decide(board: Active<Board>, command: &Self) -> Result<Decision<Self>, PermitError> {
         let state = &board.view;
         let event = match &command.action {
-            PermitAction::Acquire { input, caller } => {
-                let channel = ChannelPath::try_from(input.channel.as_option().ok_or(PermitError::Conflict)?)
-                    .map_err(|_| PermitError::Conflict)?;
-                if input.destination_board != command.board {
-                    return Err(PermitError::Conflict);
-                }
+            PermitAction::Acquire { channel, input, caller } => {
                 if let Some(stored) = state.transfer_permits.get(&input.transfer_id) {
                     return Err(
                         if same_input(&stored.raw, input)
@@ -118,12 +149,12 @@ impl Decider for PermitCommand<'_> {
                         },
                     );
                 }
-                if !board.admits_through_pending(caller, &channel) {
+                if !board.admits_through_pending(caller, channel) {
                     return Err(PermitError::Denied);
                 }
                 let mut permit = (*input).clone();
                 permit.caller = v1::PermitCaller::from(*caller).into();
-                permit.grant_ids = board.resolve(caller, &channel).grant_ids;
+                permit.grant_ids = board.resolve(caller, channel).grant_ids;
                 board_event(v1::TransferPermitAcquired { permit: permit.into() })
             }
             PermitAction::Release { input } => {

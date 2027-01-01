@@ -62,14 +62,13 @@ impl Store {
         intent: &TaskOutputIntent,
         epoch: u64,
     ) -> Result<Vec<u64>> {
-        let command = SaveTaskOutputs {
-            stream_id: format!("artifacts-{}", intent.issue_id),
-            issue_id: intent.issue_id.clone(),
-            task_id: super::work::task_for_thread(&event.thread_id)?,
+        let command = SaveTaskOutputs::new(
+            intent.issue_id.clone(),
+            super::work::task_for_thread(&event.thread_id)?,
             epoch,
-            actor: event.actor.clone(),
-            now_ms: intent.created_at_ms,
-            outputs: intent
+            event.actor.clone(),
+            intent.created_at_ms,
+            intent
                 .outputs
                 .iter()
                 .map(|output| {
@@ -79,12 +78,12 @@ impl Store {
                     )
                 })
                 .collect(),
-        };
+        )?;
         let adapter = self.aggregate(board, Family::Artifacts)?;
         let result = self
             .snapshot(board)
             .command(&adapter, &command)
-            .with_headers(Headers::from_entries([("actor", command.actor.as_str())])?)
+            .with_headers(Headers::from_entries([("actor", event.actor.as_str())])?)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
             .execute()
             .await;

@@ -165,7 +165,7 @@ fn bind_command(key_ref: &str) -> BindExternalKeyCommand {
         "backend-1",
         key_ref,
         "purpose-1",
-        openbao_locator(),
+        &openbao_locator(),
         vec![pb::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )
@@ -218,7 +218,7 @@ fn bind_rejects_duplicate_key_ref_and_platform_owner() {
         "backend-2",
         "key-ref-2",
         "purpose-1",
-        openbao_locator(),
+        &openbao_locator(),
         vec![pb::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )
@@ -237,4 +237,38 @@ fn event_codec_skips_foreign_types() {
     ))
     .expect("decode");
     assert_eq!(decoded, None);
+}
+
+#[test]
+fn malformed_key_commands_fail_before_dispatch() {
+    let mut config = tenant_configuration("tenant-a");
+    config.access = MessageField::none();
+    assert_eq!(
+        RegisterKeyBackendCommand::new("backend-1", config).unwrap_err(),
+        KeyCustodyInputError("configuration.access")
+    );
+    let mut missing = connected_validation(1);
+    missing.observation = MessageField::none();
+    assert_eq!(
+        ValidateKeyBackendCommand::new("backend-1", missing).unwrap_err(),
+        KeyCustodyInputError("validation.observation")
+    );
+    let mut missing = connected_validation(1);
+    missing.receipt = MessageField::none();
+    assert_eq!(
+        ResumeKeyBackendCommand::new("backend-1", missing).unwrap_err(),
+        KeyCustodyInputError("validation.receipt")
+    );
+    assert_eq!(
+        BindExternalKeyCommand::new(
+            "backend-1",
+            "key-ref-1",
+            "purpose-1",
+            &openbao_locator(),
+            vec![pb::KeyCapability::Unspecified],
+            binding_validation(),
+        )
+        .unwrap_err(),
+        KeyCustodyInputError("required_capabilities")
+    );
 }

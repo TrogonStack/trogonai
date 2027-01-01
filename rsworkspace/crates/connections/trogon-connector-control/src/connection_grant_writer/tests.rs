@@ -474,60 +474,66 @@ fn authority() -> AuthoritativeConnectionGrant {
 }
 
 fn prepare_command(grant_id: &str) -> PrepareConnectionGrant {
-    PrepareConnectionGrant(v1::PrepareConnectionGrant {
+    PrepareConnectionGrant::try_from(v1::PrepareConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         terms: MessageField::some(terms()),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn activate_command(grant_id: &str) -> ActivateConnectionGrant {
-    ActivateConnectionGrant(v1::ActivateConnectionGrant {
+    ActivateConnectionGrant::try_from(v1::ActivateConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn renew_command(grant_id: &str, expires_at: i64) -> RenewConnectionGrant {
-    RenewConnectionGrant(v1::RenewConnectionGrant {
+    RenewConnectionGrant::try_from(v1::RenewConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         expires_at: MessageField::some(timestamp(expires_at)),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn revoke_command(grant_id: &str, reason: v1::ConnectionGrantRevocationReason) -> RevokeConnectionGrant {
-    RevokeConnectionGrant(v1::RevokeConnectionGrant {
+    RevokeConnectionGrant::try_from(v1::RevokeConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         reason: reason.into(),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn expire_command(grant_id: &str) -> ExpireConnectionGrant {
-    ExpireConnectionGrant(v1::ExpireConnectionGrant {
+    ExpireConnectionGrant::try_from(v1::ExpireConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn orphan_command(grant_id: &str) -> RevokeOrphanedConnectionGrant {
-    RevokeOrphanedConnectionGrant(v1::RevokeOrphanedConnectionGrant {
+    RevokeOrphanedConnectionGrant::try_from(v1::RevokeOrphanedConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn command_id(value: u128) -> CommandId {
@@ -660,13 +666,15 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
     );
 
     assert!(matches!(
-        evaluate_decision(
-            prepared,
-            &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::Orphaned)
-        ),
-        Err(DecisionError::Rejected(ConnectionGrantCommandError::Invalid(
-            "revocation reason is invalid"
-        )))
+        RevokeConnectionGrant::try_from(v1::RevokeConnectionGrant {
+            grant_id: types::ConnectionGrantId {
+                value: "grant-1".to_owned()
+            }
+            .into(),
+            resource_parent: parent().into(),
+            reason: v1::ConnectionGrantRevocationReason::Orphaned.into(),
+        }),
+        Err(ConnectionGrantCommandError::Invalid("revocation reason is invalid"))
     ));
 }
 
@@ -687,8 +695,9 @@ async fn prepare_activate_revoke_and_exact_recovery_use_the_protected_reader() {
     assert_eq!(first.outcome, ConnectionGrantWriteOutcome::Appended);
     assert_eq!(writer.prepare(&scope, prepare_id, &prepare).await.unwrap(), first);
 
-    let mut changed = prepare.clone();
-    changed.0.terms.as_option_mut().unwrap().expires_at = MessageField::some(timestamp(NOW + 61));
+    let mut changed = prepare.0.clone();
+    changed.terms.as_option_mut().unwrap().expires_at = MessageField::some(timestamp(NOW + 61));
+    let changed = PrepareConnectionGrant::try_from(changed).unwrap();
     assert!(matches!(
         writer.prepare(&scope, prepare_id, &changed).await,
         Err(ConnectionGrantWriteError::CommandIdConflict)

@@ -56,10 +56,7 @@ enum Verdict {
 
 macro_rules! complete_attempt {
     ($service:expr, $attempt_id:expr, $principal:expr, $vault:expr, $agent_id:expr, $command:ident, $outcome:expr) => {{
-        let command = $command {
-            attempt_id: $attempt_id.clone(),
-            outcome: $outcome,
-        };
+        let command = $command::new($attempt_id.clone(), $outcome).map_err(|error| ServiceError::refused(&error))?;
         let result = store::run(&$service.0.store, &command, $principal, None).await?;
         $service.fold(|p, at| p.apply_attempts($vault, $agent_id, result.events.as_slice(), at))
     }};

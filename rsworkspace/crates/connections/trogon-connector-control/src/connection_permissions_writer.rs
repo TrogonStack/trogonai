@@ -232,8 +232,6 @@ pub enum ConnectionPermissionWriteError {
     PersonalDelegationRequiresOwner,
     #[error("personal delegation cannot issue provider tokens")]
     PersonalDelegationTokenIssuance,
-    #[error("connection-permission command has no policy")]
-    MissingPolicy,
     #[error("connection-permission command has a malformed permit target")]
     MalformedPermitTarget,
     #[error("connection-permission command id was already recorded with different intent")]
@@ -259,22 +257,57 @@ pub enum ConnectionPermissionWriteError {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct InitializeConnectionPermissionCommand {
-    command: v1::InitializeConnectionPermission,
+struct PermissionTarget {
     subject: PolicySubject,
+    parent: v1::ConnectionPermissionParent,
     stream_id: ConnectionPermissionStreamId,
+}
+
+impl PermissionTarget {
+    fn new(
+        subject: Option<PolicySubject>,
+        parent: Option<v1::ConnectionPermissionParent>,
+    ) -> Result<Self, ConnectionPermissionCommandError> {
+        let subject = subject.ok_or(ConnectionPermissionCommandError::MissingSubject)?;
+        let stream_id = ConnectionPermissionStreamId::from_subject(&subject)?;
+        let parent = require_parent_subject(parent, &subject)?;
+        Ok(Self {
+            subject,
+            parent,
+            stream_id,
+        })
+    }
+
+    fn previous_policy<'a>(
+        &self,
+        state: &'a ConnectionPermissionState,
+    ) -> Result<Option<&'a v1::ConnectionPermissionPolicy>, ConnectionPermissionCommandError> {
+        let current = state
+            .initialized()
+            .ok_or(ConnectionPermissionCommandError::NotInitialized)?;
+        if current.subject.as_option() != Some(&self.subject)
+            || current.resource_parent.as_option() != Some(&self.parent)
+        {
+            return Err(ConnectionPermissionCommandError::SubjectMismatch);
+        }
+        Ok(current.policy.as_option())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InitializeConnectionPermissionCommand {
+    target: PermissionTarget,
+    policy: v1::ConnectionPermissionPolicy,
+    provisioning_id: Option<String>,
 }
 
 impl InitializeConnectionPermissionCommand {
     pub fn subject(&self) -> &PolicySubject {
-        &self.subject
+        &self.target.subject
     }
 
-    pub fn policy(&self) -> Result<&v1::ConnectionPermissionPolicy, ConnectionPermissionWriteError> {
-        self.command
-            .policy
-            .as_option()
-            .ok_or(ConnectionPermissionWriteError::MissingPolicy)
+    pub fn policy(&self) -> &v1::ConnectionPermissionPolicy {
+        &self.policy
     }
 }
 
@@ -282,16 +315,18 @@ impl TryFrom<v1::InitializeConnectionPermission> for InitializeConnectionPermiss
     type Error = ConnectionPermissionCommandError;
 
     fn try_from(command: v1::InitializeConnectionPermission) -> Result<Self, Self::Error> {
-        let subject = command
-            .subject
-            .as_option()
-            .cloned()
-            .ok_or(ConnectionPermissionCommandError::MissingSubject)?;
-        let stream_id = ConnectionPermissionStreamId::from_subject(&subject)?;
+        let target = PermissionTarget::new(command.subject.into_option(), command.resource_parent.into_option())?;
+        if command.provisioning_id.is_some()
+            && !matches!(target.subject.subject, Some(policy_subject::Subject::AgentId(_)))
+        {
+            return Err(ConnectionPermissionCommandError::ProvisioningIdRequiresAgent);
+        }
+        require_provisioning_id(&command.provisioning_id)?;
+        let policy = require_policy(&target.subject, command.policy.into_option())?;
         Ok(Self {
-            command,
-            subject,
-            stream_id,
+            target,
+            policy,
+            provisioning_id: command.provisioning_id,
         })
     }
 }
@@ -305,28 +340,20 @@ impl Decider for InitializeConnectionPermissionCommand {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
     fn stream_id(&self) -> &Self::StreamId {
-        &self.stream_id
+        &self.target.stream_id
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.0.initialized().is_some() {
             return Err(ConnectionPermissionCommandError::AlreadyInitialized);
         }
-        if command.command.provisioning_id.is_some()
-            && !matches!(command.subject.subject, Some(policy_subject::Subject::AgentId(_)))
-        {
-            return Err(ConnectionPermissionCommandError::ProvisioningIdRequiresAgent);
-        }
-        require_parent_subject(command.command.resource_parent.as_option(), &command.subject)?;
-        require_policy(&command.subject, &command.command.policy)?;
-        require_provisioning_id(&command.command.provisioning_id)?;
         let event = ConnectionPermissionWriteEvent(ConnectionPermissionEvent(v1::ConnectionPermissionEvent {
             event: Some(v1::connection_permission_event::Event::ConnectionPermissionInitialized(
                 Box::new(v1::ConnectionPermissionInitialized {
-                    subject: MessageField::some(command.subject.clone()),
-                    policy: command.command.policy.clone(),
-                    provisioning_id: command.command.provisioning_id.clone(),
-                    resource_parent: command.command.resource_parent.clone(),
+                    subject: MessageField::some(command.subject().clone()),
+                    policy: MessageField::some(command.policy.clone()),
+                    provisioning_id: command.provisioning_id.clone(),
+                    resource_parent: MessageField::some(command.target.parent.clone()),
                 }),
             )),
         }));
@@ -336,21 +363,17 @@ impl Decider for InitializeConnectionPermissionCommand {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SetConnectionPermissionCommand {
-    command: v1::SetConnectionPermission,
-    subject: PolicySubject,
-    stream_id: ConnectionPermissionStreamId,
+    target: PermissionTarget,
+    policy: v1::ConnectionPermissionPolicy,
 }
 
 impl SetConnectionPermissionCommand {
     pub fn subject(&self) -> &PolicySubject {
-        &self.subject
+        &self.target.subject
     }
 
-    pub fn policy(&self) -> Result<&v1::ConnectionPermissionPolicy, ConnectionPermissionWriteError> {
-        self.command
-            .policy
-            .as_option()
-            .ok_or(ConnectionPermissionWriteError::MissingPolicy)
+    pub fn policy(&self) -> &v1::ConnectionPermissionPolicy {
+        &self.policy
     }
 }
 
@@ -358,17 +381,9 @@ impl TryFrom<v1::SetConnectionPermission> for SetConnectionPermissionCommand {
     type Error = ConnectionPermissionCommandError;
 
     fn try_from(command: v1::SetConnectionPermission) -> Result<Self, Self::Error> {
-        let subject = command
-            .subject
-            .as_option()
-            .cloned()
-            .ok_or(ConnectionPermissionCommandError::MissingSubject)?;
-        let stream_id = ConnectionPermissionStreamId::from_subject(&subject)?;
-        Ok(Self {
-            command,
-            subject,
-            stream_id,
-        })
+        let target = PermissionTarget::new(command.subject.into_option(), command.resource_parent.into_option())?;
+        let policy = require_policy(&target.subject, command.policy.into_option())?;
+        Ok(Self { target, policy })
     }
 }
 
@@ -381,18 +396,17 @@ impl Decider for SetConnectionPermissionCommand {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        &self.stream_id
+        &self.target.stream_id
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        state.require_subject(&command.subject, command.command.resource_parent.as_option())?;
-        require_policy(&command.subject, &command.command.policy)?;
+        command.target.previous_policy(&state.0)?;
         let event = ConnectionPermissionWriteEvent(ConnectionPermissionEvent(v1::ConnectionPermissionEvent {
             event: Some(v1::connection_permission_event::Event::ConnectionPermissionSet(
                 Box::new(v1::ConnectionPermissionSet {
-                    subject: MessageField::some(command.subject.clone()),
-                    policy: command.command.policy.clone(),
-                    resource_parent: command.command.resource_parent.clone(),
+                    subject: MessageField::some(command.subject().clone()),
+                    policy: MessageField::some(command.policy.clone()),
+                    resource_parent: MessageField::some(command.target.parent.clone()),
                 }),
             )),
         }));
@@ -402,14 +416,12 @@ impl Decider for SetConnectionPermissionCommand {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClearConnectionPermissionCommand {
-    command: v1::ClearConnectionPermission,
-    subject: PolicySubject,
-    stream_id: ConnectionPermissionStreamId,
+    target: PermissionTarget,
 }
 
 impl ClearConnectionPermissionCommand {
     pub fn subject(&self) -> &PolicySubject {
-        &self.subject
+        &self.target.subject
     }
 }
 
@@ -417,17 +429,8 @@ impl TryFrom<v1::ClearConnectionPermission> for ClearConnectionPermissionCommand
     type Error = ConnectionPermissionCommandError;
 
     fn try_from(command: v1::ClearConnectionPermission) -> Result<Self, Self::Error> {
-        let subject = command
-            .subject
-            .as_option()
-            .cloned()
-            .ok_or(ConnectionPermissionCommandError::MissingSubject)?;
-        let stream_id = ConnectionPermissionStreamId::from_subject(&subject)?;
-        Ok(Self {
-            command,
-            subject,
-            stream_id,
-        })
+        let target = PermissionTarget::new(command.subject.into_option(), command.resource_parent.into_option())?;
+        Ok(Self { target })
     }
 }
 
@@ -440,38 +443,20 @@ impl Decider for ClearConnectionPermissionCommand {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        &self.stream_id
+        &self.target.stream_id
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        state.require_subject(&command.subject, command.command.resource_parent.as_option())?;
+        command.target.previous_policy(&state.0)?;
         let event = ConnectionPermissionWriteEvent(ConnectionPermissionEvent(v1::ConnectionPermissionEvent {
             event: Some(v1::connection_permission_event::Event::ConnectionPermissionCleared(
                 Box::new(v1::ConnectionPermissionCleared {
-                    subject: MessageField::some(command.subject.clone()),
-                    resource_parent: command.command.resource_parent.clone(),
+                    subject: MessageField::some(command.subject().clone()),
+                    resource_parent: MessageField::some(command.target.parent.clone()),
                 }),
             )),
         }));
         Ok(Decision::event(event))
-    }
-}
-
-impl ConnectionPermissionWriteState {
-    fn require_subject(
-        &self,
-        subject: &PolicySubject,
-        parent: Option<&v1::ConnectionPermissionParent>,
-    ) -> Result<(), ConnectionPermissionCommandError> {
-        let current = self
-            .0
-            .initialized()
-            .ok_or(ConnectionPermissionCommandError::NotInitialized)?;
-        let parent = require_parent_subject(parent, subject)?;
-        if current.subject.as_option() != Some(subject) || current.resource_parent.as_option() != Some(parent) {
-            return Err(ConnectionPermissionCommandError::SubjectMismatch);
-        }
-        Ok(())
     }
 }
 
@@ -613,23 +598,22 @@ where
         origin: Change,
     ) -> Result<u64, ConnectionPermissionWriteError> {
         let command = InitializeConnectionPermissionCommand::try_from(command)?;
-        let subject = command.subject().clone();
-        let stream_id = ConnectionPermissionStreamId::from_subject(&subject)?;
-        self.authorize_subject(actor, &subject).await?;
+        let subject = command.subject();
+        let stream_id = command.stream_id();
+        self.authorize_subject(actor, subject).await?;
         if origin == Change::Initialize
-            && let Some(revision) = self.recover_command(&stream_id, command_id, &command, None).await?
+            && let Some(revision) = self.recover_command(stream_id, command_id, &command, None).await?
         {
             return Ok(revision);
         }
-        validate_permission_command(ConnectionPermissionWriteState::default(), &command)?;
-        self.authorize_policy_changes(actor, &subject, None, Some(command.policy()?), origin)
+        self.authorize_policy_changes(actor, subject, None, Some(command.policy()), origin)
             .await?;
         if origin == Change::DirectOwner
-            && let Some(revision) = self.recover_command(&stream_id, command_id, &command, None).await?
+            && let Some(revision) = self.recover_command(stream_id, command_id, &command, None).await?
         {
             return Ok(revision);
         }
-        let scoped_command_id = self.scoped_command_id(command_id, &stream_id);
+        let scoped_command_id = self.scoped_command_id(command_id, stream_id);
         match CommandExecution::new(&self.store, &command)
             .with_command_id(scoped_command_id)
             .execute()
@@ -637,7 +621,7 @@ where
         {
             Ok(result) => Ok(result.stream_position.as_u64()),
             Err(error) => {
-                if let Some(revision) = self.recover_command(&stream_id, command_id, &command, None).await? {
+                if let Some(revision) = self.recover_command(stream_id, command_id, &command, None).await? {
                     return Ok(revision);
                 }
                 Err(match error {
@@ -668,20 +652,19 @@ where
     ) -> Result<u64, ConnectionPermissionWriteError> {
         let expected = expected_position(expected_revision)?;
         let command = SetConnectionPermissionCommand::try_from(command)?;
-        let subject = command.subject().clone();
-        let stream_id = ConnectionPermissionStreamId::from_subject(&subject)?;
-        self.authorize_subject(actor, &subject).await?;
+        let subject = command.subject();
+        let stream_id = command.stream_id();
+        self.authorize_subject(actor, subject).await?;
         if let Some(revision) = self
-            .recover_command(&stream_id, command_id, &command, Some(expected_revision))
+            .recover_command(stream_id, command_id, &command, Some(expected_revision))
             .await?
         {
             return Ok(revision);
         }
-        let (state, revision) = self.reader.load_state(&subject).await?;
-        validate_permission_command(ConnectionPermissionWriteState(state.clone()), &command)?;
-        let previous_policy = state.initialized().and_then(|current| current.policy.as_option());
-        let next_policy = command.policy()?;
-        self.authorize_policy_changes(actor, &subject, previous_policy, Some(next_policy), Change::Update)
+        let (state, revision) = self.reader.load_state(subject).await?;
+        let previous_policy = command.target.previous_policy(&state)?;
+        let next_policy = command.policy();
+        self.authorize_policy_changes(actor, subject, previous_policy, Some(next_policy), Change::Update)
             .await?;
         if revision != expected_revision {
             return Err(ConnectionPermissionWriteError::RevisionConflict);
@@ -691,7 +674,7 @@ where
         }
 
         match CommandExecution::new(&self.store, &command)
-            .with_command_id(self.scoped_command_id(command_id, &stream_id))
+            .with_command_id(self.scoped_command_id(command_id, stream_id))
             .with_expected_revision(Some(expected))
             .execute()
             .await
@@ -699,7 +682,7 @@ where
             Ok(result) => Ok(result.stream_position.as_u64()),
             Err(error) => {
                 if let Some(revision) = self
-                    .recover_command(&stream_id, command_id, &command, Some(expected_revision))
+                    .recover_command(stream_id, command_id, &command, Some(expected_revision))
                     .await?
                 {
                     return Ok(revision);
@@ -732,19 +715,18 @@ where
     ) -> Result<u64, ConnectionPermissionWriteError> {
         let expected = expected_position(expected_revision)?;
         let command = ClearConnectionPermissionCommand::try_from(command)?;
-        let subject = command.subject().clone();
-        let stream_id = ConnectionPermissionStreamId::from_subject(&subject)?;
-        self.authorize_subject(actor, &subject).await?;
+        let subject = command.subject();
+        let stream_id = command.stream_id();
+        self.authorize_subject(actor, subject).await?;
         if let Some(revision) = self
-            .recover_command(&stream_id, command_id, &command, Some(expected_revision))
+            .recover_command(stream_id, command_id, &command, Some(expected_revision))
             .await?
         {
             return Ok(revision);
         }
-        let (state, revision) = self.reader.load_state(&subject).await?;
-        validate_permission_command(ConnectionPermissionWriteState(state.clone()), &command)?;
-        let previous_policy = state.initialized().and_then(|current| current.policy.as_option());
-        self.authorize_policy_changes(actor, &subject, previous_policy, None, Change::Update)
+        let (state, revision) = self.reader.load_state(subject).await?;
+        let previous_policy = command.target.previous_policy(&state)?;
+        self.authorize_policy_changes(actor, subject, previous_policy, None, Change::Update)
             .await?;
         if revision != expected_revision {
             return Err(ConnectionPermissionWriteError::RevisionConflict);
@@ -754,7 +736,7 @@ where
         }
 
         match CommandExecution::new(&self.store, &command)
-            .with_command_id(self.scoped_command_id(command_id, &stream_id))
+            .with_command_id(self.scoped_command_id(command_id, stream_id))
             .with_expected_revision(Some(expected))
             .execute()
             .await
@@ -762,7 +744,7 @@ where
             Ok(result) => Ok(result.stream_position.as_u64()),
             Err(error) => {
                 if let Some(revision) = self
-                    .recover_command(&stream_id, command_id, &command, Some(expected_revision))
+                    .recover_command(stream_id, command_id, &command, Some(expected_revision))
                     .await?
                 {
                     return Ok(revision);
@@ -1120,24 +1102,6 @@ fn changed_targets<'a>(
         }
     }
     Ok(changed)
-}
-
-fn validate_permission_command<C>(
-    state: ConnectionPermissionWriteState,
-    command: &C,
-) -> Result<(), ConnectionPermissionWriteError>
-where
-    C: Decider<
-            State = ConnectionPermissionWriteState,
-            Event = ConnectionPermissionWriteEvent,
-            DecideError = ConnectionPermissionCommandError,
-        >,
-{
-    trogon_decider_runtime::validate_command(state, command).map_err(|error| match error {
-        DecisionError::Terminal { outcome, .. } => match outcome {},
-        DecisionError::Rejected(error) => ConnectionPermissionWriteError::Command(error),
-        DecisionError::Evolve(error) => ConnectionPermissionWriteError::Evolve(error),
-    })
 }
 
 fn replay(events: &[StreamEvent]) -> Result<ConnectionPermissionWriteState, ConnectionPermissionWriteError> {

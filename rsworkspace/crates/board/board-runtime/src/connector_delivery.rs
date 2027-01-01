@@ -5,7 +5,7 @@ use board_domain::{
     board::{ChannelPath, ConnectorKey},
     thread::{
         ConnectorCopy, ConnectorDelivery, ConnectorFiles, ConnectorTarget, ThreadAction, ThreadCommand, ThreadError,
-        ThreadState,
+        ThreadState, ThreadWrite,
     },
 };
 use serde::Serialize;
@@ -701,7 +701,7 @@ impl Store {
                     delivery: delivery.clone(),
                 },
             };
-            let events = match state.decide(&command) {
+            let events = match state.decide(&ThreadWrite::new(&command, self.live_run_details)?) {
                 Ok(events) => events,
                 Err(ThreadError::NoChange) => return Ok(ConnectorReceiptOutcome { attached }),
                 Err(error) => return Err(error.into()),

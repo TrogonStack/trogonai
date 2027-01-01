@@ -149,6 +149,8 @@ impl EventIdentity for ScheduleEvent {}
 pub enum ScheduleError {
     #[error("invalid schedule timing")]
     InvalidTiming,
+    #[error("schedule id does not match its stream")]
+    IdMismatch,
     #[error("schedule already exists")]
     Exists,
     #[error("schedule not found")]
@@ -170,6 +172,37 @@ impl ScheduleState {
 
     pub fn into_view(self) -> Option<ScheduleView> {
         self.0
+    }
+
+    fn check(&self, event: &ScheduleEvent) -> Result<(), ScheduleError> {
+        match (self.view().map(|view| &view.status), event) {
+            (None, ScheduleEvent::Created { .. }) => Ok(()),
+            (None, _) => Err(ScheduleError::Missing),
+            (_, ScheduleEvent::Created { .. }) => Err(ScheduleError::Exists),
+            (Some(ScheduleStatus::Pending { due_at_ms }), ScheduleEvent::Started { due_at_ms: requested })
+            | (
+                Some(ScheduleStatus::Delivering { due_at_ms }),
+                ScheduleEvent::Delivered {
+                    due_at_ms: requested, ..
+                },
+            ) if due_at_ms == requested => Ok(()),
+            (Some(ScheduleStatus::Pending { .. }), ScheduleEvent::Canceled | ScheduleEvent::VercelCanceled(_)) => {
+                Ok(())
+            }
+            (Some(ScheduleStatus::Delivering { .. }), ScheduleEvent::VercelCanceled(cancellation))
+                if cancellation.reason == ScheduleCancellationReason::ThreadDeleted =>
+            {
+                Ok(())
+            }
+            (Some(ScheduleStatus::Delivering { .. }), ScheduleEvent::Canceled | ScheduleEvent::VercelCanceled(_)) => {
+                Err(ScheduleError::InFlight)
+            }
+            (
+                Some(ScheduleStatus::Delivering { .. } | ScheduleStatus::Pending { .. }),
+                ScheduleEvent::AccessRevoked,
+            ) => Ok(()),
+            _ => Err(ScheduleError::Inactive),
+        }
     }
 }
 
@@ -200,6 +233,7 @@ impl TryFrom<Option<ScheduleView>> for ScheduleState {
 impl Evolve<ScheduleEvent> for ScheduleState {
     type Error = ScheduleError;
     fn evolve(self, event: &ScheduleEvent) -> Result<Self, ScheduleError> {
+        self.check(event)?;
         let mut state = self;
         if let ScheduleEvent::Created {
             id,
@@ -209,9 +243,6 @@ impl Evolve<ScheduleEvent> for ScheduleState {
             vercel,
         } = event
         {
-            if state.0.is_some() {
-                return Err(ScheduleError::Exists);
-            }
             spec.validate()?;
             return Ok(Self(Some(ScheduleView {
                 id: id.clone(),
@@ -228,44 +259,24 @@ impl Evolve<ScheduleEvent> for ScheduleState {
             })));
         }
         let view = state.0.as_mut().ok_or(ScheduleError::Missing)?;
-        view.status = match (&view.status, event) {
-            (ScheduleStatus::Pending { due_at_ms }, ScheduleEvent::Started { due_at_ms: requested })
-                if due_at_ms == requested =>
-            {
-                ScheduleStatus::Delivering { due_at_ms: *due_at_ms }
-            }
-            (
-                ScheduleStatus::Delivering { due_at_ms },
-                ScheduleEvent::Delivered {
-                    due_at_ms: requested,
-                    message_id,
-                },
-            ) if due_at_ms == requested => {
+        view.status = match event {
+            ScheduleEvent::Started { due_at_ms } => ScheduleStatus::Delivering { due_at_ms: *due_at_ms },
+            ScheduleEvent::Delivered { message_id, .. } => {
                 view.delivered = view.delivered.checked_add(1).ok_or(ScheduleError::InvalidTiming)?;
                 view.last_message.clone_from(message_id);
-                let next = view.spec.due_at(view.delivered);
-                next.map_or(ScheduleStatus::Finished, |due_at_ms| ScheduleStatus::Pending {
-                    due_at_ms,
-                })
+                view.spec
+                    .due_at(view.delivered)
+                    .map_or(ScheduleStatus::Finished, |due_at_ms| ScheduleStatus::Pending {
+                        due_at_ms,
+                    })
             }
-            (ScheduleStatus::Pending { .. }, ScheduleEvent::Canceled) => ScheduleStatus::Canceled,
-            (ScheduleStatus::Pending { .. }, ScheduleEvent::VercelCanceled(cancellation)) => {
+            ScheduleEvent::Canceled => ScheduleStatus::Canceled,
+            ScheduleEvent::VercelCanceled(cancellation) => {
                 view.cancellation = Some(cancellation.clone());
                 ScheduleStatus::Canceled
             }
-            (ScheduleStatus::Delivering { .. }, ScheduleEvent::VercelCanceled(cancellation))
-                if cancellation.reason == ScheduleCancellationReason::ThreadDeleted =>
-            {
-                view.cancellation = Some(cancellation.clone());
-                ScheduleStatus::Canceled
-            }
-            (ScheduleStatus::Delivering { .. }, ScheduleEvent::Canceled | ScheduleEvent::VercelCanceled(_)) => {
-                return Err(ScheduleError::InFlight);
-            }
-            (ScheduleStatus::Delivering { .. } | ScheduleStatus::Pending { .. }, ScheduleEvent::AccessRevoked) => {
-                ScheduleStatus::AccessRevoked
-            }
-            _ => return Err(ScheduleError::Inactive),
+            ScheduleEvent::AccessRevoked => ScheduleStatus::AccessRevoked,
+            ScheduleEvent::Created { .. } => return Err(ScheduleError::Exists),
         };
         Ok(state)
     }
@@ -293,9 +304,25 @@ impl Terminal for ScheduleState {
 
 #[derive(Debug, Clone)]
 pub struct ScheduleCommand {
-    pub id: String,
-    pub event: ScheduleEvent,
+    id: String,
+    event: ScheduleEvent,
 }
+
+impl ScheduleCommand {
+    pub fn new(id: String, event: ScheduleEvent) -> Result<Self, ScheduleError> {
+        if let ScheduleEvent::Created {
+            id: created_id, spec, ..
+        } = &event
+        {
+            if *created_id != id {
+                return Err(ScheduleError::IdMismatch);
+            }
+            spec.validate()?;
+        }
+        Ok(Self { id, event })
+    }
+}
+
 impl Decider for ScheduleCommand {
     type StreamId = str;
     type Event = ScheduleEvent;
@@ -306,8 +333,7 @@ impl Decider for ScheduleCommand {
         &self.id
     }
     fn decide(state: Active<Self::State>, cmd: &Self) -> Result<Decision<Self>, ScheduleError> {
-        let state = state.into_state();
-        state.clone().evolve(&cmd.event)?;
+        state.check(&cmd.event)?;
         Ok(Decision::event(cmd.event.clone()))
     }
 }

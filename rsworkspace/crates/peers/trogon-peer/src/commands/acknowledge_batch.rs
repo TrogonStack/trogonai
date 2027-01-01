@@ -21,13 +21,19 @@ impl AcknowledgeBatch {
     pub fn batch_id(&self) -> &BatchId {
         &self.batch_id
     }
-    pub fn new(owner: TrustedPeerOwner, attachment: AttachmentRef, batch_id: BatchId, now: DateTime<Utc>) -> Self {
-        Self {
+    pub fn new(
+        owner: TrustedPeerOwner,
+        attachment: AttachmentRef,
+        batch_id: BatchId,
+        now: DateTime<Utc>,
+    ) -> Result<Self, MessageError> {
+        super::command_time::message_time(now, "acknowledged_at")?;
+        Ok(Self {
             owner,
             attachment,
             batch_id,
             now,
-        }
+        })
     }
 }
 impl Decider for AcknowledgeBatch {
@@ -52,11 +58,6 @@ impl Decider for AcknowledgeBatch {
         }
         if state::compare_time(&batch.prepared_at, command.now).is_gt() {
             return Err(MessageError::InvalidTransition);
-        }
-        if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
-            return Err(MessageError::TimestampRange {
-                field: "acknowledged_at",
-            });
         }
         Ok(Decision::event(PeerEvent {
             event: Some(

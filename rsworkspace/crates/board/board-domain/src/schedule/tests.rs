@@ -40,6 +40,40 @@ fn created() -> ScheduleEvent {
 fn scheduled() -> ScheduleState {
     ScheduleState::default().evolve(&created()).unwrap()
 }
+
+#[test]
+fn schedule_creation_requires_matching_identity_and_valid_timing() {
+    assert_eq!(
+        ScheduleCommand::new("other".into(), created()).unwrap_err(),
+        ScheduleError::IdMismatch
+    );
+    let mut event = created();
+    let ScheduleEvent::Created { spec, .. } = &mut event else {
+        unreachable!()
+    };
+    spec.until_ms = Some(99);
+    assert_eq!(
+        ScheduleCommand::new("schedule".into(), event.clone()).unwrap_err(),
+        ScheduleError::InvalidTiming
+    );
+    assert_eq!(
+        ScheduleState::default().evolve(&event),
+        Err(ScheduleError::InvalidTiming)
+    );
+}
+
+#[test]
+fn schedule_decisions_reject_stale_occurrences_and_in_flight_cancellation() {
+    trogon_decider_testing::TestCase::<ScheduleCommand>::new()
+        .given([created()])
+        .when(ScheduleCommand::new("schedule".into(), ScheduleEvent::Started { due_at_ms: 110 }).unwrap())
+        .then_error(ScheduleError::Inactive);
+    trogon_decider_testing::TestCase::<ScheduleCommand>::new()
+        .given([created(), ScheduleEvent::Started { due_at_ms: 100 }])
+        .when(ScheduleCommand::new("schedule".into(), ScheduleEvent::Canceled).unwrap())
+        .then_error(ScheduleError::InFlight);
+}
+
 #[test]
 fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
     let first = scheduled().evolve(&ScheduleEvent::Started { due_at_ms: 100 }).unwrap();
@@ -85,10 +119,7 @@ fn canceled_or_revoked_schedules_never_start_an_occurrence() {
         assert_eq!(terminal_outcome(&state), Some(outcome));
         trogon_decider_testing::TestCase::<ScheduleCommand>::new()
             .given([created(), terminal])
-            .when(ScheduleCommand {
-                id: "schedule".into(),
-                event: ScheduleEvent::Started { due_at_ms: 100 },
-            })
+            .when(ScheduleCommand::new("schedule".into(), ScheduleEvent::Started { due_at_ms: 100 }).unwrap())
             .then_terminal(outcome);
         assert_eq!(
             state.evolve(&ScheduleEvent::Started { due_at_ms: 100 }),

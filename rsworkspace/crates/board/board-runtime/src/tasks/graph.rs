@@ -5,7 +5,7 @@ use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
     task::{TaskCommand, TaskError, VercelTaskCommand},
     task_graph::{GraphError, TaskGraph, TaskGraphCommand},
-    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
+    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, ThreadWrite},
 };
 use std::collections::BTreeSet;
 use trogon_decider::{EventData, EventDecode, Events, Evolve};
@@ -83,7 +83,9 @@ impl TaskQueue<'_> {
         if result.is_none() {
             let seen = self.store.observe_thread(board, &p.task).await?;
             if seen.position == expected {
-                match seen.state.decide(&intent.command) {
+                match ThreadWrite::new(&intent.command, self.store.live_run_details)
+                    .and_then(|write| seen.state.decide(&write))
+                {
                     Ok(events) if !events.is_empty() => {
                         match self.store.append_thread(board, &intent.command, expected).await {
                             Ok(value) => result = Some(value),
@@ -192,7 +194,8 @@ impl TaskQueue<'_> {
                 }
                 _ => anyhow::bail!("expected dependency graph command"),
             };
-            ensure!(!seen.state.decide(&command)?.is_empty(), ThreadError::NoChange);
+            let write = ThreadWrite::new(&command, self.store.live_run_details)?;
+            ensure!(!seen.state.decide(&write)?.is_empty(), ThreadError::NoChange);
             self.check_needs_rows(board, &command.thread_id, &needs, vercel).await?;
             if !edit {
                 return self.store.append_thread(board, &command, seen.position).await;

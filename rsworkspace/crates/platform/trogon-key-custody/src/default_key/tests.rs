@@ -343,7 +343,7 @@ async fn bind_key(fixture: &mut Fixture, key_ref_value: &str) {
         "backend-1",
         key_ref_value,
         "purpose-1",
-        openbao_locator(),
+        &openbao_locator(),
         vec![pb::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )

@@ -270,17 +270,15 @@ impl GraphIndex {
     }
 
     fn validate(&self, event: &RelationshipEventCase) -> Result<(), RelationshipError> {
+        check_relationship_input(event)?;
+        self.check_graph(event)
+    }
+
+    fn check_graph(&self, event: &RelationshipEventCase) -> Result<(), RelationshipError> {
         match event {
             RelationshipEventCase::TransferDecided(_) => return Err(RelationshipError::InvalidEvent),
-            RelationshipEventCase::Relocated(event) => {
-                if event.previous_issue_id == event.current_issue_id {
-                    return Err(RelationshipError::AlreadyExists);
-                }
-            }
+            RelationshipEventCase::Relocated(_) => {}
             RelationshipEventCase::RelatedAdded(event) => {
-                if event.issue_id == event.other_issue_id {
-                    return Err(RelationshipError::Cycle);
-                }
                 if self
                     .related
                     .contains(&Self::pair(&event.issue_id, &event.other_issue_id))
@@ -303,7 +301,7 @@ impl GraphIndex {
                 if event
                     .before_issue_id
                     .as_ref()
-                    .is_some_and(|id| id == &event.child_issue_id || self.parent(id) != Some(&event.parent_issue_id))
+                    .is_some_and(|id| self.parent(id) != Some(&event.parent_issue_id))
                 {
                     return Err(RelationshipError::InvalidAnchor);
                 }
@@ -484,11 +482,6 @@ impl IssueGraph {
     pub fn relationships(&self, id: &str) -> IssueRelationships {
         GraphIndex::from(self).relationships(id)
     }
-
-    fn validate(&self, event: &RelationshipEvent) -> Result<(), RelationshipError> {
-        let event = event.event.as_ref().ok_or(RelationshipError::InvalidEvent)?;
-        GraphIndex::from(self).validate(event)
-    }
 }
 
 impl Evolve<RelationshipEvent> for IssueGraph {
@@ -560,13 +553,17 @@ impl Decider for TransferGraphCommand {
     fn decide(graph: Active<IssueGraph>, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
         let graph = graph.into_state();
         Ok(Decision::event(RelationshipEvent {
-            event: Some(cmd.receipt(graph)?.into()),
+            event: Some(cmd.receipt(graph, None)?.into()),
         }))
     }
 }
 
 impl TransferGraphCommand {
-    pub fn receipt(&self, graph: &IssueGraph) -> Result<v1::TransferRelationshipDecision, TransferGraphError> {
+    pub fn receipt(
+        &self,
+        graph: &IssueGraph,
+        order: Option<edge_copy::ChildOrder<'_>>,
+    ) -> Result<v1::TransferRelationshipDecision, TransferGraphError> {
         let cmd = self;
         if let Some(prior) = graph
             .transfers
@@ -579,7 +576,10 @@ impl TransferGraphCommand {
                 TransferGraphError::Conflict
             });
         }
-        let copy = edge_copy::copy_edges(graph, cmd.changes.clone())?;
+        let mut copy = edge_copy::copy_edges(graph, &cmd.changes)?;
+        if let Some(order) = order {
+            copy.reorder(order).map_err(|_| TransferGraphError::Conflict)?;
+        }
         let receipt = v1::TransferRelationshipDecision {
             transfer_id: cmd.transfer_id.clone(),
             step: cmd.step.clone(),
@@ -601,8 +601,38 @@ impl TransferGraphCommand {
     }
 }
 
-pub struct RelationshipCommand {
-    pub event: RelationshipEvent,
+fn check_relationship_input(event: &RelationshipEventCase) -> Result<(), RelationshipError> {
+    match event {
+        RelationshipEventCase::TransferDecided(_) => Err(RelationshipError::InvalidEvent),
+        RelationshipEventCase::Relocated(edge) if edge.previous_issue_id == edge.current_issue_id => {
+            Err(RelationshipError::AlreadyExists)
+        }
+        RelationshipEventCase::RelatedAdded(edge) if edge.issue_id == edge.other_issue_id => {
+            Err(RelationshipError::Cycle)
+        }
+        RelationshipEventCase::ChildPlaced(edge) if edge.before_issue_id.as_ref() == Some(&edge.child_issue_id) => {
+            Err(RelationshipError::InvalidAnchor)
+        }
+        RelationshipEventCase::ChildPlaced(edge) if edge.child_issue_id == edge.parent_issue_id => {
+            Err(RelationshipError::Cycle)
+        }
+        RelationshipEventCase::DependencyAdded(edge) if edge.blocked_issue_id == edge.blocker_issue_id => {
+            Err(RelationshipError::Cycle)
+        }
+        _ => Ok(()),
+    }
+}
+
+pub struct RelationshipCommand(RelationshipEventCase);
+
+impl TryFrom<RelationshipEvent> for RelationshipCommand {
+    type Error = RelationshipError;
+
+    fn try_from(event: RelationshipEvent) -> Result<Self, Self::Error> {
+        let change = event.event.ok_or(RelationshipError::InvalidEvent)?;
+        check_relationship_input(&change)?;
+        Ok(Self(change))
+    }
 }
 
 impl Decider for RelationshipCommand {
@@ -617,8 +647,10 @@ impl Decider for RelationshipCommand {
     }
 
     fn decide(state: Active<IssueGraph>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        state.validate(&command.event)?;
-        Ok(Decision::event(command.event.clone()))
+        GraphIndex::from(state.into_state()).check_graph(&command.0)?;
+        Ok(Decision::event(RelationshipEvent {
+            event: Some(command.0.clone()),
+        }))
     }
 }
 

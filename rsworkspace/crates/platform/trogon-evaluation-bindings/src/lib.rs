@@ -5,8 +5,8 @@
 //! [`RecordEvaluationResult`].
 //!
 //! The rubric stream, the evaluated revision's editable surface, and a rubric version's withheld
-//! vocabulary all live outside this stream. Per ADR 0024 they reach a decider as proven inputs
-//! (see [`facts`]) that the dispatcher resolves before dispatch; nothing here reads another stream.
+//! vocabulary live outside this stream. The dispatcher supplies these [`facts`] to the command
+//! constructors (ADR 0024). Each decision then depends only on the command and its binding stream.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 mod bind_rubric;
@@ -23,7 +23,10 @@ mod unbind_rubric;
 mod fixtures;
 
 pub use bind_rubric::BindRubric;
-pub use error::{CommandInvalidError, EvaluationBindingDecideError, EvaluationBindingEvolveError};
+pub use error::{
+    BindRubricInputError, CommandInvalidError, EvaluationBindingDecideError, EvaluationBindingEvolveError,
+    RecordEvaluationResultInputError,
+};
 pub use facts::{FindingEvidence, JudgeScope, RubricVersionStanding, WithheldVocabularyScreen};
 pub use record_evaluation_result::RecordEvaluationResult;
 pub use state::{BindingStatus, EvaluationBindingOutcome, EvaluationBindingState};

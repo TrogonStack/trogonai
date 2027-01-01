@@ -5,6 +5,13 @@ first-party platform crates whose public contract does not depend on this reposi
 product assumptions. This crate defines the pure `Decider` trait (`stream_id`, `decide`).
 Each command's state implements `Default` for initialization, `Evolve<Event>` for replay,
 and [`Terminal`](../../../../docs/architecture/decider.md#when-state-is-terminal) for its lifetime.
+
+Use `new` or `TryFrom` to reject malformed inputs before loading a stream.
+Keep the checked fields private so callers cannot invalidate a command.
+For example, a permission change must include a policy. Whether the subject
+already has an initialized policy depends on the stream, so `decide` checks
+that rule. Replay checks recorded events independently in `evolve`.
+
 Applications run `CommandExecution::new(&store, &command).execute().await` through
 [`trogon-decider-runtime`](../trogon-decider-runtime/README.md).
 A command that ends the stream succeeds. A subsequent attempt returns

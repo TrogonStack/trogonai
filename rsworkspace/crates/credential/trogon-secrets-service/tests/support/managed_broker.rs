@@ -611,13 +611,14 @@ async fn revoke(
     store: &OpenBaoSecretStore,
     locator: &TokenSetLocator,
 ) -> Result<(), ()> {
-    let revoke = RevokeCredentialCommand {
-        stream_id: credential_history_stream_id(&parent(), secret).map_err(|_| ())?,
-        command: RevokeCredential {
+    let revoke = RevokeCredentialCommand::new(
+        &parent(),
+        RevokeCredential {
             secret_ref: MessageField::some(secret.clone()),
             resource_parent: MessageField::some(parent()),
         },
-    };
+    )
+    .map_err(|_| ())?;
     // A crash between the event and OpenBao cleanup leaves an already
     // revoked record. Only retry destruction for that same credential.
     let before = history.load(secret).await.map_err(|_| ())?;

@@ -97,10 +97,12 @@ impl FileImportAuthorizer {
     pub fn new(principals: FilesPrincipals) -> Self {
         Self { principals }
     }
-}
 
-impl<C: FilesCommand> CommandAuthorizer<C> for FileImportAuthorizer {
-    fn authorize(&self, principal: &CommandPrincipal, _command: &C) -> Result<(), AuthorizationDeniedError> {
+    /// Checks the caller's role before returning a command construction refusal.
+    pub fn authorize_command<C: FilesCommand>(
+        &self,
+        principal: &CommandPrincipal,
+    ) -> Result<(), AuthorizationDeniedError> {
         if principal.kind() != PrincipalKind::Service {
             return Err(AuthorizationDeniedError::new(
                 "files commands are accepted only from service principals",
@@ -113,6 +115,12 @@ impl<C: FilesCommand> CommandAuthorizer<C> for FileImportAuthorizer {
             )));
         }
         Ok(())
+    }
+}
+
+impl<C: FilesCommand> CommandAuthorizer<C> for FileImportAuthorizer {
+    fn authorize(&self, principal: &CommandPrincipal, _command: &C) -> Result<(), AuthorizationDeniedError> {
+        self.authorize_command::<C>(principal)
     }
 }
 

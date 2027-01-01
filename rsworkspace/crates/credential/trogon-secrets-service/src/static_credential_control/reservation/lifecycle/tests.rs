@@ -20,24 +20,48 @@ fn snapshot(phase: ControlRequestPhase, state: ReservationState) -> ReservationS
 }
 
 fn claim(stream_id: &str, owner: &[u8], now_seconds: i64) -> UpdateReservation {
-    UpdateReservation {
-        stream_id: stream_id.to_owned(),
-        transition: ReservationTransition::Claim {
+    UpdateReservation::new(
+        stream_id.to_owned(),
+        ReservationTransition::Claim {
             owner: owner.to_vec(),
             now_seconds,
             expires_at: now_seconds + 30,
         },
-    }
+    )
+    .expect("valid reservation command")
+}
+
+#[test]
+fn reservation_commands_reject_invalid_input_without_loading_a_snapshot() {
+    let invalid = snapshot(ControlRequestPhase::Committed, ReservationState::Accepted);
+    assert!(matches!(
+        AcceptReservation::new("reservation".to_owned(), invalid.clone()),
+        Err(LifecycleError::InvalidTransition)
+    ));
+    assert!(matches!(
+        ImportLegacyReservation::new("reservation".to_owned(), invalid),
+        Err(LifecycleError::InvalidTransition)
+    ));
+    let invalid_claim = ReservationTransition::Claim {
+        owner: b"owner".to_vec(),
+        now_seconds: 50,
+        expires_at: 50,
+    };
+    assert!(matches!(
+        UpdateReservation::new("reservation".to_owned(), invalid_claim),
+        Err(LifecycleError::InvalidTransition)
+    ));
 }
 
 #[tokio::test]
 async fn expired_claim_cannot_settle_after_takeover() {
     let store = InMemoryStore::default();
     let stream_id = "static-reservation";
-    let acceptance = AcceptReservation {
-        stream_id: stream_id.to_owned(),
-        snapshot: snapshot(ControlRequestPhase::Accepted, ReservationState::Accepted),
-    };
+    let acceptance = AcceptReservation::new(
+        stream_id.to_owned(),
+        snapshot(ControlRequestPhase::Accepted, ReservationState::Accepted),
+    )
+    .expect("valid reservation command");
     CommandExecution::new(&store, &acceptance)
         .execute()
         .await
@@ -61,26 +85,28 @@ async fn expired_claim_cannot_settle_after_takeover() {
         phase: ControlRequestPhase::Committed.into(),
         ..acceptance.snapshot.receipt
     };
-    let stale_settlement = UpdateReservation {
-        stream_id: stream_id.to_owned(),
-        transition: ReservationTransition::Settle {
+    let stale_settlement = UpdateReservation::new(
+        stream_id.to_owned(),
+        ReservationTransition::Settle {
             owner: b"first-owner".to_vec(),
             receipt: receipt.clone(),
         },
-    };
+    )
+    .expect("valid reservation command");
     assert!(matches!(
         CommandExecution::new(&store, &stale_settlement).execute().await,
         Err(CommandError::Decision(DecisionError::Rejected(
             LifecycleError::OwnerMismatch
         )))
     ));
-    let settlement = UpdateReservation {
-        stream_id: stream_id.to_owned(),
-        transition: ReservationTransition::Settle {
+    let settlement = UpdateReservation::new(
+        stream_id.to_owned(),
+        ReservationTransition::Settle {
             owner: b"second-owner".to_vec(),
             receipt,
         },
-    };
+    )
+    .expect("valid reservation command");
     let execution = CommandExecution::new(&store, &settlement)
         .execute()
         .await
@@ -99,10 +125,11 @@ async fn expired_claim_cannot_settle_after_takeover() {
 async fn imported_terminal_reservation_replays_without_reclaiming() {
     let store = InMemoryStore::default();
     let stream_id = "legacy-static-reservation";
-    let import = ImportLegacyReservation {
-        stream_id: stream_id.to_owned(),
-        snapshot: snapshot(ControlRequestPhase::Committed, ReservationState::Settled),
-    };
+    let import = ImportLegacyReservation::new(
+        stream_id.to_owned(),
+        snapshot(ControlRequestPhase::Committed, ReservationState::Settled),
+    )
+    .expect("valid reservation command");
     let recorded = CommandExecution::new(&store, &import).execute().await.expect("import");
     assert_eq!(recorded.state.present(), Some(&import.snapshot));
     assert_eq!(

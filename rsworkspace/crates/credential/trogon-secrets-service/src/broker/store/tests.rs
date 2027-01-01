@@ -95,11 +95,8 @@ async fn appends_and_replays_acquisition_events_through_jetstream() {
     let stores = BrokerStores::open(server.jetstream().await, BrokerStoreConfig::default())
         .await
         .expect("open stores");
-    let command = AcceptAcquisition {
-        stream_id: "acquisition-stream".to_owned(),
-        acquisition_ref: acquisition_ref(),
-        acceptance: acceptance(),
-    };
+    let command = AcceptAcquisition::new("acquisition-stream".to_owned(), acquisition_ref(), acceptance())
+        .expect("valid command");
     CommandExecution::new(&stores.acquisition, &command)
         .execute()
         .await
@@ -151,13 +148,14 @@ async fn appends_and_replays_custody_events_through_jetstream() {
     let stores = BrokerStores::open(server.jetstream().await, BrokerStoreConfig::default())
         .await
         .expect("open stores");
-    let command = ClaimCustodyOperation {
-        stream_id: "custody-stream".to_owned(),
-        operation: operation(),
-        correlation_id: AuditCorrelationId {
+    let command = ClaimCustodyOperation::new(
+        "custody-stream".to_owned(),
+        operation(),
+        AuditCorrelationId {
             value: "audit-1".to_owned(),
         },
-    };
+    )
+    .expect("valid command");
     CommandExecution::new(&stores.custody, &command)
         .execute()
         .await

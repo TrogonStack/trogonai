@@ -74,7 +74,7 @@ impl Store {
         intent: board_domain::github_automation::AutomationIntent,
     ) -> Result<GitHubAutomationState> {
         let store = self.github_automation.store()?;
-        let command = GitHubAutomationCommand::new(board, intent);
+        let command = GitHubAutomationCommand::new(board, intent)?;
         let result = Box::pin(
             CommandExecution::new(&store, &command)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)

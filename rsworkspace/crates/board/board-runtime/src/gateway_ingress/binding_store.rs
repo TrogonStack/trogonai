@@ -261,7 +261,7 @@ impl Store {
         board: &str,
     ) -> Result<GatewayBinding> {
         self.authorize_gateway_binding_manager(board, caller).await?;
-        let command = BindGatewayLocation::new(integration.clone(), location.clone(), board);
+        let command = BindGatewayLocation::new(integration.clone(), location.clone(), board)?;
         let store = self.gateway_binding_store()?;
         let result = Box::pin(
             CommandExecution::new(&store, &command)
@@ -300,7 +300,7 @@ impl Store {
         board: &str,
     ) -> Result<bool> {
         self.authorize_gateway_binding_manager(board, caller).await?;
-        let command = UnbindGatewayLocation::new(integration.clone(), location.clone(), board);
+        let command = UnbindGatewayLocation::new(integration.clone(), location.clone(), board)?;
         let store = self.gateway_binding_store()?;
         let result = Box::pin(
             CommandExecution::new(&store, &command)
@@ -426,7 +426,7 @@ impl Store {
         let delivery_id = delivery.delivery_id.clone();
         let recorded_at_ms = clock_ms()?;
         let command_id = gateway_poison_command_id(integration, &delivery_id, recorded_at_ms);
-        let command = RecordGatewayPoison::new(integration.clone(), delivery, reason, recorded_at_ms, retention);
+        let command = RecordGatewayPoison::new(integration.clone(), delivery, reason, recorded_at_ms, retention)?;
         match execute_gateway_poison!(self, &command, "gateway-ingress", command_id) {
             // The recorded event is the last one the decision appends, so the
             // append position is that event's own position.
@@ -451,7 +451,7 @@ impl Store {
         recorded_at_ms: u64,
         event_sequence: u64,
     ) -> Result<()> {
-        let command = LocateGatewayPoison::new(integration.clone(), delivery_id, recorded_at_ms, event_sequence);
+        let command = LocateGatewayPoison::new(integration.clone(), delivery_id, recorded_at_ms, event_sequence)?;
         let command_id = gateway_poison_action_command_id(integration, delivery_id, recorded_at_ms, "locate", 0);
         match execute_gateway_poison!(self, &command, "gateway-ingress", command_id) {
             Ok(_)

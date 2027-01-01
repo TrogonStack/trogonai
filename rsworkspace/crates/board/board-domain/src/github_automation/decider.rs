@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use chrono::DateTime;
 
-use trogon_decider::{Active, Decider, Decision, Events, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 
 use crate::issue::IssueStatus;
 
@@ -11,16 +11,19 @@ use super::state::{GitHubAutomationEvent, GitHubAutomationState};
 
 #[derive(Clone, Debug)]
 pub struct GitHubAutomationCommand {
-    pub board: String,
-    pub intent: AutomationIntent,
+    board: String,
+    intent: AutomationIntent,
 }
 
 impl GitHubAutomationCommand {
-    pub fn new(board: impl Into<String>, intent: AutomationIntent) -> Self {
-        Self {
+    pub fn new(board: impl Into<String>, intent: AutomationIntent) -> Result<Self, GitHubAutomationError> {
+        if let AutomationIntent::SaveRule(input) = &intent {
+            input.rule.validate()?;
+        }
+        Ok(Self {
             board: board.into(),
             intent,
-        }
+        })
     }
 }
 
@@ -72,7 +75,6 @@ fn save_rule(
     state: &GitHubAutomationState,
     input: &SaveRule,
 ) -> Result<Vec<GitHubAutomationEvent>, GitHubAutomationError> {
-    input.rule.validate()?;
     let current = state.rule().map_or(0, |rule| rule.revision);
     if input.expected_revision != current {
         return Err(GitHubAutomationError::RuleConflict);
@@ -142,56 +144,31 @@ fn observe_pull_request(
     observation: &PullRequestObservation,
     context: &EvaluationContext,
 ) -> Result<Vec<GitHubAutomationEvent>, GitHubAutomationError> {
-    let mut events = Vec::new();
-    let mut view = state.clone();
     let key = observation.key();
     let current = state.pull_requests().get(&key);
     let duplicate = current.is_some_and(|facts| facts.last_fingerprint == observation.fingerprint());
-    let accepted = current.is_none_or(|facts| observation.order() > facts.order);
-    if duplicate {
-        let mut planner = Planner::new();
-        let links: Vec<_> = state.links_for_pull(&key).cloned().collect();
-        if links.is_empty() {
-            return Err(GitHubAutomationError::AlreadyApplied);
-        }
-        for link in links {
+    let accepted = !duplicate && current.is_none_or(|facts| facts.accepts(observation));
+    let observed = accepted.then(|| PullRequestFacts::from(observation));
+    let clear_pending = accepted && state.pending_verifications().contains_key(&key);
+    let mut planner = Planner {
+        preceding: u64::from(accepted) + u64::from(clear_pending),
+        ..Planner::default()
+    };
+    for link in state.links_for_pull(&key) {
+        if accepted || duplicate {
             evaluate_link(
                 &mut planner,
                 state,
-                &link,
+                link,
                 observation.trigger,
-                state.pull_requests().get(&key),
+                observed.as_ref().or(current),
                 context,
             );
-        }
-        return if planner.events.is_empty() {
-            Err(GitHubAutomationError::AlreadyApplied)
         } else {
-            Ok(planner.events)
-        };
-    }
-    if accepted {
-        let facts = PullRequestFacts::from(observation);
-        let event = GitHubAutomationEvent::PullRequestObserved(facts);
-        view = view.evolve(&event)?;
-        events.push(event);
-        if state.pending_verifications().contains_key(&key) {
-            let event = GitHubAutomationEvent::VerificationPendingCleared { pull: key.clone() };
-            view = view.evolve(&event)?;
-            events.push(event);
-        }
-    }
-    let mut planner = Planner::new();
-    let links: Vec<_> = view.links_for_pull(&key).cloned().collect();
-    if links.is_empty() && !accepted {
-        return Err(GitHubAutomationError::AlreadyApplied);
-    }
-    for link in links {
-        if !accepted {
             planner.audit(
-                &view,
-                &link,
-                view.rule().map_or(0, |rule| rule.revision),
+                state,
+                link,
+                state.rule().map_or(0, |rule| rule.revision),
                 observation.trigger,
                 AuditOutcome::Skipped,
                 Some(AutomationReason::StaleObservation),
@@ -203,10 +180,14 @@ fn observe_pull_request(
                 observation.updated_at,
                 &format!("stale:{}", observation.fingerprint()),
             );
-            continue;
         }
-        let facts = view.pull_requests().get(&key);
-        evaluate_link(&mut planner, &view, &link, observation.trigger, facts, context);
+    }
+    let Some(facts) = observed else {
+        return Ok(planner.events);
+    };
+    let mut events = vec![GitHubAutomationEvent::PullRequestObserved(facts)];
+    if clear_pending {
+        events.push(GitHubAutomationEvent::VerificationPendingCleared { pull: key });
     }
     events.extend(planner.events);
     Ok(events)
@@ -228,28 +209,24 @@ fn observe_review(
     }) {
         return Err(GitHubAutomationError::AlreadyApplied);
     }
-    let event = GitHubAutomationEvent::ReviewObserved {
+    let mut planner = Planner::default();
+    planner.events.push(GitHubAutomationEvent::ReviewObserved {
         pull: key.clone(),
         review: ReviewFact::from(review),
-    };
-    let view = state.clone().evolve(&event)?;
-    let mut events = vec![event];
-    let mut planner = Planner::new();
+    });
     let trigger = match review.state {
         ReviewState::Dismissed => AutomationTransition::ReviewDismissed,
         _ => AutomationTransition::ReviewSubmitted,
     };
-    let links: Vec<_> = view.links_for_pull(&key).cloned().collect();
-    for link in links {
-        let facts = view.pull_requests().get(&key);
+    let facts = state.pull_requests().get(&key);
+    for link in state.links_for_pull(&key) {
         if facts.is_none() {
-            planner.pending(&view, &link, &review.delivery_id, context, review.submitted_at);
+            planner.pending(state, link, &review.delivery_id, context, review.submitted_at);
             continue;
         }
-        evaluate_link(&mut planner, &view, &link, trigger, facts, context);
+        evaluate_link(&mut planner, state, link, trigger, facts, context);
     }
-    events.extend(planner.events);
-    Ok(events)
+    Ok(planner.events)
 }
 
 fn mark_pending(
@@ -257,7 +234,7 @@ fn mark_pending(
     pending: &PendingVerification,
     context: &EvaluationContext,
 ) -> Vec<GitHubAutomationEvent> {
-    let mut planner = Planner::new();
+    let mut planner = Planner::default();
     planner
         .events
         .push(GitHubAutomationEvent::VerificationPendingRecorded(pending.clone()));
@@ -287,23 +264,19 @@ fn reevaluate(
     issue_id: Option<&str>,
     context: &EvaluationContext,
 ) -> Result<Vec<GitHubAutomationEvent>, GitHubAutomationError> {
-    let mut links: Vec<_> = state
+    let mut planner = Planner::default();
+    let mut evaluations = Vec::new();
+    let mut pending_audits = Vec::new();
+    let mut visited = BTreeSet::new();
+    // Links are indexed in link-key order. Each pull can appear under several issues.
+    for link in state
         .links()
         .values()
         .filter(|link| issue_id.is_none_or(|id| link.issue_id == id))
-        .cloned()
-        .collect();
-    if links.is_empty() {
-        return Err(GitHubAutomationError::AlreadyApplied);
-    }
-    links.sort_by_key(IssueLink::key);
-    let mut events = Vec::new();
-    let mut view = state.clone();
-    let mut evaluations = Vec::new();
-    let mut pending_audits = Vec::new();
-    for link in links {
+    {
         let key = link.pull_key();
-        let Some(facts) = view.pull_requests().get(&key).cloned() else {
+        let first = visited.insert((link.repository_id, link.pull_number));
+        let Some(facts) = state.pull_requests().get(&key) else {
             let pending = PendingVerification {
                 repository_id: link.repository_id,
                 number: link.pull_number,
@@ -311,37 +284,36 @@ fn reevaluate(
                 delivery_id: format!("re-evaluate:{}", link.key()),
                 observed_at_ms: context.now_ms,
             };
-            if view.pending_verifications().get(&key) != Some(&pending) {
-                let event = GitHubAutomationEvent::VerificationPendingRecorded(pending.clone());
-                view = view.evolve(&event)?;
-                events.push(event);
+            pending_audits.push((link, pending.delivery_id.clone()));
+            // A previous link's delivery id differs even when both links target the same pull.
+            if !first || state.pending_verifications().get(&key) != Some(&pending) {
+                planner
+                    .events
+                    .push(GitHubAutomationEvent::VerificationPendingRecorded(pending));
             }
-            pending_audits.push((link, pending.delivery_id));
             continue;
         };
-        if view.pending_verifications().contains_key(&key) {
-            let event = GitHubAutomationEvent::VerificationPendingCleared { pull: key.clone() };
-            view = view.evolve(&event)?;
-            events.push(event);
+        if first && state.pending_verifications().contains_key(&key) {
+            planner
+                .events
+                .push(GitHubAutomationEvent::VerificationPendingCleared { pull: key });
         }
         evaluations.push((link, facts));
     }
-    let mut planner = Planner::new();
     for (link, delivery_id) in pending_audits {
-        planner.pending(&view, &link, &delivery_id, context, timestamp(context.now_ms));
+        planner.pending(state, link, &delivery_id, context, timestamp(context.now_ms));
     }
     for (link, facts) in evaluations {
         evaluate_link(
             &mut planner,
-            &view,
-            &link,
+            state,
+            link,
             AutomationTransition::Reevaluation,
-            Some(&facts),
+            Some(facts),
             context,
         );
     }
-    events.extend(planner.events);
-    Ok(events)
+    Ok(planner.events)
 }
 
 fn settle(
@@ -371,7 +343,8 @@ fn settle(
         ),
         Settlement::Skipped { reason } => (OperationState::Skipped, Some(*reason), None, None, None),
     };
-    let mut events = vec![GitHubAutomationEvent::TransitionSettled {
+    let mut planner = Planner::default();
+    planner.events.push(GitHubAutomationEvent::TransitionSettled {
         operation_id: operation_id.to_owned(),
         state: settled_state,
         reason,
@@ -379,29 +352,9 @@ fn settle(
         previous_step_id,
         resulting_step_id,
         settled_at_ms: now_ms,
-    }];
-    let mut view = state.clone();
-    for event in &events {
-        view = view.evolve(event)?;
-    }
-    let operation = view
-        .operations()
-        .get(operation_id)
-        .ok_or(GitHubAutomationError::OperationMissing)?;
-    let mut planner = Planner::new();
-    planner.operation_audit(
-        &view,
-        operation,
-        match settled_state {
-            OperationState::Applied => AuditOutcome::Applied,
-            OperationState::Skipped => AuditOutcome::Skipped,
-            OperationState::Pending => AuditOutcome::PendingVerification,
-        },
-        reason,
-        now_ms,
-    );
-    events.extend(planner.events);
-    Ok(events)
+    });
+    planner.operation_audit(state, operation, outcome, now_ms);
+    Ok(planner.events)
 }
 
 fn block(
@@ -465,7 +418,9 @@ fn mark_notification_sent(
     }])
 }
 
+#[derive(Default)]
 struct Planner {
+    preceding: u64,
     events: Vec<GitHubAutomationEvent>,
     audits: BTreeSet<String>,
     notifications: BTreeSet<String>,
@@ -473,13 +428,10 @@ struct Planner {
 }
 
 impl Planner {
-    fn new() -> Self {
-        Self {
-            events: Vec::new(),
-            audits: BTreeSet::new(),
-            notifications: BTreeSet::new(),
-            operations: BTreeSet::new(),
-        }
+    fn next_sequence(&self, state: &GitHubAutomationState) -> u64 {
+        state
+            .sequence()
+            .saturating_add(self.preceding + self.events.len() as u64 + 1)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -509,7 +461,7 @@ impl Planner {
             .map(ToString::to_string);
         let resulting_step_id = (outcome == AuditOutcome::Applied).then(|| step_id.clone()).flatten();
         self.events.push(GitHubAutomationEvent::AuditRecorded(AuditEntry {
-            sequence: state.sequence().saturating_add(self.events.len() as u64 + 1),
+            sequence: self.next_sequence(state),
             issue_id: link.issue_id.clone(),
             repository_id: link.repository_id,
             pull_number: link.pull_number,
@@ -636,16 +588,28 @@ impl Planner {
         &mut self,
         state: &GitHubAutomationState,
         operation: &TransitionOperation,
-        outcome: AuditOutcome,
-        reason: Option<AutomationReason>,
+        settlement: &Settlement,
         now_ms: u64,
     ) {
+        let (outcome, reason, previous, resulting) = match settlement {
+            Settlement::Applied {
+                previous_step_id,
+                resulting_step_id,
+                ..
+            } => (
+                AuditOutcome::Applied,
+                None,
+                previous_step_id.as_ref(),
+                resulting_step_id.as_ref(),
+            ),
+            Settlement::Skipped { reason } => (AuditOutcome::Skipped, Some(*reason), None, None),
+        };
         let dedupe = format!("operation:{}", operation.id);
         if state.has_audit(&dedupe) || !self.audits.insert(dedupe.clone()) {
             return;
         }
         self.events.push(GitHubAutomationEvent::AuditRecorded(AuditEntry {
-            sequence: state.sequence().saturating_add(self.events.len() as u64 + 1),
+            sequence: self.next_sequence(state),
             issue_id: operation.issue_id.clone(),
             repository_id: operation.repository_id,
             pull_number: operation.pull_number,
@@ -655,12 +619,9 @@ impl Planner {
             reason,
             previous_status: Some(operation.previous_status.clone()),
             resulting_status: (outcome == AuditOutcome::Applied).then(|| operation.target.base_status.clone()),
-            step_id: operation
-                .resulting_step_id
-                .clone()
-                .or_else(|| operation.target.step_id.clone()),
-            previous_step_id: operation.previous_step_id.clone(),
-            resulting_step_id: operation.resulting_step_id.clone().or_else(|| {
+            step_id: resulting.or(operation.target.step_id.as_ref()).cloned(),
+            previous_step_id: previous.or(operation.previous_step_id.as_ref()).cloned(),
+            resulting_step_id: resulting.cloned().or_else(|| {
                 (outcome == AuditOutcome::Applied)
                     .then(|| operation.target.step_id.clone())
                     .flatten()
@@ -1209,7 +1170,7 @@ fn merge_gate(
         );
         return;
     }
-    let closing: Vec<_> = state.closing_links_for_issue(&link.issue_id).cloned().collect();
+    let closing: Vec<_> = state.closing_links_for_issue(&link.issue_id).collect();
     if closing
         .iter()
         .any(|other| other.completion_operation_id.is_some() || other.manual_override)
@@ -1250,9 +1211,15 @@ fn merge_gate(
         return;
     }
     let mut gate = Vec::new();
-    for closing_link in &closing {
+    for closing_link in closing {
         let key = closing_link.pull_key();
-        let Some(closing_facts) = state.pull_requests().get(&key) else {
+        let closing_facts =
+            if closing_link.repository_id == facts.repository_id && closing_link.pull_number == facts.number {
+                Some(facts)
+            } else {
+                state.pull_requests().get(&key)
+            };
+        let Some(closing_facts) = closing_facts else {
             planner.pending(state, closing_link, &facts.order.delivery_id, context, facts.updated_at);
             return;
         };
@@ -1279,7 +1246,11 @@ fn merge_gate(
             );
             return;
         }
-        let approved = state.approved_reviewers(&key, &closing_facts.head_sha).len() as u32;
+        let review = match planner.events.first() {
+            Some(GitHubAutomationEvent::ReviewObserved { pull, review }) if pull == &key => Some(review),
+            _ => None,
+        };
+        let approved = state.approvals(&key, &closing_facts.head_sha, review).count() as u32;
         gate.push(format!(
             "{}:{}:{}:{approved}",
             closing_link.key(),

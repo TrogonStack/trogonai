@@ -114,17 +114,14 @@ impl Terminal for TaskPlanState {
 /// Records `receipt` as the plan for its actor and key, unless the key already holds one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordTaskPlan {
-    pub plan_id: String,
-    pub receipt: TaskPlanRecorded,
+    plan_id: String,
+    receipt: TaskPlanRecorded,
 }
 
 impl RecordTaskPlan {
     /// Resolve a retry against the winning receipt before returning its thread ids.
     pub fn resolve(&self, recorded: TaskPlanRecorded) -> Result<Vec<String>, PlanError> {
-        if recorded.actor != self.receipt.actor
-            || recorded.key != self.receipt.key
-            || self.plan_id != plan_id(&recorded.actor, &recorded.key)
-        {
+        if recorded.actor != self.receipt.actor || recorded.key != self.receipt.key {
             return Err(PlanError::Invalid);
         }
         if recorded.fingerprint != self.receipt.fingerprint {
@@ -133,11 +130,12 @@ impl RecordTaskPlan {
         Ok(recorded.threads)
     }
 
-    pub fn new(receipt: TaskPlanRecorded) -> Self {
-        Self {
+    pub fn new(receipt: TaskPlanRecorded) -> Result<Self, PlanError> {
+        validate_receipt(&receipt)?;
+        Ok(Self {
             plan_id: plan_id(&receipt.actor, &receipt.key),
             receipt,
-        }
+        })
     }
 }
 
@@ -153,13 +151,8 @@ impl Decider for RecordTaskPlan {
     }
 
     fn decide(_: Active<TaskPlanState>, command: &Self) -> Result<Decision<Self>, PlanError> {
-        let receipt = &command.receipt;
-        if command.plan_id != plan_id(&receipt.actor, &receipt.key) {
-            return Err(PlanError::Invalid);
-        }
-        validate_receipt(receipt)?;
         Ok(Decision::event(TaskPlanEvent {
-            event: Some(receipt.clone().into()),
+            event: Some(command.receipt.clone().into()),
         }))
     }
 }

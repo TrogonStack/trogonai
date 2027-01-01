@@ -134,6 +134,17 @@ impl Terminal for State {
     }
 }
 
+impl State {
+    fn require_change(&self, agent: &AgentId, model: Option<&ModelId>) -> Result<(), InvalidError> {
+        match self {
+            Self::Missing if model.is_none() => Err(InvalidError::Transition),
+            Self::Recorded { agent: current, .. } if current != agent => Err(InvalidError::Agent),
+            Self::Recorded { model: current, .. } if current.as_ref() == model => Err(InvalidError::Transition),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl Evolve<Event> for State {
     type Error = InvalidError;
 
@@ -156,12 +167,8 @@ impl Evolve<Event> for State {
         else {
             return Err(InvalidError::Agent);
         };
-        match self {
-            Self::Missing if model.is_none() => Err(InvalidError::Transition),
-            Self::Recorded { agent: current, .. } if current != agent => Err(InvalidError::Agent),
-            Self::Recorded { model: current, .. } if current == model => Err(InvalidError::Transition),
-            _ => Ok(Self::Recorded { agent, model }),
-        }
+        self.require_change(&agent, model.as_ref())?;
+        Ok(Self::Recorded { agent, model })
     }
 }
 
@@ -182,7 +189,7 @@ fn assignment(agent: &AgentId, model: &ModelId) -> SetModelCeiling {
 
 struct Set<const FIRST: bool> {
     agent: AgentId,
-    command: SetModelCeiling,
+    model: ModelId,
 }
 
 impl<const FIRST: bool> Decider for Set<FIRST> {
@@ -206,14 +213,12 @@ impl<const FIRST: bool> Decider for Set<FIRST> {
         if FIRST != matches!(state, State::Missing) {
             return Err(InvalidError::Transition);
         }
-        let event = Event::Set(ModelCeilingSet {
-            subject: change.command.subject.clone(),
-            policy: change.command.policy.clone(),
-        });
-        match state.clone().evolve(&event)? {
-            State::Recorded { agent, .. } if agent == change.agent => Ok(Decision::event(event)),
-            _ => Err(InvalidError::Agent),
-        }
+        state.require_change(&change.agent, Some(&change.model))?;
+        let command = assignment(&change.agent, &change.model);
+        Ok(Decision::event(Event::Set(ModelCeilingSet {
+            subject: command.subject,
+            policy: command.policy,
+        })))
     }
 }
 
@@ -305,9 +310,8 @@ impl ModelPolicy {
         let agent = AgentId::new(agent).map_err(|_| ())?;
         let model = ModelId::new(model).map_err(|_| ())?;
         let (state, revision) = self.load(&agent).await?;
-        let command = assignment(&agent, &model);
         match revision {
-            None => self.dispatch(Set::<true> { agent, command }, None).await,
+            None => self.dispatch(Set::<true> { agent, model }, None).await,
             Some(position) => {
                 if let State::Recorded {
                     model: Some(current), ..
@@ -322,7 +326,7 @@ impl ModelPolicy {
                         .map_err(|_| ())?;
                     return (current.current_position == Some(position)).then_some(()).ok_or(());
                 }
-                self.dispatch(Set::<false> { agent, command }, Some(position)).await
+                self.dispatch(Set::<false> { agent, model }, Some(position)).await
             }
         }
     }
@@ -334,7 +338,7 @@ impl ModelPolicy {
     ) -> Result<(), ()> {
         let mut key = SetModelCeiling::FULL_NAME.as_bytes().to_vec();
         key.extend(revision.map_or(0, StreamPosition::as_u64).to_be_bytes());
-        key.extend(change.command.encode_to_vec());
+        key.extend(assignment(&change.agent, &change.model).encode_to_vec());
         CommandExecution::new(&self.store, &change)
             .with_command_id(CommandId::derive(&uuid::Uuid::NAMESPACE_URL, &key))
             .with_expected_revision(revision)
@@ -435,12 +439,13 @@ mod tests {
         assert!(State::Missing.evolve(&Event::Set(wide)).is_err());
         assert!(Event::decode(EventData::new("other", &[])).is_err());
         assert!(Event::decode(EventData::new(ModelCeilingSet::FULL_NAME, &[0xff])).is_err());
-        let mismatch = Set::<true> {
-            agent: agent(),
-            command: assignment(&AgentId::new("agent.b").unwrap(), &model()),
+        let mismatch = Set::<false> {
+            agent: AgentId::new("agent.b").unwrap(),
+            model: model(),
         };
+        let recorded = State::Missing.evolve(&Event::Set(changed)).unwrap();
         assert!(matches!(
-            evaluate_decision(State::Missing, &mismatch),
+            evaluate_decision(recorded, &mismatch),
             Err(DecisionError::Rejected(InvalidError::Agent))
         ));
     }
@@ -492,7 +497,7 @@ mod tests {
         reopened.set(id, "catalog-b").await.unwrap();
         let stale = Set::<false> {
             agent: a.clone(),
-            command: assignment(&a, &model()),
+            model: model(),
         };
         assert!(policy.dispatch(stale, version).await.is_err());
         assert!(!policy.admits(id, "catalog-a").await.unwrap());

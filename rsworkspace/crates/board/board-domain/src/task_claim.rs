@@ -44,30 +44,22 @@ impl Evolve<TaskClaimEvent> for TaskClaimState {
     type Error = ClaimError;
 
     fn evolve(self, event: &TaskClaimEvent) -> Result<Self, Self::Error> {
-        match (self, event.event.as_ref()) {
-            (Self::Empty, Some(Event::Opened(request))) => Ok(Self::Idle {
+        let event = event.event.as_ref().ok_or(ClaimError::InvalidTransition)?;
+        self.check(event).map_err(|_| ClaimError::InvalidTransition)?;
+        match (self, event) {
+            (Self::Empty, Event::Opened(request)) => Ok(Self::Idle {
                 request: request.as_ref().clone(),
                 last_attempt: 0,
             }),
-            (Self::Idle { request, last_attempt }, Some(Event::Pinned(pin)))
-                if last_attempt.checked_add(1) == Some(pin.attempt) =>
-            {
-                Ok(Self::Pinned {
-                    request,
-                    pin: pin.as_ref().clone(),
-                })
-            }
-            (Self::Pinned { request, pin }, Some(Event::Missed(miss))) if pin.attempt == miss.attempt => {
-                Ok(Self::Idle {
-                    request,
-                    last_attempt: pin.attempt,
-                })
-            }
-            (Self::Pinned { request, pin }, Some(Event::Won(win)))
-                if pin.attempt == win.attempt && pin.thread == win.thread =>
-            {
-                Ok(Self::Won(TaskClaimWinner { request, pin }))
-            }
+            (Self::Idle { request, .. }, Event::Pinned(pin)) => Ok(Self::Pinned {
+                request,
+                pin: pin.as_ref().clone(),
+            }),
+            (Self::Pinned { request, pin }, Event::Missed(_)) => Ok(Self::Idle {
+                request,
+                last_attempt: pin.attempt,
+            }),
+            (Self::Pinned { request, pin }, Event::Won(_)) => Ok(Self::Won(TaskClaimWinner { request, pin })),
             _ => Err(ClaimError::InvalidTransition),
         }
     }
@@ -101,43 +93,66 @@ impl Decider for TaskClaimCommand {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ClaimError> {
-        Ok(Decision::event(state.transition(&command.transition)?))
+        state.check(&command.transition)?;
+        Ok(Decision::event(TaskClaimEvent {
+            event: Some(command.transition.clone()),
+        }))
     }
 }
 
 impl TaskClaimState {
-    fn transition(&self, transition: &Event) -> Result<TaskClaimEvent, ClaimError> {
-        match (self, transition) {
-            (
-                TaskClaimState::Idle { request, .. } | TaskClaimState::Pinned { request, .. },
-                Event::Opened(candidate),
-            ) => {
-                return Err(if request == candidate.as_ref() {
-                    ClaimError::AlreadyApplied
-                } else {
-                    ClaimError::KeyConflict
-                });
+    fn check_opening(&self, candidate: &ClaimOpened) -> Result<(), ClaimError> {
+        match self {
+            Self::Empty => Ok(()),
+            Self::Idle { request, .. } | Self::Pinned { request, .. } if request == candidate => {
+                Err(ClaimError::AlreadyApplied)
             }
-            (TaskClaimState::Pinned { pin, .. }, Event::Pinned(candidate)) if pin == candidate.as_ref() => {
-                return Err(ClaimError::AlreadyApplied);
-            }
-            _ => {}
+            Self::Idle { .. } | Self::Pinned { .. } => Err(ClaimError::KeyConflict),
+            Self::Won(_) => Err(ClaimError::InvalidTransition),
         }
-        let event = TaskClaimEvent {
-            event: Some(transition.clone()),
-        };
-        self.clone().evolve(&event)?;
-        Ok(event)
+    }
+
+    fn check(&self, transition: &Event) -> Result<(), ClaimError> {
+        match (self, transition) {
+            (_, Event::Opened(request)) => self.check_opening(request),
+            (Self::Idle { last_attempt, .. }, Event::Pinned(pin))
+                if last_attempt.checked_add(1) == Some(pin.attempt) =>
+            {
+                Ok(())
+            }
+            (Self::Pinned { pin, .. }, Event::Pinned(candidate)) if pin == candidate.as_ref() => {
+                Err(ClaimError::AlreadyApplied)
+            }
+            (Self::Pinned { pin, .. }, Event::Missed(miss)) if pin.attempt == miss.attempt => Ok(()),
+            (Self::Pinned { pin, .. }, Event::Won(win)) if pin.attempt == win.attempt && pin.thread == win.thread => {
+                Ok(())
+            }
+            _ => Err(ClaimError::InvalidTransition),
+        }
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 pub struct OpenTaskClaim {
-    pub subject_id: String,
-    pub request: ClaimOpened,
-    pub candidate: Option<ClaimPinned>,
+    subject_id: String,
+    request: ClaimOpened,
+    candidate: Option<ClaimPinned>,
+}
+
+impl OpenTaskClaim {
+    pub fn new(subject_id: String, request: ClaimOpened, candidate: Option<ClaimPinned>) -> Result<Self, ClaimError> {
+        if candidate.as_ref().is_some_and(|pin| pin.attempt != 1) {
+            return Err(ClaimError::InvalidTransition);
+        }
+        Ok(Self {
+            subject_id,
+            request,
+            candidate,
+        })
+    }
+
+    pub fn matches_request(&self, winner: &TaskClaimWinner) -> bool {
+        self.request == winner.request
+    }
 }
 
 impl Decider for OpenTaskClaim {
@@ -152,16 +167,19 @@ impl Decider for OpenTaskClaim {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ClaimError> {
-        let opening = state.transition(&command.request.clone().into())?;
+        state.check_opening(&command.request)?;
+        let opening = TaskClaimEvent {
+            event: Some(command.request.clone().into()),
+        };
         let Some(pin) = &command.candidate else {
             return Ok(Decision::event(opening));
         };
-        if pin.attempt != 1 {
-            return Err(ClaimError::InvalidTransition);
-        }
         let events = vec![TaskClaimEvent {
             event: Some(pin.clone().into()),
         }];
         Ok(Decision::events(Events::from_first(opening, events)))
     }
 }
+
+#[cfg(test)]
+mod tests;

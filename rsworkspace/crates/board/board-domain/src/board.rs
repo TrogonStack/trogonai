@@ -330,10 +330,31 @@ pub enum BoardAction {
     RevokeWatcher { id: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BoardCommand {
-    pub board_id: String,
-    pub action: BoardAction,
+/// A board action whose inputs have been checked independently of the stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardCommand<'a> {
+    board_id: &'a str,
+    action: &'a BoardAction,
+}
+
+impl<'a> BoardCommand<'a> {
+    pub fn new(board_id: &'a str, action: &'a BoardAction) -> Result<Self, BoardError> {
+        match action {
+            BoardAction::Create { name } if name.trim().is_empty() => return Err(BoardError::EmptyName),
+            BoardAction::Grant(grant)
+                if grant.id.trim().is_empty()
+                    || matches!(&grant.grantee, Grantee::Group(group) if group.trim().is_empty()) =>
+            {
+                return Err(BoardError::EmptyName);
+            }
+            BoardAction::SetConnectorSync(change) if !ConnectorSyncGrant::valid_key(&change.key) => {
+                return Err(BoardError::InvalidConnectorSyncKey);
+            }
+            BoardAction::RegisterWatcher(watcher) => watcher.validate()?,
+            _ => {}
+        }
+        Ok(Self { board_id, action })
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -475,8 +496,8 @@ impl Board {
             .chain(self.view.grant_bundles.values().flat_map(|grant| &grant.grantees))
     }
 
-    pub fn decide(&self, action: &BoardAction) -> Result<BoardEvent, BoardError> {
-        self.view.decide(action)
+    pub fn decide(&self, command: BoardCommand<'_>) -> Result<BoardEvent, BoardError> {
+        self.view.decide(command.action)
     }
 
     pub fn admits_to_vercel_everyone(&self, caller: &AccessContext) -> bool {
@@ -538,9 +559,6 @@ impl BoardView {
     fn check_connector_sync(&self, change: &ConnectorSyncGrant) -> Result<(), BoardError> {
         if !self.channels.contains(&change.channel) {
             return Err(BoardError::ConnectorSyncChannelMissing);
-        }
-        if !ConnectorSyncGrant::valid_key(&change.key) {
-            return Err(BoardError::InvalidConnectorSyncKey);
         }
         if self
             .connector_sync
@@ -609,7 +627,6 @@ impl BoardView {
     fn decide(&self, action: &BoardAction) -> Result<BoardEvent, BoardError> {
         match action {
             BoardAction::Create { .. } if self.name.is_some() => Err(BoardError::BoardExists),
-            BoardAction::Create { name } if name.trim().is_empty() => Err(BoardError::EmptyName),
             BoardAction::Create { name } => Ok(board_event(v1::Created { name: name.clone() })),
             _ if self.name.is_none() => Err(BoardError::BoardMissing),
             BoardAction::CreateChannel { path } if self.channels.contains(path) => Err(BoardError::ChannelExists),
@@ -617,12 +634,6 @@ impl BoardView {
                 path: channel_path_to_proto(path).into(),
             })),
             BoardAction::Grant(grant) if self.has_grant(&grant.id) => Err(BoardError::GrantExists),
-            BoardAction::Grant(grant)
-                if grant.id.trim().is_empty()
-                    || matches!(&grant.grantee, Grantee::Group(group) if group.trim().is_empty()) =>
-            {
-                Err(BoardError::EmptyName)
-            }
             BoardAction::Grant(grant) => Ok(board_event(v1::Granted {
                 grant: grant_to_proto(grant).into(),
             })),
@@ -658,7 +669,6 @@ impl BoardView {
                 }))
             }
             BoardAction::RegisterWatcher(watcher) => {
-                watcher.validate()?;
                 if self.watchers.contains_key(&watcher.id) {
                     return Err(WatcherError::Exists.into());
                 }
@@ -994,7 +1004,7 @@ impl Terminal for Board {
     }
 }
 
-impl Decider for BoardCommand {
+impl Decider for BoardCommand<'_> {
     type StreamId = str;
     type State = Board;
     type Event = BoardEvent;
@@ -1002,10 +1012,10 @@ impl Decider for BoardCommand {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
-        &self.board_id
+        self.board_id
     }
     fn decide(state: Active<Board>, command: &Self) -> Result<Decision<Self>, BoardError> {
-        state.decide(&command.action).map(Decision::event)
+        state.decide(*command).map(Decision::event)
     }
 }
 

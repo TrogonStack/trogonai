@@ -17,7 +17,7 @@ use board_domain::{
         ScheduleCancellation, ScheduleCancellationReason, ScheduleCommand, ScheduleError, ScheduleEvent, ScheduleSpec,
         ScheduleState, ScheduleStatus, ScheduleTarget, ScheduleView, VercelSchedule,
     },
-    thread::ThreadAction,
+    thread::{ThreadAction, ThreadWrite},
     watcher::Owner,
 };
 use futures_util::StreamExt;
@@ -168,15 +168,15 @@ impl Schedules {
 
     async fn append(&self, board: &str, id: &str, actor: &str, event: ScheduleEvent) -> Result<ScheduleView> {
         let adapter = self.store.aggregate(board, Family::Schedule)?;
-        let cmd = ScheduleCommand { id: id.into(), event };
+        let terminal = match event {
+            ScheduleEvent::Created { .. } => ScheduleError::Exists,
+            _ => ScheduleError::Inactive,
+        };
+        let cmd = ScheduleCommand::new(id.into(), event)?;
         let execution = CommandExecution::new(&adapter, &cmd).with_headers(Headers::from_entries([("actor", actor)])?);
         match Box::pin(execution.execute()).await {
             Ok(written) => written.state.into_view().context("missing schedule after write"),
-            Err(CommandError::Decision(DecisionError::Terminal { .. })) => Err(match cmd.event {
-                ScheduleEvent::Created { .. } => ScheduleError::Exists,
-                _ => ScheduleError::Inactive,
-            }
-            .into()),
+            Err(CommandError::Decision(DecisionError::Terminal { .. })) => Err(terminal.into()),
             Err(error) => Err(error.into()),
         }
     }
@@ -344,7 +344,7 @@ impl Schedules {
                     ScheduleTarget::Post { .. } => board_domain::thread::ThreadState::default(),
                     ScheduleTarget::Reply { .. } => self.store.thread_state(board, &thread).await?,
                 };
-                state.decide(&board_domain::thread::ThreadCommand {
+                let command = board_domain::thread::ThreadCommand {
                     actor_profile: None,
                     actor_is_workload: false,
                     can_write_locked: rights.contains(&Permission::Manage),
@@ -352,7 +352,8 @@ impl Schedules {
                     actor: caller.actor(),
                     idempotency_key: None,
                     action,
-                })?;
+                };
+                state.decide(&ThreadWrite::new(&command, self.store.live_run_details)?)?;
                 self.append(
                     board,
                     id,
@@ -944,7 +945,7 @@ impl Schedules {
         let board = occurrence.board.as_str();
         let id = occurrence.id.as_str();
         let adapter = self.store.aggregate(board, Family::Schedule)?;
-        let cmd = ScheduleCommand { id: id.into(), event };
+        let cmd = ScheduleCommand::new(id.into(), event)?;
         let result = Box::pin(
             CommandExecution::new(&adapter, &cmd)
                 .with_headers(Headers::from_entries([("actor", actor)])?)

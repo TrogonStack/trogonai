@@ -1,9 +1,9 @@
 use crate::connection_permissions_writer::{
-    ConnectionPermissionCommandError, ConnectionPermissionWriteState, InitializeConnectionPermissionCommand,
+    ClearConnectionPermissionCommand, ConnectionPermissionCommandError, InitializeConnectionPermissionCommand,
+    SetConnectionPermissionCommand,
 };
 use buffa::MessageField;
-use trogon_decider::{DecisionError, EventData, EventDecode as _, EventEncode as _, EventType as _, Evolve as _};
-use trogon_decider_testing::evaluate_decision;
+use trogon_decider::{EventData, EventDecode as _, EventEncode as _, EventType as _, Evolve as _};
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId;
 use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole;
@@ -306,18 +306,52 @@ fn codec_round_trips_each_event_and_rejects_unknown_types() {
 }
 
 #[test]
-fn empty_policy_is_rejected_before_an_event_is_emitted() {
+fn empty_policy_is_rejected_at_construction() {
     let command = InitializeConnectionPermissionCommand::try_from(v1::InitializeConnectionPermission {
         subject: subject("node").into(),
         policy: v1::ConnectionPermissionPolicy::default().into(),
         resource_parent: parent("node").into(),
         provisioning_id: None,
-    })
-    .expect("subject");
+    });
     assert!(matches!(
-        evaluate_decision(ConnectionPermissionWriteState::default(), &command),
-        Err(DecisionError::Rejected(ConnectionPermissionCommandError::Invalid(
+        command,
+        Err(ConnectionPermissionCommandError::Invalid(
             ConnectionPermissionInputError::EmptyPolicy
-        )))
+        ))
+    ));
+}
+
+#[test]
+fn permission_commands_require_a_consistent_subject_and_policy() {
+    let set = SetConnectionPermissionCommand::try_from(v1::SetConnectionPermission {
+        subject: subject("node").into(),
+        policy: MessageField::none(),
+        resource_parent: parent("node").into(),
+    });
+    assert!(matches!(
+        set,
+        Err(ConnectionPermissionCommandError::Invalid(
+            ConnectionPermissionInputError::MissingField("policy")
+        ))
+    ));
+    let clear = ClearConnectionPermissionCommand::try_from(v1::ClearConnectionPermission {
+        subject: subject("node").into(),
+        resource_parent: parent("another").into(),
+    });
+    assert!(matches!(
+        clear,
+        Err(ConnectionPermissionCommandError::Invalid(
+            ConnectionPermissionInputError::ParentMismatch
+        ))
+    ));
+    let initialize = InitializeConnectionPermissionCommand::try_from(v1::InitializeConnectionPermission {
+        subject: subject("node").into(),
+        policy: policy().into(),
+        resource_parent: parent("node").into(),
+        provisioning_id: Some("provisioning-1".to_owned()),
+    });
+    assert!(matches!(
+        initialize,
+        Err(ConnectionPermissionCommandError::ProvisioningIdRequiresAgent)
     ));
 }

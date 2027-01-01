@@ -14,14 +14,14 @@ use async_nats::jetstream::{
 use serde::{Deserialize, Serialize};
 use trogon_credential_domain::CredentialVersion;
 use trogon_decider_nats::{ProtectedHistoryError, require_protected_history};
-use trogon_decider_runtime::{CommandId, StreamPosition, validate_command};
+use trogon_decider_runtime::{CommandId, StreamPosition};
 use trogon_secrets_client::TenantAccount;
 use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest;
 use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::authentication::executable_authentication;
 use super::commands::{
-    ActivateProviderConnection, ProviderConnectionState,
+    ProviderConnectionState,
     domain::{
         CredentialBindingId, ProviderConnectionId, ProviderSubject, ProviderValidationEvidence, ProviderValidationId,
         Sha256Digest, TrustedProviderValidationReceipt, VerifiedProviderValidation,
@@ -363,15 +363,7 @@ fn verify_active_record(
     type Error = ProviderValidationReceiptError;
     let record = receipt_record(bytes, tenant, id)?;
     let route = responses_route(state, v1alpha1::ProviderConnectionLifecycle::Active).ok_or(Error::Mismatch)?;
-    if !route.matches(&record)
-        || route.connection_id != record.connection_id
-        || route.binding_id != record.binding_id
-        || route.configuration_digest != parse_sha256(&record.configuration_sha256)?
-        || route.binding_digest != parse_sha256(&record.binding_configuration_sha256)?
-        || route.provider_subject != record.provider_subject
-    {
-        return Err(Error::Mismatch);
-    }
+    route.verify(&record)?;
     record.validated_pin()
 }
 
@@ -397,9 +389,7 @@ fn verify_record(
         .checked_add(Duration::from_secs(record.expires_at))
         .ok_or(Error::Malformed)?;
     let route = responses_route(state, v1alpha1::ProviderConnectionLifecycle::Pending).ok_or(Error::Mismatch)?;
-    if !route.matches(&record) {
-        return Err(Error::Mismatch);
-    }
+    route.verify(&record)?;
     let credential_pin = record.validated_pin()?;
 
     let connection_id = ProviderConnectionId::parse(record.connection_id).map_err(|_| Error::Malformed)?;
@@ -410,17 +400,15 @@ fn verify_record(
     let verified = VerifiedProviderValidation::from_trusted_receipt(TrustedProviderValidationReceipt {
         validation_id: id.as_str().to_owned(),
         evidence: ProviderValidationEvidence {
-            connection_id: connection_id.clone(),
+            connection_id,
             binding_id: CredentialBindingId::parse(record.binding_id).map_err(|_| Error::Malformed)?,
-            configuration_digest: parse_sha256(&record.configuration_sha256)?,
-            binding_configuration_digest: parse_sha256(&record.binding_configuration_sha256)?,
+            configuration_digest: route.configuration_digest,
+            binding_configuration_digest: route.binding_digest,
             provider_subject,
         },
     })
     .map_err(|_| Error::Malformed)?;
 
-    let command = ActivateProviderConnection::from_trusted_validation(connection_id, verified.clone());
-    validate_command(state.clone(), &command).map_err(|_| Error::Mismatch)?;
     Ok(VerifiedValidationReceipt {
         validation: verified,
         command_id: record.command_id,
@@ -451,12 +439,13 @@ struct ResponsesRoute<'a> {
     catalog_model_id: &'a str,
     catalog_version: &'a str,
     catalog_digest: Sha256Digest,
-    provider_subject: SubjectEvidence,
+    provider_subject: Option<&'a str>,
     output_limit_field: Option<chat_completions::OutputLimitField>,
 }
 
 impl ResponsesRoute<'_> {
-    fn matches(&self, record: &ReceiptRecord) -> bool {
+    fn verify(&self, record: &ReceiptRecord) -> Result<(), ProviderValidationReceiptError> {
+        type Error = ProviderValidationReceiptError;
         let provider_matches = match record.kind {
             ValidationKind::OpenaiResponsesBearerActivationV1
             | ValidationKind::OpenaiResponsesBearerActivationV2
@@ -486,13 +475,26 @@ impl ResponsesRoute<'_> {
                 self.provider == "google-gemini" && self.protocol == v1alpha1::ProviderProtocol::GeminiGenerateContent
             }
         };
-        provider_matches
-            && self.base_url == record.base_url
-            && self.served_model == record.served_model
-            && self.provider_revision == record.provider_revision.as_deref()
-            && self.catalog_model_id == record.catalog_model_id
-            && self.catalog_version == record.catalog_version
-            && parse_sha256(&record.catalog_definition_sha256).is_ok_and(|digest| self.catalog_digest == digest)
+        let subject = match &record.provider_subject {
+            SubjectEvidence::Fingerprint { value } => Some(value.as_str()),
+            SubjectEvidence::Unavailable => None,
+        };
+        if !provider_matches
+            || self.base_url != record.base_url
+            || self.served_model != record.served_model
+            || self.provider_revision != record.provider_revision.as_deref()
+            || self.catalog_model_id != record.catalog_model_id
+            || self.catalog_version != record.catalog_version
+            || !parse_sha256(&record.catalog_definition_sha256).is_ok_and(|digest| self.catalog_digest == digest)
+            || self.connection_id != record.connection_id
+            || self.binding_id != record.binding_id
+            || self.configuration_digest != parse_sha256(&record.configuration_sha256)?
+            || self.binding_digest != parse_sha256(&record.binding_configuration_sha256)?
+            || self.provider_subject != subject
+        {
+            return Err(Error::Mismatch);
+        }
+        Ok(())
     }
 }
 
@@ -579,9 +581,7 @@ fn responses_route(
     let provider_subject = configuration
         .provider_subject
         .as_option()
-        .map_or(SubjectEvidence::Unavailable, |subject| SubjectEvidence::Fingerprint {
-            value: subject.value.clone(),
-        });
+        .map(|subject| subject.value.as_str());
 
     Some(ResponsesRoute {
         connection_id: &connection.id.as_option()?.value,

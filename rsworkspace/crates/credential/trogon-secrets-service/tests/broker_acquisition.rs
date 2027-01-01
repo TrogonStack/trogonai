@@ -208,20 +208,22 @@ fn only_the_publisher_can_withhold_a_reserved_reply_and_only_once() {
         acquisition_ref: acquisition_ref(),
     };
     let (state, _) = evaluate_decision(state, &reserve).expect("reserve reply");
-    let recovery = WithholdAwaitingReply {
-        stream_id: reserve.stream_id,
-        acquisition_ref: reserve.acquisition_ref,
-        reason: ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_AUTHORITY_CHANGED,
-    };
+    let recovery = WithholdAwaitingReply::new(
+        reserve.stream_id.clone(),
+        reserve.acquisition_ref.clone(),
+        ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_AUTHORITY_CHANGED,
+    )
+    .expect("valid command");
     assert!(matches!(
         evaluate_decision(state.clone(), &recovery),
         Err(DecisionError::Rejected(AcquisitionCommandError::WrongPhase))
     ));
-    let publish = RecordReplyWithheld {
-        stream_id: recovery.stream_id,
-        acquisition_ref: recovery.acquisition_ref,
-        reason: recovery.reason,
-    };
+    let publish = RecordReplyWithheld::new(
+        reserve.stream_id,
+        reserve.acquisition_ref,
+        ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_AUTHORITY_CHANGED,
+    )
+    .expect("valid command");
     let (state, _) = evaluate_decision(state, &publish).expect("withhold");
     assert!(matches!(
         evaluate_decision(state, &publish),

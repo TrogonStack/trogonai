@@ -932,15 +932,63 @@ fn validate_failure_transition(
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct BeginAuthorization(pub v1::BeginAuthorization);
+pub struct BeginAuthorization(v1::BeginAuthorization);
 
 impl BeginAuthorization {
-    fn attempt_id(&self) -> &str {
-        self.0
-            .attempt_id
+    pub(crate) fn parent(&self) -> &types::ProjectResourceParent {
+        &self.0.resource_parent
+    }
+}
+
+fn command_input(error: AuthorizationAttemptEvolveError) -> AuthorizationAttemptCommandError {
+    match error {
+        AuthorizationAttemptEvolveError::IdentityMismatch => AuthorizationAttemptCommandError::IdentityMismatch,
+        other => command_invalid(other.to_string()),
+    }
+}
+
+impl TryFrom<v1::BeginAuthorization> for BeginAuthorization {
+    type Error = AuthorizationAttemptCommandError;
+
+    fn try_from(command: v1::BeginAuthorization) -> Result<Self, Self::Error> {
+        let parent = command
+            .resource_parent
             .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+            .ok_or_else(|| command_invalid("resource parent is required"))?;
+        let target = command
+            .target
+            .as_option()
+            .ok_or_else(|| command_invalid("target is required"))?;
+        let request = command
+            .request
+            .as_option()
+            .ok_or_else(|| command_invalid("request is required"))?;
+        let callback = command
+            .callback
+            .as_option()
+            .ok_or_else(|| command_invalid("callback is required"))?;
+        let capsule = command
+            .capsule_ref
+            .as_option()
+            .ok_or_else(|| command_invalid("capsule is required"))?;
+        let expires_at = command
+            .expires_at
+            .as_option()
+            .ok_or_else(|| command_invalid("expiry is required"))?;
+        validate_genesis(
+            command
+                .attempt_id
+                .as_option()
+                .ok_or_else(|| command_invalid("attempt id is required"))?,
+            target,
+            request,
+            callback,
+            capsule,
+            expires_at,
+            parent,
+        )
+        .map_err(command_input)?;
+        Ok(Self(command))
     }
 }
 
@@ -953,60 +1001,13 @@ impl Decider for BeginAuthorization {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
     fn stream_id(&self) -> &Self::StreamId {
-        self.attempt_id()
+        &self.0.attempt_id.value
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(AuthorizationAttemptCommandError::AlreadyExists);
         }
-        let parent = command
-            .0
-            .resource_parent
-            .as_option()
-            .ok_or_else(|| command_invalid("resource parent is required"))?;
-        let target = command
-            .0
-            .target
-            .as_option()
-            .ok_or_else(|| command_invalid("target is required"))?;
-        let request = command
-            .0
-            .request
-            .as_option()
-            .ok_or_else(|| command_invalid("request is required"))?;
-        let callback = command
-            .0
-            .callback
-            .as_option()
-            .ok_or_else(|| command_invalid("callback is required"))?;
-        let capsule = command
-            .0
-            .capsule_ref
-            .as_option()
-            .ok_or_else(|| command_invalid("capsule is required"))?;
-        let expires_at = command
-            .0
-            .expires_at
-            .as_option()
-            .ok_or_else(|| command_invalid("expiry is required"))?;
-        validate_genesis(
-            command
-                .0
-                .attempt_id
-                .as_option()
-                .ok_or_else(|| command_invalid("attempt id is required"))?,
-            target,
-            request,
-            callback,
-            capsule,
-            expires_at,
-            parent,
-        )
-        .map_err(|error| match error {
-            AuthorizationAttemptEvolveError::IdentityMismatch => AuthorizationAttemptCommandError::IdentityMismatch,
-            other => command_invalid(other.to_string()),
-        })?;
         Ok(Decision::event(v1::AuthorizationBegun {
             attempt_id: command.0.attempt_id.clone(),
             target: command.0.target.clone(),
@@ -1020,43 +1021,222 @@ impl Decider for BeginAuthorization {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum AttemptTransition {
-    ClaimCallback(v1::ClaimOAuthCallback),
-    StartExchange(v1::StartCodeExchange),
-    RecordExchangeUnknown(v1::RecordExchangeUnknown),
-    CaptureAuthority(v1::CaptureGrantedAuthority),
-    Complete(v1::CompleteAuthorization),
-    Fail(v1::FailAuthorization),
-    Cancel(v1::CancelAuthorization),
-    Expire(v1::ExpireAuthorization),
+pub struct AttemptTransition {
+    attempt_id: types::AuthorizationAttemptId,
+    parent: types::ProjectResourceParent,
+    action: AttemptAction,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum AttemptAction {
+    ClaimCallback {
+        binding: v1::CallbackBinding,
+        issuer: Option<types::Issuer>,
+    },
+    StartExchange(v1::ExchangeOrigin),
+    RecordExchangeUnknown,
+    CaptureAuthority(v1::CapturedAuthority),
+    Complete(u64),
+    Fail {
+        reason: v1::AuthorizationFailureReason,
+        provider_error: Option<v1::ProviderOauthError>,
+    },
+    Cancel,
+    Expire,
 }
 
 impl AttemptTransition {
-    fn attempt_id(&self) -> &str {
-        let id = match self {
-            Self::ClaimCallback(command) => &command.attempt_id,
-            Self::StartExchange(command) => &command.attempt_id,
-            Self::RecordExchangeUnknown(command) => &command.attempt_id,
-            Self::CaptureAuthority(command) => &command.attempt_id,
-            Self::Complete(command) => &command.attempt_id,
-            Self::Fail(command) => &command.attempt_id,
-            Self::Cancel(command) => &command.attempt_id,
-            Self::Expire(command) => &command.attempt_id,
-        };
-        id.as_option().map(|id| id.value.as_str()).unwrap_or_default()
+    fn new(
+        attempt_id: Option<types::AuthorizationAttemptId>,
+        parent: Option<types::ProjectResourceParent>,
+        action: AttemptAction,
+    ) -> Result<Self, AuthorizationAttemptCommandError> {
+        let attempt_id = attempt_id.ok_or_else(|| command_invalid("attempt id is required"))?;
+        let parent = parent.ok_or_else(|| command_invalid("resource parent is required"))?;
+        validate_attempt_id(&attempt_id).map_err(command_input)?;
+        validate_parent(&parent).map_err(command_input)?;
+        Ok(Self {
+            attempt_id,
+            parent,
+            action,
+        })
     }
 
-    pub(crate) fn parent(&self) -> Option<&types::ProjectResourceParent> {
-        match self {
-            Self::ClaimCallback(command) => command.resource_parent.as_option(),
-            Self::StartExchange(command) => command.resource_parent.as_option(),
-            Self::RecordExchangeUnknown(command) => command.resource_parent.as_option(),
-            Self::CaptureAuthority(command) => command.resource_parent.as_option(),
-            Self::Complete(command) => command.resource_parent.as_option(),
-            Self::Fail(command) => command.resource_parent.as_option(),
-            Self::Cancel(command) => command.resource_parent.as_option(),
-            Self::Expire(command) => command.resource_parent.as_option(),
+    pub(crate) fn parent(&self) -> &types::ProjectResourceParent {
+        &self.parent
+    }
+
+    pub(super) fn require_binding(
+        &self,
+        attempt: &state_v1::AuthorizationAttempt,
+    ) -> Result<(), AuthorizationAttemptCommandError> {
+        ensure_identity(attempt, &self.attempt_id, &self.parent).map_err(command_input)?;
+        if let AttemptAction::ClaimCallback { binding, issuer } = &self.action {
+            if attempt.phase.as_known() != Some(v1::AuthorizationAttemptPhase::AwaitingConsent) {
+                return Err(AuthorizationAttemptCommandError::LifecycleConflict);
+            }
+            let request = &attempt.request;
+            if attempt.callback.as_option() != Some(binding)
+                || (issuer.as_ref() != request.expected_issuer.as_option()
+                    && (request.response_issuer_required || issuer.is_some()))
+            {
+                return Err(AuthorizationAttemptCommandError::CallbackRejected);
+            }
         }
+        Ok(())
+    }
+}
+
+impl TryFrom<v1::ClaimOAuthCallback> for AttemptTransition {
+    type Error = AuthorizationAttemptCommandError;
+
+    fn try_from(command: v1::ClaimOAuthCallback) -> Result<Self, Self::Error> {
+        let binding = v1::CallbackBinding {
+            state_nonce_id: command.state_nonce_id,
+            state_signing_version: command.state_signing_version,
+            browser_binding_digest: command.browser_binding_digest,
+            initiator_binding: command.initiator_binding,
+        };
+        validate_callback(&binding).map_err(command_input)?;
+        Self::new(
+            command.attempt_id.into_option(),
+            command.resource_parent.into_option(),
+            AttemptAction::ClaimCallback {
+                binding,
+                issuer: command.response_issuer.into_option(),
+            },
+        )
+    }
+}
+
+impl TryFrom<v1::StartCodeExchange> for AttemptTransition {
+    type Error = AuthorizationAttemptCommandError;
+
+    fn try_from(command: v1::StartCodeExchange) -> Result<Self, Self::Error> {
+        let origin = command
+            .exchange_origin
+            .into_option()
+            .ok_or_else(|| command_invalid("exchange origin is required"))?;
+        if origin.host.is_empty() || origin.port == 0 {
+            return Err(command_invalid("exchange origin is invalid"));
+        }
+        Self::new(
+            command.attempt_id.into_option(),
+            command.resource_parent.into_option(),
+            AttemptAction::StartExchange(origin),
+        )
+    }
+}
+
+impl TryFrom<v1::RecordExchangeUnknown> for AttemptTransition {
+    type Error = AuthorizationAttemptCommandError;
+
+    fn try_from(command: v1::RecordExchangeUnknown) -> Result<Self, Self::Error> {
+        Self::new(
+            command.attempt_id.into_option(),
+            command.resource_parent.into_option(),
+            AttemptAction::RecordExchangeUnknown,
+        )
+    }
+}
+
+impl TryFrom<v1::CaptureGrantedAuthority> for AttemptTransition {
+    type Error = AuthorizationAttemptCommandError;
+
+    fn try_from(command: v1::CaptureGrantedAuthority) -> Result<Self, Self::Error> {
+        let captured = command
+            .captured
+            .into_option()
+            .ok_or_else(|| command_invalid("captured authority is required"))?;
+        let parent = command
+            .resource_parent
+            .as_option()
+            .ok_or_else(|| command_invalid("resource parent is required"))?;
+        validate_captured(&captured, parent).map_err(command_input)?;
+        Self::new(
+            command.attempt_id.into_option(),
+            command.resource_parent.into_option(),
+            AttemptAction::CaptureAuthority(captured),
+        )
+    }
+}
+
+impl TryFrom<v1::CompleteAuthorization> for AttemptTransition {
+    type Error = AuthorizationAttemptCommandError;
+
+    fn try_from(command: v1::CompleteAuthorization) -> Result<Self, Self::Error> {
+        Self::new(
+            command.attempt_id.into_option(),
+            command.resource_parent.into_option(),
+            AttemptAction::Complete(command.authorization_generation),
+        )
+    }
+}
+
+impl TryFrom<v1::FailAuthorization> for AttemptTransition {
+    type Error = AuthorizationAttemptCommandError;
+
+    fn try_from(command: v1::FailAuthorization) -> Result<Self, Self::Error> {
+        let reason = command
+            .reason
+            .as_known()
+            .ok_or_else(|| command_invalid("failure reason is required"))?;
+        if reason == v1::AuthorizationFailureReason::Unspecified {
+            return Err(command_invalid("failure reason is required"));
+        }
+        if matches!(
+            reason,
+            v1::AuthorizationFailureReason::RequiredScopeNotGranted | v1::AuthorizationFailureReason::AccountMismatch
+        ) {
+            return Err(AuthorizationAttemptCommandError::FailureReasonNotAdmitted);
+        }
+        let provider_error = command.provider_error.as_ref().map(|error| error.as_known());
+        if matches!(
+            reason,
+            v1::AuthorizationFailureReason::ProviderAuthorizationError
+                | v1::AuthorizationFailureReason::ProviderExchangeRejected
+        ) {
+            if provider_error
+                .flatten()
+                .is_none_or(|error| error == v1::ProviderOauthError::Unspecified)
+            {
+                return Err(command_invalid("provider failure requires a normalized provider error"));
+            }
+        } else if provider_error.is_some() {
+            return Err(command_invalid("only provider failures carry a provider error"));
+        }
+        Self::new(
+            command.attempt_id.into_option(),
+            command.resource_parent.into_option(),
+            AttemptAction::Fail {
+                reason,
+                provider_error: provider_error.flatten(),
+            },
+        )
+    }
+}
+
+impl TryFrom<v1::CancelAuthorization> for AttemptTransition {
+    type Error = AuthorizationAttemptCommandError;
+
+    fn try_from(command: v1::CancelAuthorization) -> Result<Self, Self::Error> {
+        Self::new(
+            command.attempt_id.into_option(),
+            command.resource_parent.into_option(),
+            AttemptAction::Cancel,
+        )
+    }
+}
+
+impl TryFrom<v1::ExpireAuthorization> for AttemptTransition {
+    type Error = AuthorizationAttemptCommandError;
+
+    fn try_from(command: v1::ExpireAuthorization) -> Result<Self, Self::Error> {
+        Self::new(
+            command.attempt_id.into_option(),
+            command.resource_parent.into_option(),
+            AttemptAction::Expire,
+        )
     }
 }
 
@@ -1069,36 +1249,46 @@ impl Decider for AttemptTransition {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        self.attempt_id()
+        &self.attempt_id.value
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let record = state.0.as_ref().ok_or(AuthorizationAttemptCommandError::NotFound)?;
         let attempt = &record.attempt;
-        let attempt_id = match command {
-            Self::ClaimCallback(command) => command.attempt_id.as_option(),
-            Self::StartExchange(command) => command.attempt_id.as_option(),
-            Self::RecordExchangeUnknown(command) => command.attempt_id.as_option(),
-            Self::CaptureAuthority(command) => command.attempt_id.as_option(),
-            Self::Complete(command) => command.attempt_id.as_option(),
-            Self::Fail(command) => command.attempt_id.as_option(),
-            Self::Cancel(command) => command.attempt_id.as_option(),
-            Self::Expire(command) => command.attempt_id.as_option(),
-        }
-        .ok_or_else(|| command_invalid("attempt id is required"))?;
-        if attempt.attempt_id.as_option() != Some(attempt_id) || command.parent() != attempt.resource_parent.as_option()
-        {
-            return Err(AuthorizationAttemptCommandError::IdentityMismatch);
-        }
+        command.require_binding(attempt)?;
         let phase = record.phase;
-        match command {
-            Self::ClaimCallback(claim) => decide_claim(attempt, phase, claim),
-            Self::StartExchange(start) => decide_start_exchange(attempt, phase, start),
-            Self::RecordExchangeUnknown(record) => decide_exchange_unknown(phase, record),
-            Self::CaptureAuthority(capture) => decide_capture(attempt, phase, capture),
-            Self::Complete(complete) => decide_complete(attempt, phase, complete),
-            Self::Fail(fail) => decide_fail(attempt, phase, fail),
-            Self::Cancel(_) | Self::Expire(_)
+        match &command.action {
+            AttemptAction::ClaimCallback { .. } => Ok(Decision::event(v1::OAuthCallbackClaimed {
+                attempt_id: command.attempt_id.clone().into(),
+                resource_parent: command.parent.clone().into(),
+            })),
+            AttemptAction::StartExchange(origin) => {
+                if phase != v1::AuthorizationAttemptPhase::CallbackClaimed {
+                    return Err(AuthorizationAttemptCommandError::LifecycleConflict);
+                }
+                Ok(Decision::event(v1::CodeExchangeStarted {
+                    attempt_id: command.attempt_id.clone().into(),
+                    exchange_origin: origin.clone().into(),
+                    redirect_uri: attempt.request.redirect_uri.clone(),
+                    resource: attempt.request.resource.clone(),
+                    resource_parent: command.parent.clone().into(),
+                }))
+            }
+            AttemptAction::RecordExchangeUnknown => {
+                if phase != v1::AuthorizationAttemptPhase::Exchanging {
+                    return Err(AuthorizationAttemptCommandError::LifecycleConflict);
+                }
+                Ok(Decision::event(v1::ExchangeUnknownRecorded {
+                    attempt_id: command.attempt_id.clone().into(),
+                    resource_parent: command.parent.clone().into(),
+                }))
+            }
+            AttemptAction::CaptureAuthority(captured) => decide_capture(attempt, phase, command, captured),
+            AttemptAction::Complete(generation) => decide_complete(attempt, phase, command, *generation),
+            AttemptAction::Fail { reason, provider_error } => {
+                decide_fail(attempt, phase, command, *reason, *provider_error)
+            }
+            AttemptAction::Cancel | AttemptAction::Expire
                 if matches!(
                     phase,
                     v1::AuthorizationAttemptPhase::Exchanging | v1::AuthorizationAttemptPhase::OutcomeUnknown
@@ -1106,88 +1296,23 @@ impl Decider for AttemptTransition {
             {
                 Err(AuthorizationAttemptCommandError::ExchangeSent)
             }
-            Self::Cancel(cancel) => Ok(Decision::event(v1::AuthorizationCancelled {
-                attempt_id: cancel.attempt_id.clone(),
-                resource_parent: cancel.resource_parent.clone(),
+            AttemptAction::Cancel => Ok(Decision::event(v1::AuthorizationCancelled {
+                attempt_id: command.attempt_id.clone().into(),
+                resource_parent: command.parent.clone().into(),
             })),
-            Self::Expire(expire) => Ok(Decision::event(v1::AuthorizationExpired {
-                attempt_id: expire.attempt_id.clone(),
-                resource_parent: expire.resource_parent.clone(),
+            AttemptAction::Expire => Ok(Decision::event(v1::AuthorizationExpired {
+                attempt_id: command.attempt_id.clone().into(),
+                resource_parent: command.parent.clone().into(),
             })),
         }
     }
 }
 
-fn decide_claim(
-    attempt: &state_v1::AuthorizationAttempt,
-    phase: v1::AuthorizationAttemptPhase,
-    claim: &v1::ClaimOAuthCallback,
-) -> Result<Decision<AttemptTransition>, AuthorizationAttemptCommandError> {
-    if phase != v1::AuthorizationAttemptPhase::AwaitingConsent {
-        return Err(AuthorizationAttemptCommandError::LifecycleConflict);
-    }
-    let callback = &attempt.callback;
-    let request = &attempt.request;
-    let response_issuer = claim.response_issuer.as_option();
-    let issuer_matches = response_issuer == request.expected_issuer.as_option();
-    if !issuer_matches && (request.response_issuer_required || response_issuer.is_some()) {
-        return Err(AuthorizationAttemptCommandError::CallbackRejected);
-    }
-    if claim.state_nonce_id != callback.state_nonce_id
-        || claim.state_signing_version != callback.state_signing_version
-        || claim.browser_binding_digest != callback.browser_binding_digest
-        || claim.initiator_binding != callback.initiator_binding
-    {
-        return Err(AuthorizationAttemptCommandError::CallbackRejected);
-    }
-    Ok(Decision::event(v1::OAuthCallbackClaimed {
-        attempt_id: claim.attempt_id.clone(),
-        resource_parent: claim.resource_parent.clone(),
-    }))
-}
-
-fn decide_start_exchange(
-    attempt: &state_v1::AuthorizationAttempt,
-    phase: v1::AuthorizationAttemptPhase,
-    start: &v1::StartCodeExchange,
-) -> Result<Decision<AttemptTransition>, AuthorizationAttemptCommandError> {
-    if phase != v1::AuthorizationAttemptPhase::CallbackClaimed {
-        return Err(AuthorizationAttemptCommandError::LifecycleConflict);
-    }
-    let origin = start
-        .exchange_origin
-        .as_option()
-        .ok_or_else(|| command_invalid("exchange origin is required"))?;
-    if origin.host.is_empty() || origin.port == 0 {
-        return Err(command_invalid("exchange origin is invalid"));
-    }
-    let request = &attempt.request;
-    Ok(Decision::event(v1::CodeExchangeStarted {
-        attempt_id: start.attempt_id.clone(),
-        exchange_origin: start.exchange_origin.clone(),
-        redirect_uri: request.redirect_uri.clone(),
-        resource: request.resource.clone(),
-        resource_parent: start.resource_parent.clone(),
-    }))
-}
-
-fn decide_exchange_unknown(
-    phase: v1::AuthorizationAttemptPhase,
-    command: &v1::RecordExchangeUnknown,
-) -> Result<Decision<AttemptTransition>, AuthorizationAttemptCommandError> {
-    if phase != v1::AuthorizationAttemptPhase::Exchanging {
-        return Err(AuthorizationAttemptCommandError::LifecycleConflict);
-    }
-    Ok(Decision::event(v1::ExchangeUnknownRecorded {
-        attempt_id: command.attempt_id.clone(),
-        resource_parent: command.resource_parent.clone(),
-    }))
-}
-
 fn decide_capture(
     attempt: &state_v1::AuthorizationAttempt,
     phase: v1::AuthorizationAttemptPhase,
-    capture: &v1::CaptureGrantedAuthority,
+    command: &AttemptTransition,
+    captured: &v1::CapturedAuthority,
 ) -> Result<Decision<AttemptTransition>, AuthorizationAttemptCommandError> {
     if !matches!(
         phase,
@@ -1198,37 +1323,20 @@ fn decide_capture(
     if attempt.captured.is_set() {
         return Err(AuthorizationAttemptCommandError::AuthorityAlreadyCaptured);
     }
-    let captured = capture
-        .captured
-        .as_option()
-        .ok_or_else(|| command_invalid("captured authority is required"))?;
-    let parent = &attempt.resource_parent;
-    validate_captured(captured, parent).map_err(|error| match error {
-        AuthorizationAttemptEvolveError::IdentityMismatch => AuthorizationAttemptCommandError::IdentityMismatch,
-        other => command_invalid(other.to_string()),
-    })?;
-
     let target = &attempt.target;
     if let Some(reconnect) = target.reconnect.as_option() {
-        let observed = captured
-            .provider_account
-            .as_option()
-            .and_then(|account| account.fingerprint.as_option())
-            .ok_or_else(|| command_invalid("provider account fingerprint is required"))?;
-        if reconnect.expected_fingerprint.as_option() != Some(observed) {
+        let observed = captured.provider_account.fingerprint.as_option();
+        if reconnect.expected_fingerprint.as_option() != observed {
             return Ok(Decision::event(v1::AuthorizationFailed {
-                attempt_id: capture.attempt_id.clone(),
+                attempt_id: command.attempt_id.clone().into(),
                 failure: failure(v1::AuthorizationFailureReason::AccountMismatch, None).into(),
-                resource_parent: capture.resource_parent.clone(),
+                resource_parent: command.parent.clone().into(),
             }));
         }
     }
 
     let requested = &attempt.request.authority;
-    let granted = captured
-        .granted_authority
-        .as_option()
-        .ok_or_else(|| command_invalid("granted authority is required"))?;
+    let granted = &captured.granted_authority;
     let granted_scopes: BTreeSet<&str> = granted.scopes.iter().map(|scope| scope.value.as_str()).collect();
     if requested
         .required_scopes
@@ -1236,23 +1344,24 @@ fn decide_capture(
         .any(|scope| !granted_scopes.contains(scope.value.as_str()))
     {
         return Ok(Decision::event(v1::AuthorizationFailed {
-            attempt_id: capture.attempt_id.clone(),
+            attempt_id: command.attempt_id.clone().into(),
             failure: failure(v1::AuthorizationFailureReason::RequiredScopeNotGranted, None).into(),
-            resource_parent: capture.resource_parent.clone(),
+            resource_parent: command.parent.clone().into(),
         }));
     }
 
     Ok(Decision::event(v1::GrantedAuthorityCaptured {
-        attempt_id: capture.attempt_id.clone(),
-        captured: capture.captured.clone(),
-        resource_parent: capture.resource_parent.clone(),
+        attempt_id: command.attempt_id.clone().into(),
+        captured: captured.clone().into(),
+        resource_parent: command.parent.clone().into(),
     }))
 }
 
 fn decide_complete(
     attempt: &state_v1::AuthorizationAttempt,
     phase: v1::AuthorizationAttemptPhase,
-    complete: &v1::CompleteAuthorization,
+    command: &AttemptTransition,
+    generation: u64,
 ) -> Result<Decision<AttemptTransition>, AuthorizationAttemptCommandError> {
     if !matches!(
         phase,
@@ -1264,34 +1373,23 @@ fn decide_complete(
         return Err(AuthorizationAttemptCommandError::AuthorityNotCaptured);
     }
     let expected = expected_generation(attempt);
-    if complete.authorization_generation != expected {
+    if generation != expected {
         return Err(AuthorizationAttemptCommandError::GenerationMismatch);
     }
     Ok(Decision::event(v1::AuthorizationCompleted {
-        attempt_id: complete.attempt_id.clone(),
-        authorization_generation: complete.authorization_generation,
-        resource_parent: complete.resource_parent.clone(),
+        attempt_id: command.attempt_id.clone().into(),
+        authorization_generation: generation,
+        resource_parent: command.parent.clone().into(),
     }))
 }
 
 fn decide_fail(
     attempt: &state_v1::AuthorizationAttempt,
     phase: v1::AuthorizationAttemptPhase,
-    fail: &v1::FailAuthorization,
+    command: &AttemptTransition,
+    reason: v1::AuthorizationFailureReason,
+    provider_error: Option<v1::ProviderOauthError>,
 ) -> Result<Decision<AttemptTransition>, AuthorizationAttemptCommandError> {
-    let reason = fail
-        .reason
-        .as_known()
-        .ok_or_else(|| command_invalid("failure reason is required"))?;
-    if reason == v1::AuthorizationFailureReason::Unspecified {
-        return Err(command_invalid("failure reason is required"));
-    }
-    if matches!(
-        reason,
-        v1::AuthorizationFailureReason::RequiredScopeNotGranted | v1::AuthorizationFailureReason::AccountMismatch
-    ) {
-        return Err(AuthorizationAttemptCommandError::FailureReasonNotAdmitted);
-    }
     let captured = attempt.captured.is_set();
     let allowed = match reason {
         v1::AuthorizationFailureReason::ProviderAuthorizationError => {
@@ -1327,25 +1425,10 @@ fn decide_fail(
     if !allowed {
         return Err(AuthorizationAttemptCommandError::FailureReasonNotAdmitted);
     }
-    let provider_error = fail.provider_error.as_ref().map(|error| error.as_known());
-    if matches!(
-        reason,
-        v1::AuthorizationFailureReason::ProviderAuthorizationError
-            | v1::AuthorizationFailureReason::ProviderExchangeRejected
-    ) {
-        if provider_error
-            .flatten()
-            .is_none_or(|error| error == v1::ProviderOauthError::Unspecified)
-        {
-            return Err(command_invalid("provider failure requires a normalized provider error"));
-        }
-    } else if provider_error.is_some() {
-        return Err(command_invalid("only provider failures carry a provider error"));
-    }
     Ok(Decision::event(v1::AuthorizationFailed {
-        attempt_id: fail.attempt_id.clone(),
-        failure: failure(reason, provider_error.flatten()).into(),
-        resource_parent: fail.resource_parent.clone(),
+        attempt_id: command.attempt_id.clone().into(),
+        failure: failure(reason, provider_error).into(),
+        resource_parent: command.parent.clone().into(),
     }))
 }
 

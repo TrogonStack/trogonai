@@ -8,6 +8,7 @@
 //! permit, and it is not evidence that policy-plane authority exists.
 
 mod constants;
+use std::borrow::Borrow;
 use std::fmt;
 
 use async_nats::jetstream::{self, kv};
@@ -208,12 +209,12 @@ impl StreamSubjectResolver<ConnectionPermissionStreamId> for ConnectionPermissio
     }
 }
 
-pub(super) fn require_parent_subject<'a>(
-    parent: Option<&'a v1::ConnectionPermissionParent>,
+pub(super) fn require_parent_subject<P: Borrow<v1::ConnectionPermissionParent>>(
+    parent: Option<P>,
     subject: &PolicySubject,
-) -> Result<&'a v1::ConnectionPermissionParent, ConnectionPermissionInputError> {
+) -> Result<P, ConnectionPermissionInputError> {
     let parent = parent.ok_or(ConnectionPermissionInputError::MissingField("resource_parent"))?;
-    if parent.subject.as_option() != Some(subject) {
+    if parent.borrow().subject.as_option() != Some(subject) {
         return Err(ConnectionPermissionInputError::ParentMismatch);
     }
     Ok(parent)
@@ -227,14 +228,13 @@ pub(crate) fn workload_purpose(role: WorkloadRole) -> Option<v1::WorkloadPurpose
     }
 }
 
-pub(super) fn require_policy<'a>(
+pub(super) fn require_policy<P: Borrow<v1::ConnectionPermissionPolicy>>(
     subject: &PolicySubject,
-    policy: &'a MessageField<v1::ConnectionPermissionPolicy, buffa::Inline<v1::ConnectionPermissionPolicy>>,
-) -> Result<&'a v1::ConnectionPermissionPolicy, ConnectionPermissionInputError> {
-    let policy = policy
-        .as_option()
-        .ok_or(ConnectionPermissionInputError::MissingField("policy"))?;
-    if policy.permitted.is_empty() {
+    policy: Option<P>,
+) -> Result<P, ConnectionPermissionInputError> {
+    let policy = policy.ok_or(ConnectionPermissionInputError::MissingField("policy"))?;
+    let permitted = &policy.borrow().permitted;
+    if permitted.is_empty() {
         return Err(ConnectionPermissionInputError::EmptyPolicy);
     }
     let purpose = match subject.subject.as_ref() {
@@ -245,7 +245,7 @@ pub(super) fn require_policy<'a>(
         ),
         _ => None,
     };
-    for permit in &policy.permitted {
+    for permit in permitted {
         if permit.workload_purposes.len() != usize::from(purpose.is_some())
             || permit
                 .workload_purposes
@@ -333,7 +333,7 @@ impl Evolve<ConnectionPermissionEvent> for ConnectionPermissionState {
                     .as_option()
                     .ok_or(ConnectionPermissionInputError::MissingField("subject"))?;
                 let parent = require_parent_subject(initialized.resource_parent.as_option(), subject)?;
-                require_policy(subject, &initialized.policy)?;
+                require_policy(subject, initialized.policy.as_option())?;
                 require_provisioning_id(&initialized.provisioning_id)?;
                 let permission = state_v1::InitializedConnectionPermission {
                     subject: MessageField::some(subject.clone()),
@@ -353,7 +353,7 @@ impl Evolve<ConnectionPermissionEvent> for ConnectionPermissionState {
                 if current.subject.as_option() != Some(subject) || current.resource_parent.as_option() != Some(parent) {
                     return Err(ConnectionPermissionEvolveError::SubjectMismatch);
                 }
-                current.policy = MessageField::some(require_policy(subject, &set.policy)?.clone());
+                current.policy = MessageField::some(require_policy(subject, set.policy.as_option())?.clone());
             }
             v1::connection_permission_event::Event::ConnectionPermissionCleared(cleared) => {
                 let current = existing.ok_or(ConnectionPermissionEvolveError::MissingGenesis)?;

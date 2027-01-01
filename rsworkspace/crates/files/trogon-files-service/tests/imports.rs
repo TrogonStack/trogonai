@@ -19,8 +19,9 @@ use trogon_decider_nats_server::{CommandEndpoint, PrincipalPrefix, SubjectPrefix
 use trogon_decider_runtime::{CommandId, SnapshotCadence};
 use trogon_files_domain::domain::RecordableFailureReason;
 use trogon_files_domain::domain::{
-    AbandonmentCause, AttemptNumber, ConnectionResourceName, DeclaredFile, DeliveryBudget, FetchFailureReason,
-    FileImportId, ProviderFileRef, RequesterRef, SlackFileRef, TenantAccount,
+    AbandonmentCause, AttemptNumber, ClaimCheck, ConnectionResourceName, DeclaredFile, DeliveryBudget, DeliveryNonce,
+    FetchFailureReason, FileImportId, ProviderFileRef, RequesterRef, Sha256Digest, SlackFileRef, StorageLocator,
+    TenantAccount,
 };
 use trogon_files_domain::{FileImportAuthorizer, FilesPrincipals};
 use trogon_files_service::client::{CommandOutcome, FilesClient, ImportLookup};
@@ -842,6 +843,33 @@ async fn an_expiring_last_delivery_bucket_is_refused_until_provisioning_keeps_it
     topology::open_worker(&js, &harness.files, &harness.policy, ConsumerDrift::Refuse)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn only_the_worker_receives_the_foreign_storage_ref_refusal() {
+    let harness = Harness::start().await;
+    let import = harness.import("F0010", Some(4)).await;
+    let other = StorageLocator::for_delivery(
+        &file_import_id("F0011"),
+        AttemptNumber::FIRST,
+        DeliveryNonce::generate(),
+    );
+    let command = wire::record_stored(
+        &import,
+        AttemptNumber::FIRST,
+        &ClaimCheck::new(other, Sha256Digest::new([7; 32])),
+        4,
+        None,
+        Utc::now(),
+    );
+    assert!(matches!(harness.client(BOARD).send(&command).await.unwrap(),
+        CommandOutcome::Fault(status) if status.code == Code::PERMISSION_DENIED as i32));
+    assert!(matches!(harness.client(WORKER).send(&command).await.unwrap(),
+        CommandOutcome::Refused { code, .. } if code == "FOREIGN_STORAGE_REF"));
+    assert!(matches!(
+        status(&harness.lookup(&import).await),
+        FileImportStatusKind::Pending(_)
+    ));
 }
 
 #[tokio::test]

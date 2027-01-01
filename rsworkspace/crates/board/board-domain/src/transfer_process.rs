@@ -42,9 +42,27 @@ pub struct TransferProcess {
     quarantined_edges: Vec<trogonai_board_proto::relationships::v1::TransferEdgeQuarantined>,
 }
 
-pub struct RecordTransferProgress {
-    pub id: TransferId,
-    pub event: TransferProcessEvent,
+pub struct RecordTransferProgress<'a> {
+    id: &'a TransferId,
+    event: Event,
+}
+
+impl<'a> RecordTransferProgress<'a> {
+    pub fn new(id: &'a TransferId, event: Event) -> Result<Self, ProcessError> {
+        let transfer_id = match &event {
+            Event::Started(lock) => &lock.transfer_id,
+            Event::Decided(plan) => decision_identity(&plan.decision).ok_or(ProcessError::Conflict)?.0,
+            Event::Completed(decision) => decision_identity(decision).ok_or(ProcessError::Conflict)?.0,
+            Event::ReservationsCancelled(cancel) => {
+                &cancel.decision.as_option().ok_or(ProcessError::Conflict)?.transfer_id
+            }
+            _ => return Ok(Self { id, event }),
+        };
+        if transfer_id != id.as_str() {
+            return Err(ProcessError::Conflict);
+        }
+        Ok(Self { id, event })
+    }
 }
 
 fn decision_identity(decision: &TransferDecision) -> Option<(&str, bool)> {
@@ -129,8 +147,15 @@ impl TransferProcess {
     }
 
     /// A retry is idempotent only when its evidence matches the completed transfer.
-    pub fn verify_recorded(&self, event: &TransferProcessEvent) -> Result<(), ProcessError> {
-        match self.validate(event.event.as_ref().ok_or(ProcessError::Conflict)?) {
+    pub fn verify_recorded(&self, command: &RecordTransferProgress<'_>) -> Result<(), ProcessError> {
+        if self
+            .lock
+            .as_ref()
+            .is_none_or(|lock| lock.transfer_id != command.id.as_str())
+        {
+            return Err(ProcessError::Conflict);
+        }
+        match self.validate(&command.event) {
             Err(ProcessError::AlreadyRecorded) => Ok(()),
             Err(error) => Err(error),
             Ok(()) => Err(ProcessError::OutOfOrder),
@@ -330,7 +355,7 @@ impl TransferProcess {
     }
 }
 
-impl Decider for RecordTransferProgress {
+impl Decider for RecordTransferProgress<'_> {
     type StreamId = str;
     type State = TransferProcess;
     type Event = TransferProcessEvent;
@@ -342,16 +367,15 @@ impl Decider for RecordTransferProgress {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ProcessError> {
-        let event = command.event.event.as_ref().ok_or(ProcessError::Conflict)?;
-        let identity = match event {
-            Event::Started(lock) => &lock.transfer_id,
-            _ => &state.lock.as_ref().ok_or(ProcessError::OutOfOrder)?.transfer_id,
-        };
-        if identity != command.id.as_str() {
+        if !matches!(command.event, Event::Started(_))
+            && state.lock.as_ref().ok_or(ProcessError::OutOfOrder)?.transfer_id != command.id.as_str()
+        {
             return Err(ProcessError::Conflict);
         }
-        state.validate(event)?;
-        Ok(Decision::event(command.event.clone()))
+        state.validate(&command.event)?;
+        Ok(Decision::event(TransferProcessEvent {
+            event: Some(command.event.clone()),
+        }))
     }
 }
 

@@ -261,7 +261,7 @@ where
     #[error("the provider key state does not permit binding")]
     KeyState,
     #[error("bind command is invalid: {0}")]
-    Command(#[from] crate::commands::KeyCustodyDecideError),
+    Command(#[from] crate::commands::KeyCustodyInputError),
     #[error("registration append failed: {0}")]
     Append(#[source] Box<CustodyCommandError<ReadError, AppendError>>),
     #[error("registration stream has no position")]
@@ -484,7 +484,7 @@ where
             request.key_backend_id.clone(),
             key_ref.as_str(),
             request.purpose.as_str(),
-            request.locator.clone(),
+            &request.locator,
             request
                 .required_capabilities
                 .iter()

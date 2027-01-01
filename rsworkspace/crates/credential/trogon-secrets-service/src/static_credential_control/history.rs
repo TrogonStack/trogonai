@@ -80,10 +80,7 @@ where
         if self.exists(&stream_id, &event).await? {
             return Ok(());
         }
-        let command = EstablishStaticCredential {
-            stream_id,
-            event: event.clone(),
-        };
+        let command = EstablishStaticCredential { stream_id, event };
         let command_id = command_id(&write.request_key)?;
         match CommandExecution::new(self.history.inner(), &command)
             .with_command_id(command_id)
@@ -92,7 +89,7 @@ where
         {
             Ok(_) => Ok(()),
             Err(_) => {
-                if self.exists(&command.stream_id, &event).await? {
+                if self.exists(&command.stream_id, &command.event).await? {
                     Ok(())
                 } else {
                     Err(StaticCredentialHistoryError::Unavailable)

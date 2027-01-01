@@ -77,9 +77,9 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, kv};
 use board_domain::board::{Board, BoardCommand, BoardEvent, valid_board_id, valid_prefixed_ulid as valid_id};
 use board_domain::task::TaskCommand;
-use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState};
+use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState, ThreadWrite};
 use futures_util::StreamExt;
-use trogon_decider::{Evolve, SnapshotRestoreError, StateSnapshot};
+use trogon_decider::{Decider, Evolve, SnapshotRestoreError, StateSnapshot};
 use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, ensure_bucket,
     ensure_stream, subject_current_position,
@@ -530,9 +530,9 @@ impl Store {
         }
     }
 
-    pub async fn board(&self, cmd: &BoardCommand) -> Result<CommandSuccess<Board, BoardEvent>> {
-        let adapter = self.aggregate(&cmd.board_id, Family::Board)?;
-        let snapshots = self.snapshot(&cmd.board_id);
+    pub async fn board(&self, cmd: &BoardCommand<'_>) -> Result<CommandSuccess<Board, BoardEvent>> {
+        let adapter = self.aggregate(cmd.stream_id(), Family::Board)?;
+        let snapshots = self.snapshot(cmd.stream_id());
         let execution = snapshots.command(&adapter, cmd);
         Ok(Box::pin(execution.execute()).await?)
     }
@@ -606,32 +606,23 @@ impl Store {
         recorded_actor: Option<&str>,
         ids: connector_write::ConnectorWriteIds,
     ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
-        if matches!(
-            &cmd.action,
-            board_domain::thread::ThreadAction::Post { .. }
-                | board_domain::thread::ThreadAction::PostWithSync { .. }
-                | board_domain::thread::ThreadAction::ImportSlackRoot { .. }
-                | board_domain::thread::ThreadAction::ImportConnectorRoot { .. }
-                | board_domain::thread::ThreadAction::CreateTask { .. }
-                | board_domain::thread::ThreadAction::StartVercelTask { root: Some(_), .. }
-        ) {
-            let state = self.thread_state(board, &cmd.thread_id).await?;
-            if state.decide(cmd).is_ok() {
-                Box::pin(self.reserve_native_root(board, &cmd.thread_id, cmd.fingerprint()?)).await?;
-            }
+        let write = ThreadWrite::new(cmd, self.live_run_details)?;
+        if write.creates_root() && self.thread_state(board, &cmd.thread_id).await?.can_reserve_root(&write) {
+            Box::pin(self.reserve_native_root(board, &cmd.thread_id, write.fingerprint()?)).await?;
         }
-        self.execute_thread_command(board, cmd, expected, recorded_actor, ids)
+        self.execute_thread_command(board, &write, expected, recorded_actor, ids)
             .await
     }
 
     async fn execute_thread_command(
         &self,
         board: &str,
-        cmd: &ThreadCommand,
+        write: &ThreadWrite<'_>,
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
         ids: connector_write::ConnectorWriteIds,
     ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
+        let cmd = write.command();
         if !self.supervision_writes
             && matches!(
                 &cmd.action,
@@ -647,13 +638,9 @@ impl Store {
         {
             return Err(SupervisionWritesDisabledError.into());
         }
-        let write = board_domain::thread::ThreadWrite {
-            command: cmd,
-            live_run_details: self.live_run_details,
-        };
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
-        let mut execution = snapshots.command(&adapter, &write).with_expected_revision(expected);
+        let mut execution = snapshots.command(&adapter, write).with_expected_revision(expected);
         // Live reports, renewal, cancellation and decisions can race on the same
         // thread. Re-decide against the winner so the lease and call fences
         // still apply. Never relax an explicit revision supplied by a caller.

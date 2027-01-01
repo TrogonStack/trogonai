@@ -6,7 +6,7 @@ use trogonai_board_threads_proto::threads::v1::TaskOutputIntent;
 
 use super::CompleteTaskWithOutputs;
 use crate::task::TaskCommand;
-use crate::thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadState};
+use crate::thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadState, ThreadWrite};
 
 fn command(action: ThreadAction) -> ThreadCommand {
     ThreadCommand {
@@ -38,7 +38,10 @@ fn claimed() -> ThreadState {
             now_ms: 10,
         },
     ] {
-        for event in state.decide(&command(action)).unwrap() {
+        for event in state
+            .decide(&ThreadWrite::new(&command(action), true).unwrap())
+            .unwrap()
+        {
             state = state.evolve(&event).unwrap();
         }
     }
@@ -55,13 +58,11 @@ fn intent() -> TaskOutputIntent {
 
 #[test]
 fn completion_carries_the_output_intent() {
-    let completion = CompleteTaskWithOutputs {
-        command: command(ThreadAction::Task {
-            command: TaskCommand::Complete { epoch: 1 },
-            now_ms: 20,
-        }),
-        outputs: intent(),
-    };
+    let cmd = command(ThreadAction::Task {
+        command: TaskCommand::Complete { epoch: 1 },
+        now_ms: 20,
+    });
+    let completion = CompleteTaskWithOutputs::new(&cmd, intent()).unwrap();
     let (_, events) = evaluate_decision(claimed(), &completion).unwrap();
     let mut events = events.into_vec();
     assert_eq!(events.len(), 1);
@@ -70,28 +71,21 @@ fn completion_carries_the_output_intent() {
 
 #[test]
 fn only_a_task_completion_carries_outputs() {
-    let release = CompleteTaskWithOutputs {
-        command: command(ThreadAction::Task {
-            command: TaskCommand::Release { epoch: 1 },
-            now_ms: 20,
-        }),
-        outputs: intent(),
-    };
-    assert!(matches!(
-        evaluate_decision(claimed(), &release),
-        Err(DecisionError::Rejected(ThreadError::Invalid(_)))
-    ));
+    let cmd = command(ThreadAction::Task {
+        command: TaskCommand::Release { epoch: 1 },
+        now_ms: 20,
+    });
+    let release = CompleteTaskWithOutputs::new(&cmd, intent());
+    assert!(matches!(release, Err(ThreadError::Invalid("task completion command"))));
 }
 
 #[test]
 fn a_stale_epoch_is_rejected_by_the_thread() {
-    let stale = CompleteTaskWithOutputs {
-        command: command(ThreadAction::Task {
-            command: TaskCommand::Complete { epoch: 2 },
-            now_ms: 20,
-        }),
-        outputs: intent(),
-    };
+    let cmd = command(ThreadAction::Task {
+        command: TaskCommand::Complete { epoch: 2 },
+        now_ms: 20,
+    });
+    let stale = CompleteTaskWithOutputs::new(&cmd, intent()).unwrap();
     assert!(matches!(
         evaluate_decision(claimed(), &stale),
         Err(DecisionError::Rejected(ThreadError::Task(_)))
@@ -118,12 +112,12 @@ fn a_reply_and_completion_are_one_decision_only_for_the_live_holder() {
     // The expiry event need not have run yet.
     for stale in [other, wrong_kind, finish(110)] {
         assert_eq!(
-            state.decide(&stale),
+            state.decide(&ThreadWrite::new(&stale, true).unwrap()),
             Err(ThreadError::Task(crate::task::TaskError::StaleLease))
         );
     }
 
-    let (completed, events) = evaluate_decision(state, &finish(109)).unwrap();
+    let (completed, events) = evaluate_decision(state, &ThreadWrite::new(&finish(109), true).unwrap()).unwrap();
     let events = events.into_vec();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].message().unwrap().id, "msg_answer");

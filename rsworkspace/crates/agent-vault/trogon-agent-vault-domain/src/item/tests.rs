@@ -14,12 +14,7 @@ fn websites() -> Websites {
 }
 
 fn add_login(item_id: &ItemId) -> AddLogin {
-    AddLogin {
-        evidence: admission(item_id, ItemKind::Login, None),
-        profile_id: profile(),
-        websites: websites(),
-        usage_hint: None,
-    }
+    AddLogin::new(admission(item_id, ItemKind::Login, None), profile(), websites(), None).unwrap()
 }
 
 fn card_token() -> ProcessorTokenRef {
@@ -60,8 +55,13 @@ fn owner_saves_a_login() {
 #[test]
 fn a_login_carries_its_hint() {
     let id = item(1);
-    let mut command = add_login(&id);
-    command.usage_hint = Some(UsageHint::parse("use for the billing portal").unwrap());
+    let command = AddLogin::new(
+        admission(&id, ItemKind::Login, None),
+        profile(),
+        websites(),
+        Some(UsageHint::parse("use for the billing portal").unwrap()),
+    )
+    .unwrap();
     let (_, events) = trogon_decider_testing::evaluate_decision::<AddLogin>(ItemState::default(), &command).unwrap();
     let events = events.into_vec();
     let Some(VaultItemEventCase::LoginReserved(reserved)) = events[0].event.clone() else {
@@ -90,16 +90,14 @@ fn reject_adding_an_item_that_already_has_a_stream() {
 #[test]
 fn reject_adding_an_item_as_a_kind_it_was_not_admitted_as() {
     let id = item(1);
-    let mut command = add_login(&id);
-    command.evidence = admission(&id, ItemKind::Contact, None);
-    TestCase::<AddLogin>::new()
-        .given_no_history()
-        .when(command)
-        .then_error(AddItemError::KindMismatch {
-            item_id: id.clone(),
+    assert_eq!(
+        AddLogin::new(admission(&id, ItemKind::Contact, None), profile(), websites(), None),
+        Err(AddItemError::KindMismatch {
+            item_id: id,
             admitted: "contact",
             requested: "login",
-        });
+        })
+    );
 }
 
 #[test]
@@ -107,22 +105,26 @@ fn owner_saves_an_environment_secret() {
     let id = item(2);
     TestCase::<AddEnvironmentSecret>::new()
         .given_no_history()
-        .when(AddEnvironmentSecret {
-            evidence: admission(&id, ItemKind::EnvironmentSecret, Some("OPENAI_API_KEY")),
-            label: None,
-            usage_hint: None,
-        })
+        .when(
+            AddEnvironmentSecret::new(
+                admission(&id, ItemKind::EnvironmentSecret, Some("OPENAI_API_KEY")),
+                None,
+                None,
+            )
+            .unwrap(),
+        )
         .then([env_reserved(&id, "OPENAI_API_KEY")]);
 }
 
 #[test]
 fn an_environment_secret_keeps_its_label() {
     let id = item(2);
-    let command = AddEnvironmentSecret {
-        evidence: admission(&id, ItemKind::EnvironmentSecret, Some("OPENAI_API_KEY")),
-        label: Some(Label::parse("OpenAI").unwrap()),
-        usage_hint: None,
-    };
+    let command = AddEnvironmentSecret::new(
+        admission(&id, ItemKind::EnvironmentSecret, Some("OPENAI_API_KEY")),
+        Some(Label::parse("OpenAI").unwrap()),
+        None,
+    )
+    .unwrap();
     let (_, events) =
         trogon_decider_testing::evaluate_decision::<AddEnvironmentSecret>(ItemState::default(), &command).unwrap();
     let events = events.into_vec();
@@ -135,18 +137,14 @@ fn an_environment_secret_keeps_its_label() {
 #[test]
 fn reject_an_environment_secret_admitted_as_a_login() {
     let id = item(2);
-    TestCase::<AddEnvironmentSecret>::new()
-        .given_no_history()
-        .when(AddEnvironmentSecret {
-            evidence: admission(&id, ItemKind::Login, None),
-            label: None,
-            usage_hint: None,
-        })
-        .then_error(AddItemError::KindMismatch {
+    assert_eq!(
+        AddEnvironmentSecret::new(admission(&id, ItemKind::Login, None), None, None),
+        Err(AddItemError::KindMismatch {
             item_id: id,
             admitted: "login",
             requested: "environment_secret",
-        });
+        })
+    );
 }
 
 #[test]
@@ -154,12 +152,15 @@ fn owner_starts_card_capture() {
     let id = item(3);
     TestCase::<AddPaymentCard>::new()
         .given_no_history()
-        .when(AddPaymentCard {
-            evidence: admission(&id, ItemKind::PaymentCard, None),
-            profile_id: profile(),
-            capture_ref: Some(crate::domain::CaptureRef::parse("capture-1").unwrap()),
-            usage_hint: None,
-        })
+        .when(
+            AddPaymentCard::new(
+                admission(&id, ItemKind::PaymentCard, None),
+                profile(),
+                Some(crate::domain::CaptureRef::parse("capture-1").unwrap()),
+                None,
+            )
+            .unwrap(),
+        )
         .then([card_reserved(&id)]);
 }
 
@@ -168,11 +169,7 @@ fn a_contact_is_reserved_and_activated_in_one_decision() {
     let id = item(4);
     TestCase::<AddContact>::new()
         .given_no_history()
-        .when(AddContact {
-            evidence: admission(&id, ItemKind::Contact, None),
-            profile_id: profile(),
-            usage_hint: None,
-        })
+        .when(AddContact::new(admission(&id, ItemKind::Contact, None), profile(), None).unwrap())
         .then([contact_reserved(&id), activated(&id)]);
 }
 

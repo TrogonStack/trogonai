@@ -81,9 +81,7 @@ async fn a_parent_edit_landing_after_the_capture_fences_the_departure_until_it_i
         .change_scoped_relationship(BOARD, &callers, &child.id, set_parent(&new.id))
         .await?;
 
-    let departure = RelationshipCommand {
-        event: relocated(&source_issue, &destination_issue),
-    };
+    let departure = RelationshipCommand::try_from(relocated(&source_issue, &destination_issue))?;
     assert!(
         matches!(
             store.commit_relationship_at(BOARD, "owner", &departure, cursor).await?,

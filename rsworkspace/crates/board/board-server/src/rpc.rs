@@ -222,7 +222,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<board_domain::schedule::ScheduleError>() {
             let code = match e {
-                ScheduleError::InvalidTiming => ErrorCode::InvalidArgument,
+                ScheduleError::InvalidTiming | ScheduleError::IdMismatch => ErrorCode::InvalidArgument,
                 ScheduleError::Exists => ErrorCode::AlreadyExists,
                 ScheduleError::Missing => ErrorCode::NotFound,
                 ScheduleError::Inactive | ScheduleError::InFlight => ErrorCode::FailedPrecondition,

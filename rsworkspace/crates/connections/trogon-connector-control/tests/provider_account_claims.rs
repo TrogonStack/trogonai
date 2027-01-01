@@ -53,7 +53,7 @@ fn hold(connection: &str, attempt: &str) -> v1::HoldProviderAccount {
 }
 
 fn bind(connection: &str) -> ClaimTransition {
-    ClaimTransition::Bind(v1::BindProviderAccount {
+    ClaimTransition::try_from(v1::BindProviderAccount {
         claim_id: claim_id().into(),
         connection_id: types::ConnectionId {
             value: connection.to_owned(),
@@ -61,10 +61,11 @@ fn bind(connection: &str) -> ClaimTransition {
         .into(),
         resource_parent: parent().into(),
     })
+    .expect("valid command")
 }
 
 fn release(connection: &str, reason: v1::ProviderAccountReleaseReason) -> ClaimTransition {
-    ClaimTransition::Release(v1::ReleaseProviderAccount {
+    ClaimTransition::try_from(v1::ReleaseProviderAccount {
         claim_id: claim_id().into(),
         connection_id: types::ConnectionId {
             value: connection.to_owned(),
@@ -73,6 +74,7 @@ fn release(connection: &str, reason: v1::ProviderAccountReleaseReason) -> ClaimT
         reason: reason.into(),
         resource_parent: parent().into(),
     })
+    .expect("valid command")
 }
 
 fn provisioning() -> types::ProvisioningRef {
@@ -101,11 +103,12 @@ fn provisioning() -> types::ProvisioningRef {
 }
 
 fn hold_provisioned() -> HoldProvisionedAccount {
-    HoldProvisionedAccount(v1::HoldProvisionedAccount {
+    HoldProvisionedAccount::try_from(v1::HoldProvisionedAccount {
         claim_id: claim_id().into(),
         fingerprint: fingerprint().into(),
         provisioning: provisioning().into(),
     })
+    .expect("valid command")
 }
 
 fn decide(
@@ -155,7 +158,7 @@ fn claim_id_uses_the_documented_canonical_fingerprint_format() {
 fn hold_bind_release_and_rehold_preserve_claim_identity() {
     let state = decide(
         ProviderAccountClaimState::default(),
-        &HoldProviderAccount(hold("connection-a", "attempt-a")),
+        &HoldProviderAccount::try_from(hold("connection-a", "attempt-a")).expect("valid command"),
     )
     .expect("hold");
     let claim = state.present().expect("present");
@@ -205,7 +208,7 @@ fn hold_bind_release_and_rehold_preserve_claim_identity() {
     assert_eq!(claim.claim_id.as_option(), Some(&claim_id()));
     assert_eq!(claim.fingerprint.as_option(), Some(&fingerprint()));
 
-    let rehold = ReholdProviderAccount(hold("connection-b", "attempt-b"));
+    let rehold = ReholdProviderAccount::try_from(hold("connection-b", "attempt-b")).expect("valid command");
     let state = decide(state, &rehold).expect("rehold");
     let claim = state.present().expect("present");
     assert_eq!(std::ptr::from_ref(claim), original);
@@ -231,7 +234,7 @@ fn genesis_hold_requires_the_claim_id_derived_from_the_fingerprint() {
     }
     .into();
     assert!(matches!(
-        decide(ProviderAccountClaimState::default(), &HoldProviderAccount(command)),
+        HoldProviderAccount::try_from(command),
         Err(ProviderAccountClaimCommandError::FingerprintMismatch)
     ));
 }
@@ -240,7 +243,7 @@ fn genesis_hold_requires_the_claim_id_derived_from_the_fingerprint() {
 fn bind_and_release_require_the_holder() {
     let state = decide(
         ProviderAccountClaimState::default(),
-        &HoldProviderAccount(hold("connection-a", "attempt-a")),
+        &HoldProviderAccount::try_from(hold("connection-a", "attempt-a")).expect("valid command"),
     )
     .expect("hold");
     assert!(matches!(
@@ -260,11 +263,14 @@ fn bind_and_release_require_the_holder() {
 fn rehold_requires_a_released_claim_and_the_same_fingerprint() {
     let state = decide(
         ProviderAccountClaimState::default(),
-        &HoldProviderAccount(hold("connection-a", "attempt-a")),
+        &HoldProviderAccount::try_from(hold("connection-a", "attempt-a")).expect("valid command"),
     )
     .expect("hold");
     assert!(matches!(
-        decide(state.clone(), &ReholdProviderAccount(hold("connection-b", "attempt-b"))),
+        decide(
+            state.clone(),
+            &ReholdProviderAccount::try_from(hold("connection-b", "attempt-b")).expect("valid command")
+        ),
         Err(ProviderAccountClaimCommandError::AlreadyHeld)
     ));
     let state = decide(
@@ -279,7 +285,10 @@ fn rehold_requires_a_released_claim_and_the_same_fingerprint() {
     }
     .into();
     assert!(matches!(
-        decide(state, &ReholdProviderAccount(other_fingerprint)),
+        decide(
+            state,
+            &ReholdProviderAccount::try_from(other_fingerprint).expect("valid command")
+        ),
         Err(ProviderAccountClaimCommandError::FingerprintMismatch)
     ));
 }
@@ -305,16 +314,17 @@ fn provisioned_hold_uses_the_provisioning_connection_as_holder() {
 
 #[test]
 fn release_requires_a_known_reason() {
-    let state = decide(
-        ProviderAccountClaimState::default(),
-        &HoldProviderAccount(hold("connection-a", "attempt-a")),
-    )
-    .expect("hold");
+    let command = v1::ReleaseProviderAccount {
+        claim_id: claim_id().into(),
+        connection_id: types::ConnectionId {
+            value: "connection-a".to_owned(),
+        }
+        .into(),
+        reason: v1::ProviderAccountReleaseReason::Unspecified.into(),
+        resource_parent: parent().into(),
+    };
     assert!(matches!(
-        decide(
-            state,
-            &release("connection-a", v1::ProviderAccountReleaseReason::Unspecified)
-        ),
+        ClaimTransition::try_from(command),
         Err(ProviderAccountClaimCommandError::Invalid(_))
     ));
 }
@@ -394,7 +404,7 @@ async fn jetstream_store_recovers_commands_and_preserves_identity() {
     let server = JetStreamTestServer::start().await;
     let store = test_store(&server, "connections.account_claims.events.v1alpha1", &parent()).await;
 
-    let hold_command = HoldProviderAccount(hold("connection-a", "attempt-a"));
+    let hold_command = HoldProviderAccount::try_from(hold("connection-a", "attempt-a")).expect("valid command");
     let revision = store.hold(command_id(1), &hold_command).await.expect("hold");
     assert_eq!(
         store.hold(command_id(1), &hold_command).await.expect("idempotent hold"),
@@ -417,7 +427,12 @@ async fn jetstream_store_recovers_commands_and_preserves_identity() {
 
     let different = hold("connection-b", "attempt-b");
     assert!(matches!(
-        store.hold(command_id(1), &HoldProviderAccount(different)).await,
+        store
+            .hold(
+                command_id(1),
+                &HoldProviderAccount::try_from(different).expect("valid command")
+            )
+            .await,
         Err(ProviderAccountClaimStoreError::Conflict)
     ));
 
@@ -448,7 +463,7 @@ async fn jetstream_store_recovers_commands_and_preserves_identity() {
     let reheld = store
         .rehold(
             command_id(4),
-            &ReholdProviderAccount(hold("connection-b", "attempt-b")),
+            &ReholdProviderAccount::try_from(hold("connection-b", "attempt-b")).expect("valid command"),
             released,
         )
         .await
@@ -515,11 +530,17 @@ async fn jetstream_store_scopes_claims_to_the_exact_custody_project() {
     let mut command_b = hold("connection-b", "attempt-b");
     command_b.resource_parent = project_b.clone().into();
     store_a
-        .hold(command_id(1), &HoldProviderAccount(command_a.clone()))
+        .hold(
+            command_id(1),
+            &HoldProviderAccount::try_from(command_a.clone()).expect("valid command"),
+        )
         .await
         .expect("hold a");
     store_b
-        .hold(command_id(1), &HoldProviderAccount(command_b))
+        .hold(
+            command_id(1),
+            &HoldProviderAccount::try_from(command_b).expect("valid command"),
+        )
         .await
         .expect("hold b");
 
@@ -537,7 +558,12 @@ async fn jetstream_store_scopes_claims_to_the_exact_custody_project() {
     let mut foreign = command_a;
     foreign.resource_parent = project_b.into();
     assert!(matches!(
-        store_a.hold(command_id(2), &HoldProviderAccount(foreign)).await,
+        store_a
+            .hold(
+                command_id(2),
+                &HoldProviderAccount::try_from(foreign).expect("valid command")
+            )
+            .await,
         Err(ProviderAccountClaimStoreError::IdentityMismatch)
     ));
 }
@@ -558,11 +584,17 @@ async fn command_identity_is_scoped_to_the_claim_stream() {
         .into();
 
     store
-        .hold(command_id(1), &HoldProviderAccount(first))
+        .hold(
+            command_id(1),
+            &HoldProviderAccount::try_from(first).expect("valid command"),
+        )
         .await
         .expect("first claim");
     store
-        .hold(command_id(1), &HoldProviderAccount(second.clone()))
+        .hold(
+            command_id(1),
+            &HoldProviderAccount::try_from(second.clone()).expect("valid command"),
+        )
         .await
         .expect("second claim");
 
@@ -622,7 +654,7 @@ async fn concurrent_two_holder_race_has_exactly_one_winner() {
         let store = store.clone();
         let barrier = Arc::clone(&barrier);
         handles.push(tokio::spawn(async move {
-            let command = HoldProviderAccount(hold(connection, attempt));
+            let command = HoldProviderAccount::try_from(hold(connection, attempt)).expect("valid command");
             barrier.wait().await;
             store.hold(command_id(sequence), &command).await
         }));
@@ -656,7 +688,10 @@ async fn concurrent_rehold_after_release_has_exactly_one_winner() {
     let server = JetStreamTestServer::start().await;
     let store = test_store(&server, "connections.account_claims.events.v1alpha1", &parent()).await;
     let held = store
-        .hold(command_id(1), &HoldProviderAccount(hold("connection-a", "attempt-a")))
+        .hold(
+            command_id(1),
+            &HoldProviderAccount::try_from(hold("connection-a", "attempt-a")).expect("valid command"),
+        )
         .await
         .expect("hold");
     let bound = store
@@ -678,7 +713,7 @@ async fn concurrent_rehold_after_release_has_exactly_one_winner() {
         let store = store.clone();
         let barrier = Arc::clone(&barrier);
         handles.push(tokio::spawn(async move {
-            let command = ReholdProviderAccount(hold(connection, attempt));
+            let command = ReholdProviderAccount::try_from(hold(connection, attempt)).expect("valid command");
             barrier.wait().await;
             store.rehold(command_id(sequence), &command, released).await
         }));

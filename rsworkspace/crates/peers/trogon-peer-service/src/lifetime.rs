@@ -47,7 +47,7 @@ where
         let mut retries_left = CONFLICT_RETRY_LIMIT.as_u32();
         let mut validated_position = None;
         let result = loop {
-            let command = Heartbeat::new(owner.clone(), reference.clone(), observation.clone(), self.clock.now());
+            let command = Heartbeat::new(owner.clone(), reference.clone(), observation.clone(), self.clock.now())?;
             self.authorizer
                 .authorize_execution(Some(&principal), &command)
                 .map_err(|error| {
@@ -62,7 +62,7 @@ where
                         .1
                 }
             };
-            let command = Heartbeat::new(owner.clone(), reference.clone(), observation.clone(), self.clock.now());
+            let command = Heartbeat::new(owner.clone(), reference.clone(), observation.clone(), self.clock.now())?;
             let result = CommandExecution::new(&self.store, &command)
                 .with_expected_revision(position)
                 .with_principal(principal.clone())
@@ -116,7 +116,7 @@ where
         let mut retries_left = CONFLICT_RETRY_LIMIT.as_u32();
         let mut validated_position = None;
         let result = loop {
-            let command = Detach::new(owner.clone(), reference.clone(), self.clock.now());
+            let command = Detach::new(owner.clone(), reference.clone(), self.clock.now())?;
             self.authorizer
                 .authorize_execution(Some(&principal), &command)
                 .map_err(|error| {
@@ -131,7 +131,7 @@ where
                         .1
                 }
             };
-            let command = Detach::new(owner.clone(), reference.clone(), self.clock.now());
+            let command = Detach::new(owner.clone(), reference.clone(), self.clock.now())?;
             let result = CommandExecution::new(&self.store, &command)
                 .with_expected_revision(position)
                 .with_principal(principal.clone())

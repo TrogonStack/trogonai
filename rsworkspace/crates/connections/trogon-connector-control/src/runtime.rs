@@ -447,7 +447,7 @@ impl ConnectorRuntime {
         command: &PublishRelease,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let store = self.catalog_store(&command.0.resource_parent)?;
+        let store = self.catalog_store(&command.as_ref().resource_parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
             Some(command_id) => execution.with_command_id(command_id),
@@ -486,7 +486,7 @@ impl ConnectorRuntime {
         expected_revision: u64,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let store = self.catalog_store(&command.0.resource_parent)?;
+        let store = self.catalog_store(&command.as_ref().resource_parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
             Some(command_id) => execution.with_command_id(command_id),
@@ -522,7 +522,7 @@ impl ConnectorRuntime {
         expected_revision: u64,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let store = self.catalog_store(&command.0.resource_parent)?;
+        let store = self.catalog_store(&command.as_ref().resource_parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
             Some(command_id) => execution.with_command_id(command_id),
@@ -555,11 +555,7 @@ impl ConnectorRuntime {
         command: &ReserveApp,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let parent = command
-            .0
-            .resource_parent
-            .as_option()
-            .ok_or_else(|| RuntimeError::Command("missing app parent".to_owned()))?;
+        let parent = &command.as_ref().resource_parent;
         let store = self.app_store(parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
@@ -595,20 +591,7 @@ impl ConnectorRuntime {
         expected_revision: u64,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let parent = match command {
-            UpdateApp::Activate(command) => &command.resource_parent,
-            UpdateApp::FailRegistration(command) => &command.resource_parent,
-            UpdateApp::RecordDiscovery(command) => &command.resource_parent,
-            UpdateApp::Disable(command) => &command.resource_parent,
-            UpdateApp::Enable(command) => &command.resource_parent,
-            UpdateApp::Degrade(command) => &command.resource_parent,
-            UpdateApp::Recover(command) => &command.resource_parent,
-            UpdateApp::RotateCredential(command) => &command.resource_parent,
-            UpdateApp::Revoke(command) => &command.resource_parent,
-            UpdateApp::RecordCleanup(command) => &command.resource_parent,
-        }
-        .as_option()
-        .ok_or_else(|| RuntimeError::Command("missing app parent".to_owned()))?;
+        let (parent, _) = command.target();
         let store = self.app_store(parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
@@ -675,11 +658,7 @@ impl ConnectorRuntime {
         command: &ReserveConnection,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let parent = command
-            .0
-            .resource_parent
-            .as_option()
-            .ok_or_else(|| RuntimeError::Command("missing connection parent".to_owned()))?;
+        let parent = &command.as_ref().resource_parent;
         let store = self.connection_store(parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
@@ -692,12 +671,7 @@ impl ConnectorRuntime {
                 let Some(command_id) = command_id else {
                     return Err(RuntimeError::Command(error.to_string()));
                 };
-                let connection_id = command
-                    .0
-                    .connection_id
-                    .as_option()
-                    .map(|id| id.value.as_str())
-                    .unwrap_or_default();
+                let connection_id = command.stream_id();
                 match self
                     .recover_connection_command(parent, connection_id, command_id, command, None)
                     .await?
@@ -707,12 +681,7 @@ impl ConnectorRuntime {
                 }
             }
         };
-        let connection_id = command
-            .0
-            .connection_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default();
+        let connection_id = command.stream_id();
         let (state, projected_revision) = self.load_connection(parent, connection_id).await?;
         if let (Some(connection), Some(projected_revision)) = (state.present(), projected_revision) {
             self.project_connection(parent, connection, projected_revision).await?;
@@ -744,15 +713,7 @@ impl ConnectorRuntime {
         expected_revision: u64,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let parent = match command {
-            UpdateConnection::Activate(command) => &command.resource_parent,
-            UpdateConnection::CompleteReconnect(command) => &command.resource_parent,
-            UpdateConnection::ReplaceBindings(command) => &command.resource_parent,
-            UpdateConnection::Revoke(command) => &command.resource_parent,
-            UpdateConnection::Abort(command) => &command.resource_parent,
-        }
-        .as_option()
-        .ok_or_else(|| RuntimeError::Command("missing connection parent".to_owned()))?;
+        let (parent, _) = command.target();
         let store = self.connection_store(parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
@@ -769,16 +730,7 @@ impl ConnectorRuntime {
                 let Some(command_id) = command_id else {
                     return Err(RuntimeError::Command(error.to_string()));
                 };
-                let connection_id = match command {
-                    UpdateConnection::Activate(command) => &command.connection_id,
-                    UpdateConnection::CompleteReconnect(command) => &command.connection_id,
-                    UpdateConnection::ReplaceBindings(command) => &command.connection_id,
-                    UpdateConnection::Revoke(command) => &command.connection_id,
-                    UpdateConnection::Abort(command) => &command.connection_id,
-                }
-                .as_option()
-                .map(|id| id.value.as_str())
-                .unwrap_or_default();
+                let connection_id = command.stream_id();
                 match self
                     .recover_connection_command(parent, connection_id, command_id, command, Some(expected_revision))
                     .await?

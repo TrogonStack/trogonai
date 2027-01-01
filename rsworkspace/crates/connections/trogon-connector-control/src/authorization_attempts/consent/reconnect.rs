@@ -68,7 +68,7 @@ impl ReconnectTarget {
         resolved: ResolvedReconnect,
         attempt_id: &types::AuthorizationAttemptId,
         expires_at: Timestamp,
-    ) -> Result<BeginAuthorization, ConsentError> {
+    ) -> Result<attempts_v1::BeginAuthorization, ConsentError> {
         match connection.lifecycle.as_known() {
             Some(
                 ConnectionLifecycle::Active
@@ -140,7 +140,7 @@ impl ReconnectTarget {
             browser_binding_digest,
             initiator_binding,
         } = consent.browser;
-        Ok(BeginAuthorization(attempts_v1::BeginAuthorization {
+        Ok(attempts_v1::BeginAuthorization {
             attempt_id: attempt_id.clone().into(),
             target: target.into(),
             request: attempts_v1::AuthorizationRequest {
@@ -162,7 +162,7 @@ impl ReconnectTarget {
             capsule_ref: Default::default(),
             expires_at: expires_at.into(),
             resource_parent: self.parent.clone().into(),
-        }))
+        })
     }
 }
 
@@ -748,7 +748,7 @@ where
         target: &ReconnectTarget,
         attempt_id: &types::AuthorizationAttemptId,
         command_id: CommandId,
-        mut begin: BeginAuthorization,
+        mut begin: attempts_v1::BeginAuthorization,
         permit: &MutationPermit,
     ) -> Result<
         (
@@ -782,7 +782,6 @@ where
             target,
             permit,
             begin
-                .0
                 .expires_at
                 .as_option()
                 .map(|expires_at| expires_at.seconds)
@@ -797,7 +796,7 @@ where
                     resource_parent: target.parent.clone().into(),
                 }
                 .into(),
-                expires_at: begin.0.expires_at.clone(),
+                expires_at: begin.expires_at.clone(),
             })
             .await
             .map_err(|error| ConsentError::Custody(error.to_string()))?;
@@ -824,7 +823,6 @@ where
             permit,
             &capsule_ref.id,
             begin
-                .0
                 .expires_at
                 .as_option()
                 .map(|expires_at| expires_at.seconds)
@@ -835,7 +833,9 @@ where
         if revision != target.revision {
             return Err(ConsentError::RevisionConflict);
         }
-        begin.0.capsule_ref = capsule_ref.into();
+        begin.capsule_ref = capsule_ref.into();
+        let begin =
+            BeginAuthorization::try_from(begin).map_err(|error| ConsentError::InvalidArgument(error.to_string()))?;
         self.store.begin_attempt(command_id, begin).await.map_err(unavailable)?;
         let (attempt, revision) = self.load_reconnect_attempt(target, attempt_id).await?;
         if attempt.phase.as_known() != Some(attempts_v1::AuthorizationAttemptPhase::AwaitingConsent) {
@@ -1062,7 +1062,7 @@ where
 enum ReconnectResume {
     Replay(Vec<u8>),
     Recovered(u64),
-    Execute(Box<MutationPermit>, Box<BeginAuthorization>),
+    Execute(Box<MutationPermit>, Box<attempts_v1::BeginAuthorization>),
 }
 
 fn require_context(context: &ConsentContext) -> Result<(), ConsentError> {

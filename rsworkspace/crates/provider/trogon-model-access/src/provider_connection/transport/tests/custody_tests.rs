@@ -355,7 +355,8 @@ async fn settings_resolve_custody_and_pin_the_validated_key_until_rotation_or_re
         .await
         .unwrap();
     let expires_at = verified.expires_at();
-    let activate = ActivateProviderConnection::from_trusted_validation(connection.clone(), verified.into_validation());
+    let activate =
+        ActivateProviderConnection::from_trusted_validation(&connection, verified.into_validation()).unwrap();
     let active_position = management
         .activate(
             &tenant,

@@ -72,7 +72,8 @@ impl Store {
         form: IssueForm,
     ) -> Result<IssueForm> {
         self.form_management(board, caller).await?;
-        form.validate()?;
+        let command = SaveIssueForm::new(expected, form)?;
+        let form = command.form();
         form_id(board, &form.id)?;
         for element in &form.elements {
             if let board_domain::issue_form::FormElement::Question(question) = element
@@ -90,7 +91,7 @@ impl Store {
                 .contains(&Permission::Read),
             AccessError::Denied
         );
-        let state = self.form_command(board, &SaveIssueForm { expected, form }).await?;
+        let state = self.form_command(board, &command).await?;
         state.form().cloned().context("saved form descriptor missing")
     }
     pub async fn delete_issue_form(&self, board: &str, caller: &Caller, id: &str, expected: u64) -> Result<u64> {

@@ -430,7 +430,7 @@ fn given_when_then_rejects_a_write_after_destroy_under_another_identity() {
 fn given_when_then_activates_pending_credential_write() {
     TestCase::<ActivateCredentialWrite>::new()
         .given([write_requested()])
-        .when(ActivateCredentialWrite::new(metadata(1)))
+        .when(ActivateCredentialWrite::new(metadata(1)).expect("active metadata"))
         .then([activated(1)]);
 }
 
@@ -440,7 +440,7 @@ fn given_when_then_rejects_activation_for_a_different_scope() {
 
     TestCase::<ActivateCredentialWrite>::new()
         .given([write_requested()])
-        .when(ActivateCredentialWrite::new(active_metadata(other_scope_ref)))
+        .when(ActivateCredentialWrite::new(active_metadata(other_scope_ref)).expect("active metadata"))
         .then_error(CredentialDecideError::IdentityMismatch {
             key: stream_id_of(credential_id()),
         });
@@ -454,7 +454,7 @@ fn given_when_then_rejects_rotation_into_a_different_scope() {
         .given([write_requested()])
         .given([activated(1)])
         .given([rotation_requested(1)])
-        .when(ActivateCredentialRotation::new(active_metadata(other_scope_ref)))
+        .when(ActivateCredentialRotation::new(active_metadata(other_scope_ref)).expect("active metadata"))
         .then_error(CredentialDecideError::IdentityMismatch {
             key: stream_id_of(credential_id()),
         });
@@ -548,7 +548,7 @@ fn given_when_then_activates_pending_rotation() {
         .given([write_requested()])
         .given([activated(1)])
         .given([rotation_requested(1)])
-        .when(ActivateCredentialRotation::new(metadata(2)))
+        .when(ActivateCredentialRotation::new(metadata(2)).expect("active metadata"))
         .then([rotated(1, 2)]);
 }
 
@@ -597,7 +597,7 @@ fn given_when_then_rejects_rotation_with_stale_version() {
         .given([write_requested()])
         .given([activated(1)])
         .given([rotation_requested(1)])
-        .when(ActivateCredentialRotation::new(metadata(1)))
+        .when(ActivateCredentialRotation::new(metadata(1)).expect("active metadata"))
         .then_error(CredentialDecideError::RotationVersionNotNewer);
 }
 
@@ -828,7 +828,7 @@ fn given_when_then_rejects_destroy_failure_without_pending_destroy_request() {
 fn given_when_then_rejects_write_activation_without_a_pending_write() {
     TestCase::<ActivateCredentialWrite>::new()
         .given_no_history()
-        .when(ActivateCredentialWrite::new(metadata(1)))
+        .when(ActivateCredentialWrite::new(metadata(1)).expect("active metadata"))
         .then_error(CredentialDecideError::CredentialWriteNotPending {
             credential_id: credential_id(),
         });
@@ -863,7 +863,7 @@ fn given_when_then_rejects_rotation_activation_without_a_pending_rotation() {
     TestCase::<ActivateCredentialRotation>::new()
         .given([write_requested()])
         .given([activated(1)])
-        .when(ActivateCredentialRotation::new(metadata(2)))
+        .when(ActivateCredentialRotation::new(metadata(2)).expect("active metadata"))
         .then_error(CredentialDecideError::CredentialRotationNotPending {
             credential_id: credential_id(),
         });
@@ -1163,7 +1163,7 @@ async fn command_execution_persists_and_replays_events() {
     ));
     assert_eq!(store.write_preconditions(), [StreamWritePrecondition::NoStream]);
 
-    let activation = ActivateCredentialWrite::new(metadata(1));
+    let activation = ActivateCredentialWrite::new(metadata(1)).expect("active metadata");
     let activation_result = CommandExecution::new(&store, &activation).execute().await.unwrap();
     assert_eq!(activation_result.stream_position, position(2));
     assert_eq!(activation_result.events.as_slice(), &[activated(1)]);

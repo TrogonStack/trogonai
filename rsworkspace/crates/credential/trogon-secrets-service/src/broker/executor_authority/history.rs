@@ -105,9 +105,24 @@ pub enum ExecutorRegistrationCommandError {
 /// Issues or renews the complete authoritative registration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IssueExecutorRegistration {
-    pub stream_id: String,
-    pub expected_revision: u64,
-    pub registration: AuthoritativeExecutorRegistration,
+    stream_id: String,
+    expected_revision: u64,
+    registration: AuthoritativeExecutorRegistration,
+}
+
+impl IssueExecutorRegistration {
+    pub fn new(
+        stream_id: String,
+        expected_revision: u64,
+        registration: AuthoritativeExecutorRegistration,
+    ) -> Result<Self, ExecutorRegistrationCommandError> {
+        validate_registration(&registration)?;
+        Ok(Self {
+            stream_id,
+            expected_revision,
+            registration,
+        })
+    }
 }
 
 impl Decider for IssueExecutorRegistration {
@@ -124,7 +139,6 @@ impl Decider for IssueExecutorRegistration {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
-        validate_registration(&command.registration)?;
         require_stream_scope(state, &command.registration)?;
         require_expected_revision(state, command.expected_revision)?;
 
@@ -158,9 +172,24 @@ impl Decider for IssueExecutorRegistration {
 /// Withdraws the exact live registration observed by the caller.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WithdrawExecutorRegistration {
-    pub stream_id: String,
-    pub expected_revision: u64,
-    pub registration: AuthoritativeExecutorRegistration,
+    stream_id: String,
+    expected_revision: u64,
+    registration: AuthoritativeExecutorRegistration,
+}
+
+impl WithdrawExecutorRegistration {
+    pub fn new(
+        stream_id: String,
+        expected_revision: u64,
+        registration: AuthoritativeExecutorRegistration,
+    ) -> Result<Self, ExecutorRegistrationCommandError> {
+        validate_registration(&registration)?;
+        Ok(Self {
+            stream_id,
+            expected_revision,
+            registration,
+        })
+    }
 }
 
 impl Decider for WithdrawExecutorRegistration {
@@ -184,7 +213,6 @@ impl Decider for WithdrawExecutorRegistration {
             }
             ExecutorRegistrationState::Live(current) => current,
         };
-        validate_registration(&command.registration)?;
         require_stream_scope(state, &command.registration)?;
         require_expected_revision(state, command.expected_revision)?;
         if command.registration != *current {

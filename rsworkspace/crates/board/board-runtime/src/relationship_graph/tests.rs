@@ -53,14 +53,13 @@ async fn issue(store: &Store, caller: &Caller, title: &str) -> Issue {
 
 fn blocks(blocked: &str, blocker: &str) -> RelationshipCommand {
     let qualify = |id: &str| IssueRef { board: BOARD, id }.qualified();
-    RelationshipCommand {
-        event: RelationshipEvent {
-            event: Some(RelationshipEventCase::DependencyAdded(Box::new(v1::DependencyAdded {
-                blocked_issue_id: qualify(blocked),
-                blocker_issue_id: qualify(blocker),
-            }))),
-        },
-    }
+    RelationshipCommand::try_from(RelationshipEvent {
+        event: Some(RelationshipEventCase::DependencyAdded(Box::new(v1::DependencyAdded {
+            blocked_issue_id: qualify(blocked),
+            blocker_issue_id: qualify(blocker),
+        }))),
+    })
+    .unwrap()
 }
 
 async fn cursor(store: &Store) -> u64 {

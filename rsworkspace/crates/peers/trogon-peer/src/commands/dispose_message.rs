@@ -7,9 +7,9 @@ use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct DisposeMessage {
-    pub(crate) evidence: AcceptedMessage,
-    pub(crate) disposition: TerminalDisposition,
-    pub(crate) now: DateTime<Utc>,
+    evidence: AcceptedMessage,
+    disposition: TerminalDisposition,
+    now: DateTime<Utc>,
 }
 impl DisposeMessage {
     pub fn evidence(&self) -> &AcceptedMessage {
@@ -18,12 +18,21 @@ impl DisposeMessage {
     pub fn disposition(&self) -> TerminalDisposition {
         self.disposition
     }
-    pub fn new(evidence: AcceptedMessage, disposition: TerminalDisposition, now: DateTime<Utc>) -> Self {
-        Self {
+    pub fn new(
+        evidence: AcceptedMessage,
+        disposition: TerminalDisposition,
+        now: DateTime<Utc>,
+    ) -> Result<Self, MessageError> {
+        super::intake_guard::observed_at(&evidence, now)?;
+        if disposition == TerminalDisposition::Expired && state::compare_time(&evidence.message.expires_at, now).is_gt()
+        {
+            return Err(MessageError::InvalidTransition);
+        }
+        Ok(Self {
             evidence,
             disposition,
             now,
-        }
+        })
     }
 }
 impl Decider for DisposeMessage {
@@ -37,7 +46,7 @@ impl Decider for DisposeMessage {
     }
     fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
         let state = state.into_state();
-        super::intake_guard::recipient_evidence(state, &command.evidence, command.now)?;
+        super::intake_guard::recipient_evidence(state, &command.evidence)?;
         if let Some(entry) = state
             .inbox
             .iter()
@@ -52,10 +61,6 @@ impl Decider for DisposeMessage {
             .find(|r| r.message_id == command.evidence.message.message_id)
         {
             return Err(MessageError::AlreadyDisposed(Box::new(receipt.clone())));
-        }
-        let expired = !state::compare_time(&command.evidence.message.expires_at, command.now).is_gt();
-        if command.disposition == TerminalDisposition::Expired && !expired {
-            return Err(MessageError::InvalidTransition);
         }
         let outcome = match command.disposition {
             TerminalDisposition::Expired => {

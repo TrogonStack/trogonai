@@ -78,7 +78,7 @@ where
             source,
         })?;
         let identity = EnrollmentIdentity::new(owner.clone(), installation, native_session);
-        let command = Enroll::new(identity, connector, collaboration, display_name, self.clock.now());
+        let command = Enroll::new(identity, connector, collaboration, display_name, self.clock.now())?;
         let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(owner.caller().as_str())?);
         let result = CommandExecution::new(&self.store, &command)
             .with_principal(principal.clone())
@@ -101,7 +101,7 @@ where
                     command.connector_id().clone(),
                     command.collaboration().clone(),
                     self.clock.now(),
-                );
+                )?;
                 self.authorizer
                     .authorize_execution(Some(&principal), &attach)
                     .map_err(|error| {

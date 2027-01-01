@@ -8,7 +8,7 @@ use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::AttemptState;
 use crate::domain::{
-    AttemptId, DispatchId, LeaseId, Money, Origin, ProcessorChargeRef, SessionId, UseFailureReason, UseKind,
+    AgentId, AttemptId, DispatchId, LeaseId, Money, Origin, ProcessorChargeRef, SessionId, UseFailureReason, UseKind,
     VariableName, Website,
 };
 use crate::evidence::UseEvidence;
@@ -24,18 +24,71 @@ fn attempt_event(
 /// Starts a use attempt against a live grant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestVaultItemUse {
-    pub attempt_id: AttemptId,
-    pub evidence: UseEvidence,
-    pub session_id: SessionId,
+    attempt_id: AttemptId,
+    evidence: UseEvidence,
+    session_id: SessionId,
     /// The amount to charge: required for a card charge, refused otherwise.
-    pub charge: Option<Money>,
+    charge: Option<Money>,
     /// The origin the agent names for the use: required for a contact fill,
     /// which names no website; for a login it must be the login's own origin;
     /// refused for any other use.
-    pub origin: Option<Origin>,
+    origin: Option<Origin>,
     /// Whether the worker submits the form after a contact fill. Refused for
     /// any other use: a login sign-in always submits, and the rest fill no form.
-    pub submit: bool,
+    submit: bool,
+}
+
+impl RequestVaultItemUse {
+    pub fn new(
+        attempt_id: AttemptId,
+        evidence: UseEvidence,
+        session_id: SessionId,
+        charge: Option<Money>,
+        origin: Option<Origin>,
+        submit: bool,
+    ) -> Result<Self, RequestVaultItemUseError> {
+        let use_kind = evidence.use_kind();
+        match (use_kind, &charge) {
+            (UseKind::CardCharge, None) => return Err(RequestVaultItemUseError::ChargeRequired),
+            (UseKind::CardCharge, Some(_)) => {}
+            (other, Some(_)) => {
+                return Err(RequestVaultItemUseError::ChargeNotApplicable {
+                    use_kind: other.as_str(),
+                });
+            }
+            (_, None) => {}
+        }
+        let origin = match (use_kind, origin) {
+            (UseKind::ContactFill, None) => return Err(RequestVaultItemUseError::OriginRequired),
+            (UseKind::LoginSignIn, Some(origin)) if evidence.login_origin() != Some(&origin) => {
+                return Err(RequestVaultItemUseError::OriginMismatch { origin });
+            }
+            (UseKind::ContactFill | UseKind::LoginSignIn, origin) => origin,
+            (other, Some(_)) => {
+                return Err(RequestVaultItemUseError::OriginNotApplicable {
+                    use_kind: other.as_str(),
+                });
+            }
+            (_, None) => None,
+        };
+        if submit && use_kind != UseKind::ContactFill {
+            return Err(RequestVaultItemUseError::SubmitNotApplicable {
+                use_kind: use_kind.as_str(),
+            });
+        }
+        Ok(Self {
+            attempt_id,
+            evidence,
+            session_id,
+            charge,
+            origin,
+            submit,
+        })
+    }
+
+    pub fn agent_id(&self) -> &AgentId {
+        self.evidence.agent_id()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -89,36 +142,6 @@ impl Decider for RequestVaultItemUse {
         }
         let evidence = &command.evidence;
         let use_kind = evidence.use_kind();
-        match (use_kind, &command.charge) {
-            (UseKind::CardCharge, None) => return Err(RequestVaultItemUseError::ChargeRequired),
-            (UseKind::CardCharge, Some(_)) => {}
-            (other, Some(_)) => {
-                return Err(RequestVaultItemUseError::ChargeNotApplicable {
-                    use_kind: other.as_str(),
-                });
-            }
-            (_, None) => {}
-        }
-        match (use_kind, &command.origin) {
-            (UseKind::ContactFill, None) => return Err(RequestVaultItemUseError::OriginRequired),
-            (UseKind::ContactFill, Some(_)) | (UseKind::LoginSignIn, None) => {}
-            (UseKind::LoginSignIn, Some(origin)) => {
-                if evidence.login_origin() != Some(origin) {
-                    return Err(RequestVaultItemUseError::OriginMismatch { origin: origin.clone() });
-                }
-            }
-            (other, Some(_)) => {
-                return Err(RequestVaultItemUseError::OriginNotApplicable {
-                    use_kind: other.as_str(),
-                });
-            }
-            (_, None) => {}
-        }
-        if command.submit && use_kind != UseKind::ContactFill {
-            return Err(RequestVaultItemUseError::SubmitNotApplicable {
-                use_kind: use_kind.as_str(),
-            });
-        }
         Ok(Decision::event(attempt_event(v1alpha1::VaultUseAttemptStarted {
             attempt_id: command.attempt_id.to_proto().into(),
             grant_id: evidence.grant_id().to_proto().into(),
@@ -247,7 +270,6 @@ fn check_completion(
     state: Active<AttemptState>,
     attempt_id: &AttemptId,
     expected: UseKind,
-    failure: Option<UseFailureReason>,
 ) -> Result<crate::domain::ItemId, CompleteUseError> {
     let (Some(actual), Some(item_id)) = (state.use_kind(), state.item_id()) else {
         return Err(CompleteUseError::NotFound {
@@ -261,15 +283,21 @@ fn check_completion(
             actual: actual.as_str(),
         });
     }
-    if let Some(reason) = failure
-        && !reason.applies_to(expected)
-    {
-        return Err(CompleteUseError::ReasonNotApplicable {
-            reason: reason.as_str(),
-            use_kind: expected.as_str(),
-        });
-    }
     Ok(item_id)
+}
+
+impl<S> UseOutcome<S> {
+    fn check_kind(&self, kind: UseKind) -> Result<(), CompleteUseError> {
+        if let Self::Failed(reason) = self
+            && !reason.applies_to(kind)
+        {
+            return Err(CompleteUseError::ReasonNotApplicable {
+                reason: reason.as_str(),
+                use_kind: kind.as_str(),
+            });
+        }
+        Ok(())
+    }
 }
 
 macro_rules! complete_decider {
@@ -286,11 +314,7 @@ macro_rules! complete_decider {
             }
 
             fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-                let failure = match &command.outcome {
-                    UseOutcome::Failed(reason) => Some(*reason),
-                    UseOutcome::Succeeded(_) => None,
-                };
-                let item_id = check_completion(state, &command.attempt_id, $use_kind, failure)?;
+                let item_id = check_completion(state, &command.attempt_id, $use_kind)?;
                 Ok(Decision::event(attempt_event(command.event(&item_id))))
             }
         }
@@ -300,11 +324,16 @@ macro_rules! complete_decider {
 /// Records the outcome of signing in with a login.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompleteLoginSignIn {
-    pub attempt_id: AttemptId,
-    pub outcome: UseOutcome<Website>,
+    attempt_id: AttemptId,
+    outcome: UseOutcome<Website>,
 }
 
 impl CompleteLoginSignIn {
+    pub fn new(attempt_id: AttemptId, outcome: UseOutcome<Website>) -> Result<Self, CompleteUseError> {
+        outcome.check_kind(UseKind::LoginSignIn)?;
+        Ok(Self { attempt_id, outcome })
+    }
+
     fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_agent_vault_proto::VaultUseAttemptEventCase {
         match &self.outcome {
             UseOutcome::Succeeded(website) => v1alpha1::LoginSignedIn {
@@ -333,11 +362,16 @@ pub struct EnvironmentBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompleteEnvironmentSecretBind {
-    pub attempt_id: AttemptId,
-    pub outcome: UseOutcome<EnvironmentBinding>,
+    attempt_id: AttemptId,
+    outcome: UseOutcome<EnvironmentBinding>,
 }
 
 impl CompleteEnvironmentSecretBind {
+    pub fn new(attempt_id: AttemptId, outcome: UseOutcome<EnvironmentBinding>) -> Result<Self, CompleteUseError> {
+        outcome.check_kind(UseKind::EnvironmentBind)?;
+        Ok(Self { attempt_id, outcome })
+    }
+
     fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_agent_vault_proto::VaultUseAttemptEventCase {
         match &self.outcome {
             UseOutcome::Succeeded(binding) => v1alpha1::EnvironmentSecretBound {
@@ -360,11 +394,16 @@ complete_decider!(CompleteEnvironmentSecretBind, UseKind::EnvironmentBind);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompleteContactFill {
-    pub attempt_id: AttemptId,
-    pub outcome: UseOutcome<()>,
+    attempt_id: AttemptId,
+    outcome: UseOutcome<()>,
 }
 
 impl CompleteContactFill {
+    pub fn new(attempt_id: AttemptId, outcome: UseOutcome<()>) -> Result<Self, CompleteUseError> {
+        outcome.check_kind(UseKind::ContactFill)?;
+        Ok(Self { attempt_id, outcome })
+    }
+
     fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_agent_vault_proto::VaultUseAttemptEventCase {
         match &self.outcome {
             UseOutcome::Succeeded(()) => v1alpha1::ContactFilled {
@@ -392,11 +431,16 @@ pub struct CardCharge {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletePaymentCardCharge {
-    pub attempt_id: AttemptId,
-    pub outcome: UseOutcome<CardCharge>,
+    attempt_id: AttemptId,
+    outcome: UseOutcome<CardCharge>,
 }
 
 impl CompletePaymentCardCharge {
+    pub fn new(attempt_id: AttemptId, outcome: UseOutcome<CardCharge>) -> Result<Self, CompleteUseError> {
+        outcome.check_kind(UseKind::CardCharge)?;
+        Ok(Self { attempt_id, outcome })
+    }
+
     fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_agent_vault_proto::VaultUseAttemptEventCase {
         match &self.outcome {
             UseOutcome::Succeeded(charge) => v1alpha1::PaymentCardCharged {

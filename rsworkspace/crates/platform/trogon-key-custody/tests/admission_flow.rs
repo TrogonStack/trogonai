@@ -56,7 +56,7 @@ async fn bound() -> Fixture {
         "backend-1",
         "key-ref-1",
         "purpose-1",
-        openbao_locator(),
+        &openbao_locator(),
         vec![trogonai_key_custody_proto::key_custody::v1alpha1::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )

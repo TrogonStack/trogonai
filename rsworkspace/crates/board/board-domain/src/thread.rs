@@ -28,6 +28,7 @@ use trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck;
 use trogonai_identity_proto::trogonai::files::types::v1alpha1::FetchFailureReason;
 
 mod redacted_event;
+mod write;
 pub use redacted_event::RedactedThreadEvent;
 
 /// A Files claim check carried by a Board command. The generated protobuf
@@ -1348,13 +1349,11 @@ impl ThreadState {
         Ok(next)
     }
 
-    fn prior_receipt(&self, cmd: &ThreadCommand, fingerprint: [u8; 32]) -> Result<(), ThreadError> {
-        let Some(key) = &cmd.idempotency_key else {
+    fn prior_receipt(&self, write: &ThreadWrite<'_>) -> Result<(), ThreadError> {
+        let cmd = write.command;
+        let (Some(key), Some(fingerprint)) = (&cmd.idempotency_key, &write.fingerprint) else {
             return Ok(());
         };
-        if key.trim().is_empty() {
-            return Err(ThreadError::Invalid("idempotency key"));
-        }
         if let Some(receipt) = self.receipt(&cmd.actor, key) {
             if receipt.fingerprint.as_slice() != fingerprint
                 || receipt
@@ -1493,12 +1492,8 @@ fn task_change(event: TaskEvent) -> ThreadChange {
     thread_change(ThreadChangeCase::Task(Box::new(v1::TaskChange { event: event.into() })))
 }
 
-fn new_message(id: &str, actor: &str, content: &Content, labels: &Labels) -> Result<Message, ThreadError> {
-    validate_content(content)?;
-    for key in labels.keys() {
-        validate_label(key)?;
-    }
-    Ok(Message {
+fn new_message(id: &str, actor: &str, content: &Content, labels: &Labels) -> Message {
+    Message {
         id: id.into(),
         author: actor.into(),
         no_sync: None,
@@ -1511,7 +1506,7 @@ fn new_message(id: &str, actor: &str, content: &Content, labels: &Labels) -> Res
         content: content.clone().into(),
         labels: labels.clone().into(),
         mentions: string_set(mentioned_handles(&content.markdown)).into(),
-    })
+    }
 }
 
 fn validate_label(key: &str) -> Result<(), ThreadError> {
@@ -1569,88 +1564,50 @@ fn validate_conversation(
         return Err(ThreadError::NoMessage);
     }
     match action.action.as_ref() {
-        Some(ConversationActionCase::Lock(lock)) => {
-            if lock
-                .reason
-                .as_deref()
-                .is_some_and(|v| !matches!(v, "off-topic" | "too heated" | "resolved" | "spam"))
-            {
-                return Err(ThreadError::Invalid("lock reason"));
-            }
-            if conversation.locked && conversation.lock_reason == lock.reason {
-                return Err(ThreadError::NoChange);
-            }
+        Some(ConversationActionCase::Lock(lock)) if conversation.locked && conversation.lock_reason == lock.reason => {
+            return Err(ThreadError::NoChange);
         }
         Some(ConversationActionCase::Unlock(_)) if !conversation.locked => {
             return Err(ThreadError::NoChange);
         }
-        Some(ConversationActionCase::Pin(pin)) => {
-            if pin.message == root {
-                return Err(ThreadError::Invalid("pin a reply comment"));
-            }
-            if conversation.pinned.contains(&pin.message) {
-                return Err(ThreadError::NoChange);
-            }
+        Some(ConversationActionCase::Pin(pin)) if conversation.pinned.contains(&pin.message) => {
+            return Err(ThreadError::NoChange);
         }
         Some(ConversationActionCase::Unpin(unpin)) if !conversation.pinned.contains(&unpin.message) => {
             return Err(ThreadError::NoChange);
         }
         Some(ConversationActionCase::AddReaction(reaction)) => {
-            validate_reaction(conversation, action, &reaction.message, &reaction.content, actor)?;
+            conversation.check_reaction(&reaction.message, &reaction.content, actor, false)?;
         }
         Some(ConversationActionCase::RemoveReaction(reaction)) => {
-            validate_reaction(conversation, action, &reaction.message, &reaction.content, actor)?;
+            conversation.check_reaction(&reaction.message, &reaction.content, actor, true)?;
         }
         _ => {}
     }
     Ok(())
 }
 
-fn validate_reaction(
-    conversation: &Conversation,
-    action: &ConversationAction,
-    message: &str,
-    content: &str,
-    actor: &str,
-) -> Result<(), ThreadError> {
-    if !matches!(
-        content,
-        "+1" | "-1" | "laugh" | "hooray" | "confused" | "heart" | "rocket" | "eyes"
-    ) {
-        return Err(ThreadError::Invalid("reaction"));
-    }
-    conversation.check_reaction(
-        message,
-        content,
-        actor,
-        matches!(action.action.as_ref(), Some(ConversationActionCase::RemoveReaction(_))),
-    )
-}
-
 impl ThreadState {
     fn new_reply(&self, id: &str, actor: &str, content: &Content, labels: &Labels) -> Result<Message, ThreadError> {
-        if id.is_empty() {
-            return Err(ThreadError::Invalid("message id"));
-        }
         if self.message(id).is_some() {
             return Err(ThreadError::MessageExists);
         }
-        new_message(id, actor, content, labels)
+        Ok(new_message(id, actor, content, labels))
     }
 
-    pub fn decide(&self, cmd: &ThreadCommand) -> Result<Vec<ThreadEvent>, ThreadError> {
-        self.decide_with_retention(cmd, true)
+    /// Check whether the host can reserve the root ID without building a batch of events.
+    pub fn can_reserve_root(&self, write: &ThreadWrite<'_>) -> bool {
+        write.creates_root()
+            && self.check_write(write).is_ok()
+            && match write.action {
+                ThreadAction::StartVercelTask { start, .. } => start.initial_claim(&write.command.actor).is_ok(),
+                _ => true,
+            }
     }
 
-    fn decide_with_retention(
-        &self,
-        cmd: &ThreadCommand,
-        live_run_details: bool,
-    ) -> Result<Vec<ThreadEvent>, ThreadError> {
-        if cmd.actor.trim().is_empty() {
-            return Err(ThreadError::Invalid("actor"));
-        }
-        if cmd.thread_id.is_empty() || self.thread_id.as_ref().is_some_and(|id| id != &cmd.thread_id) {
+    fn check_write(&self, write: &ThreadWrite<'_>) -> Result<(), ThreadError> {
+        let cmd = write.command;
+        if self.thread_id.as_ref().is_some_and(|id| id != &cmd.thread_id) {
             return Err(ThreadError::Invalid("thread id"));
         }
         if self.task().is_some_and(|task| task.workload_only())
@@ -1675,12 +1632,7 @@ impl ThreadState {
         {
             return Err(ThreadError::WorkloadRequired);
         }
-        let fingerprint = if cmd.idempotency_key.is_some() {
-            cmd.fingerprint()?
-        } else {
-            [0; 32]
-        };
-        self.prior_receipt(cmd, fingerprint)?;
+        self.prior_receipt(write)?;
         if self.transfer_fence.is_some() {
             return Err(ThreadError::TransferFenced);
         }
@@ -1693,72 +1645,24 @@ impl ThreadState {
         {
             return Err(ThreadError::Locked);
         }
-        if let ThreadAction::ImportConnectorChange {
-            channel,
-            action,
-            from,
-            author,
-            mentioned,
-            source_context,
-        } = &cmd.action
+        if let ThreadAction::ImportConnectorChange { channel, .. } = &cmd.action
+            && self.channel.as_deref() != Some(channel.as_str())
         {
-            if self.channel.as_deref() != Some(channel.as_str())
-                || cmd.idempotency_key.is_some()
-                || !matches!(
-                    action.as_ref(),
-                    ThreadAction::Edit { .. }
-                        | ThreadAction::EditTaskRoot { .. }
-                        | ThreadAction::Delete { .. }
-                        | ThreadAction::React { .. }
-                        | ThreadAction::VercelLabels { .. }
-                        | ThreadAction::ConnectorLinks { .. }
-                )
-            {
-                return Err(ThreadError::Invalid("connector change"));
-            }
-            if let Some(source_context) = source_context {
-                validate_connector_source_context(source_context)?;
-            }
-            let mut inner = cmd.clone();
-            inner.action = action.as_ref().clone();
-            let mut events = self.decide(&inner)?;
-            for event in &mut events {
-                event.sync_from = from.clone().into();
-                event.connector_actor = author.clone().into();
-                if let Some(message) = event.message.as_option_mut() {
-                    if let Some(source_context) = source_context {
-                        let metadata =
-                            sync_import_mut(message).ok_or(ThreadError::Invalid("connector source context"))?;
-                        let origin = metadata
-                            .origin
-                            .as_option_mut()
-                            .ok_or(ThreadError::Invalid("connector source context"))?;
-                        origin.context = Some(source_context.clone());
-                    }
-                    if let Some(metadata) = sync_import_mut(message) {
-                        if let Some(saved) = metadata.mentioned.as_option_mut() {
-                            saved.extend(mentioned.clone());
-                        }
-                    } else if let Some(saved) = message.mentioned_actors.as_option_mut() {
-                        saved.extend(mentioned.clone());
-                    } else {
-                        let mut saved = v1::MentionedActors::default();
-                        saved.extend(mentioned.clone());
-                        message.mentioned_actors = saved.into();
-                    }
-                }
-            }
-            return Ok(events);
+            return Err(ThreadError::Invalid("connector change"));
         }
+        if write.creates_root() && self.thread_id.is_some() {
+            return Err(ThreadError::ThreadExists);
+        }
+        Ok(())
+    }
+
+    pub fn decide(&self, write: &ThreadWrite<'_>) -> Result<Vec<ThreadEvent>, ThreadError> {
+        self.check_write(write)?;
+        let cmd = write.command;
         let mut channel = self.channel.as_deref().unwrap_or("");
         let mut snapshots = Vec::new();
-        match &cmd.action {
+        match write.action {
             ThreadAction::CloseGraphEffect { proposal } => {
-                if proposal.is_empty()
-                    || cmd.idempotency_key.as_deref() != Some(format!("board.graph.close.{proposal}").as_str())
-                {
-                    return Err(ThreadError::Invalid("graph fence"));
-                }
                 let root = self.writable(&cmd.thread_id, None)?;
                 snapshots.push((
                     thread_change(ThreadChangeCase::GraphEffectClosed(Box::new(v1::GraphEffectClosed {
@@ -1774,9 +1678,6 @@ impl ThreadState {
                 attempt,
                 if_revision,
             } => {
-                if cmd.idempotency_key.as_deref() != Some(request.as_str()) || *attempt == 0 {
-                    return Err(ThreadError::Invalid("claim fence"));
-                }
                 let root = self.writable(&cmd.thread_id, Some(*if_revision))?;
                 snapshots.push((
                     thread_change(ThreadChangeCase::ClaimAttemptClosed(Box::new(v1::ClaimAttemptClosed {
@@ -1788,10 +1689,6 @@ impl ThreadState {
                 ));
             }
             ThreadAction::RecordConnectorDelivery { message, delivery } => {
-                if !cmd.actor_is_workload || cmd.actor != delivery.owner().value.replace('%', "%25").replace('+', "%2B")
-                {
-                    return Err(ThreadError::Invalid("connector receipt owner"));
-                }
                 let message = self
                     .message(message)
                     .filter(|message| !message.is_deleted())
@@ -1966,32 +1863,14 @@ impl ThreadState {
                 labels,
                 ..
             } => {
-                if self.thread_id.is_some() {
-                    return Err(ThreadError::ThreadExists);
-                }
-                path.parse::<ChannelPath>()
-                    .map_err(|_| ThreadError::Invalid("channel path"))?;
                 channel = path;
-                let mut root = new_message(&cmd.thread_id, &cmd.actor, content, labels)?;
+                let mut root = new_message(&cmd.thread_id, &cmd.actor, content, labels);
                 if let ThreadAction::PostWithSync { no_sync, .. } = &cmd.action {
                     root.no_sync = Some(*no_sync);
                 }
                 if let ThreadAction::CreateTask { needs, assignee, .. } = &cmd.action {
-                    if needs.contains(&cmd.thread_id) {
-                        return Err(ThreadError::Invalid("self-dependency"));
-                    }
                     let mut task = Task::create(needs.clone());
-                    if assignee.is_some() {
-                        for event in task.decide(
-                            &TaskCommand::Assign {
-                                assignee: assignee.clone(),
-                            },
-                            &cmd.actor,
-                            0,
-                        )? {
-                            task.apply(&event);
-                        }
-                    }
+                    task.assignee.clone_from(assignee);
                     labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
                     snapshots.push((task_created_change(), root, Some(task)));
                 } else {
@@ -2005,13 +1884,8 @@ impl ThreadState {
                 metadata,
                 no_sync,
             } => {
-                if self.thread_id.is_some() {
-                    return Err(ThreadError::ThreadExists);
-                }
-                path.parse::<ChannelPath>()
-                    .map_err(|_| ThreadError::Invalid("channel path"))?;
                 channel = path;
-                let mut root = new_message(&cmd.thread_id, &cmd.actor, content, labels)?;
+                let mut root = new_message(&cmd.thread_id, &cmd.actor, content, labels);
                 root.no_sync = Some(*no_sync);
                 let mut metadata = metadata.clone();
                 root.links = std::mem::take(&mut metadata.links);
@@ -2025,13 +1899,8 @@ impl ThreadState {
                 origin,
                 no_sync,
             } => {
-                if self.thread_id.is_some() {
-                    return Err(ThreadError::ThreadExists);
-                }
-                path.parse::<ChannelPath>()
-                    .map_err(|_| ThreadError::Invalid("channel path"))?;
                 channel = path;
-                let mut root = new_message(&cmd.thread_id, &cmd.actor, content, &Labels::new())?;
+                let mut root = new_message(&cmd.thread_id, &cmd.actor, content, &Labels::new());
                 root.no_sync = Some(*no_sync);
                 root.slack_origin = SlackImportMetadata {
                     key: key.clone(),
@@ -2042,14 +1911,8 @@ impl ThreadState {
             }
             ThreadAction::StartVercelTask { root, start } => {
                 let mut root = if let Some(root) = root {
-                    if self.thread_id.is_some() {
-                        return Err(ThreadError::ThreadExists);
-                    }
-                    root.channel
-                        .parse::<ChannelPath>()
-                        .map_err(|_| ThreadError::Invalid("channel path"))?;
                     channel = &root.channel;
-                    let mut message = new_message(&cmd.thread_id, &cmd.actor, &root.content, &root.labels)?;
+                    let mut message = new_message(&cmd.thread_id, &cmd.actor, &root.content, &root.labels);
                     message.no_sync = Some(root.no_sync);
                     snapshots.push((posted_change(), message.clone(), None));
                     message
@@ -2062,10 +1925,12 @@ impl ThreadState {
                         .ok_or(ThreadError::NoThread)?
                         .clone()
                 };
-                if start.needs.contains(&cmd.thread_id) {
-                    return Err(TaskError::InvalidDependencies.into());
+                let mut task = Task::create(start.needs.clone());
+                task.completed_needs = StringSet {
+                    values: start.completed.iter().cloned().collect(),
                 }
-                let mut task = Task::start_vercel(start)?;
+                .into();
+                task.assignee.clone_from(&start.assignee);
                 root.advance_revision()?;
                 labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
                 snapshots.push((task_attached_change(), root.clone(), Some(task.clone())));
@@ -2076,28 +1941,16 @@ impl ThreadState {
                     labels_mut(&mut root).insert("board.task".into(), "ready".into());
                     snapshots.push((task_change(ready), root.clone(), Some(task.clone())));
                 }
-                if let Some(claim) = &start.claim {
-                    let command = VercelTaskCommand::Claim {
-                        lease_ms: claim.lease_ms,
-                        token_hash: claim.token_hash.clone(),
-                        if_revision: None,
-                    };
-                    let (_, events) = task.decide_vercel(&command, &cmd.actor, claim.now_ms)?;
-                    for event in events {
-                        task.apply(&event);
-                        task.apply_vercel_metadata(&command, &event);
-                        task.lease_is_workload = Some(cmd.actor_is_workload);
-                        root.advance_revision()?;
-                        labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
-                        snapshots.push((task_change(event), root.clone(), Some(task.clone())));
-                    }
+                if let Some(claim) = start.initial_claim(&cmd.actor)? {
+                    let event = claim.apply(&mut task);
+                    task.lease_is_workload = Some(cmd.actor_is_workload);
+                    root.advance_revision()?;
+                    labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
+                    snapshots.push((task_change(event), root, Some(task)));
                 }
             }
             _ if self.thread_id.is_none() => return Err(ThreadError::NoThread),
             ThreadAction::HandoffTask { assignee } => {
-                if assignee.trim().is_empty() {
-                    return Err(ThreadError::Invalid("workload assignee"));
-                }
                 let mut root = self.writable(&cmd.thread_id, None)?;
                 let mut task = self.task().cloned().unwrap_or_else(|| Task::create(BTreeSet::new()));
                 if !task.bind_workload(assignee)? {
@@ -2174,7 +2027,7 @@ impl ThreadState {
                     .root()
                     .filter(|root| !root.is_deleted())
                     .ok_or(ThreadError::NoThread)?;
-                if id.is_empty() || self.message(id).is_some() {
+                if self.message(id).is_some() {
                     return Err(ThreadError::MessageExists);
                 }
                 if after
@@ -2246,7 +2099,7 @@ impl ThreadState {
                         return Err(ThreadError::MessageExists);
                     }
                 }
-                let mut message = new_message(id, &cmd.actor, content, labels)?;
+                let mut message = new_message(id, &cmd.actor, content, labels);
                 message.no_sync = Some(*no_sync);
                 message.reply_to.clone_from(reply_to);
                 let mut metadata = metadata.clone();
@@ -2277,9 +2130,6 @@ impl ThreadState {
                 {
                     return Err(ThreadError::Invalid("Slack reply source"));
                 }
-                if id.is_empty() {
-                    return Err(ThreadError::Invalid("message id"));
-                }
                 if self.message(id).is_some()
                     || self.messages.iter().any(|entry| {
                         entry.message.as_option().is_some_and(|message| {
@@ -2291,7 +2141,7 @@ impl ThreadState {
                 {
                     return Err(ThreadError::MessageExists);
                 }
-                let mut message = new_message(id, &cmd.actor, content, &Labels::new())?;
+                let mut message = new_message(id, &cmd.actor, content, &Labels::new());
                 message.no_sync = Some(*no_sync);
                 message.slack_origin = SlackImportMetadata {
                     key: key.clone(),
@@ -2324,7 +2174,6 @@ impl ThreadState {
                 if_revision,
                 content,
             } => {
-                validate_content(content)?;
                 let mut message = self.writable(id, *if_revision)?;
                 message.replace_content(content);
                 snapshots.push((edited_change(), message, None));
@@ -2349,11 +2198,7 @@ impl ThreadState {
                 if_revision,
                 content,
             } => {
-                if id != &cmd.thread_id {
-                    return Err(ThreadError::Invalid("task root"));
-                }
                 let mut task = self.task().cloned().ok_or(ThreadError::NoTask)?;
-                validate_content(content)?;
                 let mut message = self.writable(id, Some(*if_revision))?;
                 message.replace_content(content);
                 if let Some(hold) = task.hold_after_edit() {
@@ -2373,16 +2218,8 @@ impl ThreadState {
                 snapshots.push((deleted_change(), message, None));
             }
             ThreadAction::Labels { id, changes } => {
-                if changes.is_empty() {
-                    return Err(ThreadError::Invalid("empty label changes"));
-                }
                 let mut message = self.writable(id, None)?;
-                let mut touched = BTreeSet::new();
                 for change in changes {
-                    validate_label(&change.key)?;
-                    if !touched.insert(&change.key) {
-                        return Err(ThreadError::Invalid("duplicate label key"));
-                    }
                     let current = labels(&message).get(&change.key);
                     let matched = match &change.condition {
                         LabelCondition::Any => true,
@@ -2408,7 +2245,6 @@ impl ThreadState {
                     }
                 }
                 for (key, value) in changes {
-                    validate_label(key)?;
                     match value {
                         Some(value) => {
                             labels_mut(&mut message).insert(key.clone(), value.clone());
@@ -2473,9 +2309,6 @@ impl ThreadState {
                 // Both events belong to this thread. Append them in one guarded batch,
                 // keeping the task completion last so it owns the command receipt.
                 if let TaskCommand::CompleteWithReply { id, markdown, .. } = &command {
-                    if markdown.trim().is_empty() {
-                        return Err(ThreadError::Invalid("empty task reply"));
-                    }
                     let content = Content {
                         markdown: markdown.clone(),
                         ..Default::default()
@@ -2486,7 +2319,7 @@ impl ThreadState {
                 for mut event in events {
                     // Keep the original request fingerprint, but redact before building both
                     // the stored transition and the task snapshot.
-                    if !live_run_details
+                    if !write.live_run_details
                         && let Some(TaskEventCase::LiveRunRecorded(recorded)) = &mut event.event
                         && let Some(run) = recorded.live_run.as_option_mut()
                     {
@@ -2580,7 +2413,44 @@ impl ThreadState {
                 }
             })
             .collect();
-        if let (Some(key), Some(last)) = (&cmd.idempotency_key, events.last_mut()) {
+        if let ThreadAction::ImportConnectorChange {
+            from,
+            author,
+            mentioned,
+            source_context,
+            ..
+        } = &cmd.action
+        {
+            for event in &mut events {
+                event.sync_from = from.clone().into();
+                event.connector_actor = author.clone().into();
+                if let Some(message) = event.message.as_option_mut() {
+                    if let Some(source_context) = source_context {
+                        let metadata =
+                            sync_import_mut(message).ok_or(ThreadError::Invalid("connector source context"))?;
+                        let origin = metadata
+                            .origin
+                            .as_option_mut()
+                            .ok_or(ThreadError::Invalid("connector source context"))?;
+                        origin.context = Some(source_context.clone());
+                    }
+                    if let Some(metadata) = sync_import_mut(message) {
+                        if let Some(saved) = metadata.mentioned.as_option_mut() {
+                            saved.extend(mentioned.clone());
+                        }
+                    } else if let Some(saved) = message.mentioned_actors.as_option_mut() {
+                        saved.extend(mentioned.clone());
+                    } else {
+                        let mut saved = v1::MentionedActors::default();
+                        saved.extend(mentioned.clone());
+                        message.mentioned_actors = saved.into();
+                    }
+                }
+            }
+        }
+        if let (Some(key), Some(fingerprint), Some(last)) =
+            (&cmd.idempotency_key, &write.fingerprint, events.last_mut())
+        {
             last.receipt = Receipt {
                 key: key.clone(),
                 actor_is_workload: matches!(cmd.action, ThreadAction::Task { .. } | ThreadAction::ClaimReady { .. })
@@ -2829,10 +2699,12 @@ impl Terminal for ThreadState {
     }
 }
 
-/// Retention is a property of the writer, independent of the caller's command.
+/// A checked command borrowed for one writer's retention policy.
 pub struct ThreadWrite<'a> {
-    pub command: &'a ThreadCommand,
-    pub live_run_details: bool,
+    command: &'a ThreadCommand,
+    action: &'a ThreadAction,
+    live_run_details: bool,
+    fingerprint: Option<[u8; 32]>,
 }
 
 impl Decider for ThreadWrite<'_> {
@@ -2840,31 +2712,14 @@ impl Decider for ThreadWrite<'_> {
     type State = ThreadState;
     type Event = ThreadEvent;
     type DecideError = ThreadError;
-    const WRITE_PRECONDITION: WritePrecondition = ThreadCommand::WRITE_PRECONDITION;
-
-    fn stream_id(&self) -> &str {
-        self.command.stream_id()
-    }
-
-    fn decide(state: Active<ThreadState>, write: &Self) -> Result<Decision<Self>, ThreadError> {
-        let events = state.decide_with_retention(write.command, write.live_run_details)?;
-        Ok(Decision::events(Events::from_vec(events).ok_or(ThreadError::NoChange)?))
-    }
-}
-
-impl Decider for ThreadCommand {
-    type StreamId = str;
-    type State = ThreadState;
-    type Event = ThreadEvent;
-    type DecideError = ThreadError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
-        &self.thread_id
+        &self.command.thread_id
     }
 
-    fn decide(state: Active<ThreadState>, command: &Self) -> Result<Decision<Self>, ThreadError> {
-        let events = Events::from_vec(state.decide(command)?).ok_or(ThreadError::NoChange)?;
+    fn decide(state: Active<ThreadState>, write: &Self) -> Result<Decision<Self>, ThreadError> {
+        let events = Events::from_vec(state.decide(write)?).ok_or(ThreadError::NoChange)?;
         Ok(Decision::events(events))
     }
 }

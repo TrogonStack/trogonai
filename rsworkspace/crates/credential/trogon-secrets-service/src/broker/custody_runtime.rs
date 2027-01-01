@@ -75,11 +75,12 @@ where
             }
         };
 
-        let claim = ClaimCustodyOperation {
-            stream_id: stream_id.clone(),
-            operation: context.operation.clone(),
-            correlation_id: context.correlation_id.clone(),
-        };
+        let claim = ClaimCustodyOperation::new(
+            stream_id.clone(),
+            context.operation.clone(),
+            context.correlation_id.clone(),
+        )
+        .map_err(|_| CustodyRuntimeError::InvalidOperation)?;
         if CommandExecution::new(&self.store, &claim).execute().await.is_err() {
             return match self.load(&stream_id).await? {
                 Some(state) if state.operation_ref() == Some(&context.operation) => {
@@ -316,11 +317,12 @@ async fn write_refresh_link<S>(
 where
     S: StreamRead<str> + StreamAppend<str>,
 {
-    let command = LinkCustodyRefresh {
-        stream_id: custody_stream_id(operation).map_err(|_| CustodyRuntimeError::InvalidOperation)?,
-        operation: operation.clone(),
+    let command = LinkCustodyRefresh::new(
+        custody_stream_id(operation).map_err(|_| CustodyRuntimeError::InvalidOperation)?,
+        operation.clone(),
         refresh,
-    };
+    )
+    .map_err(|_| CustodyRuntimeError::InvalidOperation)?;
     CommandExecution::new(store, &command)
         .execute()
         .await

@@ -28,7 +28,8 @@ fn fresh_enrollment_records_trusted_owner_and_a_ten_second_attachment() {
         CollaborationRef::new("collaboration_alpha").unwrap(),
         PeerDisplayName::new("Review").unwrap(),
         now,
-    );
+    )
+    .unwrap();
     assert_eq!(command.identity(), &identity);
     assert_eq!(command.stream_id(), identity.peer_id());
     assert_eq!(command.connector_id().as_str(), "connector_alpha");
@@ -142,7 +143,8 @@ fn an_enrolled_identity_cannot_be_created_twice_by_command_or_replayed_fact() {
         CollaborationRef::new("collaboration").unwrap(),
         PeerDisplayName::new("Peer").unwrap(),
         Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
-    );
+    )
+    .unwrap();
     let (state, _) = evaluate_decision(trogon_peer::commands::state::initial_state(), &command).unwrap();
     TestCase::<Enroll>::new()
         .given_state(state.clone())

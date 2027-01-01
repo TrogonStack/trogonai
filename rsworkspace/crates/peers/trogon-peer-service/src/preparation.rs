@@ -119,7 +119,7 @@ where
             let key = PresentationKey::new(owner.tenant().clone(), reference.peer_id().clone(), batch_id.clone());
             let record = PreparedPresentation::from_port(batch.clone(), messages, frame.as_str().to_owned());
             self.cache.insert(&key, &record).await?;
-            let command = PrepareBatch::new(owner.clone(), reference.clone(), batch_id, plan, now);
+            let command = PrepareBatch::new(owner.clone(), reference.clone(), batch_id, plan, now)?;
             return match self.execute_message_once(owner, &command).await {
                 Ok(winner) => {
                     let batch = winner

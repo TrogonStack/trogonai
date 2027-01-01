@@ -59,7 +59,8 @@ fn recipient() -> PeerHistory {
         CollaborationRef::new("collaboration").unwrap(),
         PeerDisplayName::new("Peer").unwrap(),
         time(0),
-    );
+    )
+    .unwrap();
     execute(PeerHistory::initial(), &command)
 }
 
@@ -73,7 +74,7 @@ fn terminal_dispositions_replace_exact_first_middle_and_last_admitted_slots() {
     for (index, seconds) in [(0, 3), (1, 4), (2, 5)] {
         history = execute(
             history,
-            &DisposeMessage::new(evidence(index, 7), TerminalDisposition::Unavailable, time(seconds)),
+            &DisposeMessage::new(evidence(index, 7), TerminalDisposition::Unavailable, time(seconds)).unwrap(),
         );
         assert_eq!(
             history
@@ -117,7 +118,7 @@ fn prepared_multiple_receipts_and_acknowledgement_keep_entire_inbox_records_sync
 fn terminal_before_intake_is_a_legitimate_zero_replacement_and_later_intake_is_rejected() {
     let history = execute(
         recipient(),
-        &DisposeMessage::new(evidence(0, 7), TerminalDisposition::Unavailable, time(2)),
+        &DisposeMessage::new(evidence(0, 7), TerminalDisposition::Unavailable, time(2)).unwrap(),
     );
     assert_eq!(history.inbox().len(), 0);
     assert!(history.state().inbox.is_empty());

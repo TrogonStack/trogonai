@@ -5,7 +5,7 @@ use board_domain::{
     board::ChannelPath,
     thread::{
         ConnectorActor, ConnectorImportMetadata, ConnectorLink, ConnectorOrigin, Content, Labels, ThreadAction,
-        ThreadCommand, ThreadError, ThreadState, mentioned_handles,
+        ThreadCommand, ThreadError, ThreadState, ThreadWrite, mentioned_handles,
     },
 };
 
@@ -542,8 +542,10 @@ impl Store {
             )),
             Err(error) => {
                 if let Some(receipt_key) = &command.idempotency_key
-                    && let Err(ThreadError::AlreadyApplied { .. }) =
-                        self.thread_state(board, &command.thread_id).await?.decide(&command)
+                    && let Err(ThreadError::AlreadyApplied { .. }) = self
+                        .thread_state(board, &command.thread_id)
+                        .await?
+                        .decide(&ThreadWrite::new(&command, self.live_run_details)?)
                 {
                     self.authorize_connector(board, caller, input.channel, key.as_str())
                         .await?;

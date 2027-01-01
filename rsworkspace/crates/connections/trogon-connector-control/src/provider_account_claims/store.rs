@@ -186,7 +186,7 @@ impl ProviderAccountClaimStore {
         command_id: CommandId,
         command: &HoldProviderAccount,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        self.require_project(command.0.resource_parent.as_option())?;
+        self.require_project(Some(command.parent()))?;
         let claim_id = command.stream_id();
         let scoped_command_id = self.scoped_command_id(command_id, claim_id);
         if let Some(revision) = self.recover_command(claim_id, command_id, command, None).await? {
@@ -223,16 +223,7 @@ impl ProviderAccountClaimStore {
         command_id: CommandId,
         command: &HoldProvisionedAccount,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        let parent = command
-            .0
-            .provisioning
-            .as_option()
-            .and_then(|provisioning| provisioning.connection.as_option())
-            .and_then(|connection| connection.resource_parent.as_option())
-            .ok_or_else(|| {
-                ProviderAccountClaimStoreError::InvalidStreamId("missing provisioning resource parent".to_owned())
-            })?;
-        self.require_project(Some(parent))?;
+        self.require_project(Some(command.parent()))?;
         let claim_id = command.stream_id();
         let scoped_command_id = self.scoped_command_id(command_id, claim_id);
         if let Some(revision) = self.recover_command(claim_id, command_id, command, None).await? {
@@ -270,7 +261,7 @@ impl ProviderAccountClaimStore {
         command: &ReholdProviderAccount,
         expected_revision: u64,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        self.require_project(command.0.resource_parent.as_option())?;
+        self.require_project(Some(command.parent()))?;
         let claim_id = command.stream_id();
         let expected = StreamPosition::try_new(expected_revision)
             .map_err(|error| ProviderAccountClaimStoreError::Append(error.to_string()))?;
@@ -330,7 +321,24 @@ impl ProviderAccountClaimStore {
         command: &ClaimTransition,
         expected_revision: u64,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        self.require_project(command.parent())?;
+        self.require_project(Some(command.parent()))?;
+        self.advance(command_id, command, expected_revision).await
+    }
+
+    async fn advance<C>(
+        &self,
+        command_id: CommandId,
+        command: &C,
+        expected_revision: u64,
+    ) -> Result<u64, ProviderAccountClaimStoreError>
+    where
+        C: Decider<
+                StreamId = str,
+                State = ProviderAccountClaimState,
+                Event = ProviderAccountClaimEvent,
+                DecideError = ProviderAccountClaimCommandError,
+            > + Sync,
+    {
         let claim_id = command.stream_id();
         let expected = StreamPosition::try_new(expected_revision)
             .map_err(|error| ProviderAccountClaimStoreError::Append(error.to_string()))?;
@@ -374,8 +382,8 @@ impl ProviderAccountClaimStore {
         command: &BindProviderAccount,
         expected_revision: u64,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        self.transition(command_id, &ClaimTransition::Bind(command.0.clone()), expected_revision)
-            .await
+        self.require_project(Some(command.parent()))?;
+        self.advance(command_id, command, expected_revision).await
     }
 
     pub async fn release(
@@ -384,12 +392,8 @@ impl ProviderAccountClaimStore {
         command: &ReleaseProviderAccount,
         expected_revision: u64,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        self.transition(
-            command_id,
-            &ClaimTransition::Release(command.0.clone()),
-            expected_revision,
-        )
-        .await
+        self.require_project(Some(command.parent()))?;
+        self.advance(command_id, command, expected_revision).await
     }
 
     pub async fn recover(

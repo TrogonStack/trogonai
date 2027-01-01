@@ -434,8 +434,13 @@ struct MutationPermit {
     command_id: CommandId,
 }
 
-enum MutationGate {
-    Execute(Box<MutationPermit>),
+enum StandingCommand {
+    Deprecate(DeprecateRelease),
+    Block(BlockRelease),
+}
+
+enum MutationGate<C> {
+    Execute(Box<MutationPermit>, C),
     Replay(Vec<u8>),
 }
 
@@ -499,13 +504,14 @@ where
         self.authorizer.authorize(context, action, parent)
     }
 
-    async fn begin_mutation<Rec, Fut>(
+    async fn begin_mutation<C, Rec, Fut>(
         &self,
         context: &AdminContext,
         request: MutationRequest<'_>,
         recover: Rec,
         response_for: &(dyn Fn(u64) -> Vec<u8> + Sync),
-    ) -> Result<MutationGate, AdminError>
+        prepare: impl FnOnce() -> Result<C, AdminError>,
+    ) -> Result<MutationGate<C>, AdminError>
     where
         Rec: FnOnce(CommandId) -> Fut,
         Fut: Future<Output = Result<Option<u64>, AdminError>>,
@@ -550,10 +556,15 @@ where
             .await
             .map_err(|error| AdminError::Unavailable(error.to_string()))?
         {
-            return self.resume_mutation(key, record, binding, recover, response_for).await;
+            return self
+                .resume_mutation(key, record, binding, recover, response_for)
+                .await
+                .map(MutationGate::Replay);
         }
 
         check_issuance_window(self.clock.now_seconds(), issued_at)?;
+        // Preserve retry conflicts and replays, then reject malformed new input before claiming its request id.
+        let command = prepare()?;
         let claim = AdminMutationClaim {
             method: method.clone(),
             parent: parent.to_owned(),
@@ -569,12 +580,15 @@ where
             .await
             .map_err(|error| AdminError::Unavailable(error.to_string()))?
         {
-            AdminMutationCreate::Created(revision) => Ok(MutationGate::Execute(Box::new(MutationPermit {
-                key,
-                claim,
-                revision,
-                command_id,
-            }))),
+            AdminMutationCreate::Created(revision) => Ok(MutationGate::Execute(
+                Box::new(MutationPermit {
+                    key,
+                    claim,
+                    revision,
+                    command_id,
+                }),
+                command,
+            )),
             AdminMutationCreate::AlreadyExists => {
                 let record = self
                     .requests
@@ -582,7 +596,9 @@ where
                     .await
                     .map_err(|error| AdminError::Unavailable(error.to_string()))?
                     .ok_or_else(|| AdminError::Unavailable("mutation claim disappeared".to_owned()))?;
-                self.resume_mutation(key, record, binding, recover, response_for).await
+                self.resume_mutation(key, record, binding, recover, response_for)
+                    .await
+                    .map(MutationGate::Replay)
             }
         }
     }
@@ -594,7 +610,7 @@ where
         binding: MutationBinding<'_>,
         recover: Rec,
         response_for: &(dyn Fn(u64) -> Vec<u8> + Sync),
-    ) -> Result<MutationGate, AdminError>
+    ) -> Result<Vec<u8>, AdminError>
     where
         Rec: FnOnce(CommandId) -> Fut,
         Fut: Future<Output = Result<Option<u64>, AdminError>>,
@@ -606,7 +622,6 @@ where
             return record
                 .claim
                 .response
-                .map(MutationGate::Replay)
                 .ok_or_else(|| AdminError::Internal("committed mutation has no response".to_owned()));
         }
 
@@ -621,7 +636,7 @@ where
                 .await
                 .map_err(|error| AdminError::Unavailable(error.to_string()))?
             {
-                return Ok(MutationGate::Replay(response));
+                return Ok(response);
             }
             let latest = self
                 .requests
@@ -633,7 +648,6 @@ where
                 return latest
                     .claim
                     .response
-                    .map(MutationGate::Replay)
                     .ok_or_else(|| AdminError::Internal("committed mutation has no response".to_owned()));
             }
             return Err(AdminError::OutcomeUnknown);
@@ -658,7 +672,6 @@ where
                     return latest
                         .claim
                         .response
-                        .map(MutationGate::Replay)
                         .ok_or_else(|| AdminError::Internal("committed mutation has no response".to_owned()));
                 }
             }
@@ -796,7 +809,7 @@ where
         };
         let recovery_parent = parent.clone();
         let recovery_release_id = release_id.clone();
-        let permit = match self
+        let (permit, command) = match self
             .begin_mutation(
                 context,
                 MutationRequest {
@@ -816,6 +829,7 @@ where
                     }
                 },
                 &build_response,
+                || PublishRelease::try_from(command).map_err(|error| AdminError::InvalidArgument(error.to_string())),
             )
             .await?
         {
@@ -823,13 +837,9 @@ where
                 return admin_v1::PublishConnectorReleaseResponse::decode_from_slice(&response)
                     .map_err(|error| AdminError::Internal(error.to_string()));
             }
-            MutationGate::Execute(permit) => *permit,
+            MutationGate::Execute(permit, command) => (*permit, command),
         };
-        let revision = match self
-            .store
-            .publish_release(permit.command_id, PublishRelease(command))
-            .await
-        {
+        let revision = match self.store.publish_release(permit.command_id, command).await {
             Ok(revision) => revision,
             Err(error) => {
                 self.mark_outcome_unknown(&permit).await;
@@ -967,7 +977,7 @@ where
         };
         let recovery_parent = parent.clone();
         let recovery_release_id = release_id.clone();
-        let permit = match self
+        let (permit, command) = match self
             .begin_mutation(
                 context,
                 MutationRequest {
@@ -987,6 +997,25 @@ where
                     }
                 },
                 &build_response,
+                || {
+                    match change {
+                        Change::Deprecate(notice) => {
+                            DeprecateRelease::try_from(catalog_v1::DeprecateConnectorRelease {
+                                release_id: resource.release_id.clone(),
+                                notice: (**notice).clone().into(),
+                                resource_parent: parent.clone().into(),
+                            })
+                            .map(StandingCommand::Deprecate)
+                        }
+                        Change::Block(reason) => BlockRelease::try_from(catalog_v1::BlockConnectorRelease {
+                            release_id: resource.release_id.clone(),
+                            reason: *reason,
+                            resource_parent: parent.clone().into(),
+                        })
+                        .map(StandingCommand::Block),
+                    }
+                    .map_err(|error| AdminError::InvalidArgument(error.to_string()))
+                },
             )
             .await?
         {
@@ -994,36 +1023,21 @@ where
                 return admin_v1::ChangeConnectorReleaseStandingResponse::decode_from_slice(&response)
                     .map_err(|error| AdminError::Internal(error.to_string()));
             }
-            MutationGate::Execute(permit) => *permit,
+            MutationGate::Execute(permit, command) => (*permit, command),
         };
-        let outcome = match change {
-            Change::Deprecate(notice) => self
-                .store
-                .deprecate_release(
-                    permit.command_id,
-                    DeprecateRelease(catalog_v1::DeprecateConnectorRelease {
-                        release_id: resource.release_id.clone(),
-                        notice: (**notice).clone().into(),
-                        resource_parent: parent.clone().into(),
-                    }),
-                    expected_revision,
-                )
-                .await
-                .map_err(|error| AdminError::Unavailable(error.to_string())),
-            Change::Block(reason) => self
-                .store
-                .block_release(
-                    permit.command_id,
-                    BlockRelease(catalog_v1::BlockConnectorRelease {
-                        release_id: resource.release_id.clone(),
-                        reason: *reason,
-                        resource_parent: parent.clone().into(),
-                    }),
-                    expected_revision,
-                )
-                .await
-                .map_err(|error| AdminError::Unavailable(error.to_string())),
-        };
+        let outcome = match command {
+            StandingCommand::Deprecate(command) => {
+                self.store
+                    .deprecate_release(permit.command_id, command, expected_revision)
+                    .await
+            }
+            StandingCommand::Block(command) => {
+                self.store
+                    .block_release(permit.command_id, command, expected_revision)
+                    .await
+            }
+        }
+        .map_err(|error| AdminError::Unavailable(error.to_string()));
         let revision = match outcome {
             Ok(revision) => revision,
             Err(error) => {
@@ -1114,7 +1128,7 @@ where
         };
         let recovery_parent = parent.clone();
         let recovery_app_id = app_id.clone();
-        let permit = match self
+        let (permit, command) = match self
             .begin_mutation(
                 context,
                 MutationRequest {
@@ -1134,6 +1148,7 @@ where
                     }
                 },
                 &build_response,
+                || ReserveApp::try_from(command).map_err(|error| AdminError::InvalidArgument(error.to_string())),
             )
             .await?
         {
@@ -1141,9 +1156,9 @@ where
                 return admin_v1::CreateProviderAppResponse::decode_from_slice(&response)
                     .map_err(|error| AdminError::Internal(error.to_string()));
             }
-            MutationGate::Execute(permit) => *permit,
+            MutationGate::Execute(permit, command) => (*permit, command),
         };
-        let revision = match self.store.reserve_app(permit.command_id, ReserveApp(command)).await {
+        let revision = match self.store.reserve_app(permit.command_id, command).await {
             Ok(revision) => revision,
             Err(error) => {
                 self.mark_outcome_unknown(&permit).await;
@@ -1211,7 +1226,65 @@ where
         };
         let recovery_parent = parent.clone();
         let recovery_app_id = app_id.clone();
-        let permit = match self
+        let prepare = || {
+            match request.change.as_ref() {
+                Some(admin_v1::update_provider_app_request::Change::Activate(activate)) => {
+                    UpdateApp::try_from(apps_v1::ActivateProviderApp {
+                        provider_app_id: provider_app_id.clone(),
+                        kind: activate.registration.clone(),
+                        discovery: Default::default(),
+                        resource_parent: parent.clone().into(),
+                    })
+                }
+                Some(admin_v1::update_provider_app_request::Change::Rotate(rotate)) => {
+                    let credential = match rotate.replacement.as_ref() {
+                        Some(admin_v1::rotate_app_registration_credential::Replacement::Written(written)) => written
+                            .secret
+                            .as_option()
+                            .cloned()
+                            .ok_or_else(|| AdminError::InvalidArgument("written secret is required".to_owned()))?,
+                        Some(admin_v1::rotate_app_registration_credential::Replacement::ExternalReference(
+                            reference,
+                        )) => (**reference).clone(),
+                        None => {
+                            return Err(AdminError::InvalidArgument(
+                                "rotation replacement is required".to_owned(),
+                            ));
+                        }
+                    };
+                    UpdateApp::try_from(apps_v1::RotateProviderAppCredential {
+                        provider_app_id: provider_app_id.clone(),
+                        role: rotate.role,
+                        credential: credential.into(),
+                        resource_parent: parent.clone().into(),
+                    })
+                }
+                Some(admin_v1::update_provider_app_request::Change::Disable(_)) => {
+                    UpdateApp::try_from(apps_v1::DisableProviderApp {
+                        provider_app_id: provider_app_id.clone(),
+                        resource_parent: parent.clone().into(),
+                    })
+                }
+                Some(admin_v1::update_provider_app_request::Change::Enable(_)) => {
+                    UpdateApp::try_from(apps_v1::EnableProviderApp {
+                        provider_app_id: provider_app_id.clone(),
+                        resource_parent: parent.clone().into(),
+                    })
+                }
+                Some(admin_v1::update_provider_app_request::Change::Retire(_)) => {
+                    UpdateApp::try_from(apps_v1::RevokeProviderApp {
+                        provider_app_id: provider_app_id.clone(),
+                        reason: apps_v1::ProviderAppRevocationReason::IdentityAbandoned.into(),
+                        resource_parent: parent.clone().into(),
+                    })
+                }
+                None => {
+                    return Err(AdminError::InvalidArgument("change is required".to_owned()));
+                }
+            }
+            .map_err(|error| AdminError::InvalidArgument(error.to_string()))
+        };
+        let (permit, command) = match self
             .begin_mutation(
                 context,
                 MutationRequest {
@@ -1231,6 +1304,7 @@ where
                     }
                 },
                 &build_response,
+                prepare,
             )
             .await?
         {
@@ -1238,62 +1312,7 @@ where
                 return admin_v1::UpdateProviderAppResponse::decode_from_slice(&response)
                     .map_err(|error| AdminError::Internal(error.to_string()));
             }
-            MutationGate::Execute(permit) => *permit,
-        };
-        let command = match request.change.as_ref() {
-            Some(admin_v1::update_provider_app_request::Change::Activate(activate)) => {
-                UpdateApp::Activate(apps_v1::ActivateProviderApp {
-                    provider_app_id: provider_app_id.clone(),
-                    kind: activate.registration.clone(),
-                    discovery: Default::default(),
-                    resource_parent: parent.clone().into(),
-                })
-            }
-            Some(admin_v1::update_provider_app_request::Change::Rotate(rotate)) => {
-                let credential = match rotate.replacement.as_ref() {
-                    Some(admin_v1::rotate_app_registration_credential::Replacement::Written(written)) => written
-                        .secret
-                        .as_option()
-                        .cloned()
-                        .ok_or_else(|| AdminError::InvalidArgument("written secret is required".to_owned()))?,
-                    Some(admin_v1::rotate_app_registration_credential::Replacement::ExternalReference(reference)) => {
-                        (**reference).clone()
-                    }
-                    None => {
-                        return Err(AdminError::InvalidArgument(
-                            "rotation replacement is required".to_owned(),
-                        ));
-                    }
-                };
-                UpdateApp::RotateCredential(apps_v1::RotateProviderAppCredential {
-                    provider_app_id: provider_app_id.clone(),
-                    role: rotate.role,
-                    credential: credential.into(),
-                    resource_parent: parent.clone().into(),
-                })
-            }
-            Some(admin_v1::update_provider_app_request::Change::Disable(_)) => {
-                UpdateApp::Disable(apps_v1::DisableProviderApp {
-                    provider_app_id: provider_app_id.clone(),
-                    resource_parent: parent.clone().into(),
-                })
-            }
-            Some(admin_v1::update_provider_app_request::Change::Enable(_)) => {
-                UpdateApp::Enable(apps_v1::EnableProviderApp {
-                    provider_app_id: provider_app_id.clone(),
-                    resource_parent: parent.clone().into(),
-                })
-            }
-            Some(admin_v1::update_provider_app_request::Change::Retire(_)) => {
-                UpdateApp::Revoke(apps_v1::RevokeProviderApp {
-                    provider_app_id: provider_app_id.clone(),
-                    reason: apps_v1::ProviderAppRevocationReason::IdentityAbandoned.into(),
-                    resource_parent: parent.clone().into(),
-                })
-            }
-            None => {
-                return Err(AdminError::InvalidArgument("change is required".to_owned()));
-            }
+            MutationGate::Execute(permit, command) => (*permit, command),
         };
         let revision = match self
             .store

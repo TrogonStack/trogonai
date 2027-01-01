@@ -12,10 +12,6 @@ pub enum HeartbeatError {
     Expired,
     #[error("service time moved backwards")]
     ClockRegression,
-    #[error("reported activity moved backwards or is in the future")]
+    #[error("reported activity moved backwards")]
     InvalidActivity,
-    #[error("attachment deadline is outside the supported range")]
-    LeaseDeadlineOverflow,
-    #[error("timestamp '{field}' is outside the supported range")]
-    TimestampRange { field: &'static str },
 }

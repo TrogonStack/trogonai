@@ -33,7 +33,8 @@ pub fn enrolled(session: &str, seconds: i64) -> PeerState {
             CollaborationRef::new("collaboration").unwrap(),
             PeerDisplayName::new("Peer").unwrap(),
             time(seconds),
-        ),
+        )
+        .unwrap(),
     )
 }
 pub fn renew_attachment(state: PeerState, session: &str, seconds: i64) -> PeerState {
@@ -109,7 +110,7 @@ pub fn evidence(index: usize, size: u32) -> AcceptedMessage {
     .unwrap()
 }
 pub fn intake(index: usize, size: u32) -> IntakeMessage {
-    IntakeMessage::new(evidence(index, size), time(2))
+    IntakeMessage::new(evidence(index, size), time(2)).unwrap()
 }
 
 pub fn prepare(indices: &[usize], size: usize, seconds: i64) -> PrepareBatch {
@@ -127,6 +128,7 @@ pub fn prepare(indices: &[usize], size: usize, seconds: i64) -> PrepareBatch {
         .unwrap(),
         time(seconds),
     )
+    .unwrap()
 }
 pub fn inbox(indices: &[usize], size: u32) -> PeerState {
     indices
@@ -141,10 +143,11 @@ pub fn acknowledge(batch: &str, seconds: i64) -> AcknowledgeBatch {
         BatchId::new(batch).unwrap(),
         time(seconds),
     )
+    .unwrap()
 }
 pub fn receipt(state: &PeerState, index: usize) -> AuthoritativeReceipt {
     AuthoritativeReceipt::from_recipient_history(state, &MessageId::new(format!("message_{index}")).unwrap()).unwrap()
 }
 pub fn settle(state: &PeerState, index: usize) -> SettleMessage {
-    SettleMessage::new(identity("sender").peer_id().clone(), receipt(state, index))
+    SettleMessage::new(identity("sender").peer_id(), receipt(state, index)).unwrap()
 }

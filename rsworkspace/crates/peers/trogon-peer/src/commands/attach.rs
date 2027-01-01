@@ -4,7 +4,6 @@ use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_base_proto::convert::timestamp_from_datetime;
 use trogonai_peers_proto::v1alpha1::{self as proto, PeerEvent};
 
-use super::constants::ATTACHMENT_LEASE;
 use super::domain::{CollaborationRef, ConnectorId, EnrollmentIdentity, PeerId};
 use super::state::{self, PeerState};
 
@@ -24,8 +23,6 @@ pub enum AttachError {
     ClockRegression,
     #[error("attachment generation cannot advance")]
     GenerationOverflow,
-    #[error("attachment deadline is outside the supported timestamp range")]
-    LeaseDeadlineOverflow,
     #[error("the initial attachment has not been recorded")]
     MissingAttachment,
 }
@@ -36,6 +33,7 @@ pub struct Attach {
     connector_id: ConnectorId,
     collaboration: CollaborationRef,
     now: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
 }
 
 impl Attach {
@@ -44,13 +42,14 @@ impl Attach {
         connector_id: ConnectorId,
         collaboration: CollaborationRef,
         now: DateTime<Utc>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, super::PeerTimeError> {
+        Ok(Self {
             identity,
             connector_id,
             collaboration,
             now,
-        }
+            expires_at: super::command_time::lease_deadline(now)?,
+        })
     }
 
     pub fn identity(&self) -> &EnrollmentIdentity {
@@ -106,14 +105,6 @@ impl Decider for Attach {
             .generation
             .and_then(|generation| generation.checked_add(1))
             .ok_or(AttachError::GenerationOverflow)?;
-        if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
-            return Err(AttachError::LeaseDeadlineOverflow);
-        }
-        let expires_at = command
-            .now
-            .checked_add_signed(ATTACHMENT_LEASE)
-            .filter(|at| state::timestamp_seconds_supported(at.timestamp()))
-            .ok_or(AttachError::LeaseDeadlineOverflow)?;
         let attachment = proto::PeerAttachment {
             attachment_ref: MessageField::some(proto::AttachmentRef {
                 peer_id: Some(command.identity.peer_id().to_string()),
@@ -122,7 +113,7 @@ impl Decider for Attach {
             }),
             status: Some(proto::AttachmentStatus::ATTACHMENT_STATUS_ATTACHED.into()),
             observed_at: MessageField::some(timestamp_from_datetime(&command.now)),
-            expires_at: MessageField::some(timestamp_from_datetime(&expires_at)),
+            expires_at: MessageField::some(timestamp_from_datetime(&command.expires_at)),
         };
         Ok(Decision::event(PeerEvent {
             event: Some(

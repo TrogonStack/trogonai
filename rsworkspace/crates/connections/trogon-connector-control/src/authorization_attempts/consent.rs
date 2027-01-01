@@ -731,7 +731,7 @@ impl StartConnectPrerequisites {
         if capsule_ref.id.len() != 43 {
             return Err(ConsentError::Custody("invalid capsule reference".to_owned()));
         }
-        let begin = BeginAuthorization(attempts_v1::BeginAuthorization {
+        let begin = BeginAuthorization::try_from(attempts_v1::BeginAuthorization {
             attempt_id: self.attempt_id.clone().into(),
             target: self.target.into(),
             request: self.request.into(),
@@ -739,7 +739,8 @@ impl StartConnectPrerequisites {
             capsule_ref: capsule_ref.into(),
             expires_at: self.expires_at.into(),
             resource_parent: self.parent.clone().into(),
-        });
+        })
+        .map_err(|error| ConsentError::InvalidArgument(error.to_string()))?;
         let connection = types::ConnectionResourceName {
             resource_parent: self.parent.clone().into(),
             connection_id: self.connection_id.into(),
@@ -812,10 +813,11 @@ impl CancelConnectPrerequisites {
             .ok_or_else(|| ConsentError::Internal("attempt phase is invalid".to_owned()))?;
         if phase == attempts_v1::AuthorizationAttemptPhase::Cancelled {
             return Ok(Self {
-                cancel: AttemptTransition::Cancel(attempts_v1::CancelAuthorization {
+                cancel: AttemptTransition::try_from(attempts_v1::CancelAuthorization {
                     attempt_id: attempt_id.into(),
                     resource_parent: parent.into(),
-                }),
+                })
+                .map_err(|error| ConsentError::InvalidArgument(error.to_string()))?,
                 abort: None,
             });
         }
@@ -858,10 +860,11 @@ impl CancelConnectPrerequisites {
             None
         };
         Ok(Self {
-            cancel: AttemptTransition::Cancel(attempts_v1::CancelAuthorization {
+            cancel: AttemptTransition::try_from(attempts_v1::CancelAuthorization {
                 attempt_id: attempt_id.into(),
                 resource_parent: parent.into(),
-            }),
+            })
+            .map_err(|error| ConsentError::InvalidArgument(error.to_string()))?,
             abort,
         })
     }
@@ -1302,7 +1305,7 @@ where
             let ready = prerequisites.with_capsule(capsule_ref)?;
             let revision = self
                 .store
-                .begin_attempt(command_id, ready.begin.clone())
+                .begin_attempt(command_id, ready.begin)
                 .await
                 .map_err(|error| ConsentError::Unavailable(error.to_string()))?;
             let (state, _) = self

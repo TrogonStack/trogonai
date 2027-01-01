@@ -74,7 +74,7 @@ fn oldest_unacknowledged_batch_replays_original_identity_and_time_after_expiry()
     assert!(matches!(
         error(
             state,
-            &DisposeMessage::new(evidence(0, 1), TerminalDisposition::Expired, time(4002))
+            &DisposeMessage::new(evidence(0, 1), TerminalDisposition::Expired, time(4002)).unwrap()
         ),
         MessageError::AlreadyDisposed(_)
     ));
@@ -87,7 +87,7 @@ fn expiry_and_unavailable_first_outcomes_exclude_preparation() {
     ] {
         let mut state = run(
             inbox(&[0, 1], 1),
-            &DisposeMessage::new(evidence(0, 1), disposition, time(seconds)),
+            &DisposeMessage::new(evidence(0, 1), disposition, time(seconds)).unwrap(),
         );
         state = renew_attachment(state, "recipient", seconds);
         assert_eq!(error(state, &prepare(&[0], 20, seconds)), MessageError::InvalidPlan);
@@ -105,7 +105,8 @@ fn recipient_owner_and_current_generation_guard_prepare() {
         BatchId::new("batch").unwrap(),
         TrustedBatchPlan::from_renderer(vec![MessageId::new("message_0").unwrap()], 20).unwrap(),
         time(3),
-    );
+    )
+    .unwrap();
     assert_eq!(
         error(state.clone(), &cmd),
         MessageError::Guard(HeartbeatError::OwnerMismatch)
@@ -166,7 +167,8 @@ fn core760_renderer_plan_routes_and_replays_the_exact_ordered_batch() {
         BatchId::new("rendered_batch").unwrap(),
         plan,
         time(3),
-    );
+    )
+    .unwrap();
     assert_eq!(command.stream_id(), identity("recipient").peer_id());
     let initial = trogon_peer::commands::state::initial_state();
     assert_eq!(initial, trogon_peer::commands::state::initial_state());
@@ -176,7 +178,8 @@ fn core760_renderer_plan_routes_and_replays_the_exact_ordered_batch() {
         CollaborationRef::new("collaboration").unwrap(),
         PeerDisplayName::new("Peer").unwrap(),
         time(0),
-    );
+    )
+    .unwrap();
     let (_, events) = evaluate_decision(initial.clone(), &enroll).unwrap();
     let mut replayed = initial;
     for event in events.iter() {
@@ -233,7 +236,8 @@ fn core760_replay_requires_live_attachment_valid_ordinals_and_batch_identity() {
             identity("recipient").owner().clone(),
             reference("recipient", 1),
             time(2),
-        ),
+        )
+        .unwrap(),
     );
     assert_eq!(
         trogon_peer::commands::state::evolve(detached, &original),
@@ -411,11 +415,8 @@ fn preparation_cannot_reuse_a_retired_batch_id() {
 #[test]
 fn preparation_time_remains_inside_the_validated_attachment_lease() {
     for (at, expected) in [
-        (
-            chrono::DateTime::<chrono::Utc>::MIN_UTC,
-            HeartbeatError::ClockRegression,
-        ),
-        (chrono::DateTime::<chrono::Utc>::MAX_UTC, HeartbeatError::Expired),
+        (time(-1), HeartbeatError::ClockRegression),
+        (time(11), HeartbeatError::Expired),
     ] {
         let command = PrepareBatch::new(
             identity("recipient").owner().clone(),
@@ -423,7 +424,8 @@ fn preparation_time_remains_inside_the_validated_attachment_lease() {
             BatchId::new("bounded_time").unwrap(),
             TrustedBatchPlan::from_renderer(vec![MessageId::new("message_0").unwrap()], 20).unwrap(),
             at,
-        );
+        )
+        .unwrap();
         assert_eq!(error(inbox(&[0], 1), &command), MessageError::Guard(expected));
     }
 }
@@ -441,7 +443,10 @@ fn incomplete_settlement_cannot_be_admitted_as_an_authority_event() {
 
 #[test]
 fn preparation_cannot_emit_a_receipt_with_non_protobuf_leap_nanoseconds() {
-    let state = run(enrolled("recipient", 55), &IntakeMessage::new(evidence(0, 1), time(56)));
+    let state = run(
+        enrolled("recipient", 55),
+        &IntakeMessage::new(evidence(0, 1), time(56)).unwrap(),
+    );
     let make = |now| {
         PrepareBatch::new(
             identity("recipient").owner().clone(),
@@ -451,13 +456,13 @@ fn preparation_cannot_emit_a_receipt_with_non_protobuf_leap_nanoseconds() {
             now,
         )
     };
-    assert!(evaluate_decision(state.clone(), &make(time(59))).is_ok());
+    assert!(evaluate_decision(state, &make(time(59)).unwrap()).is_ok());
     let leap = chrono::Utc
         .timestamp_opt(time(59).timestamp(), 1_500_000_000)
         .single()
         .unwrap();
     assert_eq!(
-        error(state, &make(leap)),
+        make(leap).unwrap_err(),
         MessageError::TimestampRange {
             field: "receipt.decided_at"
         }

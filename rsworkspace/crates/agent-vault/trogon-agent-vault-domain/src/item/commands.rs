@@ -9,9 +9,10 @@ use super::state::{CardStage, ItemLifecycle, ItemState};
 use crate::domain::{
     CaptureRef, CardEffect, CardExpiry, CardRejectionReason, DispatchId, ItemId, ItemKind, Label, LastFour,
     ProcessorTokenRef, ProfileId, ReplacementFailureReason, SecretRef, SecretVersion, SecretWriteFailure, UsageHint,
-    Websites, WriteAbortReason,
+    VariableName, Websites, WriteAbortReason,
 };
-use crate::evidence::AdmissionEvidence;
+use crate::evidence::{AdmissionEvidence, AdmittedItem};
+use crate::vault::Admission;
 
 fn item_event(payload: impl Into<trogonai_agent_vault_proto::VaultItemEventCase>) -> v1alpha1::VaultItemEvent {
     v1alpha1::VaultItemEvent {
@@ -45,25 +46,16 @@ impl AddItemError {
     }
 }
 
-fn check_new(state: &ItemState, evidence: &AdmissionEvidence) -> Result<(), AddItemError> {
-    if state.exists() {
-        return Err(AddItemError::AlreadyReserved {
-            item_id: evidence.item_id().clone(),
-        });
-    }
-    Ok(())
-}
-
-fn check_add(state: &ItemState, evidence: &AdmissionEvidence, requested: ItemKind) -> Result<(), AddItemError> {
-    check_new(state, evidence)?;
-    if evidence.kind() != requested {
+fn admitted_item(evidence: AdmissionEvidence, requested: ItemKind) -> Result<AdmittedItem, AddItemError> {
+    let (item, admission) = evidence.into_admission();
+    if admission.kind() != requested {
         return Err(AddItemError::KindMismatch {
-            item_id: evidence.item_id().clone(),
-            admitted: evidence.kind().as_str(),
+            item_id: item.item_id,
+            admitted: admission.kind().as_str(),
             requested: requested.as_str(),
         });
     }
-    Ok(())
+    Ok(item)
 }
 
 macro_rules! add_decider {
@@ -76,11 +68,16 @@ macro_rules! add_decider {
             const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
             fn stream_id(&self) -> &Self::StreamId {
-                self.evidence.item_id()
+                &self.item.item_id
             }
 
             fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-                command.decide_add(state.into_state())
+                if state.exists() {
+                    return Err(AddItemError::AlreadyReserved {
+                        item_id: command.item.item_id.clone(),
+                    });
+                }
+                Ok(command.reservation())
             }
         }
     };
@@ -89,23 +86,37 @@ macro_rules! add_decider {
 /// Reserves a login: a profile, the sites it signs in to, and an optional hint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddLogin {
-    pub evidence: AdmissionEvidence,
-    pub profile_id: ProfileId,
-    pub websites: Websites,
-    pub usage_hint: Option<UsageHint>,
+    item: AdmittedItem,
+    profile_id: ProfileId,
+    websites: Websites,
+    usage_hint: Option<UsageHint>,
 }
 
 impl AddLogin {
-    fn decide_add(&self, state: &ItemState) -> Result<Decision<Self>, AddItemError> {
-        check_add(state, &self.evidence, ItemKind::Login)?;
-        Ok(Decision::event(item_event(v1alpha1::LoginReserved {
-            item_id: self.evidence.item_id().to_proto().into(),
-            vault_id: self.evidence.vault_id().to_proto().into(),
-            project_id: self.evidence.project_id().to_proto().into(),
+    pub fn new(
+        evidence: AdmissionEvidence,
+        profile_id: ProfileId,
+        websites: Websites,
+        usage_hint: Option<UsageHint>,
+    ) -> Result<Self, AddItemError> {
+        let item = admitted_item(evidence, ItemKind::Login)?;
+        Ok(Self {
+            item,
+            profile_id,
+            websites,
+            usage_hint,
+        })
+    }
+
+    fn reservation(&self) -> Decision<Self> {
+        Decision::event(item_event(v1alpha1::LoginReserved {
+            item_id: self.item.item_id.to_proto().into(),
+            vault_id: self.item.vault_id.to_proto().into(),
+            project_id: self.item.project_id.to_proto().into(),
             profile_id: self.profile_id.to_proto().into(),
             websites: self.websites.to_proto(),
             usage_hint: hint(&self.usage_hint),
-        })))
+        }))
     }
 }
 add_decider!(AddLogin);
@@ -113,25 +124,39 @@ add_decider!(AddLogin);
 /// Reserves a payment card. Nothing about the card is known yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddPaymentCard {
-    pub evidence: AdmissionEvidence,
-    pub profile_id: ProfileId,
+    item: AdmittedItem,
+    profile_id: ProfileId,
     /// The capture the Card Capture Processor tokenizes. A handle, not card
     /// material.
-    pub capture_ref: Option<CaptureRef>,
-    pub usage_hint: Option<UsageHint>,
+    capture_ref: Option<CaptureRef>,
+    usage_hint: Option<UsageHint>,
 }
 
 impl AddPaymentCard {
-    fn decide_add(&self, state: &ItemState) -> Result<Decision<Self>, AddItemError> {
-        check_add(state, &self.evidence, ItemKind::PaymentCard)?;
-        Ok(Decision::event(item_event(v1alpha1::PaymentCardReserved {
-            item_id: self.evidence.item_id().to_proto().into(),
-            vault_id: self.evidence.vault_id().to_proto().into(),
-            project_id: self.evidence.project_id().to_proto().into(),
+    pub fn new(
+        evidence: AdmissionEvidence,
+        profile_id: ProfileId,
+        capture_ref: Option<CaptureRef>,
+        usage_hint: Option<UsageHint>,
+    ) -> Result<Self, AddItemError> {
+        let item = admitted_item(evidence, ItemKind::PaymentCard)?;
+        Ok(Self {
+            item,
+            profile_id,
+            capture_ref,
+            usage_hint,
+        })
+    }
+
+    fn reservation(&self) -> Decision<Self> {
+        Decision::event(item_event(v1alpha1::PaymentCardReserved {
+            item_id: self.item.item_id.to_proto().into(),
+            vault_id: self.item.vault_id.to_proto().into(),
+            project_id: self.item.project_id.to_proto().into(),
             profile_id: self.profile_id.to_proto().into(),
             usage_hint: hint(&self.usage_hint),
             capture_ref: self.capture_ref.as_ref().map(|capture| capture.as_str().to_string()),
-        })))
+        }))
     }
 }
 add_decider!(AddPaymentCard);
@@ -140,27 +165,39 @@ add_decider!(AddPaymentCard);
 /// activated in one decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddContact {
-    pub evidence: AdmissionEvidence,
-    pub profile_id: ProfileId,
-    pub usage_hint: Option<UsageHint>,
+    item: AdmittedItem,
+    profile_id: ProfileId,
+    usage_hint: Option<UsageHint>,
 }
 
 impl AddContact {
-    fn decide_add(&self, state: &ItemState) -> Result<Decision<Self>, AddItemError> {
-        check_add(state, &self.evidence, ItemKind::Contact)?;
-        let item_id = self.evidence.item_id();
-        Ok(Decision::events(Events::from_first(
+    pub fn new(
+        evidence: AdmissionEvidence,
+        profile_id: ProfileId,
+        usage_hint: Option<UsageHint>,
+    ) -> Result<Self, AddItemError> {
+        let item = admitted_item(evidence, ItemKind::Contact)?;
+        Ok(Self {
+            item,
+            profile_id,
+            usage_hint,
+        })
+    }
+
+    fn reservation(&self) -> Decision<Self> {
+        let item_id = &self.item.item_id;
+        Decision::events(Events::from_first(
             item_event(v1alpha1::ContactReserved {
                 item_id: item_id.to_proto().into(),
-                vault_id: self.evidence.vault_id().to_proto().into(),
-                project_id: self.evidence.project_id().to_proto().into(),
+                vault_id: self.item.vault_id.to_proto().into(),
+                project_id: self.item.project_id.to_proto().into(),
                 profile_id: self.profile_id.to_proto().into(),
                 usage_hint: hint(&self.usage_hint),
             }),
             vec![item_event(v1alpha1::VaultItemActivated {
                 item_id: item_id.to_proto().into(),
             })],
-        )))
+        ))
     }
 }
 add_decider!(AddContact);
@@ -168,30 +205,43 @@ add_decider!(AddContact);
 /// Reserves an environment secret. The variable name comes from the admission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddEnvironmentSecret {
-    pub evidence: AdmissionEvidence,
-    pub label: Option<Label>,
-    pub usage_hint: Option<UsageHint>,
+    item: AdmittedItem,
+    variable_name: VariableName,
+    label: Option<Label>,
+    usage_hint: Option<UsageHint>,
 }
 
 impl AddEnvironmentSecret {
-    fn decide_add(&self, state: &ItemState) -> Result<Decision<Self>, AddItemError> {
-        check_new(state, &self.evidence)?;
-        let variable_name = self
-            .evidence
-            .variable_name()
-            .ok_or_else(|| AddItemError::KindMismatch {
-                item_id: self.evidence.item_id().clone(),
-                admitted: self.evidence.kind().as_str(),
+    pub fn new(
+        evidence: AdmissionEvidence,
+        label: Option<Label>,
+        usage_hint: Option<UsageHint>,
+    ) -> Result<Self, AddItemError> {
+        let (item, admission) = evidence.into_admission();
+        let Admission::EnvironmentSecret(variable_name) = admission else {
+            return Err(AddItemError::KindMismatch {
+                item_id: item.item_id,
+                admitted: admission.kind().as_str(),
                 requested: ItemKind::EnvironmentSecret.as_str(),
-            })?;
-        Ok(Decision::event(item_event(v1alpha1::EnvironmentSecretReserved {
-            item_id: self.evidence.item_id().to_proto().into(),
-            vault_id: self.evidence.vault_id().to_proto().into(),
-            project_id: self.evidence.project_id().to_proto().into(),
-            variable_name: variable_name.as_str().to_string(),
+            });
+        };
+        Ok(Self {
+            item,
+            variable_name,
+            label,
+            usage_hint,
+        })
+    }
+
+    fn reservation(&self) -> Decision<Self> {
+        Decision::event(item_event(v1alpha1::EnvironmentSecretReserved {
+            item_id: self.item.item_id.to_proto().into(),
+            vault_id: self.item.vault_id.to_proto().into(),
+            project_id: self.item.project_id.to_proto().into(),
+            variable_name: self.variable_name.as_str().to_string(),
             label: self.label.as_ref().map(|label| label.as_str().to_string()),
             usage_hint: hint(&self.usage_hint),
-        })))
+        }))
     }
 }
 add_decider!(AddEnvironmentSecret);

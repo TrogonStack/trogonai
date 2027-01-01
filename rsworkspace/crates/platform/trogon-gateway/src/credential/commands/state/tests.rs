@@ -67,18 +67,19 @@ fn decide_holds_a_command_to_the_identity_and_version_its_stream_recorded() {
 }
 
 #[test]
-fn decide_accepts_only_metadata_of_an_active_credential() {
-    assert_eq!(ensure_active_metadata(&active_metadata(credential_ref(1))), Ok(()));
-    assert_eq!(
-        ensure_active_metadata(&CredentialMetadata::new(
-            credential_ref(1),
-            CredentialStatus::Pending,
-            fingerprint()
-        )),
-        Err(CredentialDecideError::MetadataNotActive {
-            status: CredentialStatus::Pending
-        })
-    );
+fn activation_requires_active_metadata_before_command_execution() {
+    use super::super::{ActivateCredentialRotation, ActivateCredentialWrite};
+
+    let active = active_metadata(credential_ref(1));
+    assert!(ActivateCredentialWrite::new(active.clone()).is_ok());
+    assert!(ActivateCredentialRotation::new(active).is_ok());
+
+    let pending = CredentialMetadata::new(credential_ref(1), CredentialStatus::Pending, fingerprint());
+    let expected = InactiveCredentialMetadataError {
+        status: CredentialStatus::Pending,
+    };
+    assert_eq!(ActivateCredentialWrite::new(pending.clone()), Err(expected.clone()));
+    assert_eq!(ActivateCredentialRotation::new(pending), Err(expected));
 }
 
 #[test]

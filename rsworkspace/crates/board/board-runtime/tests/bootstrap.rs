@@ -260,21 +260,29 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
     let board = "brd_01jd0000000000000000000000";
-    let cmd = |action| BoardCommand {
-        board_id: board.into(),
-        action,
-    };
     let created = store
-        .board(&cmd(BoardAction::Create {
-            name: "Large board".into(),
-        }))
+        .board(
+            &BoardCommand::new(
+                board,
+                &BoardAction::Create {
+                    name: "Large board".into(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     for i in 0..64 {
         store
-            .board(&cmd(BoardAction::CreateChannel {
-                path: format!("channel-{i}").parse().unwrap(),
-            }))
+            .board(
+                &BoardCommand::new(
+                    board,
+                    &BoardAction::CreateChannel {
+                        path: format!("channel-{i}").parse().unwrap(),
+                    },
+                )
+                .unwrap(),
+            )
             .await
             .unwrap();
     }
@@ -304,9 +312,15 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
         .await
         .unwrap();
     store
-        .board(&cmd(BoardAction::CreateChannel {
-            path: "next".parse().unwrap(),
-        }))
+        .board(
+            &BoardCommand::new(
+                board,
+                &BoardAction::CreateChannel {
+                    path: "next".parse().unwrap(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     let resumed = Store::open(js).await.unwrap().board_state(board).await.unwrap();
@@ -321,14 +335,16 @@ async fn invalid_board_snapshot_replays_history_for_reads_and_commands() {
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
     let board = "brd_01jd0000000000000000000000";
-    let cmd = |action| BoardCommand {
-        board_id: board.into(),
-        action,
-    };
     let created = store
-        .board(&cmd(BoardAction::Create {
-            name: "Operations".into(),
-        }))
+        .board(
+            &BoardCommand::new(
+                board,
+                &BoardAction::Create {
+                    name: "Operations".into(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     let channel = ChannelPath {
@@ -352,9 +368,15 @@ async fn invalid_board_snapshot_replays_history_for_reads_and_commands() {
 
     assert_eq!(store.board_state(board).await.unwrap(), created.state);
     let added = store
-        .board(&cmd(BoardAction::CreateChannel {
-            path: "ops".parse().unwrap(),
-        }))
+        .board(
+            &BoardCommand::new(
+                board,
+                &BoardAction::CreateChannel {
+                    path: "ops".parse().unwrap(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(added.state.name(), Some("Operations"));

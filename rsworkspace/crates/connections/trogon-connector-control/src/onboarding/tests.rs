@@ -5,7 +5,7 @@ use crate::admin::{AdminNamespace, AllowAll, InMemoryAdminRequests};
 use crate::connections::{ConnectionDecideError, ConnectionEvent, ConnectionEvolveError, ConnectionState};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use trogon_decider::{DecisionError, Evolve as _};
+use trogon_decider::Evolve as _;
 use trogon_decider_testing::evaluate_decision;
 use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
 
@@ -223,9 +223,14 @@ impl OnboardingStore for FakeStore {
     }
 
     async fn reserve_connection(&self, command: ReserveConnection) -> Result<u64, Self::Error> {
-        let parent = command.0.resource_parent.as_option().cloned().unwrap_or_default();
+        let parent = command
+            .as_ref()
+            .resource_parent
+            .as_option()
+            .cloned()
+            .unwrap_or_default();
         let id = command
-            .0
+            .as_ref()
             .connection_id
             .as_option()
             .map(|id| id.value.clone())
@@ -240,15 +245,8 @@ impl OnboardingStore for FakeStore {
     }
 
     async fn update_connection(&self, command: UpdateConnection, _expected_revision: u64) -> Result<u64, Self::Error> {
-        let (parent, id) = match &command {
-            UpdateConnection::Activate(command) => (&command.resource_parent, &command.connection_id),
-            UpdateConnection::CompleteReconnect(command) => (&command.resource_parent, &command.connection_id),
-            UpdateConnection::ReplaceBindings(command) => (&command.resource_parent, &command.connection_id),
-            UpdateConnection::Revoke(command) => (&command.resource_parent, &command.connection_id),
-            UpdateConnection::Abort(command) => (&command.resource_parent, &command.connection_id),
-        };
-        let parent = parent.as_option().cloned().unwrap_or_default();
-        let id = id.as_option().map(|id| id.value.clone()).unwrap_or_default();
+        let (parent, id) = command.target();
+        let id = id.value.clone();
         let key = (format!("{parent:?}"), id);
         let mut connections = self.connections.lock().expect("lock");
         let (connection, revision) = connections.get_mut(&key).expect("connection");
@@ -868,8 +866,8 @@ async fn a_member_cannot_provision_another_members_personal_connection() {
 }
 
 #[test]
-fn missing_authorization_is_rejected_on_activation_and_invalid_on_replay() {
-    let reserve = ReserveConnection(connections_v1::ReserveConnection {
+fn missing_authorization_is_rejected_at_construction_and_on_replay() {
+    let reserve = ReserveConnection::try_from(connections_v1::ReserveConnection {
         connection_id: types::ConnectionId {
             value: "connection".into(),
         }
@@ -883,7 +881,8 @@ fn missing_authorization_is_rejected_on_activation_and_invalid_on_replay() {
         connector_release_ref: release_ref(&release()).into(),
         resource_parent: project_parent("project").into(),
         ..Default::default()
-    });
+    })
+    .expect("valid command");
     let (pending, _) = evaluate_decision(ConnectionState::default(), &reserve).expect("reserved");
     let configuration = committed_configuration(connections_v1::ConnectionConfiguration {
         authentication: connections_v1::Authentication {
@@ -893,14 +892,16 @@ fn missing_authorization_is_rejected_on_activation_and_invalid_on_replay() {
         ..Default::default()
     })
     .expect("configuration");
-    let command = UpdateConnection::Activate(connections_v1::ActivateConnection {
+    let activation = UpdateConnection::try_from(connections_v1::ActivateConnection {
+        connection_id: types::ConnectionId {
+            value: "connection".into(),
+        }
+        .into(),
+        resource_parent: project_parent("project").into(),
         configuration: configuration.clone().into(),
         ..Default::default()
     });
-    assert!(matches!(
-        evaluate_decision(pending.clone(), &command),
-        Err(DecisionError::Rejected(ConnectionDecideError::MissingAuthorization))
-    ));
+    assert!(matches!(activation, Err(ConnectionDecideError::MissingAuthorization)));
     let event = ConnectionEvent(connections_v1::ConnectionEvent {
         event: Some(connections_v1::connection_event::Event::Activated(Box::new(
             connections_v1::ConnectionActivated {

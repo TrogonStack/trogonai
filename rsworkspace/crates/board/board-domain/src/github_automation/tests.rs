@@ -120,7 +120,7 @@ fn run(
     intent: AutomationIntent,
     expected: Result<Vec<GitHubAutomationEvent>, GitHubAutomationError>,
 ) -> Result<(GitHubAutomationState, Vec<GitHubAutomationEvent>), GitHubAutomationError> {
-    let command = GitHubAutomationCommand::new("board-1", intent);
+    let command = GitHubAutomationCommand::new("board-1", intent)?;
     let case = TestCase::<GitHubAutomationCommand>::new()
         .given_state(state.clone())
         .when(command);
@@ -145,16 +145,17 @@ fn a_malformed_rule_is_rejected_on_replay_and_on_save() {
         GitHubAutomationState::default().evolve(&GitHubAutomationEvent::RuleSaved(invalid.clone())),
         Err(error.clone()),
     );
-    TestCase::<GitHubAutomationCommand>::new()
-        .given_no_history()
-        .when(GitHubAutomationCommand::new(
+    assert_eq!(
+        GitHubAutomationCommand::new(
             "board-1",
             AutomationIntent::SaveRule(SaveRule {
                 expected_revision: 0,
                 rule: invalid,
             }),
-        ))
-        .then_error(error);
+        )
+        .unwrap_err(),
+        error
+    );
 }
 
 fn observed_state() -> GitHubAutomationState {

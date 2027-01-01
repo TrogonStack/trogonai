@@ -150,15 +150,32 @@ impl GitHubAutomationState {
     }
 
     pub fn approved_reviewers(&self, pull: &str, head_sha: &str) -> BTreeSet<String> {
+        self.approvals(pull, head_sha, None)
+            .map(|review| review.reviewer.clone())
+            .collect()
+    }
+
+    pub(super) fn approvals<'a>(
+        &'a self,
+        pull: &str,
+        head_sha: &'a str,
+        incoming: Option<&'a ReviewFact>,
+    ) -> impl Iterator<Item = &'a ReviewFact> {
+        let incoming = incoming.filter(|review| self.should_record_review(pull, review));
         self.reviews
             .get(pull)
             .into_iter()
             .flat_map(|reviews| reviews.values())
-            .filter(|review| {
+            .filter(move |review| incoming.is_none_or(|new| new.reviewer != review.reviewer))
+            .chain(incoming)
+            .filter(move |review| {
                 !review.bot && review.state == ReviewState::Approved && review.commit_id.as_deref() == Some(head_sha)
             })
-            .map(|review| review.reviewer.clone())
-            .collect()
+    }
+
+    fn should_record_review(&self, pull: &str, review: &ReviewFact) -> bool {
+        self.review(pull, &review.reviewer)
+            .is_none_or(|current| review.submitted_at >= current.submitted_at)
     }
 }
 
@@ -192,12 +209,11 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
                 }
             }
             GitHubAutomationEvent::ReviewObserved { pull, review } => {
-                let reviews = next.reviews.entry(pull.clone()).or_default();
-                if reviews
-                    .get(&review.reviewer)
-                    .is_none_or(|current| review.submitted_at >= current.submitted_at)
-                {
-                    reviews.insert(review.reviewer.clone(), review.clone());
+                if next.should_record_review(pull, review) {
+                    next.reviews
+                        .entry(pull.clone())
+                        .or_default()
+                        .insert(review.reviewer.clone(), review.clone());
                 }
             }
             GitHubAutomationEvent::VerificationPendingRecorded(pending) => {

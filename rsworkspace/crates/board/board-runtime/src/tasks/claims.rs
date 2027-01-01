@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
     task_claim::{ClaimError, OpenTaskClaim, TaskClaimCommand, TaskClaimState},
-    thread::{ThreadAction, ThreadCommand, ThreadError},
+    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadWrite},
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -212,14 +212,11 @@ impl TaskQueue<'_> {
     }
 
     pub(super) async fn open_claim(&self, board: &str, id: &str, req: &ClaimNext, mode: Opening) -> Result<bool> {
-        let command = OpenTaskClaim {
-            subject_id: id.into(),
-            request: opening(req),
-            candidate: match mode {
-                Opening::FirstPin(pin) => Some(pin),
-                Opening::Existing => None,
-            },
+        let candidate = match mode {
+            Opening::FirstPin(pin) => Some(pin),
+            Opening::Existing => None,
         };
+        let command = OpenTaskClaim::new(id.into(), opening(req), candidate)?;
         let adapter = self.store.aggregate(board, Family::TaskClaim)?;
         match CommandExecution::new(&adapter, &command)
             .with_headers(Headers::from_entries([("board", board)])?)
@@ -231,7 +228,7 @@ impl TaskQueue<'_> {
                 state: TaskClaimState::Won(winner),
                 ..
             })) => {
-                ensure!(winner.request == command.request, ClaimError::KeyConflict);
+                ensure!(command.matches_request(&winner), ClaimError::KeyConflict);
                 Ok(true)
             }
             Err(error) => {
@@ -388,7 +385,8 @@ impl TaskQueue<'_> {
             }
             let target = if denied
                 || matches!(
-                    seen.state.decide(&command),
+                    seen.state
+                        .decide(&ThreadWrite::new(&command, self.store.live_run_details)?),
                     Err(ThreadError::Locked | ThreadError::WorkloadRequired | ThreadError::Task(_))
                 ) {
                 &close

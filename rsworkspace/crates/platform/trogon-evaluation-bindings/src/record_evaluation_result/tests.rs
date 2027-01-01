@@ -39,7 +39,7 @@ fn passes_findings_coverage_and_judge_session_ref_through_to_the_event() {
     proto.judge_session_ref = session_position("session-judge", 3).into();
 
     let command =
-        RecordEvaluationResult::new(proto.clone(), evidence(surface(&["instructions", "tools"], &[]))).unwrap();
+        RecordEvaluationResult::new(proto.clone(), &evidence(surface(&["instructions", "tools"], &[]))).unwrap();
 
     let expected = recorded_from(&proto);
     let Some(v1::__buffa::oneof::evaluation_binding_event::Event::EvaluationResultRecorded(recorded)) =
@@ -70,18 +70,20 @@ fn a_listed_path_covers_its_subtree() {
 
 #[test]
 fn a_listed_path_does_not_cover_a_sibling_sharing_its_prefix() {
-    TestCase::<RecordEvaluationResult>::new()
-        .given([bound()])
-        .when(clear(vec![settings_finding("toolset")], &["tools"]))
-        .then_error(EvaluationBindingDecideError::FindingOutsideEditableSurface);
+    let command = record_proto("result-1", vec![settings_finding("toolset")]);
+    assert_eq!(
+        RecordEvaluationResult::new(command, &evidence(surface(&["tools"], &[]))).unwrap_err(),
+        RecordEvaluationResultInputError::FindingOutsideEditableSurface
+    );
 }
 
 #[test]
 fn a_listed_path_does_not_cover_its_parent() {
-    TestCase::<RecordEvaluationResult>::new()
-        .given([bound()])
-        .when(clear(vec![settings_finding("tools")], &["tools.search"]))
-        .then_error(EvaluationBindingDecideError::FindingOutsideEditableSurface);
+    let command = record_proto("result-1", vec![settings_finding("tools")]);
+    assert_eq!(
+        RecordEvaluationResult::new(command, &evidence(surface(&["tools.search"], &[]))).unwrap_err(),
+        RecordEvaluationResultInputError::FindingOutsideEditableSurface
+    );
 }
 
 #[test]
@@ -102,67 +104,64 @@ fn records_a_platform_component_finding_listed_on_the_surface() {
 
 #[test]
 fn refuses_a_platform_component_finding_missing_from_the_surface() {
-    TestCase::<RecordEvaluationResult>::new()
-        .given([bound()])
-        .when(record_command(
-            "result-1",
-            vec![component_finding(PlatformComponent::default())],
-            evidence(surface(&["instructions"], &[])),
-        ))
-        .then_error(EvaluationBindingDecideError::FindingOutsideEditableSurface);
+    let command = record_proto("result-1", vec![component_finding(PlatformComponent::default())]);
+    assert_eq!(
+        RecordEvaluationResult::new(command, &evidence(surface(&["instructions"], &[]))).unwrap_err(),
+        RecordEvaluationResultInputError::FindingOutsideEditableSurface
+    );
 }
 
 #[test]
 fn refuses_findings_when_the_implementation_opts_out_of_candidates() {
-    TestCase::<RecordEvaluationResult>::new()
-        .given([bound()])
-        .when(record_command(
-            "result-1",
-            vec![settings_finding("instructions")],
-            evidence(Default::default()),
-        ))
-        .then_error(EvaluationBindingDecideError::FindingOutsideEditableSurface);
+    let command = record_proto("result-1", vec![settings_finding("instructions")]);
+    assert_eq!(
+        RecordEvaluationResult::new(command, &evidence(Default::default())).unwrap_err(),
+        RecordEvaluationResultInputError::FindingOutsideEditableSurface
+    );
 }
 
 #[test]
 fn refuses_when_any_one_finding_is_outside_the_surface() {
-    TestCase::<RecordEvaluationResult>::new()
-        .given([bound()])
-        .when(clear(
-            vec![settings_finding("instructions"), settings_finding("secrets")],
-            &["instructions"],
-        ))
-        .then_error(EvaluationBindingDecideError::FindingOutsideEditableSurface);
+    let command = record_proto(
+        "result-1",
+        vec![settings_finding("instructions"), settings_finding("secrets")],
+    );
+    assert_eq!(
+        RecordEvaluationResult::new(command, &evidence(surface(&["instructions"], &[]))).unwrap_err(),
+        RecordEvaluationResultInputError::FindingOutsideEditableSurface
+    );
 }
 
 #[test]
 fn refuses_findings_that_match_the_withheld_vocabulary() {
-    TestCase::<RecordEvaluationResult>::new()
-        .given([bound()])
-        .when(record_command(
-            "result-1",
-            vec![settings_finding("instructions")],
-            FindingEvidence {
+    let command = record_proto("result-1", vec![settings_finding("instructions")]);
+    assert_eq!(
+        RecordEvaluationResult::new(
+            command,
+            &FindingEvidence {
                 editable_surface: surface(&["instructions"], &[]),
                 withheld_vocabulary: WithheldVocabularyScreen::Matched,
-            },
-        ))
-        .then_error(EvaluationBindingDecideError::FindingMatchesWithheldVocabulary);
+            }
+        )
+        .unwrap_err(),
+        RecordEvaluationResultInputError::FindingMatchesWithheldVocabulary
+    );
 }
 
 #[test]
 fn reports_the_surface_before_the_vocabulary() {
-    TestCase::<RecordEvaluationResult>::new()
-        .given([bound()])
-        .when(record_command(
-            "result-1",
-            vec![settings_finding("secrets")],
-            FindingEvidence {
+    let command = record_proto("result-1", vec![settings_finding("secrets")]);
+    assert_eq!(
+        RecordEvaluationResult::new(
+            command,
+            &FindingEvidence {
                 editable_surface: surface(&["instructions"], &[]),
                 withheld_vocabulary: WithheldVocabularyScreen::Matched,
-            },
-        ))
-        .then_error(EvaluationBindingDecideError::FindingOutsideEditableSurface);
+            }
+        )
+        .unwrap_err(),
+        RecordEvaluationResultInputError::FindingOutsideEditableSurface
+    );
 }
 
 #[test]
@@ -222,7 +221,13 @@ fn refuses_a_binding_that_is_unbound() {
 #[test]
 fn rejects_commands_that_miss_required_fields() {
     let evidence = || evidence(Default::default());
-    let field = |proto: v1::RecordEvaluationResult| RecordEvaluationResult::new(proto, evidence()).unwrap_err().field;
+    let field = |proto: v1::RecordEvaluationResult| {
+        let error = RecordEvaluationResult::new(proto, &evidence()).unwrap_err();
+        let RecordEvaluationResultInputError::Invalid(error) = error else {
+            panic!("expected invalid field, got {error:?}");
+        };
+        error.field
+    };
     let base = || record_proto("result-1", vec![]);
 
     let mut p = base();
@@ -274,17 +279,17 @@ fn targets_the_binding_stream_and_requires_it_to_exist_unchanged() {
 
 #[test]
 fn refusals_display_the_fault_messages_without_naming_a_term_or_rubric() {
+    assert_eq!(
+        EvaluationBindingDecideError::ResultAlreadyRecorded.to_string(),
+        "The evaluation result has already been recorded."
+    );
     let messages = [
         (
-            EvaluationBindingDecideError::ResultAlreadyRecorded,
-            "The evaluation result has already been recorded.",
-        ),
-        (
-            EvaluationBindingDecideError::FindingOutsideEditableSurface,
+            RecordEvaluationResultInputError::FindingOutsideEditableSurface,
             "A finding names a surface the evaluated revision does not allow a candidate to edit.",
         ),
         (
-            EvaluationBindingDecideError::FindingMatchesWithheldVocabulary,
+            RecordEvaluationResultInputError::FindingMatchesWithheldVocabulary,
             "A finding matches vocabulary its rubric version withholds.",
         ),
     ];

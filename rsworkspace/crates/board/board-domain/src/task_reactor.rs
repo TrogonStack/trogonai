@@ -9,9 +9,25 @@ pub struct TaskReactor(TaskReactorStateSnapshot);
 impl StateSnapshot for TaskReactor {
     type Payload = TaskReactorStateSnapshot;
 }
-fn can_plan(settled: u64, plan: &ReactionPlanned) -> bool {
-    plan.timer == Some(true)
-        || (plan.source_sequence > settled && (plan.has_more_targets != Some(true) || !plan.targets.is_empty()))
+fn valid_continuation(plan: &ReactionPlanned) -> bool {
+    plan.timer == Some(true) || plan.has_more_targets != Some(true) || !plan.targets.is_empty()
+}
+
+fn advances(settled: u64, plan: &ReactionPlanned) -> bool {
+    plan.timer == Some(true) || plan.source_sequence > settled
+}
+
+impl TaskReactor {
+    fn accepts(&self, event: &Event) -> Result<(), StaleReactionError> {
+        let state = &self.0;
+        match (state.pending.as_option(), event) {
+            (None, Event::Imported(_)) if state.initialized != Some(true) && state.settled == 0 => Ok(()),
+            (None, Event::Checkpoint(cursor)) if cursor.source_sequence > state.settled => Ok(()),
+            (None, Event::Planned(plan)) if advances(state.settled, plan) => Ok(()),
+            (Some(plan), Event::Settled(done)) if plan.source_sequence == done.source_sequence => Ok(()),
+            _ => Err(StaleReactionError),
+        }
+    }
 }
 
 impl TryFrom<TaskReactorStateSnapshot> for TaskReactor {
@@ -21,7 +37,7 @@ impl TryFrom<TaskReactorStateSnapshot> for TaskReactor {
         if value
             .pending
             .as_option()
-            .is_some_and(|plan| !can_plan(value.settled, plan))
+            .is_some_and(|plan| !valid_continuation(plan) || !advances(value.settled, plan))
         {
             return Err(StaleReactionError);
         }
@@ -42,44 +58,37 @@ impl Evolve<TaskReactorEvent> for TaskReactor {
     type Error = StaleReactionError;
     fn evolve(self, event: &TaskReactorEvent) -> Result<Self, StaleReactionError> {
         let mut state = self;
-        match event.event.as_ref() {
-            Some(Event::Imported(cursor))
-                if state.0.initialized != Some(true) && state.0.settled == 0 && !state.0.pending.is_set() =>
-            {
+        let event = event.event.as_ref().ok_or(StaleReactionError)?;
+        state.accepts(event)?;
+        match event {
+            Event::Imported(cursor) => {
                 state.0.settled = cursor.source_sequence;
                 state.0.resume_after = Default::default();
             }
-            Some(Event::Checkpoint(cursor))
-                if !state.0.pending.is_set() && cursor.source_sequence > state.0.settled =>
-            {
+            Event::Checkpoint(cursor) => {
                 state.0.settled = cursor.source_sequence;
                 state.0.resume_after = Default::default();
             }
-            Some(Event::Planned(plan)) if !state.0.pending.is_set() && can_plan(state.0.settled, plan) => {
+            Event::Planned(plan) => {
+                if !valid_continuation(plan) {
+                    return Err(StaleReactionError);
+                }
                 state.0.pending = plan.as_ref().clone().into();
             }
-            Some(Event::Settled(done))
-                if state
-                    .0
-                    .pending
-                    .as_option()
-                    .is_some_and(|p| p.source_sequence == done.source_sequence) =>
-            {
-                if let Some(plan) = state.0.pending.as_option()
-                    && plan.timer != Some(true)
-                {
+            Event::Settled(done) => {
+                let mut plan = std::mem::take(&mut state.0.pending)
+                    .into_option()
+                    .ok_or(StaleReactionError)?;
+                if plan.timer != Some(true) {
                     if plan.has_more_targets == Some(true) {
-                        let last = plan.targets.last().ok_or(StaleReactionError)?;
-                        state.0.resume_after = last.clone().into();
+                        state.0.resume_after = plan.targets.pop().ok_or(StaleReactionError)?.into();
                         state.0.settled = done.source_sequence.checked_sub(1).ok_or(StaleReactionError)?;
                     } else {
                         state.0.resume_after = Default::default();
                         state.0.settled = done.source_sequence;
                     }
                 }
-                state.0.pending = Default::default();
             }
-            _ => return Err(StaleReactionError),
         }
         state.0.initialized = Some(true);
         Ok(state)
@@ -94,7 +103,19 @@ impl Terminal for TaskReactor {
     }
 }
 
-pub struct React(pub Event);
+pub struct React(Event);
+
+impl React {
+    pub fn new(event: Event) -> Result<Self, StaleReactionError> {
+        if let Event::Planned(plan) = &event
+            && !valid_continuation(plan)
+        {
+            return Err(StaleReactionError);
+        }
+        Ok(Self(event))
+    }
+}
+
 impl Decider for React {
     type StreamId = str;
     type State = TaskReactor;
@@ -105,12 +126,10 @@ impl Decider for React {
         "reactor"
     }
     fn decide(state: Active<TaskReactor>, command: &Self) -> Result<Decision<Self>, StaleReactionError> {
-        let state = state.into_state();
-        let event = TaskReactorEvent {
+        state.accepts(&command.0)?;
+        Ok(Decision::event(TaskReactorEvent {
             event: Some(command.0.clone()),
-        };
-        state.clone().evolve(&event)?;
-        Ok(Decision::event(event))
+        }))
     }
 }
 

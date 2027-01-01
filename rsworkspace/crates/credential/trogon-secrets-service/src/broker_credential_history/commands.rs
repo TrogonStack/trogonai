@@ -1,4 +1,3 @@
-use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CleanupObligationKind, ConnectionHealthReason, CredentialOperationId, CredentialResourceParent,
@@ -7,18 +6,19 @@ use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
 use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
 use trogonai_secrets_credentials_proto::v1alpha1::{
-    CredentialCleanupDebtRecorded, CredentialInvalidated, CredentialKind, CredentialLifecycle, CredentialPurpose,
-    CredentialRefreshCommitted, CredentialRefreshDispatched, CredentialRefreshOutcomeUnknown,
-    CredentialRefreshRejected, CredentialRevoked, CredentialTokenSetPromoted, RefreshRejectionReason, RefreshTrigger,
-    TokenBundle,
+    CommitRefresh, CredentialCleanupDebtRecorded, CredentialInvalidated, CredentialKind, CredentialLifecycle,
+    CredentialPurpose, CredentialRefreshCommitted, CredentialRefreshDispatched, CredentialRefreshOutcomeUnknown,
+    CredentialRefreshRejected, CredentialRevoked, CredentialTokenSetPromoted, DispatchRefresh, InvalidateCredential,
+    PromoteTokenBundle, RecordCredentialCleanupDebt, RecordRefreshOutcomeUnknown, RedispatchEvidence,
+    RefreshRejectionReason, RefreshTrigger, RejectRefresh, RevokeCredential, TokenBundle,
 };
 
 use super::codec::CredentialHistoryEvent;
 use super::error::CredentialHistoryCommandError;
 use super::state::{
-    CredentialHistoryState, authority_is_narrower, has_successor_version, is_valid_resource_parent,
-    is_valid_secret_ref, valid_sender_expiry,
+    CredentialHistoryState, authority_is_narrower, has_successor_version, is_valid_secret_ref, valid_sender_expiry,
 };
+use super::store::credential_history_stream_id;
 
 fn missing_field() -> CredentialHistoryCommandError {
     CredentialHistoryCommandError::MissingField
@@ -43,14 +43,16 @@ fn require_secret_ref(secret_ref: Option<&SecretRef>) -> Result<&SecretRef, Cred
     Ok(secret_ref)
 }
 
-fn require_resource_parent(
+fn command_stream(
+    expected_parent: &CredentialResourceParent,
     parent: Option<&CredentialResourceParent>,
-) -> Result<&CredentialResourceParent, CredentialHistoryCommandError> {
+    secret: Option<&SecretRef>,
+) -> Result<String, CredentialHistoryCommandError> {
     let parent = parent.ok_or_else(missing_field)?;
-    if !is_valid_resource_parent(parent) {
-        return Err(invalid("resource_parent is not a project or platform container"));
+    if parent != expected_parent {
+        return Err(CredentialHistoryCommandError::ScopeMismatch);
     }
-    Ok(parent)
+    credential_history_stream_id(parent, secret.ok_or_else(missing_field)?).map_err(|error| invalid(error.to_string()))
 }
 
 fn require_project_parent(
@@ -140,14 +142,19 @@ fn require_token_bundle<'a>(
 }
 
 fn promoted_event(
-    command: &trogonai_secrets_credentials_proto::v1alpha1::PromoteTokenBundle,
-) -> Result<CredentialTokenSetPromoted, CredentialHistoryCommandError> {
-    let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
+    parent: &CredentialResourceParent,
+    command: PromoteTokenBundle,
+) -> Result<(String, CredentialTokenSetPromoted), CredentialHistoryCommandError> {
+    let stream_id = command_stream(
+        parent,
+        command.resource_parent.as_option(),
+        command.secret_ref.as_option(),
+    )?;
+    let secret_ref = &*command.secret_ref;
     let staged_secret_ref = require_secret_ref(command.staged_secret_ref.as_option())?;
     if staged_secret_ref == secret_ref {
         return Err(invalid("staged and live SecretRefs must differ"));
     }
-    let parent = require_resource_parent(command.resource_parent.as_option())?;
     let project = require_project_parent(parent)?;
     let connection_id = command.connection_id.as_option().ok_or_else(missing_field)?;
     if connection_id.value.is_empty() {
@@ -176,23 +183,39 @@ fn promoted_event(
     {
         return Err(CredentialHistoryCommandError::ScopeMismatch);
     }
-    Ok(CredentialTokenSetPromoted {
-        secret_ref: command.secret_ref.clone(),
-        connection_id: command.connection_id.clone(),
-        attempt_ref: command.attempt_ref.clone(),
-        staged_secret_ref: command.staged_secret_ref.clone(),
-        bundle_generation: command.bundle_generation,
-        bundle: command.bundle.clone(),
-        resource_parent: command.resource_parent.clone(),
-        promotion_protection: command.promotion_protection.clone(),
-    })
+    Ok((
+        stream_id,
+        CredentialTokenSetPromoted {
+            secret_ref: command.secret_ref,
+            connection_id: command.connection_id,
+            attempt_ref: command.attempt_ref,
+            staged_secret_ref: command.staged_secret_ref,
+            bundle_generation: command.bundle_generation,
+            bundle: command.bundle,
+            resource_parent: command.resource_parent,
+            promotion_protection: command.promotion_protection,
+        },
+    ))
 }
 
 /// Establishes a freshly promoted live token set at generation 1.
 #[derive(Clone, Debug)]
 pub struct PromoteTokenSet {
-    pub stream_id: String,
-    pub command: trogonai_secrets_credentials_proto::v1alpha1::PromoteTokenBundle,
+    stream_id: String,
+    event: CredentialTokenSetPromoted,
+}
+
+impl PromoteTokenSet {
+    pub fn new(
+        parent: &CredentialResourceParent,
+        command: PromoteTokenBundle,
+    ) -> Result<Self, CredentialHistoryCommandError> {
+        if command.bundle_generation != 1 {
+            return Err(invalid("a fresh live token set starts at generation 1"));
+        }
+        let (stream_id, event) = promoted_event(parent, command)?;
+        Ok(Self { stream_id, event })
+    }
 }
 
 impl Decider for PromoteTokenSet {
@@ -211,18 +234,25 @@ impl Decider for PromoteTokenSet {
         if state.present().is_some() {
             return Err(CredentialHistoryCommandError::AlreadyExists);
         }
-        if command.command.bundle_generation != 1 {
-            return Err(invalid("a fresh live token set starts at generation 1"));
-        }
-        Ok(Decision::event(promoted_event(&command.command)?))
+        Ok(Decision::event(command.event.clone()))
     }
 }
 
 /// Promotes a reconnect bundle over an existing live token set.
 #[derive(Clone, Debug)]
 pub struct ReconnectTokenSet {
-    pub stream_id: String,
-    pub command: trogonai_secrets_credentials_proto::v1alpha1::PromoteTokenBundle,
+    stream_id: String,
+    event: CredentialTokenSetPromoted,
+}
+
+impl ReconnectTokenSet {
+    pub fn new(
+        parent: &CredentialResourceParent,
+        command: PromoteTokenBundle,
+    ) -> Result<Self, CredentialHistoryCommandError> {
+        let (stream_id, event) = promoted_event(parent, command)?;
+        Ok(Self { stream_id, event })
+    }
 }
 
 impl Decider for ReconnectTokenSet {
@@ -239,11 +269,7 @@ impl Decider for ReconnectTokenSet {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
-        require_scope(
-            current,
-            require_secret_ref(command.command.secret_ref.as_option())?,
-            require_resource_parent(command.command.resource_parent.as_option())?,
-        )?;
+        require_scope(current, &command.event.secret_ref, &command.event.resource_parent)?;
         require_reconnectable(current)?;
         if current.unsettled_refresh.is_set() {
             return Err(CredentialHistoryCommandError::RefreshPending);
@@ -253,18 +279,62 @@ impl Decider for ReconnectTokenSet {
             .unwrap_or_default()
             .checked_add(1)
             .ok_or_else(|| invalid("bundle generation is exhausted"))?;
-        if command.command.bundle_generation != next_generation {
+        if command.event.bundle_generation != next_generation {
             return Err(CredentialHistoryCommandError::GenerationMismatch);
         }
-        Ok(Decision::event(promoted_event(&command.command)?))
+        Ok(Decision::event(command.event.clone()))
     }
 }
 
 /// Records the write-ahead refresh dispatch.
 #[derive(Clone, Debug)]
 pub struct DispatchRefreshCommand {
-    pub stream_id: String,
-    pub command: trogonai_secrets_credentials_proto::v1alpha1::DispatchRefresh,
+    stream_id: String,
+    command: DispatchRefresh,
+}
+
+impl DispatchRefreshCommand {
+    pub fn new(
+        parent: &CredentialResourceParent,
+        command: DispatchRefresh,
+    ) -> Result<Self, CredentialHistoryCommandError> {
+        let stream_id = command_stream(
+            parent,
+            command.resource_parent.as_option(),
+            command.secret_ref.as_option(),
+        )?;
+        require_operation_id(command.operation_id.as_option())?;
+        if command.expected_bundle_generation == 0 || command.fence == 0 {
+            return Err(invalid("refresh generation and fence must be positive"));
+        }
+        let trigger = command
+            .trigger
+            .as_known()
+            .filter(|trigger| *trigger != RefreshTrigger::Unspecified)
+            .ok_or_else(|| invalid("refresh trigger is unspecified"))?;
+        let redispatch = command.redispatch.as_option();
+        if (trigger == RefreshTrigger::Recovery) != redispatch.is_some() {
+            return Err(invalid("redispatch is present exactly for a recovery trigger"));
+        }
+        let sender_expires_at = command.sender_expires_at.as_option().ok_or_else(missing_field)?;
+        if !valid_sender_expiry(sender_expires_at) {
+            return Err(invalid("sender expiry is invalid"));
+        }
+        if let Some(redispatch) = redispatch {
+            if redispatch
+                .evidence
+                .as_known()
+                .is_none_or(|evidence| evidence == RedispatchEvidence::Unspecified)
+            {
+                return Err(invalid("redispatch evidence is unspecified"));
+            }
+            require_operation_id(redispatch.superseded_operation_id.as_option())?;
+            if redispatch.superseded_operation_id == command.operation_id {
+                return Err(CredentialHistoryCommandError::AlreadyApplied);
+            }
+        }
+        Ok(Self { stream_id, command })
+    }
 }
 
 impl Decider for DispatchRefreshCommand {
@@ -281,26 +351,8 @@ impl Decider for DispatchRefreshCommand {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
-        let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
-        let parent = require_resource_parent(command.resource_parent.as_option())?;
-        let operation_id = require_operation_id(command.operation_id.as_option())?;
-        if command.expected_bundle_generation == 0 || command.fence == 0 {
-            return Err(invalid("refresh generation and fence must be positive"));
-        }
-        let trigger = command
-            .trigger
-            .as_known()
-            .ok_or_else(|| invalid("refresh trigger is unspecified"))?;
-        let redispatch = command.redispatch.as_option();
-        if (trigger == RefreshTrigger::Recovery) != redispatch.is_some() {
-            return Err(invalid("redispatch is present exactly for a recovery trigger"));
-        }
-        let sender_expires_at = command.sender_expires_at.as_option().ok_or_else(missing_field)?;
-        if !valid_sender_expiry(sender_expires_at) {
-            return Err(invalid("sender expiry is invalid"));
-        }
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
-        require_scope(current, secret_ref, parent)?;
+        require_scope(current, &command.secret_ref, &command.resource_parent)?;
         require_active_live(current)?;
         if command.expected_bundle_generation != current.bundle_generation.unwrap_or_default() {
             return Err(CredentialHistoryCommandError::GenerationMismatch);
@@ -308,31 +360,15 @@ impl Decider for DispatchRefreshCommand {
         if command.fence <= current.last_fence.unwrap_or_default() {
             return Err(CredentialHistoryCommandError::StaleFence);
         }
-        match current.unsettled_refresh.as_option() {
-            Some(unsettled) => {
-                if trigger != RefreshTrigger::Recovery || !unsettled.outcome_unknown {
-                    return Err(CredentialHistoryCommandError::RefreshPending);
-                }
-                let redispatch = redispatch.ok_or_else(missing_field)?;
-                let evidence = redispatch
-                    .evidence
-                    .as_known()
-                    .ok_or_else(|| invalid("redispatch evidence is unspecified"))?;
-                if evidence == trogonai_secrets_credentials_proto::v1alpha1::RedispatchEvidence::Unspecified {
-                    return Err(invalid("redispatch evidence is unspecified"));
-                }
-                if redispatch.superseded_operation_id.as_option() != unsettled.operation_id.as_option() {
-                    return Err(CredentialHistoryCommandError::OperationMismatch);
-                }
-                if redispatch.superseded_operation_id.as_option() == Some(operation_id) {
-                    return Err(CredentialHistoryCommandError::AlreadyApplied);
-                }
-            }
-            None => {
-                if trigger == RefreshTrigger::Recovery {
+        match (current.unsettled_refresh.as_option(), command.redispatch.as_option()) {
+            (Some(unsettled), Some(redispatch)) if unsettled.outcome_unknown => {
+                if redispatch.superseded_operation_id != unsettled.operation_id {
                     return Err(CredentialHistoryCommandError::OperationMismatch);
                 }
             }
+            (Some(_), _) => return Err(CredentialHistoryCommandError::RefreshPending),
+            (None, Some(_)) => return Err(CredentialHistoryCommandError::OperationMismatch),
+            (None, None) => {}
         }
         Ok(Decision::event(CredentialRefreshDispatched {
             secret_ref: command.secret_ref.clone(),
@@ -342,7 +378,7 @@ impl Decider for DispatchRefreshCommand {
             trigger: command.trigger,
             redispatch: command.redispatch.clone(),
             resource_parent: command.resource_parent.clone(),
-            sender_expires_at: MessageField::some(sender_expires_at.clone()),
+            sender_expires_at: command.sender_expires_at.clone(),
         }))
     }
 }
@@ -350,8 +386,31 @@ impl Decider for DispatchRefreshCommand {
 /// Settles a refresh with a committed replacement bundle.
 #[derive(Clone, Debug)]
 pub struct CommitRefreshCommand {
-    pub stream_id: String,
-    pub command: trogonai_secrets_credentials_proto::v1alpha1::CommitRefresh,
+    stream_id: String,
+    command: CommitRefresh,
+}
+
+impl CommitRefreshCommand {
+    pub fn new(
+        parent: &CredentialResourceParent,
+        command: CommitRefresh,
+    ) -> Result<Self, CredentialHistoryCommandError> {
+        let stream_id = command_stream(
+            parent,
+            command.resource_parent.as_option(),
+            command.secret_ref.as_option(),
+        )?;
+        require_operation_id(command.operation_id.as_option())?;
+        if command.bundle_generation <= 1 {
+            return Err(invalid("committed bundle generation must be greater than one"));
+        }
+        require_token_bundle(command.bundle.as_option(), &command.secret_ref)?;
+        Ok(Self { stream_id, command })
+    }
+
+    pub(super) fn intent(&self) -> &CommitRefresh {
+        &self.command
+    }
 }
 
 impl Decider for CommitRefreshCommand {
@@ -368,19 +427,13 @@ impl Decider for CommitRefreshCommand {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
-        let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
-        let parent = require_resource_parent(command.resource_parent.as_option())?;
-        let operation_id = require_operation_id(command.operation_id.as_option())?;
-        if command.bundle_generation <= 1 {
-            return Err(invalid("committed bundle generation must be greater than one"));
-        }
-        let bundle = require_token_bundle(command.bundle.as_option(), secret_ref)?;
+        let bundle = &*command.bundle;
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
-        require_scope(current, secret_ref, parent)?;
+        require_scope(current, &command.secret_ref, &command.resource_parent)?;
         require_active_live(current)?;
         match current.unsettled_refresh.as_option() {
             Some(unsettled) => {
-                if unsettled.operation_id.as_option() != Some(operation_id)
+                if unsettled.operation_id != command.operation_id
                     || unsettled.expected_bundle_generation.checked_add(1) != Some(command.bundle_generation)
                 {
                     return Err(CredentialHistoryCommandError::OperationMismatch);
@@ -424,27 +477,21 @@ impl Decider for CommitRefreshCommand {
 /// Settles a refresh with a definitive provider rejection.
 #[derive(Clone, Debug)]
 pub struct RejectRefreshCommand {
-    pub stream_id: String,
-    pub command: trogonai_secrets_credentials_proto::v1alpha1::RejectRefresh,
+    stream_id: String,
+    command: RejectRefresh,
 }
 
-impl Decider for RejectRefreshCommand {
-    type StreamId = str;
-    type State = CredentialHistoryState;
-    type Event = CredentialHistoryEvent;
-    type DecideError = CredentialHistoryCommandError;
-
-    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-
-    fn stream_id(&self) -> &Self::StreamId {
-        &self.stream_id
-    }
-
-    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let command = &command.command;
-        let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
-        let parent = require_resource_parent(command.resource_parent.as_option())?;
-        let operation_id = require_operation_id(command.operation_id.as_option())?;
+impl RejectRefreshCommand {
+    pub fn new(
+        parent: &CredentialResourceParent,
+        command: RejectRefresh,
+    ) -> Result<Self, CredentialHistoryCommandError> {
+        let stream_id = command_stream(
+            parent,
+            command.resource_parent.as_option(),
+            command.secret_ref.as_option(),
+        )?;
+        require_operation_id(command.operation_id.as_option())?;
         let reason = command
             .reason
             .as_known()
@@ -470,14 +517,32 @@ impl Decider for RejectRefreshCommand {
         {
             return Err(invalid("retry_after is only carried for a transient reason"));
         }
+        Ok(Self { stream_id, command })
+    }
+}
+
+impl Decider for RejectRefreshCommand {
+    type StreamId = str;
+    type State = CredentialHistoryState;
+    type Event = CredentialHistoryEvent;
+    type DecideError = CredentialHistoryCommandError;
+
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &Self::StreamId {
+        &self.stream_id
+    }
+
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let command = &command.command;
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
-        require_scope(current, secret_ref, parent)?;
+        require_scope(current, &command.secret_ref, &command.resource_parent)?;
         require_active_live(current)?;
         let unsettled = current
             .unsettled_refresh
             .as_option()
             .ok_or(CredentialHistoryCommandError::OperationMismatch)?;
-        if unsettled.outcome_unknown || unsettled.operation_id.as_option() != Some(operation_id) {
+        if unsettled.outcome_unknown || unsettled.operation_id != command.operation_id {
             return Err(CredentialHistoryCommandError::OperationMismatch);
         }
         let rejected = CredentialRefreshRejected {
@@ -488,7 +553,7 @@ impl Decider for RejectRefreshCommand {
             retry_after: command.retry_after.clone(),
             resource_parent: command.resource_parent.clone(),
         };
-        if reason == RefreshRejectionReason::InvalidGrant {
+        if command.reason.as_known() == Some(RefreshRejectionReason::InvalidGrant) {
             let invalidated = CredentialInvalidated {
                 secret_ref: command.secret_ref.clone(),
                 reason: ConnectionHealthReason::InvalidGrant.into(),
@@ -507,8 +572,26 @@ impl Decider for RejectRefreshCommand {
 /// Records that a dispatched refresh has no attributable outcome.
 #[derive(Clone, Debug)]
 pub struct RecordRefreshOutcomeUnknownCommand {
-    pub stream_id: String,
-    pub command: trogonai_secrets_credentials_proto::v1alpha1::RecordRefreshOutcomeUnknown,
+    stream_id: String,
+    command: RecordRefreshOutcomeUnknown,
+}
+
+impl RecordRefreshOutcomeUnknownCommand {
+    pub fn new(
+        parent: &CredentialResourceParent,
+        command: RecordRefreshOutcomeUnknown,
+    ) -> Result<Self, CredentialHistoryCommandError> {
+        let stream_id = command_stream(
+            parent,
+            command.resource_parent.as_option(),
+            command.secret_ref.as_option(),
+        )?;
+        require_operation_id(command.operation_id.as_option())?;
+        if command.expected_bundle_generation == 0 || command.fence == 0 {
+            return Err(CredentialHistoryCommandError::OperationMismatch);
+        }
+        Ok(Self { stream_id, command })
+    }
 }
 
 impl Decider for RecordRefreshOutcomeUnknownCommand {
@@ -525,22 +608,17 @@ impl Decider for RecordRefreshOutcomeUnknownCommand {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
-        let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
-        let parent = require_resource_parent(command.resource_parent.as_option())?;
-        let operation_id = require_operation_id(command.operation_id.as_option())?;
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
-        require_scope(current, secret_ref, parent)?;
+        require_scope(current, &command.secret_ref, &command.resource_parent)?;
         require_active_live(current)?;
         let unsettled = current
             .unsettled_refresh
             .as_option()
             .ok_or(CredentialHistoryCommandError::OperationMismatch)?;
-        if unsettled.operation_id.as_option() != Some(operation_id) {
+        if unsettled.operation_id != command.operation_id {
             return Err(CredentialHistoryCommandError::OperationMismatch);
         }
-        if command.expected_bundle_generation == 0
-            || command.fence == 0
-            || command.expected_bundle_generation != unsettled.expected_bundle_generation
+        if command.expected_bundle_generation != unsettled.expected_bundle_generation
             || command.fence != unsettled.fence
         {
             return Err(CredentialHistoryCommandError::OperationMismatch);
@@ -570,26 +648,22 @@ impl Decider for RecordRefreshOutcomeUnknownCommand {
 /// Invalidates a live token set for a custody-decided reason.
 #[derive(Clone, Debug)]
 pub struct InvalidateCredentialCommand {
-    pub stream_id: String,
-    pub command: trogonai_secrets_credentials_proto::v1alpha1::InvalidateCredential,
+    stream_id: String,
+    secret_ref: SecretRef,
+    resource_parent: CredentialResourceParent,
+    reason: ConnectionHealthReason,
 }
 
-impl Decider for InvalidateCredentialCommand {
-    type StreamId = str;
-    type State = CredentialHistoryState;
-    type Event = CredentialHistoryEvent;
-    type DecideError = CredentialHistoryCommandError;
-
-    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-
-    fn stream_id(&self) -> &Self::StreamId {
-        &self.stream_id
-    }
-
-    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let command = &command.command;
-        let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
-        let parent = require_resource_parent(command.resource_parent.as_option())?;
+impl InvalidateCredentialCommand {
+    pub fn new(
+        parent: &CredentialResourceParent,
+        command: InvalidateCredential,
+    ) -> Result<Self, CredentialHistoryCommandError> {
+        let stream_id = command_stream(
+            parent,
+            command.resource_parent.as_option(),
+            command.secret_ref.as_option(),
+        )?;
         let reason = command
             .reason
             .as_known()
@@ -605,8 +679,31 @@ impl Decider for InvalidateCredentialCommand {
         ) {
             return Err(invalid("invalidation reason is not a custody reason"));
         }
+        Ok(Self {
+            stream_id,
+            secret_ref: command.secret_ref.into_option().ok_or_else(missing_field)?,
+            resource_parent: command.resource_parent.into_option().ok_or_else(missing_field)?,
+            reason,
+        })
+    }
+}
+
+impl Decider for InvalidateCredentialCommand {
+    type StreamId = str;
+    type State = CredentialHistoryState;
+    type Event = CredentialHistoryEvent;
+    type DecideError = CredentialHistoryCommandError;
+
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &Self::StreamId {
+        &self.stream_id
+    }
+
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let reason = command.reason;
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
-        require_scope(current, secret_ref, parent)?;
+        require_scope(current, &command.secret_ref, &command.resource_parent)?;
         if current.kind.as_known() != Some(CredentialKind::OauthTokenSet) {
             return Err(CredentialHistoryCommandError::NotActive);
         }
@@ -638,15 +735,15 @@ impl Decider for InvalidateCredentialCommand {
             return Err(CredentialHistoryCommandError::AlreadyApplied);
         }
         let invalidated = CredentialInvalidated {
-            secret_ref: command.secret_ref.clone(),
+            secret_ref: buffa::MessageField::some(command.secret_ref.clone()),
             reason: reason.into(),
-            resource_parent: command.resource_parent.clone(),
+            resource_parent: buffa::MessageField::some(command.resource_parent.clone()),
         };
         if needs_debt {
             let debt = CredentialCleanupDebtRecorded {
-                secret_ref: command.secret_ref.clone(),
+                secret_ref: buffa::MessageField::some(command.secret_ref.clone()),
                 kind: CleanupObligationKind::ProviderRevokeResidual.into(),
-                resource_parent: command.resource_parent.clone(),
+                resource_parent: buffa::MessageField::some(command.resource_parent.clone()),
             };
             Ok(Decision::events(Events::from_first(
                 invalidated.into(),
@@ -661,8 +758,22 @@ impl Decider for InvalidateCredentialCommand {
 /// Stops refresh and resolve for a credential.
 #[derive(Clone, Debug)]
 pub struct RevokeCredentialCommand {
-    pub stream_id: String,
-    pub command: trogonai_secrets_credentials_proto::v1alpha1::RevokeCredential,
+    stream_id: String,
+    command: RevokeCredential,
+}
+
+impl RevokeCredentialCommand {
+    pub fn new(
+        parent: &CredentialResourceParent,
+        command: RevokeCredential,
+    ) -> Result<Self, CredentialHistoryCommandError> {
+        let stream_id = command_stream(
+            parent,
+            command.resource_parent.as_option(),
+            command.secret_ref.as_option(),
+        )?;
+        Ok(Self { stream_id, command })
+    }
 }
 
 impl Decider for RevokeCredentialCommand {
@@ -679,10 +790,8 @@ impl Decider for RevokeCredentialCommand {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
-        let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
-        let parent = require_resource_parent(command.resource_parent.as_option())?;
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
-        require_scope(current, secret_ref, parent)?;
+        require_scope(current, &command.secret_ref, &command.resource_parent)?;
         match current.lifecycle.as_known() {
             Some(CredentialLifecycle::Revoked) => {
                 return Err(CredentialHistoryCommandError::AlreadyApplied);
@@ -703,8 +812,41 @@ impl Decider for RevokeCredentialCommand {
 /// Records a durable cleanup obligation.
 #[derive(Clone, Debug)]
 pub struct RecordCredentialCleanupDebtCommand {
-    pub stream_id: String,
-    pub command: trogonai_secrets_credentials_proto::v1alpha1::RecordCredentialCleanupDebt,
+    stream_id: String,
+    secret_ref: SecretRef,
+    resource_parent: CredentialResourceParent,
+    kind: CleanupObligationKind,
+}
+
+impl RecordCredentialCleanupDebtCommand {
+    pub fn new(
+        parent: &CredentialResourceParent,
+        command: RecordCredentialCleanupDebt,
+    ) -> Result<Self, CredentialHistoryCommandError> {
+        let stream_id = command_stream(
+            parent,
+            command.resource_parent.as_option(),
+            command.secret_ref.as_option(),
+        )?;
+        let kind = command
+            .kind
+            .as_known()
+            .ok_or_else(|| invalid("cleanup obligation kind is unspecified"))?;
+        if !matches!(
+            kind,
+            CleanupObligationKind::ProviderRevokeResidual
+                | CleanupObligationKind::MaterialUndestroyed
+                | CleanupObligationKind::DiscardedBundle
+        ) {
+            return Err(invalid("cleanup obligation kind is not custody-owned"));
+        }
+        Ok(Self {
+            stream_id,
+            secret_ref: command.secret_ref.into_option().ok_or_else(missing_field)?,
+            resource_parent: command.resource_parent.into_option().ok_or_else(missing_field)?,
+            kind,
+        })
+    }
 }
 
 impl Decider for RecordCredentialCleanupDebtCommand {
@@ -720,23 +862,9 @@ impl Decider for RecordCredentialCleanupDebtCommand {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let command = &command.command;
-        let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
-        let parent = require_resource_parent(command.resource_parent.as_option())?;
-        let kind = command
-            .kind
-            .as_known()
-            .ok_or_else(|| invalid("cleanup obligation kind is unspecified"))?;
-        if !matches!(
-            kind,
-            CleanupObligationKind::ProviderRevokeResidual
-                | CleanupObligationKind::MaterialUndestroyed
-                | CleanupObligationKind::DiscardedBundle
-        ) {
-            return Err(invalid("cleanup obligation kind is not custody-owned"));
-        }
+        let kind = command.kind;
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
-        require_scope(current, secret_ref, parent)?;
+        require_scope(current, &command.secret_ref, &command.resource_parent)?;
         if current.lifecycle.as_known() == Some(CredentialLifecycle::Destroyed) {
             return Err(CredentialHistoryCommandError::Terminal);
         }
@@ -748,9 +876,9 @@ impl Decider for RecordCredentialCleanupDebtCommand {
             return Err(CredentialHistoryCommandError::AlreadyApplied);
         }
         Ok(Decision::event(CredentialCleanupDebtRecorded {
-            secret_ref: command.secret_ref.clone(),
+            secret_ref: buffa::MessageField::some(command.secret_ref.clone()),
             kind: kind.into(),
-            resource_parent: command.resource_parent.clone(),
+            resource_parent: buffa::MessageField::some(command.resource_parent.clone()),
         }))
     }
 }

@@ -13,10 +13,7 @@ async fn receiver_fence_races_delayed_grant_at_the_same_thread_position() {
     let board = "brd_01jd0000000000000000000000";
     let id = "thr_01jd0000000000000000000001";
     store
-        .board(&BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::Create { name: "fence".into() },
-        })
+        .board(&BoardCommand::new(board, &BoardAction::Create { name: "fence".into() }).unwrap())
         .await
         .unwrap();
     let create = ThreadCommand {
@@ -77,10 +74,7 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
     let board = "brd_01jd0000000000000000000000";
     let thread = "thr_01jd0000000000000000000001";
     store
-        .board(&BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::Create { name: "race".into() },
-        })
+        .board(&BoardCommand::new(board, &BoardAction::Create { name: "race".into() }).unwrap())
         .await
         .unwrap();
     let create = ThreadCommand {
@@ -156,10 +150,7 @@ async fn overflowing_lease_rejects_new_claims() {
     let board = "brd_01jd0000000000000000000000";
     let thread = "thr_01jd0000000000000000000001";
     store
-        .board(&BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::Create { name: "leases".into() },
-        })
+        .board(&BoardCommand::new(board, &BoardAction::Create { name: "leases".into() }).unwrap())
         .await
         .unwrap();
     store
@@ -208,12 +199,15 @@ const LONG_RETENTION: Duration = Duration::from_secs(3600);
 
 async fn board_with_tasks(store: &Store, tasks: &[&str]) -> Vec<u64> {
     store
-        .board(&BoardCommand {
-            board_id: RETENTION_BOARD.into(),
-            action: BoardAction::Create {
-                name: "retention".into(),
-            },
-        })
+        .board(
+            &BoardCommand::new(
+                RETENTION_BOARD,
+                &BoardAction::Create {
+                    name: "retention".into(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     let mut revisions = Vec::new();

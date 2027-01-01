@@ -18,8 +18,6 @@ pub enum DetachError {
     AlreadyDetached,
     #[error("service time moved backwards")]
     ClockRegression,
-    #[error("detach timestamp is outside the supported range")]
-    TimestampRange,
 }
 
 #[derive(Debug, Clone)]
@@ -29,8 +27,13 @@ pub struct Detach {
     now: DateTime<Utc>,
 }
 impl Detach {
-    pub fn new(owner: TrustedPeerOwner, attachment: AttachmentRef, now: DateTime<Utc>) -> Self {
-        Self { owner, attachment, now }
+    pub fn new(
+        owner: TrustedPeerOwner,
+        attachment: AttachmentRef,
+        now: DateTime<Utc>,
+    ) -> Result<Self, super::PeerTimeError> {
+        super::command_time::attachment_time(now, "detached_at")?;
+        Ok(Self { owner, attachment, now })
     }
     pub fn owner(&self) -> &TrustedPeerOwner {
         &self.owner
@@ -72,11 +75,6 @@ impl Decider for Detach {
 
         if state::compare_time(&previous.observed_at, command.now).is_gt() {
             return Err(DetachError::ClockRegression);
-        }
-        if !(-62_135_596_800..=253_402_300_799).contains(&command.now.timestamp())
-            || command.now.timestamp_subsec_nanos() >= 1_000_000_000
-        {
-            return Err(DetachError::TimestampRange);
         }
         Ok(Decision::event(PeerEvent {
             event: Some(

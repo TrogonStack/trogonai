@@ -87,7 +87,7 @@ where
         let authorized_at = self.live(owner, &reference, &sender)?;
         let message = match self
             .execute_message_with_builder(owner, authorized_at, |accepted_at| {
-                SendMessage::new(
+                Ok(SendMessage::new(
                     owner.clone(),
                     reference.clone(),
                     key.clone(),
@@ -97,7 +97,7 @@ where
                     binding.content().clone(),
                     reply.clone(),
                     accepted_at,
-                )
+                ))
             })
             .await
         {

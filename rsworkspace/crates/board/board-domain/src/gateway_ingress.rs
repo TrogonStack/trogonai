@@ -469,21 +469,29 @@ impl Terminal for GatewayBindingState {
 /// Binds one provider location to a Board.
 #[derive(Clone, Debug)]
 pub struct BindGatewayLocation {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub location: ProviderLocation,
-    pub board_id: String,
+    stream_id: String,
+    integration: GatewayIntegration,
+    location: ProviderLocation,
+    board_id: String,
 }
 
 impl BindGatewayLocation {
-    pub fn new(integration: GatewayIntegration, location: ProviderLocation, board_id: impl Into<String>) -> Self {
+    pub fn new(
+        integration: GatewayIntegration,
+        location: ProviderLocation,
+        board_id: impl Into<String>,
+    ) -> Result<Self, GatewayIngressError> {
+        let board_id = board_id.into();
+        if board_id.trim().is_empty() {
+            return Err(GatewayIngressError::InvalidBoard);
+        }
         let stream_id = gateway_binding_stream_id(&integration, &location);
-        Self {
+        Ok(Self {
             stream_id,
             integration,
             location,
-            board_id: board_id.into(),
-        }
+            board_id,
+        })
     }
 }
 
@@ -499,12 +507,6 @@ impl Decider for BindGatewayLocation {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.board_id.trim().is_empty() {
-            return Err(GatewayIngressError::InvalidBoard);
-        }
-        if command.stream_id != gateway_binding_stream_id(&command.integration, &command.location) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
         let integration = v1::ProviderIntegration::from(&command.integration);
         let location = v1::ProviderLocation::from(&command.location);
         if !state.matches_location(&integration, &location) {
@@ -528,21 +530,29 @@ impl Decider for BindGatewayLocation {
 /// Removes a provider location's Board binding.
 #[derive(Clone, Debug)]
 pub struct UnbindGatewayLocation {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub location: ProviderLocation,
-    pub board_id: String,
+    stream_id: String,
+    integration: GatewayIntegration,
+    location: ProviderLocation,
+    board_id: String,
 }
 
 impl UnbindGatewayLocation {
-    pub fn new(integration: GatewayIntegration, location: ProviderLocation, board_id: impl Into<String>) -> Self {
+    pub fn new(
+        integration: GatewayIntegration,
+        location: ProviderLocation,
+        board_id: impl Into<String>,
+    ) -> Result<Self, GatewayIngressError> {
+        let board_id = board_id.into();
+        if board_id.trim().is_empty() {
+            return Err(GatewayIngressError::InvalidBoard);
+        }
         let stream_id = gateway_binding_stream_id(&integration, &location);
-        Self {
+        Ok(Self {
             stream_id,
             integration,
             location,
-            board_id: board_id.into(),
-        }
+            board_id,
+        })
     }
 }
 
@@ -558,9 +568,6 @@ impl Decider for UnbindGatewayLocation {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.stream_id != gateway_binding_stream_id(&command.integration, &command.location) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
         if state.0.board_id.is_empty() {
             return Err(GatewayIngressError::NotBound);
         }
@@ -928,12 +935,12 @@ pub fn gateway_payload_sha256(payload: &[u8]) -> String {
 /// elapsed.
 #[derive(Clone, Debug)]
 pub struct RecordGatewayPoison {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub delivery: GatewayPoisonDelivery,
-    pub reason: String,
-    pub recorded_at_ms: u64,
-    pub retention: Duration,
+    stream_id: String,
+    integration: GatewayIntegration,
+    delivery: GatewayPoisonDelivery,
+    reason: String,
+    recorded_at_ms: u64,
+    retention: Duration,
 }
 
 impl RecordGatewayPoison {
@@ -943,16 +950,19 @@ impl RecordGatewayPoison {
         reason: impl Into<String>,
         recorded_at_ms: u64,
         retention: Duration,
-    ) -> Self {
+    ) -> Result<Self, GatewayIngressError> {
+        if delivery.delivery_id.trim().is_empty() || retention.is_zero() {
+            return Err(GatewayIngressError::InvalidEvent);
+        }
         let stream_id = gateway_poison_stream_id(&integration);
-        Self {
+        Ok(Self {
             stream_id,
             integration,
             delivery,
             reason: reason.into(),
             recorded_at_ms,
             retention,
-        }
+        })
     }
 
     fn expires_at_ms(&self) -> u64 {
@@ -974,12 +984,6 @@ impl Decider for RecordGatewayPoison {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
-        if command.delivery.delivery_id.trim().is_empty() || command.retention.is_zero() {
-            return Err(GatewayIngressError::InvalidEvent);
-        }
-        if command.stream_id != gateway_poison_stream_id(&command.integration) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
         if state
             .record(&command.delivery.delivery_id)
             .is_some_and(|record| !poison_record_expired(record, command.recorded_at_ms))
@@ -1031,11 +1035,11 @@ impl Decider for RecordGatewayPoison {
 /// same delivery never resolves a later one.
 #[derive(Clone, Debug)]
 pub struct DismissGatewayPoison {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub delivery_id: String,
-    pub recorded_at_ms: u64,
-    pub now_ms: u64,
+    stream_id: String,
+    integration: GatewayIntegration,
+    delivery_id: String,
+    recorded_at_ms: u64,
+    now_ms: u64,
 }
 
 impl DismissGatewayPoison {
@@ -1068,9 +1072,6 @@ impl Decider for DismissGatewayPoison {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
-        if command.stream_id != gateway_poison_stream_id(&command.integration) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
         state.check_integration(&command.integration)?;
         state.check_named_record(&command.delivery_id, command.recorded_at_ms)?;
         state.open_record(&command.delivery_id, command.now_ms)?;
@@ -1102,13 +1103,13 @@ pub enum GatewayPoisonReplayOutcome {
 /// same delivery never settles a later one.
 #[derive(Clone, Debug)]
 pub struct ReplayGatewayPoison {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub delivery_id: String,
-    pub recorded_at_ms: u64,
-    pub attempt: u64,
-    pub outcome: GatewayPoisonReplayOutcome,
-    pub now_ms: u64,
+    stream_id: String,
+    integration: GatewayIntegration,
+    delivery_id: String,
+    recorded_at_ms: u64,
+    attempt: u64,
+    outcome: GatewayPoisonReplayOutcome,
+    now_ms: u64,
 }
 
 impl ReplayGatewayPoison {
@@ -1145,9 +1146,6 @@ impl Decider for ReplayGatewayPoison {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
-        if command.stream_id != gateway_poison_stream_id(&command.integration) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
         state.check_integration(&command.integration)?;
         state.check_named_record(&command.delivery_id, command.recorded_at_ms)?;
         let record = state.open_record(&command.delivery_id, command.now_ms)?;
@@ -1186,9 +1184,9 @@ impl Decider for ReplayGatewayPoison {
 /// backlog.
 #[derive(Clone, Debug)]
 pub struct ExpireGatewayPoison {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub now_ms: u64,
+    stream_id: String,
+    integration: GatewayIntegration,
+    now_ms: u64,
 }
 
 impl ExpireGatewayPoison {
@@ -1214,9 +1212,6 @@ impl Decider for ExpireGatewayPoison {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
-        if command.stream_id != gateway_poison_stream_id(&command.integration) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
         state.check_integration(&command.integration)?;
         Events::from_vec(expired_events(state, command.now_ms, None))
             .map(Decision::events)
@@ -1228,11 +1223,11 @@ impl Decider for ExpireGatewayPoison {
 /// reads that one event directly.
 #[derive(Clone, Debug)]
 pub struct LocateGatewayPoison {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub delivery_id: String,
-    pub recorded_at_ms: u64,
-    pub event_sequence: u64,
+    stream_id: String,
+    integration: GatewayIntegration,
+    delivery_id: String,
+    recorded_at_ms: u64,
+    event_sequence: u64,
 }
 
 impl LocateGatewayPoison {
@@ -1241,14 +1236,17 @@ impl LocateGatewayPoison {
         delivery_id: impl Into<String>,
         recorded_at_ms: u64,
         event_sequence: u64,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, GatewayIngressError> {
+        if event_sequence == 0 {
+            return Err(GatewayIngressError::InvalidEvent);
+        }
+        Ok(Self {
             stream_id: gateway_poison_stream_id(&integration),
             integration,
             delivery_id: delivery_id.into(),
             recorded_at_ms,
             event_sequence,
-        }
+        })
     }
 }
 
@@ -1264,12 +1262,6 @@ impl Decider for LocateGatewayPoison {
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.stream_id != gateway_poison_stream_id(&command.integration) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
-        if command.event_sequence == 0 {
-            return Err(GatewayIngressError::InvalidEvent);
-        }
         state.check_integration(&command.integration)?;
         let record = state
             .record(&command.delivery_id)

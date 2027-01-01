@@ -27,9 +27,9 @@ pub struct ArtifactPatch {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArtifactReceipt {
-    pub key: String,
-    pub fingerprint: [u8; 32],
+struct ArtifactReceipt {
+    key: String,
+    fingerprint: [u8; 32],
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -258,18 +258,78 @@ impl trogon_decider_runtime::SnapshotType for Artifacts {
     }
 }
 
+fn stream_id(issue_id: &str) -> String {
+    format!("artifacts-{issue_id}")
+}
+
 #[derive(Clone)]
 pub struct ArtifactCommand {
-    pub stream_id: String,
-    pub issue_id: String,
-    pub new_id: String,
-    pub request: ArtifactRequest,
-    pub actor: String,
-    pub now_ms: u64,
-    pub receipt: Option<ArtifactReceipt>,
+    stream_id: String,
+    issue_id: String,
+    new_id: String,
+    request: ArtifactRequest,
+    actor: String,
+    now_ms: u64,
+    receipt: Option<ArtifactReceipt>,
 }
 
 impl ArtifactCommand {
+    pub fn new(
+        issue_id: String,
+        new_id: String,
+        request: ArtifactRequest,
+        actor: String,
+        now_ms: u64,
+        key: Option<&str>,
+    ) -> Result<Self, ArtifactError> {
+        let (edit, with_media) = match &request {
+            ArtifactRequest::WithMedia { request, .. } => (request.as_ref(), true),
+            other => (other, false),
+        };
+        match edit {
+            ArtifactRequest::WithMedia { .. } => return Err(ArtifactError::Invalid("nested artifact request")),
+            ArtifactRequest::Create(content) => {
+                validate_artifact_ids(&new_id, &issue_id)?;
+                if !with_media {
+                    validate_content(content)?;
+                }
+            }
+            ArtifactRequest::Update { patch, .. } if !with_media && patch.name.is_none() && patch.body.is_none() => {
+                return Err(ArtifactError::Invalid("empty patch"));
+            }
+            ArtifactRequest::Move { .. } | ArtifactRequest::Delete { .. } if with_media => {
+                return Err(ArtifactError::Invalid("media requires an artifact edit"));
+            }
+            _ => {}
+        }
+        let receipt = match key {
+            Some(key) => {
+                if key.trim().is_empty() || key.len() > 256 {
+                    return Err(ArtifactError::Invalid("idempotency key"));
+                }
+                Some(ArtifactReceipt {
+                    key: key.into(),
+                    fingerprint: digest::request_fingerprint(&request)
+                        .map_err(|_| ArtifactError::Invalid("request fingerprint"))?,
+                })
+            }
+            None => None,
+        };
+        Ok(Self {
+            stream_id: stream_id(&issue_id),
+            issue_id,
+            new_id,
+            request,
+            actor,
+            now_ms,
+            receipt,
+        })
+    }
+
+    pub fn actor(&self) -> &str {
+        &self.actor
+    }
+
     fn outcome(outcome: ArtifactOutcomeCase) -> ArtifactOutcome {
         ArtifactOutcome { outcome: Some(outcome) }
     }
@@ -317,7 +377,6 @@ fn create_artifact(
     now_ms: u64,
     content: &NewArtifact,
 ) -> Result<Artifact, ArtifactError> {
-    validate_artifact_ids(new_id, issue_id)?;
     let number = last_number
         .checked_add(1)
         .ok_or(ArtifactError::Invalid("number overflow"))?;
@@ -351,7 +410,7 @@ impl Decider for ArtifactCommand {
         if let Some(receipt) = &cmd.receipt
             && let Some(previous) = state.applied(&cmd.actor, &receipt.key)
         {
-            if previous.fingerprint != receipt.fingerprint.to_vec() {
+            if previous.fingerprint.as_slice() != receipt.fingerprint {
                 return Err(ArtifactError::KeyConflict);
             }
             return Err(ArtifactError::Applied {
@@ -403,9 +462,6 @@ impl Decider for ArtifactCommand {
                     .checked_add(1)
                     .ok_or(ArtifactError::Invalid("revision overflow"))?;
                 if let ArtifactRequest::Update { patch, .. } = request {
-                    if patch.name.is_none() && patch.body.is_none() && media.is_none() {
-                        return Err(ArtifactError::Invalid("empty patch"));
-                    }
                     let mut next = current.clone();
                     let content = next.content.get_or_insert_default();
                     if let Some(name) = &patch.name {
@@ -439,9 +495,9 @@ impl Decider for ArtifactCommand {
                     );
                 uploads = change.apply(artifact, append_links)?;
             }
-            validate_content(&artifact.content)?;
-        } else if media.is_some() {
-            return Err(ArtifactError::Invalid("media requires an artifact edit"));
+            if media.is_some() || matches!(request, ArtifactRequest::Update { .. }) {
+                validate_content(&artifact.content)?;
+            }
         }
         Ok(Decision::event(cmd.event(uploads, outcome)))
     }

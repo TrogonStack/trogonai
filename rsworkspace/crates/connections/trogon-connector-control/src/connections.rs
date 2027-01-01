@@ -83,11 +83,14 @@ impl ConnectionEvent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ReserveConnection(pub v1::ReserveConnection);
+pub struct ReserveConnection(v1::ReserveConnection);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpdateConnection(ConnectionAction);
 
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
-pub enum UpdateConnection {
+pub(crate) enum ConnectionAction {
     Activate(v1::ActivateConnection),
     CompleteReconnect(v1::CompleteReconnect),
     ReplaceBindings(v1::ReplaceCredentialBindings),
@@ -263,6 +266,35 @@ impl Evolve<ConnectionEvent> for ConnectionState {
     }
 }
 
+impl AsRef<v1::ReserveConnection> for ReserveConnection {
+    fn as_ref(&self) -> &v1::ReserveConnection {
+        &self.0
+    }
+}
+
+impl TryFrom<v1::ReserveConnection> for ReserveConnection {
+    type Error = ConnectionDecideError;
+
+    fn try_from(command: v1::ReserveConnection) -> Result<Self, Self::Error> {
+        connection_id(
+            command
+                .connection_id
+                .as_option()
+                .ok_or(ConnectionDecideError::MissingConnectionId)?,
+        )?;
+        if command.owner.is_unset() {
+            return Err(ConnectionDecideError::MissingOwner);
+        }
+        if command.connector_release_ref.is_unset() {
+            return Err(ConnectionDecideError::MissingRelease);
+        }
+        if command.resource_parent.is_unset() {
+            return Err(ConnectionDecideError::MissingParent);
+        }
+        Ok(Self(command))
+    }
+}
+
 impl Decider for ReserveConnection {
     type StreamId = str;
     type State = ConnectionState;
@@ -272,32 +304,12 @@ impl Decider for ReserveConnection {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
     fn stream_id(&self) -> &Self::StreamId {
-        self.0
-            .connection_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+        &self.0.connection_id.value
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ConnectionDecideError::AlreadyExists);
-        }
-        connection_id(
-            command
-                .0
-                .connection_id
-                .as_option()
-                .ok_or(ConnectionDecideError::MissingConnectionId)?,
-        )?;
-        if command.0.owner.is_unset() {
-            return Err(ConnectionDecideError::MissingOwner);
-        }
-        if command.0.connector_release_ref.is_unset() {
-            return Err(ConnectionDecideError::MissingRelease);
-        }
-        if command.0.resource_parent.is_unset() {
-            return Err(ConnectionDecideError::MissingParent);
         }
         Ok(Decision::event(ConnectionEvent(v1::ConnectionEvent {
             event: Some(v1::connection_event::Event::Reserved(Box::new(
@@ -313,6 +325,107 @@ impl Decider for ReserveConnection {
     }
 }
 
+fn require_update_target(
+    id: Option<&types::ConnectionId>,
+    parent: Option<&types::ProjectResourceParent>,
+) -> Result<(), ConnectionDecideError> {
+    connection_id(id.ok_or(ConnectionDecideError::MissingConnectionId)?)?;
+    parent.ok_or(ConnectionDecideError::MissingParent)?;
+    Ok(())
+}
+
+impl UpdateConnection {
+    pub(crate) fn target(&self) -> (&types::ProjectResourceParent, &types::ConnectionId) {
+        match &self.0 {
+            ConnectionAction::Activate(command) => (&command.resource_parent, &command.connection_id),
+            ConnectionAction::CompleteReconnect(command) => (&command.resource_parent, &command.connection_id),
+            ConnectionAction::ReplaceBindings(command) => (&command.resource_parent, &command.connection_id),
+            ConnectionAction::Revoke(command) => (&command.resource_parent, &command.connection_id),
+            ConnectionAction::Abort(command) => (&command.resource_parent, &command.connection_id),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn action(&self) -> &ConnectionAction {
+        &self.0
+    }
+}
+
+impl TryFrom<v1::ActivateConnection> for UpdateConnection {
+    type Error = ConnectionDecideError;
+
+    fn try_from(command: v1::ActivateConnection) -> Result<Self, Self::Error> {
+        let configuration = command
+            .configuration
+            .as_option()
+            .ok_or(ConnectionDecideError::MissingConfiguration)?;
+        verify_configuration(configuration)?;
+        let authorization = command
+            .authorization
+            .as_option()
+            .ok_or(ConnectionDecideError::MissingAuthorization)?;
+        if authorization.authorization_generation != 1 {
+            return Err(ConnectionDecideError::GenerationConflict);
+        }
+        require_update_target(command.connection_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(ConnectionAction::Activate(command)))
+    }
+}
+
+impl TryFrom<v1::CompleteReconnect> for UpdateConnection {
+    type Error = ConnectionDecideError;
+
+    fn try_from(command: v1::CompleteReconnect) -> Result<Self, Self::Error> {
+        command
+            .authorization
+            .as_option()
+            .ok_or(ConnectionDecideError::MissingAuthorization)?;
+        require_update_target(command.connection_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(ConnectionAction::CompleteReconnect(command)))
+    }
+}
+
+impl TryFrom<v1::ReplaceCredentialBindings> for UpdateConnection {
+    type Error = ConnectionDecideError;
+
+    fn try_from(command: v1::ReplaceCredentialBindings) -> Result<Self, Self::Error> {
+        if command.bindings.is_empty() {
+            return Err(ConnectionDecideError::InvalidBindings);
+        }
+        let mut roles = std::collections::BTreeSet::new();
+        for binding in &command.bindings {
+            let role = binding
+                .role
+                .as_option()
+                .map(|role| role.value.as_str())
+                .unwrap_or_default();
+            if role.is_empty() || !roles.insert(role) {
+                return Err(ConnectionDecideError::InvalidBindings);
+            }
+        }
+        require_update_target(command.connection_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(ConnectionAction::ReplaceBindings(command)))
+    }
+}
+
+impl TryFrom<v1::RevokeConnection> for UpdateConnection {
+    type Error = ConnectionDecideError;
+
+    fn try_from(command: v1::RevokeConnection) -> Result<Self, Self::Error> {
+        require_update_target(command.connection_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(ConnectionAction::Revoke(command)))
+    }
+}
+
+impl TryFrom<v1::AbortConnection> for UpdateConnection {
+    type Error = ConnectionDecideError;
+
+    fn try_from(command: v1::AbortConnection) -> Result<Self, Self::Error> {
+        require_update_target(command.connection_id.as_option(), command.resource_parent.as_option())?;
+        Ok(Self(ConnectionAction::Abort(command)))
+    }
+}
+
 impl Decider for UpdateConnection {
     type StreamId = str;
     type State = ConnectionState;
@@ -322,14 +435,7 @@ impl Decider for UpdateConnection {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        let id = match self {
-            UpdateConnection::Activate(command) => &command.connection_id,
-            UpdateConnection::CompleteReconnect(command) => &command.connection_id,
-            UpdateConnection::ReplaceBindings(command) => &command.connection_id,
-            UpdateConnection::Revoke(command) => &command.connection_id,
-            UpdateConnection::Abort(command) => &command.connection_id,
-        };
-        id.as_option().map(|id| id.value.as_str()).unwrap_or_default()
+        &self.target().1.value
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -337,22 +443,10 @@ impl Decider for UpdateConnection {
         let lifecycle = connection.lifecycle.to_i32();
         let pending = v1::ConnectionLifecycle::Pending as i32;
         let aborted = v1::ConnectionLifecycle::Aborted as i32;
-        let event = match command {
-            UpdateConnection::Activate(command) => {
+        let event = match &command.0 {
+            ConnectionAction::Activate(command) => {
                 if lifecycle != pending {
                     return Err(ConnectionDecideError::LifecycleConflict);
-                }
-                let configuration = command
-                    .configuration
-                    .as_option()
-                    .ok_or(ConnectionDecideError::MissingConfiguration)?;
-                verify_configuration(configuration)?;
-                let authorization = command
-                    .authorization
-                    .as_option()
-                    .ok_or(ConnectionDecideError::MissingAuthorization)?;
-                if authorization.authorization_generation != 1 {
-                    return Err(ConnectionDecideError::GenerationConflict);
                 }
                 v1::connection_event::Event::Activated(Box::new(v1::ConnectionActivated {
                     connection_id: command.connection_id.clone(),
@@ -363,16 +457,12 @@ impl Decider for UpdateConnection {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateConnection::CompleteReconnect(command) => {
+            ConnectionAction::CompleteReconnect(command) => {
                 if lifecycle == pending || lifecycle == aborted {
                     return Err(ConnectionDecideError::LifecycleConflict);
                 }
-                let authorization = command
-                    .authorization
-                    .as_option()
-                    .ok_or(ConnectionDecideError::MissingAuthorization)?;
                 if connection.authorization.authorization_generation.checked_add(1)
-                    != Some(authorization.authorization_generation)
+                    != Some(command.authorization.authorization_generation)
                 {
                     return Err(ConnectionDecideError::GenerationConflict);
                 }
@@ -383,23 +473,9 @@ impl Decider for UpdateConnection {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateConnection::ReplaceBindings(command) => {
+            ConnectionAction::ReplaceBindings(command) => {
                 if lifecycle == pending || lifecycle == aborted {
                     return Err(ConnectionDecideError::LifecycleConflict);
-                }
-                if command.bindings.is_empty() {
-                    return Err(ConnectionDecideError::InvalidBindings);
-                }
-                let mut roles = std::collections::BTreeSet::new();
-                for binding in &command.bindings {
-                    let role = binding
-                        .role
-                        .as_option()
-                        .map(|role| role.value.as_str())
-                        .unwrap_or_default();
-                    if role.is_empty() || !roles.insert(role.to_owned()) {
-                        return Err(ConnectionDecideError::InvalidBindings);
-                    }
                 }
                 v1::connection_event::Event::CredentialBindingsReplaced(Box::new(v1::CredentialBindingsReplaced {
                     connection_id: command.connection_id.clone(),
@@ -407,14 +483,14 @@ impl Decider for UpdateConnection {
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateConnection::Revoke(command) => {
+            ConnectionAction::Revoke(command) => {
                 v1::connection_event::Event::Revoked(Box::new(v1::ConnectionRevoked {
                     connection_id: command.connection_id.clone(),
                     trigger: command.trigger,
                     resource_parent: command.resource_parent.clone(),
                 }))
             }
-            UpdateConnection::Abort(command) => {
+            ConnectionAction::Abort(command) => {
                 if lifecycle != pending {
                     return Err(ConnectionDecideError::LifecycleConflict);
                 }

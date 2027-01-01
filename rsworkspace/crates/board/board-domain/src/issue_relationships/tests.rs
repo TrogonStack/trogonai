@@ -7,6 +7,28 @@ fn event(case: RelationshipEventCase) -> RelationshipEvent {
     RelationshipEvent { event: Some(case) }
 }
 
+fn check(graph: &IssueGraph, event: &RelationshipEvent) -> Result<(), RelationshipError> {
+    GraphIndex::from(graph).validate(event.event.as_ref().unwrap())
+}
+
+#[test]
+fn invalid_relationships_are_rejected_at_construction_and_replay() {
+    for (event, expected) in [
+        (RelationshipEvent::default(), RelationshipError::InvalidEvent),
+        (attach("same", "same"), RelationshipError::Cycle),
+        (
+            event(v1::TransferRelationshipDecision::default().into()),
+            RelationshipError::InvalidEvent,
+        ),
+    ] {
+        assert!(matches!(RelationshipCommand::try_from(event), Err(error) if error == expected));
+    }
+    assert!(matches!(
+        IssueGraph::default().evolve(&attach("same", "same")),
+        Err(RelationshipError::Cycle)
+    ));
+}
+
 fn attach(child: &str, parent: &str) -> RelationshipEvent {
     event(
         v1::ChildPlaced {
@@ -28,11 +50,11 @@ fn moving_a_subtree_checks_descendants_and_preserves_order_when_rejected() {
     graph = graph.evolve(&attach("child", "other")).unwrap();
     assert!(graph.has_consistent_hierarchy());
     assert_eq!(
-        graph.validate(&attach("other", "7")),
+        check(&graph, &attach("other", "7")),
         Err(RelationshipError::HierarchyDepth)
     );
-    assert_eq!(graph.validate(&attach("0", "8")), Err(RelationshipError::Cycle));
-    assert!(graph.validate(&attach("other", "6")).is_ok());
+    assert_eq!(check(&graph, &attach("0", "8")), Err(RelationshipError::Cycle));
+    assert!(check(&graph, &attach("other", "6")).is_ok());
     assert_eq!(graph.relationships("other").children, ["child"]);
 }
 
@@ -44,7 +66,7 @@ fn full_parent_can_reorder_but_not_insert_an_extra_child() {
     }
     assert!(graph.has_consistent_hierarchy());
     assert_eq!(
-        graph.validate(&attach("extra", "parent")),
+        check(&graph, &attach("extra", "parent")),
         Err(RelationshipError::ChildLimit)
     );
     let place = event(
@@ -72,7 +94,7 @@ fn related_and_dependency_edges_keep_sorted_order_and_validation() {
     let graph = IssueGraph::default().evolve(&related).unwrap();
     assert_eq!(graph.relationships("a").related, ["b"]);
     assert_eq!(graph.relationships("b").related, ["a"]);
-    assert_eq!(graph.validate(&related), Err(RelationshipError::AlreadyExists));
+    assert_eq!(check(&graph, &related), Err(RelationshipError::AlreadyExists));
 
     let dependency = event(
         v1::DependencyAdded {
@@ -92,7 +114,7 @@ fn related_and_dependency_edges_keep_sorted_order_and_validation() {
         }
         .into(),
     );
-    assert_eq!(graph.validate(&cycle), Err(RelationshipError::Cycle));
+    assert_eq!(check(&graph, &cycle), Err(RelationshipError::Cycle));
 }
 
 #[test]

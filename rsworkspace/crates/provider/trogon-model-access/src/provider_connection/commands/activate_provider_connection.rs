@@ -10,7 +10,6 @@ use crate::provider_connection::{RefusedAuthenticationError, executable_authenti
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivateProviderConnection {
-    connection_id: ProviderConnectionId,
     validation: VerifiedProviderValidation,
 }
 
@@ -19,23 +18,23 @@ pub struct ActivateProviderConnection {
 // cannot become verified evidence without trusted dispatch.
 impl ActivateProviderConnection {
     pub fn from_trusted_validation(
-        connection_id: ProviderConnectionId,
+        connection_id: &ProviderConnectionId,
         validation: VerifiedProviderValidation,
-    ) -> Self {
-        Self {
-            connection_id,
-            validation,
+    ) -> Result<Self, ProviderValidationEvidenceError> {
+        if &validation.evidence().connection_id != connection_id {
+            return Err(ProviderValidationEvidenceError::ConnectionMismatch);
         }
+        Ok(Self { validation })
     }
 
     pub fn from_trusted_receipt(
-        connection_id: ProviderConnectionId,
+        connection_id: &ProviderConnectionId,
         receipt: TrustedProviderValidationReceipt,
     ) -> Result<Self, ProviderValidationEvidenceError> {
-        Ok(Self {
+        Self::from_trusted_validation(
             connection_id,
-            validation: VerifiedProviderValidation::from_trusted_receipt(receipt)?,
-        })
+            VerifiedProviderValidation::from_trusted_receipt(receipt)?,
+        )
     }
 
     pub fn validation(&self) -> &VerifiedProviderValidation {
@@ -53,8 +52,6 @@ pub enum ActivateProviderConnectionError {
     ConnectionIdMismatch,
     #[error(transparent)]
     RefusedAuthentication(#[from] RefusedAuthenticationError),
-    #[error("validation evidence is for another connection")]
-    ValidationConnectionMismatch,
     #[error("validation evidence is for another binding")]
     ValidationBindingMismatch,
     #[error("validation evidence does not match the registered configuration")]
@@ -74,13 +71,13 @@ impl Decider for ActivateProviderConnection {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        &self.connection_id
+        &self.validation.evidence().connection_id
     }
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let (registered, connection) = state.registered().ok_or(ActivateProviderConnectionError::NotFound)?;
         let state_id = &registered.id;
-        if state_id != &command.connection_id {
+        if state_id != command.stream_id() {
             return Err(ActivateProviderConnectionError::ConnectionIdMismatch);
         }
 
@@ -98,9 +95,6 @@ impl Decider for ActivateProviderConnection {
         )?;
 
         let evidence = command.validation.evidence();
-        if evidence.connection_id != command.connection_id {
-            return Err(ActivateProviderConnectionError::ValidationConnectionMismatch);
-        }
         if evidence.binding_id != pending.id {
             return Err(ActivateProviderConnectionError::ValidationBindingMismatch);
         }

@@ -55,10 +55,7 @@ async fn started() -> (Server, Store) {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "OCC".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "OCC".into() }).unwrap())
         .await
         .unwrap();
     for thread in [LEFT, RIGHT] {

@@ -3,18 +3,16 @@ use std::collections::BTreeSet;
 use anyhow::Result;
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::issue_book::TransferId;
-use board_domain::issue_relationships::{GRAPH_ID, TransferGraphCommand, TransferGraphError};
+use board_domain::issue_relationships::{GRAPH_ID, TransferGraphCommand, TransferGraphError, edge_copy::ChildOrder};
 use board_domain::issue_relationships::{IssueGraph, RelationshipEvent, RelationshipEventCase, v1 as relationship_v1};
 use board_domain::transfer_process::RecordTransferProgress;
 use buffa::Message;
 use sha2::{Digest, Sha256};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogon_decider::{EventData, EventDecode, Evolve};
+use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DecisionError, Headers};
-use trogonai_board_issues_proto::v1::{
-    TransferProcessEvent, TransferRelationshipIntent, transfer_relationship_intent as intent,
-};
+use trogonai_board_issues_proto::v1::{TransferRelationshipIntent, transfer_relationship_intent as intent};
 
 use super::Transfer;
 use crate::Store;
@@ -128,195 +126,6 @@ fn related_removed(issue: String, other: String) -> RelationshipEvent {
             other_issue_id: other,
         },
     )))
-}
-
-#[cfg(test)]
-fn next_reconcile_edge(
-    graph: &IssueGraph,
-    issue: &str,
-    source: &TransferEdges,
-    baseline: Option<&TransferEdges>,
-) -> Result<Option<RelationshipEvent>> {
-    let empty = TransferEdges::default();
-    let has_baseline = baseline.is_some();
-    let baseline = baseline.unwrap_or(&empty);
-    let current = graph.relationships(issue);
-    if source.parent != baseline.parent && current.parent != source.parent {
-        let event = match &source.parent {
-            Some(parent) => {
-                let siblings = graph.relationships(parent).children;
-                let before = source
-                    .parent_after
-                    .iter()
-                    .find(|sibling| siblings.contains(*sibling))
-                    .cloned();
-                child_placed(issue.to_owned(), parent.clone(), before, current.parent.clone())
-            }
-            None => child_removed(issue.to_owned(), current.parent.clone().unwrap_or_default()),
-        };
-        graph.clone().evolve(&event)?;
-        return Ok(Some(event));
-    }
-    for child in &current.children {
-        if baseline.children.contains(child) && !source.children.contains(child) {
-            let event = child_removed(child.clone(), issue.to_owned());
-            graph.clone().evolve(&event)?;
-            return Ok(Some(event));
-        }
-    }
-    if let Some(event) = next_child_reconciliation(graph, issue, source, baseline, has_baseline, &current.children)? {
-        return Ok(Some(event));
-    }
-    for blocker in &current.blocked_by {
-        if baseline.blocked_by.contains(blocker) && !source.blocked_by.contains(blocker) {
-            let event = dependency_removed(issue.to_owned(), blocker.clone());
-            graph.clone().evolve(&event)?;
-            return Ok(Some(event));
-        }
-    }
-    for blocker in &source.blocked_by {
-        if !baseline.blocked_by.contains(blocker) && !current.blocked_by.contains(blocker) {
-            let event = relationship_event(RelationshipEventCase::DependencyAdded(Box::new(
-                relationship_v1::DependencyAdded {
-                    blocked_issue_id: issue.to_owned(),
-                    blocker_issue_id: blocker.clone(),
-                },
-            )));
-            graph.clone().evolve(&event)?;
-            return Ok(Some(event));
-        }
-    }
-    for blocked in &current.blocks {
-        if baseline.blocks.contains(blocked) && !source.blocks.contains(blocked) {
-            let event = dependency_removed(blocked.clone(), issue.to_owned());
-            graph.clone().evolve(&event)?;
-            return Ok(Some(event));
-        }
-    }
-    for blocked in &source.blocks {
-        if !baseline.blocks.contains(blocked) && !current.blocks.contains(blocked) {
-            let event = relationship_event(RelationshipEventCase::DependencyAdded(Box::new(
-                relationship_v1::DependencyAdded {
-                    blocked_issue_id: blocked.clone(),
-                    blocker_issue_id: issue.to_owned(),
-                },
-            )));
-            graph.clone().evolve(&event)?;
-            return Ok(Some(event));
-        }
-    }
-    for other in &current.related {
-        if baseline.related.contains(other) && !source.related.contains(other) {
-            let event = related_removed(issue.to_owned(), other.clone());
-            graph.clone().evolve(&event)?;
-            return Ok(Some(event));
-        }
-    }
-    for other in &source.related {
-        if !baseline.related.contains(other) && !current.related.contains(other) {
-            let event = relationship_event(RelationshipEventCase::RelatedAdded(Box::new(
-                relationship_v1::RelatedAdded {
-                    issue_id: issue.to_owned(),
-                    other_issue_id: other.clone(),
-                },
-            )));
-            graph.clone().evolve(&event)?;
-            return Ok(Some(event));
-        }
-    }
-    Ok(None)
-}
-
-fn next_child_reconciliation(
-    graph: &IssueGraph,
-    issue: &str,
-    source: &TransferEdges,
-    baseline: &TransferEdges,
-    has_baseline: bool,
-    current_children: &[String],
-) -> Result<Option<RelationshipEvent>> {
-    if !has_baseline {
-        return next_child_placement(graph, issue, &source.children, current_children);
-    }
-    let baseline_set: BTreeSet<&str> = baseline.children.iter().map(String::as_str).collect();
-    let source_set: BTreeSet<&str> = source.children.iter().map(String::as_str).collect();
-    let destination_set: BTreeSet<&str> = current_children.iter().map(String::as_str).collect();
-    let source_present: Vec<String> = source
-        .children
-        .iter()
-        .filter(|child| !baseline_set.contains(child.as_str()) || destination_set.contains(child.as_str()))
-        .cloned()
-        .collect();
-    let baseline_common: Vec<&String> = baseline
-        .children
-        .iter()
-        .filter(|child| source_set.contains(child.as_str()))
-        .collect();
-    let source_common: Vec<&String> = source
-        .children
-        .iter()
-        .filter(|child| baseline_set.contains(child.as_str()))
-        .collect();
-    if baseline_common != source_common {
-        return next_child_placement(graph, issue, &source_present, current_children);
-    }
-    let Some(index) = (0..source_present.len())
-        .rev()
-        .find(|index| !destination_set.contains(source_present[*index].as_str()))
-    else {
-        return Ok(None);
-    };
-    let child = source_present[index].clone();
-    let before = source_present[index + 1..]
-        .iter()
-        .find(|sibling| destination_set.contains(sibling.as_str()))
-        .cloned();
-    let event = child_placed(
-        child.clone(),
-        issue.to_owned(),
-        before,
-        graph.parent(&child).map(str::to_owned),
-    );
-    graph.clone().evolve(&event)?;
-    Ok(Some(event))
-}
-
-fn next_child_placement(
-    graph: &IssueGraph,
-    issue: &str,
-    desired: &[String],
-    current_children: &[String],
-) -> Result<Option<RelationshipEvent>> {
-    if desired.is_empty() {
-        return Ok(None);
-    }
-    let desired_present: Vec<&String> = desired
-        .iter()
-        .filter(|child| current_children.contains(child))
-        .collect();
-    let current: Vec<&String> = current_children
-        .iter()
-        .filter(|child| desired.contains(child))
-        .collect();
-    let missing = desired.iter().rposition(|child| !current_children.contains(child));
-    let index = match missing {
-        Some(index) => index,
-        None if current != desired_present => (0..desired.len())
-            .rev()
-            .find(|index| current.get(*index) != desired_present.get(*index))
-            .unwrap_or(0),
-        None => return Ok(None),
-    };
-    let child = desired[index].clone();
-    let before = desired.get(index + 1).cloned();
-    let event = child_placed(
-        child.clone(),
-        issue.to_owned(),
-        before,
-        graph.parent(&child).map(str::to_owned),
-    );
-    graph.clone().evolve(&event)?;
-    Ok(Some(event))
 }
 
 async fn previous_copy(destination: &Store, board: &str, id: &str) -> Result<Option<(String, TransferEdges)>> {
@@ -623,12 +432,7 @@ pub(super) async fn capture(source: &Store, target: &Store, transfer: &Transfer)
     source
         .record_transfer_progress(
             board,
-            &RecordTransferProgress {
-                id: transfer.id(),
-                event: TransferProcessEvent {
-                    event: Some(input.clone().into()),
-                },
-            },
+            &RecordTransferProgress::new(&transfer.id(), input.clone().into())?,
         )
         .await?;
     Ok(input)
@@ -679,15 +483,7 @@ pub(super) async fn relocate(source: &Store, target: &Store, transfer: &Transfer
     super::test_hook::checkpoint(super::test_hook::CrashAfter::GraphCopy)?;
     for edge in result.quarantined {
         source
-            .record_transfer_progress(
-                board,
-                &RecordTransferProgress {
-                    id: transfer.id(),
-                    event: TransferProcessEvent {
-                        event: Some(edge.into()),
-                    },
-                },
-            )
+            .record_transfer_progress(board, &RecordTransferProgress::new(&transfer.id(), edge.into())?)
             .await?;
     }
     Ok(())
@@ -712,53 +508,42 @@ impl Decider for CopyTransferEdges<'_> {
         let graph = graph.into_state();
         let source = TransferEdges::from_proto(&cmd.intent.source);
         let baseline = cmd.intent.baseline.as_option().map(TransferEdges::from_proto);
-        let changes = copy_candidates(graph, cmd.issue, &source, baseline.as_ref());
-        let step = TransferGraphCommand {
-            transfer_id: cmd.id.as_str().into(),
-            step: "copy".into(),
-            input_digest: cmd.intent.input_digest.clone(),
-            changes,
-        };
-        let mut receipt = step.receipt(graph)?;
-        let mut staged = graph.clone();
-        for event in &receipt.applied {
-            staged = staged.evolve(event)?;
-        }
-        let mut desired = source;
-        desired.children.retain(|id| staged.parent(id) == Some(cmd.issue));
-        let empty = TransferEdges::default();
-        let should_reorder = baseline.as_ref().is_none_or(|prior| {
-            let left: Vec<_> = prior
-                .children
-                .iter()
-                .filter(|id| desired.children.contains(id))
-                .collect();
-            let right: Vec<_> = desired
-                .children
-                .iter()
-                .filter(|id| prior.children.contains(id))
-                .collect();
-            left != right
-        });
-        if should_reorder {
-            while let Some(event) = next_child_reconciliation(
-                &staged,
-                cmd.issue,
-                &desired,
-                &empty,
-                false,
-                &staged.relationships(cmd.issue).children,
-            )
-            .map_err(|_| TransferGraphError::Conflict)?
-            {
-                staged = staged.evolve(&event)?;
-                receipt.applied.push(event);
-            }
-        }
+        let receipt = copy_receipt(
+            graph,
+            cmd.issue,
+            cmd.id.as_str(),
+            &cmd.intent.input_digest,
+            &source,
+            baseline.as_ref(),
+        )?;
         Ok(Decision::event(RelationshipEvent {
             event: Some(receipt.into()),
         }))
     }
+}
+
+fn copy_receipt(
+    graph: &IssueGraph,
+    issue: &str,
+    transfer_id: &str,
+    digest: &[u8],
+    source: &TransferEdges,
+    baseline: Option<&TransferEdges>,
+) -> Result<relationship_v1::TransferRelationshipDecision, TransferGraphError> {
+    let step = TransferGraphCommand {
+        transfer_id: transfer_id.into(),
+        step: "copy".into(),
+        input_digest: digest.to_vec(),
+        changes: copy_candidates(graph, issue, source, baseline),
+    };
+    step.receipt(
+        graph,
+        Some(ChildOrder {
+            parent: issue,
+            desired: &source.children,
+            baseline: baseline.map(|prior| prior.children.as_slice()),
+        }),
+    )
 }
 
 impl Store {

@@ -77,13 +77,21 @@ fn reference(connector: &str, generation: u64) -> AttachmentRef {
     )
     .unwrap()
 }
-fn heartbeat(connector: &str, generation: u64, now: DateTime<Utc>, active_at: Option<DateTime<Utc>>) -> Heartbeat {
+fn try_heartbeat(
+    connector: &str,
+    generation: u64,
+    now: DateTime<Utc>,
+    active_at: Option<DateTime<Utc>>,
+) -> Result<Heartbeat, trogon_peer::PeerTimeError> {
     Heartbeat::new(
         identity().owner().clone(),
         reference(connector, generation),
         PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_BUSY, None, active_at).unwrap(),
         now,
     )
+}
+fn heartbeat(connector: &str, generation: u64, now: DateTime<Utc>, active_at: Option<DateTime<Utc>>) -> Heartbeat {
+    try_heartbeat(connector, generation, now, active_at).unwrap()
 }
 
 #[test]
@@ -160,15 +168,10 @@ fn heartbeat_rejects_clock_and_activity_regression() {
         ))
         .then_error(HeartbeatError::ClockRegression);
     let now = start + chrono::Duration::seconds(2);
-    TestCase::<Heartbeat>::new()
-        .given_state(state(start))
-        .when(heartbeat(
-            "old_connector",
-            1,
-            now,
-            Some(now + chrono::Duration::seconds(1)),
-        ))
-        .then_error(HeartbeatError::InvalidActivity);
+    assert!(matches!(
+        try_heartbeat("old_connector", 1, now, Some(now + chrono::Duration::seconds(1)),),
+        Err(trogon_peer::PeerTimeError::FutureActivity)
+    ));
     let mut before = state(start).as_ref().clone();
     before.active_at = MessageField::some(timestamp_from_datetime(&start));
     let before = PeerState::try_from(before).unwrap();
@@ -191,7 +194,8 @@ fn heartbeat_rejects_a_different_authenticated_owner() {
         reference("old_connector", 1),
         PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None).unwrap(),
         start + chrono::Duration::seconds(1),
-    );
+    )
+    .unwrap();
     TestCase::<Heartbeat>::new()
         .given_state(state(start))
         .when(command)
@@ -411,12 +415,10 @@ fn heartbeat_cannot_renew_a_valid_detached_attachment_even_with_the_matching_fen
 fn heartbeat_rejects_a_leap_clock_before_serializing_attachment_observation() {
     let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 59).unwrap();
     let leap = Utc.timestamp_opt(start.timestamp(), 1_500_000_000).single().unwrap();
-    TestCase::<Heartbeat>::new()
-        .given_state(state(start))
-        .when(heartbeat("old_connector", 1, leap, None))
-        .then_error(HeartbeatError::TimestampRange {
-            field: "attachment.observed_at",
-        });
+    assert!(matches!(
+        try_heartbeat("old_connector", 1, leap, None),
+        Err(trogon_peer::PeerTimeError::TimestampRange { .. })
+    ));
     TestCase::<Heartbeat>::new()
         .given_state(state(start))
         .when(heartbeat(

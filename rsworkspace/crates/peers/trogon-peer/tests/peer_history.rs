@@ -16,6 +16,7 @@ fn enrollment(session: &str) -> Enroll {
         PeerDisplayName::new("Peer").unwrap(),
         time(0),
     )
+    .unwrap()
 }
 
 fn execute<C>(mut history: PeerHistory, command: &C) -> PeerHistory
@@ -80,7 +81,7 @@ fn recipient_history_preserves_facts_across_intake_disposition_batch_and_attachm
     let history = execute(history, &intake(1, 1));
     let history = execute(
         history,
-        &DisposeMessage::new(evidence(1, 1), TerminalDisposition::Unavailable, time(3)),
+        &DisposeMessage::new(evidence(1, 1), TerminalDisposition::Unavailable, time(3)).unwrap(),
     );
     let history = execute(history, &prepare(&[0], 20, 3));
     let history = execute(history, &acknowledge("batch", 4));
@@ -90,7 +91,8 @@ fn recipient_history_preserves_facts_across_intake_disposition_batch_and_attachm
             identity("recipient").owner().clone(),
             reference("recipient", 1),
             time(5),
-        ),
+        )
+        .unwrap(),
     );
     let history = execute(
         history,
@@ -99,7 +101,8 @@ fn recipient_history_preserves_facts_across_intake_disposition_batch_and_attachm
             ConnectorId::new("connector").unwrap(),
             CollaborationRef::new("collaboration").unwrap(),
             time(6),
-        ),
+        )
+        .unwrap(),
     );
     assert_eq!(history.enrollment().unwrap().identity(), &identity("recipient"));
     assert_eq!(history.enrollment().unwrap().collaboration().as_str(), "collaboration");

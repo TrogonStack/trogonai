@@ -3,9 +3,20 @@ use trogon_decider_testing::TestCase;
 use super::*;
 use crate::commands::domain::{FetchFailureReason, Sha256Digest, StorageLocator};
 use crate::commands::tests::{
-    attempt, claim_check, failed, file_import_id, nonce, record_stored, requested, retried, started, stored,
+    at, attempt, claim_check, failed, file_import_id, nonce, record_stored, requested, retried, started, stored,
 };
 use crate::constants::MAX_IMPORT_BYTES;
+
+fn store(claim: ClaimCheck, size: u64) -> Result<RecordFileStored, ForeignStorageRefError> {
+    RecordFileStored::new(
+        file_import_id(),
+        attempt(1),
+        claim,
+        size,
+        Some("application/pdf".to_owned()),
+        at(30),
+    )
+}
 
 #[test]
 fn storing_the_open_attempt_closes_it() {
@@ -36,14 +47,13 @@ fn redelivered_store_of_the_same_object_is_no_change() {
 
 #[test]
 fn second_object_for_a_stored_attempt_is_refused() {
-    let mut command = record_stored(1);
-    command.claim_check = ClaimCheck::new(
+    let other = ClaimCheck::new(
         StorageLocator::for_delivery(&file_import_id(), attempt(1), nonce(99)),
         Sha256Digest::new([7; 32]),
     );
     TestCase::<RecordFileStored>::new()
         .given([requested("board:thread-1", "connection-a"), started(1), stored(1)])
-        .when(command)
+        .when(store(other, 1024).unwrap())
         .then_error(RecordFileStoredError::AttemptClosed {
             file_import_id: file_import_id(),
             attempt: attempt(1),
@@ -81,23 +91,20 @@ fn stale_attempt_result_is_refused_after_a_retry() {
 }
 
 #[test]
-fn object_under_another_attempt_is_refused() {
-    let mut command = record_stored(1);
-    command.claim_check = claim_check(2);
-    TestCase::<RecordFileStored>::new()
-        .given([requested("board:thread-1", "connection-a")])
-        .when(command)
-        .then_error(RecordFileStoredError::ForeignStorageRef {
+fn foreign_storage_ref_is_rejected_at_construction() {
+    assert_eq!(
+        store(claim_check(2), 1024),
+        Err(ForeignStorageRefError {
             file_import_id: file_import_id(),
             attempt: attempt(1),
             storage_ref: claim_check(2).storage_ref().as_str().to_owned(),
-        });
+        })
+    );
 }
 
 #[test]
 fn object_over_the_cap_is_refused() {
-    let mut command = record_stored(1);
-    command.size = MAX_IMPORT_BYTES + 1;
+    let command = store(claim_check(1), MAX_IMPORT_BYTES + 1).unwrap();
     TestCase::<RecordFileStored>::new()
         .given([requested("board:thread-1", "connection-a")])
         .when(command)
@@ -109,8 +116,7 @@ fn object_over_the_cap_is_refused() {
 
 #[test]
 fn object_at_the_cap_is_stored() {
-    let mut command = record_stored(1);
-    command.size = MAX_IMPORT_BYTES;
+    let command = store(claim_check(1), MAX_IMPORT_BYTES).unwrap();
     let result = TestCase::<RecordFileStored>::new()
         .given([requested("board:thread-1", "connection-a")])
         .when(command);
@@ -134,8 +140,7 @@ fn unknown_attempt_is_refused() {
 
 #[test]
 fn oversized_object_for_a_closed_attempt_is_attempt_closed() {
-    let mut command = record_stored(1);
-    command.size = MAX_IMPORT_BYTES + 1;
+    let command = store(claim_check(1), MAX_IMPORT_BYTES + 1).unwrap();
     TestCase::<RecordFileStored>::new()
         .given([
             requested("board:thread-1", "connection-a"),

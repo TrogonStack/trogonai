@@ -54,7 +54,7 @@ impl ProvisioningStore {
     }
 
     pub(crate) async fn save(&self, intent: ProvisioningRef) -> Result<ProvisioningWrite, ProvisioningError> {
-        let command = RecordProvisioning(intent);
+        let command = RecordProvisioning::try_from(intent)?;
         match CommandExecution::new(&self.0, &command).execute().await {
             Ok(_) => Ok(ProvisioningWrite::Recorded),
             Err(error) => match self.load(command.stream_id()).await? {
@@ -185,6 +185,15 @@ impl Evolve<ProvisioningRecorded> for ProvisioningState {
 
 struct RecordProvisioning(ProvisioningRef);
 
+impl TryFrom<ProvisioningRef> for RecordProvisioning {
+    type Error = ProvisioningError;
+
+    fn try_from(intent: ProvisioningRef) -> Result<Self, Self::Error> {
+        require_intent(&intent)?;
+        Ok(Self(intent))
+    }
+}
+
 impl Decider for RecordProvisioning {
     type StreamId = str;
     type State = ProvisioningState;
@@ -198,7 +207,6 @@ impl Decider for RecordProvisioning {
     }
 
     fn decide(_state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ProvisioningError> {
-        require_intent(&command.0)?;
         Ok(Decision::event(ProvisioningRecorded(command.0.clone())))
     }
 }

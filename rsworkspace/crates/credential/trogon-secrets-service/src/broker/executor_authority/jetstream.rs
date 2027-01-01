@@ -81,11 +81,8 @@ impl JetStreamExecutorRegistrationOwner {
     ) -> Result<StreamPosition, ExecutorRegistrationStoreError> {
         let stream_id = stream_id(&registration.tenant_id.value, &registration.principal_id.value)?;
         let fence = registration.recovery_fence;
-        let command = IssueExecutorRegistration {
-            stream_id,
-            expected_revision,
-            registration,
-        };
+        let command = IssueExecutorRegistration::new(stream_id, expected_revision, registration)
+            .map_err(|error| ExecutorRegistrationStoreError::Command(Box::new(error)))?;
         self.execute(&command, fence).await
     }
 
@@ -97,11 +94,8 @@ impl JetStreamExecutorRegistrationOwner {
     ) -> Result<StreamPosition, ExecutorRegistrationStoreError> {
         let stream_id = stream_id(&registration.tenant_id.value, &registration.principal_id.value)?;
         let fence = registration.recovery_fence;
-        let command = WithdrawExecutorRegistration {
-            stream_id,
-            expected_revision,
-            registration,
-        };
+        let command = WithdrawExecutorRegistration::new(stream_id, expected_revision, registration)
+            .map_err(|error| ExecutorRegistrationStoreError::Command(Box::new(error)))?;
         self.execute(&command, fence).await
     }
 

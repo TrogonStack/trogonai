@@ -27,7 +27,7 @@ use trogonai_gateway_proto::credentials::{CredentialEventPayloadError, Credentia
 
 use super::constants::{CREDENTIAL_LOCK_STRIPES, CREDENTIAL_SNAPSHOT_CADENCE};
 use crate::constants::METER_NAME;
-use crate::credential::commands::state::{CredentialPhase, CredentialState};
+use crate::credential::commands::state::{CredentialPhase, CredentialState, InactiveCredentialMetadataError};
 use crate::credential::{
     ActivateCredentialRotation, ActivateCredentialWrite, CompleteCredentialDestroy, CredentialDecideError,
     CredentialEvolveError, RecordCredentialDestroyFailure, RecordCredentialRotationFailure,
@@ -570,7 +570,8 @@ where
                 Err(source) => return Err(CredentialHandlerError::SecretMetadata { source }),
             }
         }
-        let result = CommandExecution::new(&self.event_store, &ActivateCredentialWrite::new(metadata))
+        let activation = ActivateCredentialWrite::new(metadata)?;
+        let result = CommandExecution::new(&self.event_store, &activation)
             .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
@@ -602,7 +603,8 @@ where
             }
             Err(source) => return Err(CredentialHandlerError::SecretMetadata { source }),
         };
-        let result = CommandExecution::new(&self.event_store, &ActivateCredentialRotation::new(metadata))
+        let activation = ActivateCredentialRotation::new(metadata)?;
+        let result = CommandExecution::new(&self.event_store, &activation)
             .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
@@ -647,7 +649,8 @@ where
             .metadata(&credential_ref)
             .await
             .map_err(|source| CredentialHandlerError::SecretMetadata { source })?;
-        let result = CommandExecution::new(&self.event_store, &ActivateCredentialWrite::new(metadata))
+        let activation = ActivateCredentialWrite::new(metadata)?;
+        let result = CommandExecution::new(&self.event_store, &activation)
             .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
@@ -758,7 +761,8 @@ where
             .metadata(&rotated_ref)
             .await
             .map_err(|source| CredentialHandlerError::SecretMetadata { source })?;
-        let result = CommandExecution::new(&self.event_store, &ActivateCredentialRotation::new(metadata))
+        let activation = ActivateCredentialRotation::new(metadata)?;
+        let result = CommandExecution::new(&self.event_store, &activation)
             .with_snapshot(self.snapshots())
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .execute()
@@ -1024,6 +1028,8 @@ where
     ReadError: Error + Send + Sync + 'static,
     AppendError: Error + Send + Sync + 'static,
 {
+    #[error(transparent)]
+    InactiveMetadata(#[from] InactiveCredentialMetadataError),
     #[error("credential write request failed: {source}")]
     RequestWrite {
         #[source]

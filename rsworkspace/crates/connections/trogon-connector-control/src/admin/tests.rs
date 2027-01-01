@@ -107,9 +107,14 @@ impl AdminStore for MemoryStore {
 
     async fn publish_release(&self, command_id: CommandId, command: PublishRelease) -> Result<u64, Self::Error> {
         self.command_count.fetch_add(1, Ordering::SeqCst);
-        let parent = command.0.resource_parent.as_option().cloned().unwrap_or_default();
+        let parent = command
+            .as_ref()
+            .resource_parent
+            .as_option()
+            .cloned()
+            .unwrap_or_default();
         let id = command
-            .0
+            .as_ref()
             .release_id
             .as_option()
             .map(|id| id.value.clone())
@@ -130,9 +135,14 @@ impl AdminStore for MemoryStore {
         _expected_revision: u64,
     ) -> Result<u64, Self::Error> {
         self.command_count.fetch_add(1, Ordering::SeqCst);
-        let parent = command.0.resource_parent.as_option().cloned().unwrap_or_default();
+        let parent = command
+            .as_ref()
+            .resource_parent
+            .as_option()
+            .cloned()
+            .unwrap_or_default();
         let id = command
-            .0
+            .as_ref()
             .release_id
             .as_option()
             .map(|id| id.value.clone())
@@ -140,7 +150,7 @@ impl AdminStore for MemoryStore {
         let mut releases = self.releases.lock().expect("lock");
         let (release, revision) = releases.get_mut(&id).expect("release");
         release.standing = catalog_v1::ConnectorReleaseStanding::Deprecated.into();
-        release.deprecation = command.0.notice;
+        release.deprecation = command.as_ref().notice.clone();
         *revision += 1;
         self.release_commands
             .lock()
@@ -156,9 +166,14 @@ impl AdminStore for MemoryStore {
         _expected_revision: u64,
     ) -> Result<u64, Self::Error> {
         self.command_count.fetch_add(1, Ordering::SeqCst);
-        let parent = command.0.resource_parent.as_option().cloned().unwrap_or_default();
+        let parent = command
+            .as_ref()
+            .resource_parent
+            .as_option()
+            .cloned()
+            .unwrap_or_default();
         let id = command
-            .0
+            .as_ref()
             .release_id
             .as_option()
             .map(|id| id.value.clone())
@@ -166,7 +181,7 @@ impl AdminStore for MemoryStore {
         let mut releases = self.releases.lock().expect("lock");
         let (release, revision) = releases.get_mut(&id).expect("release");
         release.standing = catalog_v1::ConnectorReleaseStanding::Blocked.into();
-        release.block_reason = Some(command.0.reason);
+        release.block_reason = Some(command.as_ref().reason);
         *revision += 1;
         self.release_commands
             .lock()
@@ -244,9 +259,14 @@ impl AdminStore for MemoryStore {
     async fn reserve_app(&self, command_id: CommandId, command: ReserveApp) -> Result<u64, Self::Error> {
         self.command_count.fetch_add(1, Ordering::SeqCst);
         let app = app_state(&command);
-        let parent = command.0.resource_parent.as_option().cloned().unwrap_or_default();
+        let parent = command
+            .as_ref()
+            .resource_parent
+            .as_option()
+            .cloned()
+            .unwrap_or_default();
         let id = command
-            .0
+            .as_ref()
             .provider_app_id
             .as_option()
             .map(|id| id.value.clone())
@@ -259,7 +279,7 @@ impl AdminStore for MemoryStore {
             (
                 format!("{parent:?}"),
                 command
-                    .0
+                    .as_ref()
                     .provider_app_id
                     .as_option()
                     .map(|id| id.value.clone())
@@ -278,20 +298,8 @@ impl AdminStore for MemoryStore {
         _expected_revision: u64,
     ) -> Result<u64, Self::Error> {
         self.command_count.fetch_add(1, Ordering::SeqCst);
-        let (parent, id) = match &command {
-            UpdateApp::Activate(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::FailRegistration(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::RecordDiscovery(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::Disable(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::Enable(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::Degrade(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::Recover(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::RotateCredential(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::Revoke(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::RecordCleanup(command) => (&command.resource_parent, &command.provider_app_id),
-        };
-        let parent = parent.as_option().cloned().unwrap_or_default();
-        let id = id.as_option().map(|id| id.value.clone()).unwrap_or_default();
+        let (parent, id) = command.target();
+        let id = id.value.clone();
         let key = (format!("{parent:?}"), id);
         let mut apps = self.apps.lock().expect("lock");
         let (app, revision) = apps.get_mut(&key).expect("app");
@@ -731,4 +739,30 @@ async fn stale_claim_without_a_persisted_command_is_uncertain_and_not_redispatch
     assert_eq!(admin.store.command_count.load(Ordering::SeqCst), 0);
     let record = requests.load(&key).await.expect("load").expect("claim");
     assert_eq!(record.claim.phase, AdminMutationPhase::OutcomeUnknown);
+}
+
+#[tokio::test]
+async fn malformed_input_does_not_claim_a_new_request_id() {
+    let admin = admin();
+    let valid = publish_request("00000000-0000-4000-8000-000000000005");
+    let mut malformed = valid.clone();
+    malformed
+        .publication
+        .as_option_mut()
+        .expect("publication")
+        .command
+        .as_option_mut()
+        .expect("command")
+        .definition_bytes
+        .clear();
+
+    assert!(matches!(
+        admin.publish_connector_release(&context(), malformed).await,
+        Err(AdminError::InvalidArgument(_))
+    ));
+    admin
+        .publish_connector_release(&context(), valid)
+        .await
+        .expect("corrected request");
+    assert_eq!(admin.store.command_count.load(Ordering::SeqCst), 1);
 }

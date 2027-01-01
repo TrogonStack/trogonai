@@ -13,7 +13,6 @@ use trogonai_secrets_credentials_proto::v1alpha1::TokenEndpointError as TokenErr
 
 use std::sync::Arc;
 
-use trogon_decider::DecisionError;
 use trogon_decider_runtime::CommandId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use trogonai_connections_proto::authorization_attempts::state::v1alpha1 as state_v1;
@@ -403,12 +402,11 @@ where
             initiator_binding: initiator_binding.into(),
             resource_parent: self.parent.clone().into(),
         };
-        let claim_transition = AttemptTransition::ClaimCallback(claim);
-        if let Err(error) = trogon_decider_runtime::validate_command(attempt_state.clone(), &claim_transition) {
-            return match error {
-                DecisionError::Terminal { .. } | DecisionError::Rejected(_) => Ok(CallbackReply::Neutral),
-                DecisionError::Evolve(error) => Err(CallbackError::Internal(error.to_string())),
-            };
+        let Ok(claim_transition) = AttemptTransition::try_from(claim) else {
+            return Ok(CallbackReply::Neutral);
+        };
+        if claim_transition.require_binding(attempt).is_err() {
+            return Ok(CallbackReply::Neutral);
         }
         let exchange_origin =
             if request.code.as_deref().is_some_and(|code| !code.is_empty()) && request.provider_error.is_none() {
@@ -489,7 +487,11 @@ where
         let start_id = CommandId::derive(&claim_id.as_uuid(), b"start");
         let started_revision = match self
             .store
-            .transition_attempt(start_id, AttemptTransition::StartExchange(start), claimed_revision)
+            .transition_attempt(
+                start_id,
+                AttemptTransition::try_from(start).map_err(|error| CallbackError::Internal(error.to_string()))?,
+                claimed_revision,
+            )
             .await
         {
             Ok(revision) => revision,
@@ -616,7 +618,12 @@ where
                 let command_id = self.recovery_command_id("recover-input-lost", attempt_id)?;
                 match self
                     .store
-                    .transition_attempt(command_id, AttemptTransition::Fail(fail), revision)
+                    .transition_attempt(
+                        command_id,
+                        AttemptTransition::try_from(fail)
+                            .map_err(|error| CallbackError::Internal(error.to_string()))?,
+                        revision,
+                    )
                     .await
                 {
                     Ok(_) => Ok(RecoveryOutcome::Failed),
@@ -649,7 +656,12 @@ where
                 let command_id = self.recovery_command_id("recover-unknown", attempt_id)?;
                 match self
                     .store
-                    .transition_attempt(command_id, AttemptTransition::RecordExchangeUnknown(record), revision)
+                    .transition_attempt(
+                        command_id,
+                        AttemptTransition::try_from(record)
+                            .map_err(|error| CallbackError::Internal(error.to_string()))?,
+                        revision,
+                    )
                     .await
                 {
                     Ok(_) => Ok(RecoveryOutcome::OutcomeUnknown),
@@ -782,7 +794,11 @@ where
         let command_id = self.command_id(purpose, &attempt_id.value, delivery_id)?;
         let revision = match self
             .store
-            .transition_attempt(command_id, AttemptTransition::Fail(fail), expected_revision)
+            .transition_attempt(
+                command_id,
+                AttemptTransition::try_from(fail).map_err(|error| CallbackError::Internal(error.to_string()))?,
+                expected_revision,
+            )
             .await
         {
             Ok(revision) => revision,
@@ -938,7 +954,7 @@ where
             .store
             .transition_attempt(
                 command_id,
-                AttemptTransition::RecordExchangeUnknown(record),
+                AttemptTransition::try_from(record).map_err(|error| CallbackError::Internal(error.to_string()))?,
                 started_revision,
             )
             .await

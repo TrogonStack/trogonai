@@ -25,7 +25,7 @@ use trogonai_board_threads_proto::threads::v1::{TaskBatchManifest, TaskBatchRese
 use anyhow::{Context, Result};
 use board_domain::{
     board::{AccessContext, BoardAction, Permission, Principal},
-    thread::{Content, ThreadError},
+    thread::{Content, ThreadError, ThreadWrite},
 };
 
 use super::{ACCEPTED, CREATED, TROGON_EVENT_TYPE};
@@ -116,7 +116,8 @@ async fn unkeyed_task_batch_recovers_after_one_thread_and_broker_restart() -> Re
     assert!(!decision.complete);
     let item = &decision.manifest.items[0];
     let command = super::super::item_command(item, &decision.manifest.channel, None);
-    let first = board_domain::thread::ThreadState::default().decide(&command)?;
+    let first =
+        board_domain::thread::ThreadState::default().decide(&ThreadWrite::new(&command, store.live_run_details)?)?;
     let info = store.stream().get_info().await?;
     let original = info.config;
     let mut limited = original.clone();
@@ -707,7 +708,7 @@ async fn deleted_batch_item_creation_receipt_finishes_the_batch() -> Result<()> 
     store
         .execute_thread_command(
             BOARD,
-            &command,
+            &ThreadWrite::new(&command, store.live_run_details)?,
             None,
             Some(&item.actor),
             crate::connector_write::ConnectorWriteIds::default(),

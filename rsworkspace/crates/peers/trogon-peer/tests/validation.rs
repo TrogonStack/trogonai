@@ -176,17 +176,10 @@ fn enrollment_rejects_unrepresentable_lease_deadlines_without_panicking() {
         Utc.with_ymd_and_hms(9999, 12, 31, 23, 59, 55).unwrap(),
         DateTime::<Utc>::from_timestamp(-62_135_596_805, 0).unwrap(),
     ] {
-        let command = Enroll::new(
-            identity("tenant", "caller", "installation", "session"),
-            ConnectorId::new("connector").unwrap(),
-            CollaborationRef::new("collaboration").unwrap(),
-            PeerDisplayName::new("Peer").unwrap(),
-            now,
-        );
-        TestCase::<Enroll>::new()
-            .given_no_history()
-            .when(command)
-            .then_error(EnrollError::LeaseDeadlineOverflow);
+        assert!(matches!(
+            try_command(now),
+            Err(trogon_peer::PeerTimeError::TimestampRange { .. })
+        ));
     }
 }
 
@@ -305,7 +298,7 @@ fn replay_rejects_absent_or_malformed_event_cases() {
     );
 }
 
-fn command(now: DateTime<Utc>) -> Enroll {
+fn try_command(now: DateTime<Utc>) -> Result<Enroll, trogon_peer::PeerTimeError> {
     Enroll::new(
         identity("tenant", "caller", "installation", "session"),
         ConnectorId::new("connector").unwrap(),
@@ -313,6 +306,9 @@ fn command(now: DateTime<Utc>) -> Enroll {
         PeerDisplayName::new("Peer").unwrap(),
         now,
     )
+}
+fn command(now: DateTime<Utc>) -> Enroll {
+    try_command(now).unwrap()
 }
 
 fn attachment() -> proto::PeerAttachment {
@@ -634,10 +630,10 @@ fn enrollment_accepts_replayable_timestamp_boundaries() {
 #[test]
 fn enrollment_rejects_time_before_the_protobuf_epoch_range_even_if_lease_fits() {
     let now = DateTime::<Utc>::from_timestamp(-62_135_596_801, 0).unwrap();
-    TestCase::<Enroll>::new()
-        .given_no_history()
-        .when(command(now))
-        .then_error(EnrollError::LeaseDeadlineOverflow);
+    assert!(matches!(
+        try_command(now),
+        Err(trogon_peer::PeerTimeError::TimestampRange { .. })
+    ));
 }
 
 #[test]

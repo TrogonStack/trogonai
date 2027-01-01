@@ -17,8 +17,12 @@ fn caller(id: &str) -> AccessContext {
     }
 }
 
+fn command(action: &BoardAction) -> BoardCommand<'_> {
+    BoardCommand::new("brd_01jd0000000000000000000000", action).unwrap()
+}
+
 fn replay_action(board: Board, action: BoardAction) -> Board {
-    let event = board.decide(&action).unwrap();
+    let event = board.decide(command(&action)).unwrap();
     let roundtrip = serde_json::from_slice(&serde_json::to_vec(&event).unwrap()).unwrap();
     board.evolve(&roundtrip).unwrap()
 }
@@ -169,17 +173,60 @@ fn tied_grants_union_before_role_and_delegated_caps_and_revocation() {
 }
 
 #[test]
+fn board_commands_reject_invalid_actions_before_reading_state() {
+    let id = "brd_01jd0000000000000000000000";
+    let grant = |id: &str, grantee| {
+        BoardAction::Grant(Grant {
+            id: id.into(),
+            pattern: ChannelPattern::Everywhere,
+            grantee,
+            permissions: [Read].into(),
+        })
+    };
+    for action in [
+        BoardAction::Create { name: " ".into() },
+        grant(" ", Grantee::Everyone),
+        grant("valid-id", Grantee::Group(" ".into())),
+    ] {
+        assert_eq!(BoardCommand::new(id, &action), Err(BoardError::EmptyName));
+    }
+    let sync = BoardAction::SetConnectorSync(ConnectorSyncGrant {
+        channel: "support".parse().unwrap(),
+        workload_id: "worker".to_owned().try_into().unwrap(),
+        key: "invalid key".into(),
+        enabled: true,
+    });
+    assert_eq!(BoardCommand::new(id, &sync), Err(BoardError::InvalidConnectorSyncKey));
+    let watcher = BoardAction::RegisterWatcher(Box::new(Watcher {
+        id: "alerts".into(),
+        filter: Default::default(),
+        target: crate::watcher::Target::Nats("alerts.*".into()),
+        owner: crate::watcher::Owner {
+            principal: person("alice"),
+            github: None,
+            profile: None,
+            delegated_cap: None,
+            delegated_until: None,
+        },
+    }));
+    assert_eq!(
+        BoardCommand::new(id, &watcher),
+        Err(BoardError::Watcher(WatcherError::Target))
+    );
+}
+
+#[test]
 fn channels_and_grants_require_a_board_and_reject_duplicate_writes() {
     let board = Board::default();
     let channel = BoardAction::CreateChannel {
         path: "dev/ci".parse().unwrap(),
     };
-    assert_eq!(board.decide(&channel), Err(BoardError::BoardMissing));
+    assert_eq!(board.decide(command(&channel)), Err(BoardError::BoardMissing));
     let create = BoardAction::Create { name: "CI".into() };
     let board = replay_action(board, create.clone());
-    assert_eq!(board.decide(&create), Err(BoardError::BoardExists));
+    assert_eq!(board.decide(command(&create)), Err(BoardError::BoardExists));
     let board = replay_action(board, channel.clone());
-    assert_eq!(board.decide(&channel), Err(BoardError::ChannelExists));
+    assert_eq!(board.decide(command(&channel)), Err(BoardError::ChannelExists));
     assert!(board.channels().contains(&"dev/ci".parse().unwrap()));
     let g = Grant {
         id: "ci".into(),
@@ -188,10 +235,13 @@ fn channels_and_grants_require_a_board_and_reject_duplicate_writes() {
         permissions: [Read].into(),
     };
     let board = replay_action(board, BoardAction::Grant(g.clone()));
-    assert_eq!(board.decide(&BoardAction::Grant(g)), Err(BoardError::GrantExists));
+    assert_eq!(
+        board.decide(command(&BoardAction::Grant(g))),
+        Err(BoardError::GrantExists)
+    );
     let board = replay_action(board, BoardAction::Revoke { grant_id: "ci".into() });
     assert_eq!(
-        board.decide(&BoardAction::Revoke { grant_id: "ci".into() }),
+        board.decide(command(&BoardAction::Revoke { grant_id: "ci".into() })),
         Err(BoardError::GrantMissing)
     );
     assert_eq!(

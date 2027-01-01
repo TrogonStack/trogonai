@@ -1,8 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use board_domain::artifact::{
-    Artifact, ArtifactCommand, ArtifactError, ArtifactEvent, ArtifactOutcome, ArtifactOutcomeCase, ArtifactReceipt,
-    ArtifactRequest, Artifacts, validate_artifact_ids,
+    Artifact, ArtifactCommand, ArtifactError, ArtifactEvent, ArtifactOutcome, ArtifactOutcomeCase, ArtifactRequest,
+    Artifacts, validate_artifact_ids,
 };
+use trogon_decider::Decider;
 use trogon_decider_runtime::{ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead};
 
 use crate::{Family, Store, access::Caller};
@@ -210,37 +211,22 @@ impl Store {
         key: Option<&str>,
     ) -> Result<ArtifactOutcome> {
         let issue = self.editable_issue(board, caller, issue).await?;
-        let stream_id = format!("artifacts-{}", issue.id);
-        let adapter = self.aggregate(board, Family::Artifacts)?;
-        let receipt = match key {
-            Some(key) => {
-                ensure!(
-                    !key.trim().is_empty() && key.len() <= 256,
-                    ArtifactError::Invalid("idempotency key")
-                );
-                Some(ArtifactReceipt {
-                    key: key.into(),
-                    fingerprint: request_fingerprint(&request)?,
-                })
-            }
-            None => None,
-        };
-        let command = ArtifactCommand {
-            stream_id,
-            issue_id: issue.id,
-            new_id: format!("art_{}", ulid::Ulid::generate().to_string().to_lowercase()),
-            actor: caller.actor(),
-            now_ms: std::time::SystemTime::now()
+        let command = ArtifactCommand::new(
+            issue.id,
+            format!("art_{}", ulid::Ulid::generate().to_string().to_lowercase()),
+            request,
+            caller.actor(),
+            std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_millis()
                 .try_into()?,
-            request,
-            receipt,
-        };
+            key,
+        )?;
+        let adapter = self.aggregate(board, Family::Artifacts)?;
         let snapshots = self.snapshot(board);
         let execution = snapshots
             .command(&adapter, &command)
-            .with_headers(Headers::from_entries([("actor", command.actor.as_str())])?)
+            .with_headers(Headers::from_entries([("actor", command.actor())])?)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
         let result = Box::pin(execution.execute()).await;
         let (number, revision) = match result {
@@ -266,7 +252,7 @@ impl Store {
             let page = adapter
                 .read_stream_bounded(
                     ReadStreamRequest {
-                        stream_id: &command.stream_id,
+                        stream_id: command.stream_id(),
                         from,
                     },
                     64,
@@ -283,7 +269,7 @@ impl Store {
                 }
                 let event = record.decode::<ArtifactEvent>()?.context("unexpected artifact event")?;
                 if event.outcome.version()? == (number, revision)
-                    && event.actor == command.actor
+                    && event.actor == command.actor()
                     && event.receipt.as_option().is_some_and(|r| Some(r.key.as_str()) == key)
                 {
                     if let Some(ArtifactOutcomeCase::Saved(artifact)) = &event.outcome.outcome {
@@ -299,11 +285,6 @@ impl Store {
             from = ReadFrom::after(last)?;
         }
     }
-}
-
-/// Fingerprint stored in an artifact receipt so a retried request can be recognized.
-fn request_fingerprint(request: &ArtifactRequest) -> Result<[u8; 32]> {
-    Ok(board_domain::artifact::digest::request_fingerprint(request)?)
 }
 
 #[cfg(test)]

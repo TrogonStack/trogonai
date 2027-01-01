@@ -11,9 +11,7 @@ use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CredentialResourceParent, StagePromotionProtection,
 };
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
-use trogonai_secrets_credentials_proto::v1alpha1::{
-    CredentialTokenSetPromoted, PromoteTokenBundle, StageTokenBundle, credential_event,
-};
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialTokenSetPromoted, PromoteTokenBundle, credential_event};
 
 use super::commands::{
     CloseStageCommand, DestroyStageMaterialCommand, ProtectStagePromotionCommand, RecordStageCleanupDebtCommand,
@@ -196,17 +194,11 @@ where
     /// Appends the staged genesis event.
     pub async fn stage_token_bundle(
         &self,
-        command: StageTokenBundle,
+        command: &StageTokenBundleCommand,
         command_id: CommandId,
     ) -> Result<u64, StageStoreError> {
-        let secret_ref = command
-            .secret_ref
-            .as_option()
-            .ok_or_else(|| StageStoreError::InvalidStreamId("secret_ref is required".to_owned()))?;
-        let stream_id = credential_history_stream_id(self.history.resource_parent(), secret_ref)
-            .map_err(|error| StageStoreError::InvalidStreamId(error.to_string()))?;
-        let command = StageTokenBundleCommand { stream_id, command };
-        execute_stage!(self, &command, command_id, None)
+        command.require_parent(self.resource_parent())?;
+        execute_stage!(self, command, command_id, None)
     }
 
     /// Appends the promotion protection and returns its stream position.
@@ -216,13 +208,7 @@ where
         command_id: CommandId,
         expected_revision: Option<StreamPosition>,
     ) -> Result<u64, StageStoreError> {
-        let secret_ref = command
-            .secret_ref
-            .as_option()
-            .ok_or_else(|| StageStoreError::InvalidStreamId("secret_ref is required".to_owned()))?;
-        let stream_id = credential_history_stream_id(self.history.resource_parent(), secret_ref)
-            .map_err(|error| StageStoreError::InvalidStreamId(error.to_string()))?;
-        let command = ProtectStagePromotionCommand { stream_id, command };
+        let command = ProtectStagePromotionCommand::new(self.history.resource_parent(), command)?;
         execute_stage!(self, &command, command_id, expected_revision)
     }
 
@@ -305,20 +291,15 @@ where
         expected_revision: Option<StreamPosition>,
         command_id: CommandId,
     ) -> Result<u64, StageStoreError> {
-        let live_secret_ref = command
-            .secret_ref
-            .as_option()
-            .cloned()
-            .ok_or_else(|| StageStoreError::InvalidStreamId("live secret_ref is required".to_owned()))?;
-        let stream_id = credential_history_stream_id(self.history.resource_parent(), &live_secret_ref)
-            .map_err(|error| StageStoreError::InvalidStreamId(error.to_string()))?;
         match expected_revision {
             None => {
-                let command = PromoteTokenSet { stream_id, command };
+                let command = PromoteTokenSet::new(self.history.resource_parent(), command)
+                    .map_err(|error| StageStoreError::LiveHistory(error.to_string()))?;
                 execute_live!(self, &command, command_id, None)
             }
             Some(revision) => {
-                let command = ReconnectTokenSet { stream_id, command };
+                let command = ReconnectTokenSet::new(self.history.resource_parent(), command)
+                    .map_err(|error| StageStoreError::LiveHistory(error.to_string()))?;
                 execute_live!(self, &command, command_id, Some(revision))
             }
         }

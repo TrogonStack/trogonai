@@ -198,7 +198,7 @@ pub fn record_proto(result_id: &str, findings: Vec<Finding>) -> v1::RecordEvalua
 }
 
 pub fn record_command(result_id: &str, findings: Vec<Finding>, evidence: FindingEvidence) -> RecordEvaluationResult {
-    RecordEvaluationResult::new(record_proto(result_id, findings), evidence).unwrap()
+    RecordEvaluationResult::new(record_proto(result_id, findings), &evidence).unwrap()
 }
 
 /// The event `RecordEvaluationResult` is expected to emit for `command`.

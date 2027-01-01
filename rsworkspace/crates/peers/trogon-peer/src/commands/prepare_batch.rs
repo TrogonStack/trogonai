@@ -31,14 +31,15 @@ impl PrepareBatch {
         batch_id: BatchId,
         plan: TrustedBatchPlan,
         now: DateTime<Utc>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, MessageError> {
+        super::command_time::message_time(now, "receipt.decided_at")?;
+        Ok(Self {
             owner,
             attachment,
             batch_id,
             plan,
             now,
-        }
+        })
     }
 }
 impl Decider for PrepareBatch {

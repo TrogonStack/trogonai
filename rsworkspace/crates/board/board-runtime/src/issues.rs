@@ -38,7 +38,7 @@ use board_domain::{
     issue::{FieldValue, Issue, IssueChange, IssueError, IssueStatus, NewIssue},
     issue_catalog::CatalogEntry,
     issue_form::Upload,
-    thread::{Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent},
+    thread::{Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadWrite},
 };
 pub(crate) use trogonai_board_issues_proto::LedgerEvent;
 
@@ -1576,15 +1576,16 @@ impl Store {
             .await?
             .map_or(issue.number, |t| t.home_number);
         let cmd = issue_root_command(issue, home_number);
+        let write = ThreadWrite::new(&cmd, self.live_run_details)?;
         let current = self.thread_state(board, &issue.thread_id).await?;
-        match current.decide(&cmd) {
+        match current.decide(&write) {
             Err(ThreadError::AlreadyApplied { .. }) => {}
             Ok(_) => {
                 let written = if admission_holds_root {
                     self.schemas.check_action(&cmd.action).await?;
                     self.execute_thread_command(
                         board,
-                        &cmd,
+                        &write,
                         None,
                         None,
                         crate::connector_write::ConnectorWriteIds::default(),
@@ -1595,7 +1596,7 @@ impl Store {
                 };
                 if let Err(error) = written
                     && !matches!(
-                        self.thread_state(board, &issue.thread_id).await?.decide(&cmd),
+                        self.thread_state(board, &issue.thread_id).await?.decide(&write),
                         Err(ThreadError::AlreadyApplied { .. })
                     )
                 {

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use buffa::MessageField;
@@ -36,6 +37,7 @@ use trogonai_secrets_exchange_proto::v1alpha1::{
 
 #[derive(Clone, Default)]
 struct TestStore {
+    reads: Arc<AtomicUsize>,
     streams: Arc<Mutex<HashMap<String, Vec<StreamEvent>>>>,
 }
 
@@ -51,6 +53,7 @@ impl StreamRead<str> for TestStore {
     type Error = TestStoreError;
 
     async fn read_stream(&self, request: ReadStreamRequest<'_, str>) -> Result<ReadStreamResponse, Self::Error> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
         let streams = self.streams.lock().unwrap_or_else(PoisonError::into_inner);
         let events = streams.get(request.stream_id).cloned().unwrap_or_default();
         let current_position = events.last().map(|event| event.stream_position);
@@ -299,6 +302,79 @@ fn fresh_service() -> StageCustodyService<TestStore, FakeAuthority, FakeMaterial
 
 fn tenant() -> String {
     KeyPair::new_account().public_key()
+}
+
+#[tokio::test]
+async fn invalid_stage_is_rejected_before_reading_the_stream() {
+    let service = fresh_service();
+    let mut invalid = stage_command();
+    invalid.bundle = MessageField::some(bundle(&staged_ref(), 2));
+
+    assert!(matches!(
+        service.stage_token_bundle(invalid).await,
+        Err(StageError::Invalid(_))
+    ));
+    let store = service.store().history().inner();
+    assert_eq!(store.reads.load(Ordering::Relaxed), 0);
+    assert!(store.streams.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
+}
+
+#[test]
+fn replay_still_rejects_a_staged_bundle_with_an_invalid_initial_version() {
+    use trogon_decider::Evolve as _;
+    use trogonai_secrets_credentials_proto::v1alpha1::CredentialBundleStaged;
+
+    let raw = stage_command();
+    let event = CredentialBundleStaged {
+        secret_ref: raw.secret_ref,
+        attempt_ref: raw.attempt_ref,
+        connection_id: raw.connection_id,
+        bundle: MessageField::some(bundle(&staged_ref(), 2)),
+        expires_at: raw.expires_at,
+        resource_parent: raw.resource_parent,
+    };
+    assert!(matches!(
+        super::StagedCredentialState::default().evolve(&event.into()),
+        Err(super::StageCommandError::Invalid(_))
+    ));
+}
+
+#[tokio::test]
+async fn protection_must_match_the_staged_connection_at_decision_and_replay() {
+    use trogon_decider::Evolve as _;
+    use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError};
+    use trogonai_secrets_credentials_proto::v1alpha1::{CredentialStagePromotionProtected, ProtectStagePromotion};
+
+    let service = fresh_service();
+    service.stage_token_bundle(stage_command()).await.expect("stage");
+    let snapshot = service.store().load_by_secret_ref(&staged_ref()).await.expect("load");
+    let mut different = binding(1);
+    different.connection_id = MessageField::some(ConnectionId {
+        value: "other".to_owned(),
+    });
+    let raw = ProtectStagePromotion {
+        secret_ref: MessageField::some(staged_ref()),
+        resource_parent: MessageField::some(parent()),
+        binding: MessageField::some(different),
+    };
+    let command = super::ProtectStagePromotionCommand::new(&parent(), raw.clone()).expect("well-formed binding");
+    let event = CredentialStagePromotionProtected {
+        secret_ref: raw.secret_ref,
+        resource_parent: raw.resource_parent,
+        binding: raw.binding,
+    };
+    assert!(matches!(
+        CommandExecution::new(service.store().history().inner(), &command)
+            .execute()
+            .await,
+        Err(CommandError::Decision(DecisionError::Rejected(
+            super::StageCommandError::ScopeMismatch
+        )))
+    ));
+    assert!(matches!(
+        snapshot.state.evolve(&event.into()),
+        Err(super::StageCommandError::ScopeMismatch)
+    ));
 }
 
 #[tokio::test]

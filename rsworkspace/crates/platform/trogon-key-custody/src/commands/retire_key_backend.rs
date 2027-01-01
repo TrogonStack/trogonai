@@ -4,7 +4,7 @@ use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 use crate::event_codec::KeyBackendEvent;
 use crate::state::KeyCustodyState;
 
-use super::{KeyCustodyDecideError, backend_id_message, required_backend_id};
+use super::{KeyCustodyDecideError, KeyCustodyInputError, backend_id_message, required_backend_id};
 
 /// Retires a registration permanently.
 #[derive(Clone, Debug)]
@@ -13,10 +13,10 @@ pub struct RetireKeyBackendCommand {
 }
 
 impl RetireKeyBackendCommand {
-    pub fn new(key_backend_id: impl Into<String>) -> Result<Self, KeyCustodyDecideError> {
+    pub fn new(key_backend_id: impl Into<String>) -> Result<Self, KeyCustodyInputError> {
         let key_backend_id = key_backend_id.into();
         if key_backend_id.is_empty() {
-            return Err(KeyCustodyDecideError::Invalid("key_backend_id"));
+            return Err(KeyCustodyInputError("key_backend_id"));
         }
         Ok(Self { key_backend_id })
     }
@@ -45,6 +45,6 @@ impl Decider for RetireKeyBackendCommand {
     }
 }
 
-pub fn command_from_proto(command: &pb::RetireKeyBackend) -> Result<RetireKeyBackendCommand, KeyCustodyDecideError> {
+pub fn command_from_proto(command: &pb::RetireKeyBackend) -> Result<RetireKeyBackendCommand, KeyCustodyInputError> {
     RetireKeyBackendCommand::new(required_backend_id(&command.key_backend_id)?)
 }

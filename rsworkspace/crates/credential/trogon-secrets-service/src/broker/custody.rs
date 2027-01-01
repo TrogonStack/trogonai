@@ -248,9 +248,26 @@ fn pending(state: &CustodyOperation) -> Result<(), CustodyOperationCommandError>
 /// Claims one custody operation before any cache or material access.
 #[derive(Clone, Debug)]
 pub struct ClaimCustodyOperation {
-    pub stream_id: String,
-    pub operation: CustodyOperationRef,
-    pub correlation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
+    stream_id: String,
+    operation: CustodyOperationRef,
+    correlation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
+}
+
+impl ClaimCustodyOperation {
+    pub fn new(
+        stream_id: String,
+        operation: CustodyOperationRef,
+        correlation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
+    ) -> Result<Self, CustodyOperationCommandError> {
+        if operation.acquisition_ref.is_unset() || operation.credential_operation_id.is_unset() {
+            return Err(CustodyOperationCommandError::MissingField);
+        }
+        Ok(Self {
+            stream_id,
+            operation,
+            correlation_id,
+        })
+    }
 }
 
 impl Decider for ClaimCustodyOperation {
@@ -281,9 +298,26 @@ impl Decider for ClaimCustodyOperation {
 /// Links a refresh owned by a credential stream before relying on it.
 #[derive(Clone, Debug)]
 pub struct LinkCustodyRefresh {
-    pub stream_id: String,
-    pub operation: CustodyOperationRef,
-    pub refresh: CredentialRefreshRef,
+    stream_id: String,
+    operation: CustodyOperationRef,
+    refresh: CredentialRefreshRef,
+}
+
+impl LinkCustodyRefresh {
+    pub fn new(
+        stream_id: String,
+        operation: CustodyOperationRef,
+        refresh: CredentialRefreshRef,
+    ) -> Result<Self, CustodyOperationCommandError> {
+        if !valid_recovery_inputs(&refresh) {
+            return Err(CustodyOperationCommandError::MissingField);
+        }
+        Ok(Self {
+            stream_id,
+            operation,
+            refresh,
+        })
+    }
 }
 
 impl Decider for LinkCustodyRefresh {
@@ -301,9 +335,6 @@ impl Decider for LinkCustodyRefresh {
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.require_operation(&command.operation)?;
         pending(current)?;
-        if !valid_recovery_inputs(&command.refresh) {
-            return Err(CustodyOperationCommandError::MissingField);
-        }
         if current
             .linked_refreshes
             .iter()

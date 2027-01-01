@@ -3,8 +3,27 @@ use trogon_decider_testing::terminal_outcome;
 use trogonai_board_coordination_proto::tasks::v1::{ClaimMissed, ClaimWon};
 
 fn apply(state: &TaskClaimState, transition: impl Into<Event>) -> Result<TaskClaimState, ClaimError> {
-    let event = state.transition(&transition.into())?;
-    state.clone().evolve(&event)
+    let command = TaskClaimCommand {
+        subject_id: "claim".into(),
+        transition: transition.into(),
+    };
+    match trogon_decider_testing::evaluate_decision(state.clone(), &command) {
+        Ok((state, _)) => Ok(state),
+        Err(trogon_decider::DecisionError::Rejected(error)) => Err(error),
+        Err(error) => panic!("unexpected failure: {error:?}"),
+    }
+}
+
+#[test]
+fn opening_requires_the_first_attempt_before_any_state_is_loaded() {
+    let candidate = ClaimPinned {
+        attempt: 2,
+        ..Default::default()
+    };
+    assert!(matches!(
+        OpenTaskClaim::new("claim".into(), ClaimOpened::default(), Some(candidate)),
+        Err(ClaimError::InvalidTransition)
+    ));
 }
 
 #[test]

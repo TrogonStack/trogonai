@@ -38,12 +38,7 @@ impl Store {
     pub(super) async fn start_transfer_process(&self, lock: &TransferLock) -> Result<()> {
         self.record_transfer_progress(
             &lock.identity.source.board,
-            &RecordTransferProgress {
-                id: lock.id.clone(),
-                event: TransferProcessEvent {
-                    event: Some(transfer_lock_to_proto(lock).into()),
-                },
-            },
+            &RecordTransferProgress::new(&lock.id, transfer_lock_to_proto(lock).into())?,
         )
         .await?;
         Ok(())
@@ -95,12 +90,7 @@ impl Store {
         };
         self.record_transfer_progress(
             board,
-            &RecordTransferProgress {
-                id: lock.id.clone(),
-                event: TransferProcessEvent {
-                    event: Some(TransferSourceAdmission { effect: effect.into() }.into()),
-                },
-            },
+            &RecordTransferProgress::new(&lock.id, TransferSourceAdmission { effect: effect.into() }.into())?,
         )
         .await?;
         Ok(outcome)
@@ -119,22 +109,22 @@ impl Store {
         };
         self.record_transfer_progress(
             board,
-            &RecordTransferProgress {
-                id: lock.id.clone(),
-                event: TransferProcessEvent {
-                    event: Some(
-                        trogonai_board_issues_proto::v1::__buffa::oneof::transfer_process_event::Event::ThreadFenced(
-                            Box::new(effect),
-                        ),
-                    ),
-                },
-            },
+            &RecordTransferProgress::new(
+                &lock.id,
+                trogonai_board_issues_proto::v1::__buffa::oneof::transfer_process_event::Event::ThreadFenced(Box::new(
+                    effect,
+                )),
+            )?,
         )
         .await?;
         Ok(())
     }
 
-    pub(crate) async fn record_transfer_progress(&self, board: &str, command: &RecordTransferProgress) -> Result<bool> {
+    pub(crate) async fn record_transfer_progress(
+        &self,
+        board: &str,
+        command: &RecordTransferProgress<'_>,
+    ) -> Result<bool> {
         let aggregate = self.aggregate(board, Family::IssueTransfer)?;
         match CommandExecution::new(&aggregate, command)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
@@ -144,7 +134,7 @@ impl Store {
             Ok(_) => Ok(true),
             Err(CommandError::Decision(DecisionError::Rejected(ProcessError::AlreadyRecorded))) => Ok(false),
             Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
-                state.verify_recorded(&command.event)?;
+                state.verify_recorded(command)?;
                 Ok(false)
             }
             Err(error) => Err(error.into()),

@@ -2031,13 +2031,15 @@ fn recovery_requires_the_entire_decision_to_match_the_recorded_event() {
 }
 
 #[test]
-fn required_register_decision_rejects_present_state() {
+fn recovery_rejects_registration_when_the_predecessor_already_exists() {
     let command = RequiredRegisterCommand::new("alpha");
-    let error = crate::validate_command(TestState::Present { enabled: true }, &command).unwrap_err();
-    assert_eq!(
-        error,
-        trogon_decider::DecisionError::Rejected(TestDecisionError::AlreadyRegistered)
-    );
+    let recorded = stream_event(2, TestEvent::Registered { id: "alpha".into() }).event;
+    assert!(matches!(
+        crate::verify_recorded_event(TestState::Present { enabled: true }, &command, &recorded),
+        Err(crate::VerificationError::Decision(
+            trogon_decider::DecisionError::Rejected(TestDecisionError::AlreadyRegistered)
+        ))
+    ));
 }
 
 #[test]

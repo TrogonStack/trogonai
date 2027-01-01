@@ -26,10 +26,89 @@ fn post() -> ThreadCommand {
         labels: Labels::from([("team".into(), "core".into())]),
     })
 }
+
+fn write(command: &ThreadCommand) -> ThreadWrite<'_> {
+    ThreadWrite::new(command, true).unwrap()
+}
+
+#[test]
+fn thread_writes_require_valid_inputs_after_deserialization() {
+    for (command, field) in [
+        (
+            ThreadCommand {
+                actor: " ".into(),
+                ..post()
+            },
+            "actor",
+        ),
+        (
+            ThreadCommand {
+                thread_id: String::new(),
+                ..post()
+            },
+            "thread id",
+        ),
+        (
+            ThreadCommand {
+                idempotency_key: Some(" ".into()),
+                ..post()
+            },
+            "idempotency key",
+        ),
+        (reply("", "thr_1"), "message id"),
+        (
+            command(ThreadAction::Labels {
+                id: "thr_1".into(),
+                changes: vec![],
+            }),
+            "empty label changes",
+        ),
+    ] {
+        let wire = serde_json::to_vec(&command).unwrap();
+        let decoded: ThreadCommand = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(
+            ThreadWrite::new(&decoded, false).err(),
+            Some(ThreadError::Invalid(field))
+        );
+    }
+}
+
+#[test]
+fn thread_write_borrows_the_command_and_reuses_the_recorded_fingerprint() {
+    let mut command = post();
+    command.idempotency_key = Some("request".into());
+    let write = ThreadWrite::new(&command, false).unwrap();
+    assert!(std::ptr::eq(write.command(), &command));
+    assert_eq!(write.stream_id(), command.thread_id);
+    let (state, events) = trogon_decider_testing::evaluate_decision(ThreadState::default(), &write).unwrap();
+    assert_eq!(
+        events.as_slice()[0].receipt.fingerprint.as_slice(),
+        command.fingerprint().unwrap()
+    );
+    assert!(matches!(state.decide(&write), Err(ThreadError::AlreadyApplied { .. })));
+}
+
+#[test]
+fn thread_write_checks_a_nested_edit_before_loading_the_thread() {
+    let mut change = connector_change(None);
+    let ThreadAction::ImportConnectorChange { action, .. } = &mut change.action else {
+        unreachable!()
+    };
+    **action = ThreadAction::EditTaskRoot {
+        id: "other".into(),
+        if_revision: 1,
+        content: content("update"),
+    };
+    assert_eq!(
+        ThreadWrite::new(&change, false).err(),
+        Some(ThreadError::Invalid("task root"))
+    );
+}
+
 #[test]
 fn thread_history_without_actor_kind_still_decodes_and_replays() {
     let initial = ThreadState::default();
-    let mut event = initial.decide(&post()).unwrap().remove(0);
+    let mut event = initial.decide(&write(&post())).unwrap().remove(0);
     event.actor_is_workload = None;
     let bytes = EventEncode::encode(&event).unwrap();
     let kind = event.event_type().unwrap();
@@ -40,7 +119,7 @@ fn thread_history_without_actor_kind_still_decodes_and_replays() {
 }
 
 fn execute(state: &mut ThreadState, cmd: &ThreadCommand) -> Result<Vec<ThreadEvent>, ThreadError> {
-    let events = state.decide(cmd)?;
+    let events = state.decide(&ThreadWrite::new(cmd, true)?)?;
     for event in &events {
         *state = std::mem::take(state).evolve(event)?;
     }
@@ -120,7 +199,7 @@ fn connector_source_context_persists_and_requires_an_origin() {
     execute(&mut state, &connector_root(Some(imported_origin()))).unwrap();
 
     let events = state
-        .decide(&connector_change(Some("provider-version-2".into())))
+        .decide(&write(&connector_change(Some("provider-version-2".into()))))
         .unwrap();
     assert_eq!(
         events[0]
@@ -143,7 +222,7 @@ fn connector_source_context_persists_and_requires_an_origin() {
         Some("provider-version-2")
     );
 
-    let events = state.decide(&connector_change(None)).unwrap();
+    let events = state.decide(&write(&connector_change(None))).unwrap();
     for event in &events {
         state = std::mem::take(&mut state).evolve(event).unwrap();
     }
@@ -158,15 +237,15 @@ fn connector_source_context_persists_and_requires_an_origin() {
 
     for invalid in [String::new(), "a".repeat(301), "bad\0context".into()] {
         assert_eq!(
-            state.decide(&connector_change(Some(invalid))),
-            Err(ThreadError::Invalid("connector source context"))
+            ThreadWrite::new(&connector_change(Some(invalid)), true).err(),
+            Some(ThreadError::Invalid("connector source context"))
         );
     }
 
     let mut without_origin = ThreadState::default();
     execute(&mut without_origin, &connector_root(None)).unwrap();
     assert_eq!(
-        without_origin.decide(&connector_change(Some("provider-version-2".into()))),
+        without_origin.decide(&write(&connector_change(Some("provider-version-2".into())))),
         Err(ThreadError::Invalid("connector source context"))
     );
 }
@@ -188,7 +267,10 @@ fn reply_guards_use_the_latest_message_and_replies_inherit_root_labels() {
         posted[0].effective_labels().get("team").map(String::as_str),
         Some("core")
     );
-    assert_eq!(state.decide(&reply("msg_3", "thr_1")), Err(ThreadError::ReplyConflict));
+    assert_eq!(
+        state.decide(&write(&reply("msg_3", "thr_1"))),
+        Err(ThreadError::ReplyConflict)
+    );
     execute(&mut state, &reply("msg_3", "msg_2")).unwrap();
     assert_eq!(state.message_order, ["thr_1", "msg_2", "msg_3"]);
 }
@@ -203,7 +285,7 @@ fn edit_and_atomic_label_guards_reject_stale_writers() {
         content: content("ping @bill"),
     });
     execute(&mut state, &edit).unwrap();
-    assert_eq!(state.decide(&edit), Err(ThreadError::RevisionConflict));
+    assert_eq!(state.decide(&write(&edit)), Err(ThreadError::RevisionConflict));
     assert_eq!(
         state
             .root()
@@ -224,10 +306,10 @@ fn edit_and_atomic_label_guards_reject_stale_writers() {
         },
     ];
     assert_eq!(
-        state.decide(&command(ThreadAction::Labels {
+        state.decide(&write(&command(ThreadAction::Labels {
             id: "thr_1".into(),
             changes
-        })),
+        }))),
         Err(ThreadError::LabelConflict("team".into()))
     );
     assert!(!state.root().unwrap().labels.contains_key("owner"));
@@ -237,11 +319,15 @@ fn edit_and_atomic_label_guards_reject_stale_writers() {
         value: Some("claimed".into()),
     };
     assert_eq!(
-        state.decide(&command(ThreadAction::Labels {
-            id: "thr_1".into(),
-            changes: vec![system_label]
-        })),
-        Err(ThreadError::Invalid("label key"))
+        ThreadWrite::new(
+            &command(ThreadAction::Labels {
+                id: "thr_1".into(),
+                changes: vec![system_label]
+            }),
+            true
+        )
+        .err(),
+        Some(ThreadError::Invalid("label key"))
     );
 }
 
@@ -275,7 +361,7 @@ fn dependency_reaction_reports_deleted_when_the_task_root_was_tombstoned() {
         },
         now_ms: 0,
     });
-    assert_eq!(state.decide(&reactor), Err(ThreadError::Deleted));
+    assert_eq!(state.decide(&write(&reactor)), Err(ThreadError::Deleted));
 }
 
 #[test]
@@ -312,7 +398,7 @@ fn retry_receipt_survives_replay_and_delete_without_retaining_the_content() {
     )
     .unwrap();
     assert_eq!(
-        restored.decide(&create),
+        restored.decide(&write(&create)),
         Err(ThreadError::AlreadyApplied {
             message_id: "thr_1".into(),
             revision: 1
@@ -322,7 +408,7 @@ fn retry_receipt_survives_replay_and_delete_without_retaining_the_content() {
         id: "msg_2".into(),
         if_revision: None,
     };
-    assert_eq!(restored.decide(&create), Err(ThreadError::KeyConflict));
+    assert_eq!(restored.decide(&write(&create)), Err(ThreadError::KeyConflict));
 }
 
 #[test]
@@ -349,7 +435,7 @@ fn task_transitions_update_root_revision_labels_and_keep_actor_scoped_receipts()
         lease_ms: 100,
         now_ms: 25,
     });
-    assert_eq!(state.decide(&stale), Err(ThreadError::RevisionConflict));
+    assert_eq!(state.decide(&write(&stale)), Err(ThreadError::RevisionConflict));
     let mut cmd = command(ThreadAction::Task {
         command: TaskCommand::Claim { lease_ms: 100 },
         now_ms: 25,
@@ -370,7 +456,7 @@ fn task_transitions_update_root_revision_labels_and_keep_actor_scoped_receipts()
         now_ms: 50,
     };
     assert_eq!(
-        state.decide(&cmd),
+        state.decide(&write(&cmd)),
         Err(ThreadError::AlreadyApplied {
             message_id: "thr_1".into(),
             revision: 2
@@ -410,7 +496,7 @@ fn needs_retry_ignores_server_derived_completion_set() {
         now_ms: 20,
     };
     assert_eq!(
-        state.decide(&update),
+        state.decide(&write(&update)),
         Err(ThreadError::AlreadyApplied {
             message_id: "thr_1".into(),
             revision: persisted.last().unwrap().message.revision
@@ -420,20 +506,20 @@ fn needs_retry_ignores_server_derived_completion_set() {
 
 #[test]
 fn codec_distinguishes_foreign_events_from_corrupt_thread_events() {
-    let event = ThreadState::default().decide(&post()).unwrap().remove(0);
+    let event = ThreadState::default().decide(&write(&post())).unwrap().remove(0);
     let bytes = EventEncode::encode(&event).unwrap();
     let kind = event.event_type().unwrap();
     assert_eq!(ThreadEvent::decode(EventData::new(kind, &bytes)).unwrap(), Some(event));
     assert_eq!(ThreadEvent::decode(EventData::new("grant.added", &[])).unwrap(), None);
     assert!(ThreadEvent::decode(EventData::new(kind, &[])).is_err());
     let mut state = ThreadState::default();
-    let posted = state.decide(&post()).unwrap().remove(0);
+    let posted = state.decide(&write(&post())).unwrap().remove(0);
     state = state.evolve(&posted).unwrap();
     let deleted = state
-        .decide(&command(ThreadAction::Delete {
+        .decide(&write(&command(ThreadAction::Delete {
             id: "thr_1".into(),
             if_revision: None,
-        }))
+        })))
         .unwrap()
         .remove(0);
     let wrong_type = deleted.event_type().unwrap();
@@ -465,7 +551,7 @@ fn connector_receipt_replay_rejects_forged_identity_and_content_mutation() {
     });
     cmd.actor = "connector".into();
     cmd.actor_is_workload = true;
-    let event = state.decide(&cmd).unwrap().remove(0);
+    let event = state.decide(&write(&cmd)).unwrap().remove(0);
     assert!(state.clone().evolve(&event).is_ok());
     let mut wrong_actor = event.clone();
     wrong_actor.actor = "another-connector".into();
@@ -556,7 +642,10 @@ fn closing_a_claim_attempt_preserves_a_receiver_receipt_that_rejects_a_delayed_g
     });
     close.idempotency_key = Some(key.into());
     execute(&mut state, &close).unwrap();
-    assert!(matches!(state.decide(&close), Err(ThreadError::AlreadyApplied { .. })));
+    assert!(matches!(
+        state.decide(&write(&close)),
+        Err(ThreadError::AlreadyApplied { .. })
+    ));
     let grant = ThreadCommand {
         action: ThreadAction::ClaimReady {
             if_revision: revision,
@@ -565,7 +654,7 @@ fn closing_a_claim_attempt_preserves_a_receiver_receipt_that_rejects_a_delayed_g
         },
         ..close
     };
-    assert_eq!(state.decide(&grant), Err(ThreadError::KeyConflict));
+    assert_eq!(state.decide(&write(&grant)), Err(ThreadError::KeyConflict));
 }
 
 #[test]
@@ -610,13 +699,16 @@ fn fence_preserves_an_applied_receipt() {
     execute(&mut state, &create).unwrap();
     state = state.evolve(&transfer_fence()).unwrap();
     assert_eq!(
-        state.decide(&create),
+        state.decide(&write(&create)),
         Err(ThreadError::AlreadyApplied {
             message_id: "thr_1".into(),
             revision: 1
         })
     );
-    assert_eq!(state.decide(&reply("msg_2", "thr_1")), Err(ThreadError::TransferFenced));
+    assert_eq!(
+        state.decide(&write(&reply("msg_2", "thr_1"))),
+        Err(ThreadError::TransferFenced)
+    );
 }
 
 fn connector_link(url: &str) -> ConnectorLink {
@@ -678,7 +770,10 @@ fn linked_change_accepts_a_context_only_origin_update() {
     let link = connector_link("https://example.invalid/thread");
     for context in ["provider-version-2", "provider-version-3"] {
         let events = state
-            .decide(&connector_links_change(vec![link.clone()], Some(context.into())))
+            .decide(&write(&connector_links_change(
+                vec![link.clone()],
+                Some(context.into()),
+            )))
             .unwrap();
         for event in &events {
             state = std::mem::take(&mut state).evolve(event).unwrap();
@@ -695,16 +790,19 @@ fn linked_change_rejects_other_origin_field_changes() {
     execute(&mut state, &connector_root(Some(imported_origin()))).unwrap();
     let link = connector_link("https://example.invalid/thread");
     let events = state
-        .decide(&connector_links_change(
+        .decide(&write(&connector_links_change(
             vec![link.clone()],
             Some("provider-version-2".into()),
-        ))
+        )))
         .unwrap();
     for event in &events {
         state = std::mem::take(&mut state).evolve(event).unwrap();
     }
     let event = state
-        .decide(&connector_links_change(vec![link], Some("provider-version-3".into())))
+        .decide(&write(&connector_links_change(
+            vec![link],
+            Some("provider-version-3".into()),
+        )))
         .unwrap()
         .remove(0);
 
@@ -732,7 +830,7 @@ fn linked_change_rejects_an_origin_appearing_or_disappearing() {
     let mut without = ThreadState::default();
     execute(&mut without, &connector_root(None)).unwrap();
     let mut appeared = without
-        .decide(&connector_links_change(Vec::new(), None))
+        .decide(&write(&connector_links_change(Vec::new(), None)))
         .unwrap()
         .remove(0);
     let metadata = appeared
@@ -752,16 +850,19 @@ fn linked_change_rejects_an_origin_appearing_or_disappearing() {
     let mut with = ThreadState::default();
     execute(&mut with, &connector_root(Some(imported_origin()))).unwrap();
     let events = with
-        .decide(&connector_links_change(
+        .decide(&write(&connector_links_change(
             vec![link.clone()],
             Some("provider-version-2".into()),
-        ))
+        )))
         .unwrap();
     for event in &events {
         with = std::mem::take(&mut with).evolve(event).unwrap();
     }
     let mut disappeared = with
-        .decide(&connector_links_change(vec![link], Some("provider-version-3".into())))
+        .decide(&write(&connector_links_change(
+            vec![link],
+            Some("provider-version-3".into()),
+        )))
         .unwrap()
         .remove(0);
     disappeared
@@ -838,12 +939,65 @@ fn transfer_fence() -> ThreadEvent {
 }
 
 #[test]
+fn root_reservation_and_initial_claim_agree_on_dependencies_owner_and_deadline() {
+    use crate::task::{ClaimTokenHash, VercelInitialClaim};
+    let token_hash = ClaimTokenHash::from_secret("test");
+    let request = |ready: bool, assignee: &str, lease_ms: u64| {
+        command(ThreadAction::StartVercelTask {
+            root: Some(VercelTaskRoot {
+                channel: "dev/tools".into(),
+                content: content("task"),
+                labels: Labels::new(),
+                no_sync: false,
+            }),
+            start: VercelTaskStart {
+                needs: BTreeSet::from(["dependency".into()]),
+                completed: if ready {
+                    BTreeSet::from(["dependency".into()])
+                } else {
+                    BTreeSet::new()
+                },
+                assignee: Some(assignee.into()),
+                claim: Some(VercelInitialClaim {
+                    token_hash: token_hash.clone(),
+                    now_ms: 5,
+                    lease_ms,
+                }),
+            },
+        })
+    };
+    let mut state = ThreadState::default();
+    for (cmd, expected) in [
+        (request(false, "ada", 10), TaskError::ClaimWaiting),
+        (request(true, "grace", 10), TaskError::ClaimAssigned),
+        (request(true, "ada", u64::MAX), TaskError::InvalidDuration),
+    ] {
+        assert!(!state.can_reserve_root(&write(&cmd)));
+        assert_eq!(state.decide(&write(&cmd)), Err(ThreadError::Task(expected)));
+    }
+    let cmd = request(true, "ada", 10);
+    assert!(state.can_reserve_root(&write(&cmd)));
+    let events = execute(&mut state, &cmd).unwrap();
+    assert_eq!(events.len(), 4);
+    let lease = state.task().unwrap().vercel_claim(&token_hash, 6).unwrap();
+    assert_eq!(
+        (lease.holder.as_str(), lease.epoch, lease.expires_at_ms),
+        ("ada", 1, 15)
+    );
+    assert!(!state.can_reserve_root(&write(&cmd)));
+}
+
+#[test]
 fn empty_and_fenced_threads_need_no_root_until_creation() {
     let mut empty = ThreadState::try_from(state_v1::ThreadStateSnapshot::default()).unwrap();
-    assert_eq!(empty.decide(&reply("msg_2", "thr_1")), Err(ThreadError::NoThread));
+    assert_eq!(
+        empty.decide(&write(&reply("msg_2", "thr_1"))),
+        Err(ThreadError::NoThread)
+    );
     let fenced = empty.clone().evolve(&transfer_fence()).unwrap();
     let restored = ThreadState::try_from(state_v1::ThreadStateSnapshot::from(fenced)).unwrap();
-    assert_eq!(restored.decide(&post()), Err(ThreadError::TransferFenced));
+    assert!(!restored.can_reserve_root(&write(&post())));
+    assert_eq!(restored.decide(&write(&post())), Err(ThreadError::TransferFenced));
 
     execute(&mut empty, &post()).unwrap();
     let restored = ThreadState::try_from(state_v1::ThreadStateSnapshot::from(empty)).unwrap();
@@ -851,7 +1005,7 @@ fn empty_and_fenced_threads_need_no_root_until_creation() {
         id: "missing".into(),
         if_revision: None,
     });
-    assert_eq!(restored.decide(&missing), Err(ThreadError::NoMessage));
+    assert_eq!(restored.decide(&write(&missing)), Err(ThreadError::NoMessage));
 }
 
 #[test]
@@ -880,7 +1034,7 @@ fn restore_rejects_inconsistent_message_and_receipt_indexes() {
 fn malformed_receipts_fail_on_event_application_and_restore() {
     let mut create = post();
     create.idempotency_key = Some("request".into());
-    let mut event = ThreadState::default().decide(&create).unwrap().remove(0);
+    let mut event = ThreadState::default().decide(&write(&create)).unwrap().remove(0);
     let state = ThreadState::default().evolve(&event).unwrap();
     let mut snapshot = state_v1::ThreadStateSnapshot::from(state);
     let receipt = event.receipt.as_option_mut().unwrap();

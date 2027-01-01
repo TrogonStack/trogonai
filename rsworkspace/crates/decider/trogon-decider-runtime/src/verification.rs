@@ -4,13 +4,6 @@ use crate::{Decider, DecisionError, Event, EventEncode, EventType, EvolveError};
 
 type Failure<C> = DecisionError<<C as Decider>::DecideError, EvolveError<C>, <C as Decider>::State>;
 
-/// Checks a command before a caller attempts a dependent operation, such as
-/// an OAuth exchange. This grants no write authority. Command execution still
-/// reloads the stream and checks the write precondition.
-pub fn validate_command<C: Decider>(state: C::State, command: &C) -> Result<(), Failure<C>> {
-    evaluate_decision(state, command).map(|_| ())
-}
-
 /// Why a recorded event could not be confirmed as the complete original decision.
 #[derive(Debug, thiserror::Error)]
 pub enum VerificationError<Decision, Type, Payload> {

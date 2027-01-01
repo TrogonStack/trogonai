@@ -1,3 +1,5 @@
+mod command_time;
+pub use command_time::PeerTimeError;
 mod constants;
 pub mod domain;
 mod enroll;
