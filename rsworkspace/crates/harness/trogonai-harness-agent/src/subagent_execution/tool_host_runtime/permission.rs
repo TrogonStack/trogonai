@@ -13,11 +13,12 @@ use trogonai_harness_subagent::approval_registry::{
 };
 use trogonai_harness_subagent::communication::{Invalidation, PreparedFingerprint, stable_approval_id};
 use trogonai_harness_subagent::name::OperationId;
-use trogonai_harness_subagent::work_events::{ApprovalTransition, await_approval};
+use trogonai_harness_subagent::work_events::{ApprovalTransition, await_approval, resume_approval};
 use trogonai_harness_text::FileReview;
 use trogonai_harness_types::{SessionId, ToolCall, UnixMillis, WorkId};
 
 use super::runtime::Runtime;
+use crate::subagent_execution::turn_context::permission::ApprovalWorkMove;
 
 /// Per-call dispatch state supplied after the child's permission ladder admits it.
 pub trait AdmittedChildDispatch {
@@ -103,6 +104,44 @@ impl ApprovalWaiter for ForwardedAnswer {
 }
 
 impl ForwardingPrompter<'_, '_> {
+    async fn transition_work(
+        &self,
+        work: &OperationId,
+        target: ApprovalWorkMove,
+        timestamp: UnixMillis,
+    ) -> Result<(), PromptFailed> {
+        let mut transaction = self
+            .runtime
+            .scheduler
+            .lock(self.runtime.host, &self.child)
+            .await
+            .map_err(Self::broken)?;
+        let mut record = transaction.control().load().await.map_err(Self::broken)?;
+        let moved = match target {
+            ApprovalWorkMove::ToAwaitingApproval => await_approval(&mut record, work, timestamp),
+            ApprovalWorkMove::ToRunning => {
+                let ledger = transaction.ledger().load().await.map_err(Self::broken)?;
+                if ledger
+                    .approvals()
+                    .iter()
+                    .any(|approval| approval.resolution.is_pending() && approval.subject.work_id() == Some(work))
+                {
+                    return Ok(());
+                }
+                resume_approval(&mut record, work, timestamp)
+            }
+        }
+        .map_err(Self::broken)?;
+        if self.cancel.is_cancelled() {
+            return Err(PromptFailed::Unavailable);
+        }
+        match moved {
+            ApprovalTransition::Changed => transaction.control().save(&record).await.map_err(Self::broken),
+            ApprovalTransition::AlreadyInState => Ok(()),
+            ApprovalTransition::CancellationWon | ApprovalTransition::StaleWork => Err(PromptFailed::Unavailable),
+        }
+    }
+
     fn now(&self) -> Result<UnixMillis, PromptFailed> {
         UnixMillis::from_system_time(self.runtime.host.clock.now())
             .ok_or_else(|| PromptFailed::Broken("the permission clock is unavailable".into()))
@@ -228,22 +267,8 @@ impl Prompter for ForwardingPrompter<'_, '_> {
             .map_err(Self::broken)?;
         let mut withdraw = false;
         let forwarded = async {
-            {
-                let mut transaction = self
-                    .runtime
-                    .scheduler
-                    .lock(self.runtime.host, &self.child)
-                    .await
-                    .map_err(Self::broken)?;
-                let mut record = transaction.control().load().await.map_err(Self::broken)?;
-                match await_approval(&mut record, &work, timestamp).map_err(Self::broken)? {
-                    ApprovalTransition::Changed => transaction.control().save(&record).await.map_err(Self::broken)?,
-                    ApprovalTransition::AlreadyInState => {}
-                    ApprovalTransition::CancellationWon | ApprovalTransition::StaleWork => {
-                        return Err(PromptFailed::Unavailable);
-                    }
-                }
-            }
+            self.transition_work(&work, ApprovalWorkMove::ToAwaitingApproval, timestamp)
+                .await?;
             let asking = self.parent.request(request, call, review, grant_offer);
             futures_util::pin_mut!(asking);
             let cancelled = self.cancel.cancelled();
@@ -298,6 +323,8 @@ impl Prompter for ForwardingPrompter<'_, '_> {
                 .withdraw_tool_request(self.runtime.host.tracer, &stable_id, &self.child, self.now()?)
                 .await
                 .map_err(Self::broken)?;
+            self.transition_work(&work, ApprovalWorkMove::ToRunning, self.now()?)
+                .await?;
         } else if withdraw || forwarded.is_err() {
             let _ = registry
                 .invalidate_child(

@@ -23,7 +23,9 @@ use trogonai_harness_subagent::approval_registry::{PendingRoute, Registry};
 use trogonai_harness_subagent::authority::{HostAuthority, HostAuthorityInput, HostResolveError, HostResolver};
 use trogonai_harness_subagent::communication::ApprovalStatus;
 use trogonai_harness_subagent::communication::Ledger;
+use trogonai_harness_subagent::lifecycle::State;
 use trogonai_harness_subagent::scheduler_persistence::{SchedulerPersistence, SchedulerTransaction};
+use trogonai_harness_subagent::{EventKind, QueueStatus};
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, ToolExecutionAuthority};
 use trogonai_harness_tooling::mutation_apply::ApplyResult;
 use trogonai_harness_tooling::mutation_commit::{ApplyEnvironment, apply};
@@ -82,6 +84,26 @@ impl SchedulerPersistence for ForwardScheduler<'_> {
     }
 }
 
+impl ForwardScheduler<'_> {
+    async fn assert_child_work(&self, state: State, status: QueueStatus, prompts: usize) {
+        let record = self.read_control(&session("child")).await.unwrap().unwrap();
+        assert_eq!(record.state, state);
+        let work = record.queue.iter().find(|item| item.id.as_str() == "work").unwrap();
+        assert_eq!(work.status, status);
+        let waits = record.events.iter().filter(|event| {
+            matches!(
+                &event.kind,
+                EventKind::WorkTransition {
+                    work_item_id,
+                    current: QueueStatus::AwaitingApproval,
+                    ..
+                } if work_item_id == &work.id
+            )
+        });
+        assert_eq!(waits.count(), prompts, "each prompt must start a new wait");
+    }
+}
+
 struct Parent<'a> {
     scheduler: &'a ForwardScheduler<'a>,
     precommit: Option<&'a trogonai_harness_session::writable::SessionHost<'a>>,
@@ -102,11 +124,9 @@ impl Prompter for Parent<'_> {
         let index = self.calls.get();
         self.calls.set(index + 1);
         assert_eq!(call.id.as_str(), self.expected_call);
-        let record = self.scheduler.read_control(&session("child")).await.unwrap().unwrap();
-        assert_eq!(
-            record.state,
-            trogonai_harness_subagent::lifecycle::State::AwaitingApproval
-        );
+        self.scheduler
+            .assert_child_work(State::AwaitingApproval, QueueStatus::AwaitingApproval, index + 1)
+            .await;
         let ledger = self.scheduler.read_ledger(&session("child")).await.unwrap();
         assert_eq!(ledger.approvals().len(), index + 1);
         let approval = &ledger.approvals()[index];
@@ -129,6 +149,7 @@ impl Prompter for Parent<'_> {
                 }
                 Ok(PromptResponse::new(answer, None))
             }
+            None if index > 0 => Err(PromptFailed::Unavailable),
             None => {
                 self.cancel.cancel();
                 futures_util::future::pending().await
@@ -174,16 +195,102 @@ fn cancellation_during_grant_review_leaves_no_pending_child_approval() {
             "{}".into(),
         );
         let request = PermissionRequest::new(7, "write file").unwrap();
+        let reviewed = Cell::new(false);
         let response = prompter
             .request_with_grant_check(request, &call, None, &[], &|| {
+                assert_eq!(parent.calls.get(), 1);
+                assert!(!cancel.is_cancelled());
                 cancel.cancel();
+                reviewed.set(true);
                 true
             })
             .await;
+        assert!(reviewed.get());
+        assert!(cancel.is_cancelled());
         assert!(matches!(response, Err(PromptFailed::Unavailable)));
         let ledger = scheduler.read_ledger(&session("child")).await.unwrap();
         assert_eq!(ledger.approvals()[0].status(), ApprovalStatus::Cancelled);
         assert!(runtime.approvals.pending_routes(0, 8).routes.is_empty());
+    });
+}
+
+#[test]
+fn withdrawing_one_question_keeps_the_other_question_waiting_for_the_same_work() {
+    struct Unavailable;
+
+    #[async_trait(?Send)]
+    impl Prompter for Unavailable {
+        async fn request(
+            &self,
+            _: PermissionRequest,
+            _: &ToolCall,
+            _: Option<&FileReview<'_>>,
+            _: &[SessionGrant],
+        ) -> Result<PromptResponse, PromptFailed> {
+            Err(PromptFailed::Unavailable)
+        }
+    }
+
+    let harness = Harness::new();
+    let sessions = store_holding(&["root"], &harness);
+    futures_executor::block_on(async {
+        let host = harness.host();
+        let start = harness.child_session_start();
+        let scheduler = running_child(&sessions, &host, &start).await;
+        let mut backend = RuntimeBackend::native(&sessions, &start);
+        backend.scheduler = &scheduler;
+        let runtime = Runtime::with_backend(backend, &host, session("root"), &Authority);
+        let child = session("child");
+        let first = OperationId::new("first").unwrap();
+        runtime
+            .approvals
+            .register_tool(
+                host.tracer,
+                ToolRegistration {
+                    stable_request_id: first.clone(),
+                    child_id: child.clone(),
+                    root_id: session("root"),
+                    work_id: OperationId::new("work").unwrap(),
+                    request: &PermissionRequest::new(1, "first question").unwrap(),
+                    grants: vec![SessionGrant::new("read_file", "/w/first")],
+                    worker: Rc::new(ForwardedAnswer {
+                        request_id: 1,
+                        response: RefCell::new(None),
+                        cancelled: Cell::new(false),
+                        cancel: host.cancel.clone(),
+                    }),
+                    timestamp_ms: UnixMillis::new(3),
+                },
+            )
+            .await
+            .unwrap();
+        let prompter =
+            runtime.permission_prompter(&Unavailable, child.clone(), WorkId::new("work").unwrap(), host.cancel);
+        let read = call("read_file", &serde_json::json!({"path": "/w/second"}));
+        let second = PermissionRequest::new(2, "second question").unwrap();
+        assert!(matches!(
+            prompter.request(second, &read, None, &[]).await,
+            Err(PromptFailed::Unavailable)
+        ));
+        scheduler
+            .assert_child_work(State::AwaitingApproval, QueueStatus::AwaitingApproval, 1)
+            .await;
+        let result = runtime
+            .approvals
+            .resolve(
+                host.tracer,
+                &first,
+                &child,
+                PromptAnswer::Once,
+                None,
+                UnixMillis::new(4),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result, ResolveResult::Accepted);
+        scheduler
+            .assert_child_work(State::Running, QueueStatus::Running, 1)
+            .await;
     });
 }
 
@@ -248,6 +355,11 @@ fn escalated_child_always_requires_a_distinct_answer_before_writing() {
     escalated_child_write(&[PromptAnswer::Always, PromptAnswer::Once]);
     escalated_child_write(&[PromptAnswer::Always, PromptAnswer::Deny]);
     escalated_child_write(&[PromptAnswer::Always, PromptAnswer::Always]);
+}
+
+#[test]
+fn unavailable_fresh_approval_resumes_child_work_without_authorizing_the_write() {
+    escalated_child_write(&[PromptAnswer::Always]);
 }
 
 #[test]
@@ -355,16 +467,21 @@ fn escalated_child_write(answers: &[PromptAnswer]) {
             } else {
                 outcome
             };
-            assert_eq!(parent.calls.get(), answers.len(), "escalation must reach the parent");
+            let unavailable = answers == [PromptAnswer::Always];
+            let prompts = answers.len() + usize::from(unavailable);
+            assert_eq!(parent.calls.get(), prompts, "escalation must reach the parent");
+            scheduler
+                .assert_child_work(State::Running, QueueStatus::Running, prompts)
+                .await;
             let replay = permission.decide(&write, &change, None, None, None).await.unwrap();
             assert!(
                 replay.execution_authority().is_none(),
                 "a duplicate request must not reuse consent"
             );
-            assert_eq!(parent.calls.get(), answers.len());
+            assert_eq!(parent.calls.get(), prompts);
             let ledger = scheduler.read_ledger(&session("child")).await.unwrap();
             let approvals = ledger.approvals();
-            assert_eq!(approvals.len(), answers.len());
+            assert_eq!(approvals.len(), prompts);
             if let [initial, fresh, ..] = approvals {
                 assert_ne!(initial.id, fresh.id);
                 assert_eq!(initial.status(), ApprovalStatus::Cancelled);
@@ -376,10 +493,17 @@ fn escalated_child_write(answers: &[PromptAnswer]) {
                 }
             }
             let root = scheduler.read_ledger(&session("root")).await.unwrap();
-            let remembered = answers.last() == Some(&PromptAnswer::Always);
+            let remembered = !unavailable && answers.last() == Some(&PromptAnswer::Always);
             assert_eq!(!inner.kept_grants().grants().is_empty(), remembered);
             assert_eq!(root.authority_grants().grants(), inner.kept_grants().grants());
             let final_status = approvals.last().unwrap().status();
+            if unavailable {
+                assert_eq!(final_status, ApprovalStatus::Cancelled);
+                assert_eq!(outcome.denial_reason(), Some(DenialReason::PermissionRequired));
+                assert!(outcome.execution_authority().is_none());
+                assert_eq!(files.snapshot("/w/note.txt").as_deref(), Some("before"));
+                return;
+            }
             if answers.last() == Some(&PromptAnswer::Deny) {
                 assert_eq!(final_status, ApprovalStatus::Denied);
                 assert_eq!(outcome.denial_reason(), Some(DenialReason::UserDenied));
