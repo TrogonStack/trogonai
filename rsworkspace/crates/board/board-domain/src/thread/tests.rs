@@ -1,4 +1,5 @@
 use super::*;
+use crate::task::{ClaimTokenHash, VercelInitialClaim};
 use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode};
 
@@ -940,7 +941,6 @@ fn transfer_fence() -> ThreadEvent {
 
 #[test]
 fn root_reservation_and_initial_claim_agree_on_dependencies_owner_and_deadline() {
-    use crate::task::{ClaimTokenHash, VercelInitialClaim};
     let token_hash = ClaimTokenHash::from_secret("test");
     let request = |ready: bool, assignee: &str, lease_ms: u64| {
         command(ThreadAction::StartVercelTask {

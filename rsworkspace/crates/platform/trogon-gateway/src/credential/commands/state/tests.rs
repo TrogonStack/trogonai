@@ -2,6 +2,7 @@ use trogon_credential_domain::{
     CredentialFingerprint, CredentialIdentityVersion, CredentialKind, CredentialOwnerId, CredentialScope, SourceKind,
 };
 
+use super::super::{ActivateCredentialRotation, ActivateCredentialWrite};
 use super::*;
 
 fn scope() -> CredentialScope {
@@ -68,8 +69,6 @@ fn decide_holds_a_command_to_the_identity_and_version_its_stream_recorded() {
 
 #[test]
 fn activation_requires_active_metadata_before_command_execution() {
-    use super::super::{ActivateCredentialRotation, ActivateCredentialWrite};
-
     let active = active_metadata(credential_ref(1));
     assert!(ActivateCredentialWrite::new(active.clone()).is_ok());
     assert!(ActivateCredentialRotation::new(active).is_ok());

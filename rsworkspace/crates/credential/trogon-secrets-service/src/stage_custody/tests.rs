@@ -5,9 +5,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use nkeys::KeyPair;
+use trogon_decider::Evolve as _;
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadFrom, ReadStreamRequest, ReadStreamResponse,
-    StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError, ReadFrom,
+    ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    StreamWritePrecondition,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, CleanupObligationKind, ConnectionId,
@@ -18,7 +20,8 @@ use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
 use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 use trogonai_secrets_credentials_proto::v1alpha1::{
-    CredentialKind, CredentialLifecycle, CredentialPurpose, PromoteTokenBundle, StageTokenBundle, TokenBundle,
+    CredentialBundleStaged, CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialStagePromotionProtected,
+    PromoteTokenBundle, ProtectStagePromotion, StageTokenBundle, TokenBundle,
 };
 
 use super::ports::{
@@ -321,9 +324,6 @@ async fn invalid_stage_is_rejected_before_reading_the_stream() {
 
 #[test]
 fn replay_still_rejects_a_staged_bundle_with_an_invalid_initial_version() {
-    use trogon_decider::Evolve as _;
-    use trogonai_secrets_credentials_proto::v1alpha1::CredentialBundleStaged;
-
     let raw = stage_command();
     let event = CredentialBundleStaged {
         secret_ref: raw.secret_ref,
@@ -341,10 +341,6 @@ fn replay_still_rejects_a_staged_bundle_with_an_invalid_initial_version() {
 
 #[tokio::test]
 async fn protection_must_match_the_staged_connection_at_decision_and_replay() {
-    use trogon_decider::Evolve as _;
-    use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError};
-    use trogonai_secrets_credentials_proto::v1alpha1::{CredentialStagePromotionProtected, ProtectStagePromotion};
-
     let service = fresh_service();
     service.stage_token_bundle(stage_command()).await.expect("stage");
     let snapshot = service.store().load_by_secret_ref(&staged_ref()).await.expect("load");

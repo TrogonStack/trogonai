@@ -9,6 +9,7 @@ use trogon_decider_runtime::{
     ReadStreamRequest, StoreError, StreamAppend, StreamPosition, StreamRead, Terminal, TerminalCheck,
     WritePrecondition,
 };
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::egress_destination::Destination;
 use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
     ClearEgressPermission, EgressPermissionCleared, EgressPermissionInitialized, EgressPermissionPolicy,
     EgressPermissionSet, InitializeEgressPermission, SetEgressPermission,
@@ -357,8 +358,6 @@ fn require_provisioning_origin(subject: &Subject, origin: Option<&str>) -> Resul
 
 // Both policies have unique, exact hosts and ports from construction or replay.
 fn same_destinations(current: &EgressPermissionPolicy, requested: &EgressPermissionPolicy) -> bool {
-    use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::__buffa::oneof::egress_destination::Destination;
-
     fn keys(policy: &EgressPermissionPolicy) -> impl Iterator<Item = (&str, u32)> {
         policy
             .permitted
