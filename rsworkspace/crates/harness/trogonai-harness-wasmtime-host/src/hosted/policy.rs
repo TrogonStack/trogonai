@@ -19,11 +19,13 @@ use super::{HostedState, ResourceBudget};
 
 #[allow(missing_docs)]
 mod bindings;
+#[allow(missing_docs)]
+mod context_bindings;
 
-use bindings::context::exports::trogonstack::trogonai::hosted_context_policy as guest_context;
-use bindings::context::{HostedContextPolicyPlugin, HostedContextPolicyPluginPre};
-use bindings::legacy::exports::trogonstack::trogonai::hosted_policy as guest_legacy;
-use bindings::legacy::{HostedPolicyPlugin, HostedPolicyPluginPre};
+use bindings::exports::trogonstack::trogonai::hosted_policy as guest_legacy;
+use bindings::{HostedPolicyPlugin, HostedPolicyPluginPre};
+use context_bindings::exports::trogonstack::trogonai::hosted_context_policy as guest_context;
+use context_bindings::{HostedContextPolicyPlugin, HostedContextPolicyPluginPre};
 
 enum PreparedPolicy {
     Legacy(HostedPolicyPluginPre<StoreLimits>),
