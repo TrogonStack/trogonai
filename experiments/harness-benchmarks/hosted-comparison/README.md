@@ -254,6 +254,21 @@ request.
 | Embedded WASM | 12/12 | 9,342 / 18,777 | 49.8% | 323.91 ms | 736.92 ms |
 | Pi | 12/12 | 10,276 / 18,777 | 54.7% | 417.00 ms | 812.28 ms |
 
+For each workload in each round, we subtracted the second launcher's time
+to first text from the first launcher's time. Each round shows the median
+of four paired differences. A positive gap means the first launcher
+returned text later.
+
+| Launcher pair | Round 1 | Round 2 | Round 3 | Lowest to highest round median |
+| --- | ---: | ---: | ---: | ---: |
+| Embedded WASM minus native | 36.85 ms | 96.08 ms | 50.49 ms | 36.85 to 96.08 ms |
+| Pi minus native | 199.19 ms | 182.02 ms | 77.10 ms | 77.10 to 199.19 ms |
+| Pi minus embedded WASM | 167.90 ms | 89.29 ms | 47.51 ms | 47.51 to 167.90 ms |
+
+The median gap had the same sign in each round, but its size varied.
+For example, the gap between embedded WASM and native varied by 59.23 ms,
+more than the 36.85 ms gap in the first round.
+
 Three single-client rounds rotated the first launcher. Each trial used
 a fresh process, one of four matched workloads, a 128-token output limit
 and a 60-second timeout. Node 26.15.1 ran Pi 1.5.2. The worker ran in a
