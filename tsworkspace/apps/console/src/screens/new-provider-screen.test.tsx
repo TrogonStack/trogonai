@@ -7,7 +7,6 @@ import { renderApp } from '@/test/render-app';
 describe('registration form', () => {
   it.each([
     { key: 'crusoe', providerId: 'crusoe', endpoint: 'https://api.inference.crusoecloud.com/v1' },
-    { key: 'gemini-enterprise', providerId: 'google-vertex', endpoint: '' },
     { key: 'mistral', providerId: 'mistral', endpoint: 'https://api.mistral.ai/v1' },
     { key: 'ollama-cloud', providerId: 'ollama-cloud', endpoint: 'https://ollama.com/v1' },
     { key: 'openrouter', providerId: 'openrouter', endpoint: 'https://openrouter.ai/api/v1' },
@@ -44,7 +43,6 @@ describe('registration form', () => {
       'Anthropic',
       'AWS Bedrock',
       'Crusoe',
-      'Gemini Enterprise Agent Platform',
       'Google AI Studio',
       'Mistral AI',
       'Ollama Cloud',

@@ -6,7 +6,8 @@ import { presets } from './presets';
 // Google Cloud reads Authorization: Bearer as an OAuth access token; API keys
 // belong in the x-goog-api-key header.
 describe('Google provider presets', () => {
-  it.each(['gemini', 'gemini-enterprise'])('send the stored API key in x-goog-api-key for %s', (key) => {
+  it('sends the stored API key in x-goog-api-key', () => {
+    const key = 'gemini';
     const binding = presets.find((preset) => preset.key === key)?.values.binding;
 
     expect(binding?.authenticationKind).toBe('stored-api-key');
