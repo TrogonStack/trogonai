@@ -13564,6 +13564,7 @@ dependencies = [
  "trogon-connector-control",
  "trogon-nats",
  "trogon-std",
+ "trogonai-base-proto",
  "trogonai-connection-types-proto",
  "trogonai-connections-proto",
  "trogonai-identity-proto",

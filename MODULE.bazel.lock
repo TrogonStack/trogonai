@@ -967,7 +967,7 @@
           "REPO_MAPPING:rules_rust+,bazel_tools bazel_tools",
           "REPO_MAPPING:rules_rust+,rules_cc rules_cc+",
           "REPO_MAPPING:rules_rust+,rules_rust rules_rust+",
-          "FILE:@@//rsworkspace/Cargo.lock c7fd01de3734e896fd18ec7b919547c00a17efce0f1b8d4cfea1789fc4273712",
+          "FILE:@@//rsworkspace/Cargo.lock c3fd8df1d3b82c02d859cd55cb571838d9974bc0b92fb62f32bfbf3da3c3ce5c",
           "FILE:@@//rsworkspace/Cargo.toml 2728493cf13604b03d759ed2faa42344f586feb1fa414ef0c125641157f34c28",
           "FILE:@@//rsworkspace/crates/a2a/a2a-auth-callout/Cargo.toml 5cae4966a391a2d99c66a2813f5b8fbb867fce31ae9d46bc86cca5489878ec82",
           "FILE:@@//rsworkspace/crates/a2a/a2a-identity-types/Cargo.toml c2d8f7b88902124b212c28e3329be12b321229d1f482bbf32e40760bca4a983b",
