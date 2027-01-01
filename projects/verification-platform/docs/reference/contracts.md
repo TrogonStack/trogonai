@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) · [Architecture](../explanation/architecture.md)
 
-This is a design contract for future implementation. The existing [catalog](../../catalog.json) describes where checks live. It carries no authority to certify results.
+The [version 1 record parser](verification-records.md) checks local claims, bindings, inputs, attempts, observations and receipts. Decomposition and decision records below remain design requirements. The existing [catalog](../../catalog.json) describes where checks live. It carries no authority to certify results.
 
 ## Records
 
@@ -19,7 +19,7 @@ This is a design contract for future implementation. The existing [catalog](../.
 
 ### Example of consumer applicability
 
-The following JSON is a proposed diagnostic shape. Symbolic references are for explanation only. No executable claim importer exists yet.
+The following JSON is a proposed diagnostic shape. Symbolic references are for explanation only. Use the version 1 format for machine validation.
 
 ```json
 {
