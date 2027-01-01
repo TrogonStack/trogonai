@@ -27,6 +27,7 @@ use crate::constants::HOST_HELD_CREDENTIAL;
 mod acp_stdio;
 mod hooks;
 mod model;
+mod policy;
 #[path = "../../../../wasm-shared/wasi_clock.rs"]
 mod wasi_clock;
 
@@ -92,7 +93,9 @@ fn create_runtime(registry: &str) -> Option<Runtime> {
         return None;
     };
     let model = PinnedModel::new(definition.request_url());
-    let route = HostedRoute::new(registry, Credential::new(HOST_HELD_CREDENTIAL).ok()?).ok()?;
+    let route = HostedRoute::new(registry, Credential::new(HOST_HELD_CREDENTIAL).ok()?)
+        .ok()?
+        .with_policy(Arc::new(policy::LauncherPolicy));
     let output = Arc::new(PendingOutput::default());
     let state = route.server(model, Box::new(QueuedOutput(Arc::clone(&output))), host());
     state.connection.borrow_mut().lifecycle_view = hooks::runtime()?;

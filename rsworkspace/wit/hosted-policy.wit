@@ -1,0 +1,19 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Advice for auto-fit only. No messages, provider bodies or grants cross this boundary.
+interface hosted-policy {
+  /// A smaller budget sheds older complete exchanges. None refuses this call.
+  history-budget: func(available-tokens: u64, removable-messages: u32) -> option<u64>;
+
+  enum recovery-advice {
+    stop,
+    retry-shorter,
+  }
+
+  /// Only a confirmed opening overflow with expendable history is eligible.
+  recover-overflow: func(status: u16, removable-messages: u32) -> recovery-advice;
+}
+
+world hosted-policy-plugin {
+  export hosted-policy;
+}

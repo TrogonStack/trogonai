@@ -1,5 +1,5 @@
 use std::num::{NonZeroU32, NonZeroU64};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use futures_executor::block_on;
@@ -176,4 +176,43 @@ fn an_inner_hook_runs_first() {
         CallMessages::Abort
     );
     assert_eq!(connector.seen.lock().expect("unpoisoned").len(), 1);
+}
+
+#[test]
+fn a_child_hook_withholds_excerpts_and_does_not_run_a_parent_hook() {
+    let connector = scripted(Ok(CallDecision::Keep), None);
+    let plugin = ModelCallPlugin::new(connector.clone()).with_excerpts();
+    let parent = plugin
+        .clone()
+        .hook(Some(Arc::new(Inner(CallMessages::Replace(vec![Message::user(
+            "parent edited",
+        )])))));
+    assert_eq!(
+        block_on(parent.before_call(call(), &conversation())),
+        CallMessages::Replace(vec![Message::user("parent edited")])
+    );
+    assert!(!connector.seen.lock().expect("unpoisoned")[0].excerpts.is_empty());
+
+    let child = plugin.child_hook();
+    assert_eq!(block_on(child.before_call(call(), &conversation())), CallMessages::Keep);
+    let seen = connector.seen.lock().expect("unpoisoned");
+    assert_eq!(seen.len(), 2);
+    assert!(seen[1].excerpts.is_empty());
+}
+
+#[test]
+fn a_plugin_hook_child_hook_is_outline_only_and_drops_the_parent_hook() {
+    let connector = scripted(Ok(CallDecision::Keep), None);
+    let plugin = ModelCallPlugin::new(connector.clone()).with_excerpts();
+    let parent = plugin.hook(Some(Arc::new(Inner(CallMessages::Abort))));
+    let child = parent.child_hook().expect("the plugin offers a child hook");
+    assert_eq!(block_on(child.before_call(call(), &conversation())), CallMessages::Keep);
+    let seen = connector.seen.lock().expect("unpoisoned");
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].excerpts.is_empty());
+}
+
+#[test]
+fn a_plain_hook_offers_no_child_hook() {
+    assert!(Inner(CallMessages::Keep).child_hook().is_none());
 }

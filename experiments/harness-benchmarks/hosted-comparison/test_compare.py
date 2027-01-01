@@ -8,7 +8,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from compare import main, run_trials, summarize, Route, extends, matches_workload, totals, usage_total, verify_supervisor, INSTRUCTIONS
+from compare import main, run_trials, summarize, TrialServer, extends, matches_workload, totals, usage_total, verify_supervisor, INSTRUCTIONS
 
 
 class EvidenceTests(unittest.TestCase):
@@ -73,10 +73,13 @@ class EvidenceTests(unittest.TestCase):
 
     def test_live_gate_fails_if_the_proxy_omits_usage_even_when_the_answer_passes(self):
         with (patch("sys.argv", ["compare", __file__, "--model", "test", "--live-port", "8080",
-                                "--prices", "4", "2", "6", "--require-usage"]),
+                                "--prices", "4", "2", "6", "--require-usage", "--rounds", "1",
+                                "--pi-root", ".", "--embedded", "--max-live-requests", "12"]),
               patch.dict(os.environ, BENCHMARK_PROXY_KEY="fixture"),
+              patch("compare.subprocess.check_output", return_value="node"),
+              patch("compare.shutil.which", return_value="node"),
               patch("compare.run_trials", return_value=[dict(case="initial", harness="native",
-                    passed=True, round=0, batch_seconds=1, usage_missing=True)]), patch("builtins.print")):
+                    passed=True, round=0, batch_seconds=1, dispatches=1, usage_missing=True)] * 12), patch("builtins.print")):
             self.assertEqual(main(), 1)
 
     def test_supervisor_requires_a_timely_exit_without_output(self):
@@ -144,14 +147,12 @@ class EvidenceTests(unittest.TestCase):
                 self.wfile.write(b"data: [DONE]\n\n")
 
         with (ThreadingHTTPServer(("127.0.0.1", 0), Provider) as upstream,
-              ThreadingHTTPServer(("127.0.0.1", 0), Route) as proxy,
+              TrialServer(dict(model="sample", history=[], prompt="plain"), upstream.server_port, 5) as proxy,
               patch.dict(os.environ, BENCHMARK_PROXY_KEY="fixture")):
-            proxy.trial = dict(model="sample", history=[], prompt="plain")
-            proxy.live_port = upstream.server_port
             for server in (upstream, proxy):
                 server.timeout = 5
                 threading.Thread(target=server.handle_request, daemon=True).start()
-            request = dict(model="sample", stream=True, max_tokens=128, messages=[
+            request = dict(model="sample", stream=True, stream_options=dict(include_usage=True), max_tokens=128, messages=[
                 dict(role="system", content=INSTRUCTIONS), dict(role="user", content="plain")])
             client = http.client.HTTPConnection("127.0.0.1", proxy.server_port, timeout=5)
             try:

@@ -468,6 +468,36 @@ fn native_mcp_startup_failure_reports_the_configured_model() {
 }
 
 #[test]
+fn headless_code_and_language_components_load_before_the_guest() {
+    let cases = [
+        ("--script-sandbox", "loading the script sandbox"),
+        ("--lsp-component", "loading the language-server component"),
+    ];
+    for (flag, expected) in cases {
+        let directory = tempfile::tempdir().expect("temporary native home");
+        let home = directory.path().canonicalize().expect("resolved native home");
+        let output = std::process::Command::new(host_executable())
+            .env("HOME", &home)
+            .current_dir(&home)
+            .args(["headless", "unused.wasm", "--native"])
+            .arg(flag)
+            .arg("/nonexistent/component.wasm")
+            .args(["--json", "--", "hi"])
+            .output()
+            .expect("the host binary runs");
+        assert_eq!(output.status.code(), Some(1), "{flag}");
+        let result = last_result(&output);
+        assert_eq!(result["error"], "Failed", "{flag}: {result}");
+        assert!(
+            result["error_message"]
+                .as_str()
+                .is_some_and(|message| message.contains(expected)),
+            "{flag}: {result}"
+        );
+    }
+}
+
+#[test]
 fn a_flag_the_headless_world_cannot_use_exits_2_in_the_shape_asked_for() {
     for flags in [
         &["--max-duration", "0", "--", "hi"][..],
@@ -536,6 +566,56 @@ fn a_provider_component_answers_a_headless_run_with_no_native_host() {
     let result = last_result(&output);
     assert_eq!(result["exit_code"], 0);
     assert_eq!(result["model"], "reference/offline");
+    assert!(
+        result["output"]
+            .as_str()
+            .is_some_and(|text| text.contains("offline reference")),
+        "{result}"
+    );
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-embed.wasm, trogonai-reference-provider.wasm, trogonai-script-sandbox.wasm and trogonai-lsp.wasm"
+)]
+#[test]
+fn a_headless_run_answers_with_code_and_language_components() {
+    let embed = support::required_component("trogonai-embed.wasm");
+    let provider = support::required_component("trogonai-reference-provider.wasm");
+    let sandbox = support::required_component("trogonai-script-sandbox.wasm");
+    let language = support::required_component("trogonai-lsp.wasm");
+    let directory = tempfile::tempdir().expect("temporary native home");
+    let home = directory.path().canonicalize().expect("resolved native home");
+    let output = std::process::Command::new(host_executable())
+        .env("HOME", &home)
+        .current_dir(&home)
+        .args([
+            "headless",
+            embed.to_str().expect("utf-8 path"),
+            "--native",
+            "--script-sandbox",
+            sandbox.to_str().expect("utf-8 path"),
+            "--lsp-component",
+            language.to_str().expect("utf-8 path"),
+            "--provider-component",
+            provider.to_str().expect("utf-8 path"),
+            "--configuration",
+            r#"{"defaultModel":"reference/offline"}"#,
+            "--json",
+            "--",
+            "hi",
+        ])
+        .output()
+        .expect("the host binary runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout={stdout} stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result = last_result(&output);
+    assert_eq!(result["exit_code"], 0, "{result}");
     assert!(
         result["output"]
             .as_str()

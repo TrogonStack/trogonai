@@ -56,6 +56,21 @@ pub mod provider;
 /// Explicit, bounded host-supplied skill capabilities for SDK profiles.
 pub mod skills;
 
+/// Typed lifecycle hook runtime and handler contracts for SDK profiles.
+pub mod hooks;
+
+/// Typed per-model-call policy hooks and plugins for SDK profiles.
+pub mod model_call;
+
+/// Typed task-contract and contract-checker capabilities for SDK profiles.
+pub mod contract;
+
+/// Typed host-supplied project context providers for SDK profiles.
+pub mod context;
+
+/// Typed host-supplied web search providers for SDK profiles.
+pub mod search;
+
 /// Why session admission or execution could not complete.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -244,6 +259,12 @@ pub struct HostProfile {
     permission_mode: PermissionMode,
     permission_rules: Option<PermissionRuleSet>,
     skills: Option<skills::SkillCatalog>,
+    lifecycle_hooks: Option<hooks::HookRuntimeView>,
+    model_call_hook: Option<Arc<dyn model_call::ModelCallHook>>,
+    contract_checker: Option<contract::ContractCheckerOpener>,
+    task_contract: Option<contract::TaskContract>,
+    context_provider: Option<Arc<dyn context::ContextProvider>>,
+    search_provider: Option<Arc<dyn search::SearchProvider>>,
 }
 
 impl HostProfile {
@@ -259,6 +280,12 @@ impl HostProfile {
             permission_rules: None,
             canonical_sessions: false,
             skills: None,
+            lifecycle_hooks: None,
+            model_call_hook: None,
+            contract_checker: None,
+            task_contract: None,
+            context_provider: None,
+            search_provider: None,
         })
     }
 
@@ -294,6 +321,112 @@ impl HostProfile {
     #[must_use]
     pub fn skills(&self) -> Option<&skills::SkillCatalog> {
         self.skills.as_ref()
+    }
+
+    /// Explicitly installs frozen lifecycle hooks for turns run under this profile.
+    ///
+    /// Profiles run with no lifecycle hooks by default. Installing hooks grants
+    /// no additional filesystem, process, network, or permission authority.
+    pub fn with_lifecycle_hooks(mut self, hooks: hooks::HookRuntimeView) -> Result<Self, Error> {
+        self.lifecycle_hooks = Some(hooks);
+        Ok(self)
+    }
+
+    /// Whether explicit lifecycle hooks are attached to this profile.
+    #[must_use]
+    pub fn has_lifecycle_hooks(&self) -> bool {
+        self.lifecycle_hooks.is_some()
+    }
+
+    /// Explicitly installs a per-model-call policy hook for turns run under this profile.
+    ///
+    /// Profiles run with no model-call hook by default. Installing a hook grants
+    /// no additional filesystem, process, network, or tool authority.
+    pub fn with_model_call_hook(mut self, hook: Arc<dyn model_call::ModelCallHook>) -> Result<Self, Error> {
+        self.model_call_hook = Some(hook);
+        Ok(self)
+    }
+
+    /// Explicitly installs a bounded [`model_call::ModelCallPlugin`] for turns run under this profile.
+    ///
+    /// Profiles run with no model-call plugin by default.
+    pub fn with_model_call_plugin(self, plugin: model_call::ModelCallPlugin) -> Result<Self, Error> {
+        self.with_model_call_hook(plugin.hook(None))
+    }
+
+    /// Whether an explicit model-call hook or plugin is attached to this profile.
+    #[must_use]
+    pub fn has_model_call_hook(&self) -> bool {
+        self.model_call_hook.is_some()
+    }
+
+    /// Explicitly installs a fixed [`contract::ContractChecker`] to judge task contracts.
+    ///
+    /// Profiles run with no contract checker by default.
+    pub fn with_contract_checker(self, checker: Arc<dyn contract::ContractChecker>) -> Result<Self, Error> {
+        self.with_contract_checker_opener(contract::fixed_contract_checker(checker))
+    }
+
+    /// Explicitly installs a workspace-scoped [`contract::ContractCheckerOpener`]
+    /// to judge task contracts for the session's canonical workspace root.
+    ///
+    /// Profiles run with no contract checker by default.
+    pub fn with_contract_checker_opener(mut self, opener: contract::ContractCheckerOpener) -> Result<Self, Error> {
+        self.contract_checker = Some(opener);
+        Ok(self)
+    }
+
+    /// Whether an explicit contract checker or opener is attached to this profile.
+    #[must_use]
+    pub fn has_contract_checker(&self) -> bool {
+        self.contract_checker.is_some()
+    }
+
+    /// Explicitly holds sessions opened under this profile to `contract`.
+    ///
+    /// Requires a contract checker installed through [`Self::with_contract_checker`]
+    /// or [`Self::with_contract_checker_opener`]; building a [`System`] without
+    /// one fails closed with [`Error::MissingConfiguration`].
+    pub fn with_task_contract(mut self, contract: contract::TaskContract) -> Result<Self, Error> {
+        self.task_contract = Some(contract);
+        Ok(self)
+    }
+
+    /// The explicitly attached task contract, if any.
+    #[must_use]
+    pub fn task_contract(&self) -> Option<&contract::TaskContract> {
+        self.task_contract.as_ref()
+    }
+
+    /// Explicitly installs a typed host-supplied project context provider.
+    ///
+    /// Profiles use an empty context provider by default and never probe disk
+    /// instruction files.
+    pub fn with_context_provider(mut self, provider: Arc<dyn context::ContextProvider>) -> Result<Self, Error> {
+        self.context_provider = Some(provider);
+        Ok(self)
+    }
+
+    /// Whether an explicit project context provider is attached to this profile.
+    #[must_use]
+    pub fn has_context_provider(&self) -> bool {
+        self.context_provider.is_some()
+    }
+
+    /// Explicitly installs a host-supplied web search provider and admits the
+    /// `web_search` tool under this profile's permission mode and rules.
+    ///
+    /// Profiles expose no web search tool and grant no network search authority
+    /// by default.
+    pub fn with_search_provider(mut self, provider: Arc<dyn search::SearchProvider>) -> Result<Self, Error> {
+        self.search_provider = Some(provider);
+        Ok(self)
+    }
+
+    /// Whether an explicit web search provider is attached to this profile.
+    #[must_use]
+    pub fn has_search_provider(&self) -> bool {
+        self.search_provider.is_some()
     }
 }
 
@@ -362,6 +495,9 @@ impl SystemBuilder {
         let profile = self.profile.ok_or(Error::MissingConfiguration("host"))?;
         let model = self.model.ok_or(Error::MissingConfiguration("model"))?;
         let provider = self.provider.ok_or(Error::MissingConfiguration("provider"))?;
+        if profile.task_contract.is_some() && profile.contract_checker.is_none() {
+            return Err(Error::MissingConfiguration("contract_checker"));
+        }
         if self
             .model_metadata
             .as_ref()

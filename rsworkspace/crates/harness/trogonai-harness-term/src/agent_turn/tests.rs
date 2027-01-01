@@ -196,3 +196,40 @@ fn post_edit_diagnostics_only_visit_the_committed_workspace_path_before_cancella
         )]
     );
 }
+
+#[test]
+fn code_mode_is_reachable_from_lsp_without_an_mcp_broker() {
+    let mut registry = Registry::new();
+    registry
+        .register(Arc::new(trogonai_harness_tools::lsp::LspTool::by_position(
+            Arc::new(ScriptedLanguageServices::new()),
+            Duration::from_secs(1),
+        )))
+        .expect("lsp tool");
+
+    register_code_mode(&mut registry, false).expect("code mode registration");
+
+    let script = registry
+        .tools()
+        .find(|tool| tool.spec().name.as_str() == trogonai_harness_types::script_tool::SCRIPT_TOOL_NAME)
+        .expect("code mode tool");
+    assert!(!script.spec().description.contains("MCP"));
+    let code = script.spec().input_schema["properties"]["code"]["description"]
+        .as_str()
+        .expect("code description");
+    assert!(code.contains("lsp.references(path, line, column)"));
+    assert!(!code.contains("occurrence"));
+}
+
+#[test]
+fn code_mode_stays_unavailable_without_a_callable_surface() {
+    let mut registry = Registry::new();
+
+    register_code_mode(&mut registry, false).expect("code mode registration");
+
+    assert!(
+        !registry
+            .tools()
+            .any(|tool| tool.spec().name.as_str() == trogonai_harness_types::script_tool::SCRIPT_TOOL_NAME)
+    );
+}

@@ -13,17 +13,18 @@ const versions = await Promise.all(["pi-agent-core", "pi-ai"].map(async (name) =
 ));
 let input = "";
 for await (const part of process.stdin) input += part;
-const { baseUrl, modelId, instructions, history, prompt, cancel } = JSON.parse(input);
+const { baseUrl, modelId, instructions, history, prompt, cancel, live } = JSON.parse(input);
 if (new URL(baseUrl).hostname !== "127.0.0.1") throw new Error("Expected loopback");
 const report = (event) => process.stdout.write(JSON.stringify(event) + "\n");
 const model = {
   api: "openai-completions", provider: "localproxy", baseUrl, id: modelId, name: modelId,
   input: ["text"], reasoning: false, contextWindow: 128000, maxTokens: 128,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  compat: { supportsStore: false, supportsDeveloperRole: false, supportsUsageInStreaming: true },
+  compat: { supportsStore: false, supportsDeveloperRole: false, supportsUsageInStreaming: true,
+    ...(live ? { maxTokensField: "max_tokens" } : {}) },
 };
 const messages = history.map(({role, text}) => ({
-  role, content: [{ type: "text", text }], timestamp: 1,
+  role, content: live && role === "user" ? text : [{ type: "text", text }], timestamp: 1,
   ...(role === "assistant" ? {
     api: model.api, provider: model.provider, model: model.id, stopReason: "stop",
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: {...model.cost, total: 0} },
@@ -41,5 +42,5 @@ agent.subscribe(event => {
   }
 });
 report({versions});
-await agent.prompt(prompt);
+await agent.prompt(live ? { role: "user", content: prompt, timestamp: 1 } : prompt);
 report({stop: agent.state.messages.at(-1)?.stopReason});
