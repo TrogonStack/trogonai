@@ -281,6 +281,51 @@ class WorktreeInputs(RepositoryCase):
             )
             path.write_text("")
 
+    @patch.dict(os.environ, {"GITHUB_ACTIONS": "", "CI": ""})
+    def test_hydro_uses_only_tracked_files_for_inventory_and_execution(self):
+        (self.root / "Cargo.toml").write_text('[dependencies]\nhydro_lang = "1"\n')
+        (self.root / "Cargo.lock").write_text('[[package]]\nname = "hydro_lang"\n')
+        (self.root / ".gitignore").write_text("*.rs\n__pycache__/\n")
+        tracked = self.root / "build.rs"
+        tracked.touch()
+        self.git("add", "-f", "build.rs")
+        self.commit()
+        before = sources.collect(self.root, HYDRO).digests
+        (self.root / "ignored.rs").touch()
+        cache = self.root / "tools/__pycache__"
+        cache.mkdir(parents=True)
+        (cache / "helper.pyc").touch()
+        self.assertEqual(sources.collect(self.root, HYDRO).digests, before)
+        tracked.write_text("fn main() {}")
+        self.assertNotEqual(sources.collect(self.root, HYDRO).digests, before)
+
+        def execute(argv, timeout):
+            stage = Path(argv[argv.index("--manifest-path") + 1]).parent
+            self.assertEqual((stage / "build.rs").read_bytes(), tracked.read_bytes())
+            for name in (".git", "ignored.rs", "tools/__pycache__"):
+                self.assertFalse((stage / name).exists(), name)
+            return (
+                "test removal ... ok\ntest missing ... ok\n"
+                "---- removal stdout ----\nscenario: 2 Hydro executions\n"
+                "---- missing stdout ----\nscenario: 3 Hydro executions\n"
+                "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+            )
+
+        with patch.object(checks, "_execute", side_effect=execute) as launch:
+            checks.run(self.root, [HYDRO], self.home / "evidence")
+            launch.assert_called_once()
+        (self.root / "unexpected.proto").touch()
+        with self.assertRaisesRegex(ValueError, "untracked"):
+            sources.collect(self.root, HYDRO)
+
+    def test_tmpdir_trailing_slashes_preserve_local_context(self):
+        with patch.dict(os.environ, TMPDIR=str(self.home)):
+            before = sources.local_context(LEAN)
+        with patch.dict(os.environ, TMPDIR=str(self.home) + "//"):
+            self.assertEqual(sources.local_context(LEAN), before)
+        with patch.dict(os.environ, TMPDIR=str(self.root)):
+            self.assertNotEqual(sources.local_context(LEAN), before)
+
     @patch.object(checks, "_lean")
     @patch.object(checks, "_tlc")
     def test_context_change_only_selects_the_affected_method(self, tlc, lean):

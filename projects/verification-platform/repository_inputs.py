@@ -41,6 +41,8 @@ def local_context(spec):
     method = spec["method"]
     flags = {"lean": LEAN_FLAGS, "tlc": (), "hydro": HYDRO_FLAGS + HYDRO_TEST_FLAGS}
     paths = environment()
+    if tmpdir := paths.get("TMPDIR"):
+        paths["TMPDIR"] = tmpdir.rstrip(os.sep) or os.sep
     if method != "hydro":
         paths.pop("CARGO_HOME", None)
         paths.pop("RUSTUP_HOME", None)
@@ -105,29 +107,44 @@ def _tlc(root, spec, files, tracked):
         files[key] = _read(root, key, tracked)
 
 
+def tracked_files(root):
+    if not (root / ".git").exists():
+        return None
+    if git(root, "ls-files", "--others", "--exclude-standard", "-z"):
+        raise ValueError("untracked files in verification checkout")
+    return set(os.fsdecode(git(root, "ls-files", "--cached", "-z")).split("\0")[:-1])
+
+
+def hydro_files(root, tracked):
+    """Hash and stage the same regular files, excluding ignored worktree output."""
+    if tracked is not None:
+        folders = {parent for name in tracked for parent in Path(name).parents}
+    for folder, dirs, files in os.walk(root, onerror=_unreadable):
+        for name in dirs:
+            if (Path(folder) / name).is_symlink():
+                raise ValueError("linked directory in source snapshot")
+        if tracked is not None:
+            relative = Path(folder).relative_to(root)
+            dirs[:] = [name for name in dirs if relative / name in folders]
+            files = [name for name in files if str(relative / name) in tracked]
+        dirs.sort()
+        for name in sorted(files):
+            path = Path(folder) / name
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("invalid file in source snapshot")
+            yield path
+
+
 def _source_tree(root, tracked):
     # A path dependency, include! or build script can read any tracked file.
     # Keep a bounded receipt even for large workspaces.
     digest = hashlib.sha256()
-    for folder, dirs, files in os.walk(root, onerror=_unreadable):
-        if tracked is not None and Path(folder) == root:
-            dirs[:] = [name for name in dirs if name != ".git"]
-            files = [name for name in files if name != ".git"]
-        dirs.sort()
-        for name in dirs:
-            if (Path(folder) / name).is_symlink():
-                raise ValueError("linked directory in source snapshot")
-        for name in sorted(files):
-            path = Path(folder) / name
-            if tracked is not None and str(path.relative_to(root)) not in tracked:
-                raise ValueError("untracked build input")
-            if path.is_symlink() or not path.is_file():
-                raise ValueError("invalid file in source snapshot")
-            with path.open("rb") as source:
-                content = hashlib.file_digest(source, "sha256").digest()
-            digest.update(os.fsencode(path.relative_to(root)) + b"\0")
-            digest.update(b"x" if path.stat().st_mode & 0o111 else b"-")
-            digest.update(content)
+    for path in hydro_files(root, tracked):
+        with path.open("rb") as source:
+            content = hashlib.file_digest(source, "sha256").digest()
+        digest.update(os.fsencode(path.relative_to(root)) + b"\0")
+        digest.update(b"x" if path.stat().st_mode & 0o111 else b"-")
+        digest.update(content)
     return digest.hexdigest()
 
 
@@ -183,11 +200,7 @@ def collect(root: Path, spec: dict) -> Inputs:
     method = spec["method"]
     if method not in ("lean", "tlc", "hydro"):
         raise ValueError("unknown verification method")
-    tracked = None
-    if (root / ".git").exists():
-        if git(root, "ls-files", "--others", "--exclude-standard", "-z"):
-            raise ValueError("untracked files in verification checkout")
-        tracked = set(os.fsdecode(git(root, "ls-files", "--cached", "-z")).split("\0"))
+    tracked = tracked_files(root)
     files = {
         spec[key]: _read(root, spec[key], tracked)
         for key in ("file", "control", "manifest")

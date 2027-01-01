@@ -237,7 +237,11 @@ def _hydro(root, spec):
     names = spec["tests"] + spec["controls"]
     # Keep Cargo's generated files out of this and subsequent source inventories.
     with tempfile.TemporaryDirectory(dir=root.parent) as stage:
-        copy = shutil.copytree(root, Path(stage) / "source")
+        copy = Path(stage) / "source"
+        for path in sources.hydro_files(root, sources.tracked_files(root)):
+            target = copy / path.relative_to(root)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
         output = _execute(
             (
                 "mise",
