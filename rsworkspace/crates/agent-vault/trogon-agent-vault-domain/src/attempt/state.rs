@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField};
-use trogon_decider::{Evolve, StateSnapshot, Terminal};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogonai_agent_vault_proto::{
     VaultUseAttemptEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
@@ -226,10 +226,10 @@ pub enum VaultUseAttemptOutcome {
 impl Terminal for AttemptState {
     type Outcome = VaultUseAttemptOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.status()? {
-            AttemptStatus::Succeeded => Some(&VaultUseAttemptOutcome::Succeeded),
-            AttemptStatus::Failed => Some(&VaultUseAttemptOutcome::Failed),
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.status()? {
+            AttemptStatus::Succeeded => Some(VaultUseAttemptOutcome::Succeeded),
+            AttemptStatus::Failed => Some(VaultUseAttemptOutcome::Failed),
             AttemptStatus::Started => None,
         }
     }

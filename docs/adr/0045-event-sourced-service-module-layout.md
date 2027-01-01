@@ -121,7 +121,8 @@ ownership rules permit the replay implementation.
 
 A consuming crate may define a local state wrapper in `commands/state` to own the domain's
 `Default`, `Evolve<Event>`, and `Terminal` implementations. Together these
-satisfy `DeciderState<Event>`. `Terminal::terminal_outcome` borrows the
+satisfy `DeciderState<Event>`. `Terminal::terminal_outcome` receives a
+read-only `TerminalCheck<Self>` from the engine and returns an owned
 outcome when no future command can change the instance. An open-ended
 lifetime requires an explicit `Infallible` outcome type and `None`.
 `Default` means the state before

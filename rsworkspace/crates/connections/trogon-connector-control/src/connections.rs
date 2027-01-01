@@ -4,7 +4,7 @@
 //! Credential material stays in custody behind opaque references.
 
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use trogonai_connections_proto::connections::state::v1alpha1::{self as state_v1, Connection};
@@ -135,9 +135,9 @@ pub enum ConnectionOutcome {
 impl Terminal for ConnectionState {
     type Outcome = ConnectionOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.present()?.lifecycle.as_known()? == v1::ConnectionLifecycle::Revoked)
-            .then_some(&ConnectionOutcome::Revoked)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        (state.present()?.lifecycle.as_known()? == v1::ConnectionLifecycle::Revoked)
+            .then_some(ConnectionOutcome::Revoked)
     }
 }
 

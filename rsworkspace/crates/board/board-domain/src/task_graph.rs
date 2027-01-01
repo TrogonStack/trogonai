@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_board_coordination_proto::tasks::{
     state_v1::TaskGraphStateSnapshot,
     v1::{__buffa::oneof::task_graph_event::Event, TaskGraphEvent, TaskNeedsProposed, TaskRegistered},
@@ -165,7 +165,7 @@ impl Evolve<TaskGraphEvent> for TaskGraph {
 impl Terminal for TaskGraph {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

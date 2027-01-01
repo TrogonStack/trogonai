@@ -9,7 +9,8 @@ use board_domain::reservation::{ClaimAction, ReservationError};
 use buffa::Message;
 use sha2::{Digest, Sha256};
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
+    WritePrecondition,
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, EventIdentity};
 use trogonai_board_threads_proto::threads::v1::{
@@ -252,9 +253,9 @@ impl Evolve<AdmissionEvent> for AdmissionState {
 impl Terminal for AdmissionState {
     type Outcome = TaskBatchAdmissionOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.progress.as_ref()? {
-            BatchProgress::Completed(outcome) => Some(outcome),
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.progress.as_ref()? {
+            BatchProgress::Completed(outcome) => Some(outcome.clone()),
             BatchProgress::Accepted(_) => None,
         }
     }

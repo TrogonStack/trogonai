@@ -20,7 +20,7 @@ use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{Active, Decider, Decision, Evolve as _, Terminal as _, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve as _, WritePrecondition};
 use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, ProtectedHistoryError, SubjectScope, require_protected_history,
 };
@@ -44,8 +44,8 @@ use crate::connection_grants::workload::{
     WorkloadGrantRequest,
 };
 use crate::connection_grants::{
-    ConnectionGrantEvent, ConnectionGrantEvolveError, ConnectionGrantState, ConnectionGrantSubjectError,
-    ConnectionGrantSubjects,
+    ConnectionGrantEvent, ConnectionGrantEvolveError, ConnectionGrantOutcome, ConnectionGrantState,
+    ConnectionGrantSubjectError, ConnectionGrantSubjects,
 };
 
 pub mod model;
@@ -954,7 +954,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if history.state.terminal_outcome().is_some() {
+        if ConnectionGrantOutcome::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         self.execute(scope, command_id, &command, Some(expected_revision)).await
@@ -996,7 +996,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if history.state.terminal_outcome().is_some() {
+        if ConnectionGrantOutcome::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if timestamp_gt(grant_expiry(grant)?, &self.clock.now()) {
@@ -1041,7 +1041,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if history.state.terminal_outcome().is_some() {
+        if ConnectionGrantOutcome::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Prepared) {
@@ -1124,7 +1124,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if history.state.terminal_outcome().is_some() {
+        if ConnectionGrantOutcome::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         let authority = self
@@ -1158,7 +1158,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if history.state.terminal_outcome().is_some() {
+        if ConnectionGrantOutcome::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if timestamp_gt(grant_expiry(grant)?, &self.clock.now()) {
@@ -1194,7 +1194,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if history.state.terminal_outcome().is_some() {
+        if ConnectionGrantOutcome::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Prepared) {

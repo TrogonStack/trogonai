@@ -8,7 +8,7 @@
 //! thread ids back, and any other fingerprint is refused.
 
 use sha2::{Digest, Sha256};
-use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 /// The winning receipt is also the outcome borrowed from the plan snapshot.
 pub use trogonai_board_coordination_proto::tasks::v1::TaskPlanRecorded as TaskPlanOutcome;
 use trogonai_board_coordination_proto::tasks::{
@@ -98,8 +98,8 @@ impl Evolve<TaskPlanEvent> for TaskPlanState {
 impl Terminal for TaskPlanState {
     type Outcome = TaskPlanOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.recorded()
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        state.recorded().cloned()
     }
 }
 

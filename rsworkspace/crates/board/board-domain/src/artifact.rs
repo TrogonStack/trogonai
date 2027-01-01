@@ -11,7 +11,7 @@ use media::MediaChange;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 
 pub use trogonai_board_proto::artifacts::state_v1;
 pub use trogonai_board_proto::artifacts::v1;
@@ -512,7 +512,7 @@ impl Evolve<ArtifactEvent> for Artifacts {
 impl Terminal for Artifacts {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

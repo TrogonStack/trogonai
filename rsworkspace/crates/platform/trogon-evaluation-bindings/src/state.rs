@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use trogon_decider::{Evolve, Terminal};
+use trogon_decider::{Evolve, Terminal, TerminalCheck};
 use trogonai_evaluation_proto::bindings::v1alpha1::EvaluationBindingEvent;
 use trogonai_evaluation_proto::bindings::{EvaluationBindingEventCase, v1alpha1::EvaluationBinding};
 
@@ -42,9 +42,9 @@ pub enum EvaluationBindingOutcome {
 impl Terminal for EvaluationBindingState {
     type Outcome = EvaluationBindingOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.status {
-            BindingStatus::Unbound => Some(&EvaluationBindingOutcome::Unbound),
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.status {
+            BindingStatus::Unbound => Some(EvaluationBindingOutcome::Unbound),
             BindingStatus::Missing | BindingStatus::Bound(_) => None,
         }
     }

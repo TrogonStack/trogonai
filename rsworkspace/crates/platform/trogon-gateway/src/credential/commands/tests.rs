@@ -16,7 +16,6 @@ use trogon_credential_domain::{
     CredentialIdentityVersion, CredentialKey, CredentialKind, CredentialMetadata, CredentialOwnerId, CredentialRef,
     CredentialScope, CredentialStatus, CredentialVersion, SourceIntegrationId, SourceKind,
 };
-use trogon_decider::Terminal;
 use trogon_decider_runtime::{
     AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError, EventData, EventDecode,
     EventEncode, EventType, ReadFrom, ReadStreamRequest, ReadStreamResponse, SnapshotPayloadData,
@@ -750,7 +749,7 @@ fn given_when_then_completes_destroy_for_pending_destroy_request() {
         .given([destroy_requested(1)])
         .when(CompleteCredentialDestroy::new(credential_ref(1)))
         .then([destroyed(1)]);
-    assert!(destroyed.resulting_state().terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(destroyed.resulting_state()).is_none());
 }
 
 #[test]

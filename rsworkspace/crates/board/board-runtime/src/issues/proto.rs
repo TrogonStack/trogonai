@@ -9,7 +9,7 @@ use board_domain::{
 };
 use board_v1::__buffa::oneof::principal::Kind as PrincipalKind;
 use buffa::Message;
-use trogon_decider::{EventEncode, Evolve, StateSnapshot, Terminal};
+use trogon_decider::{EventEncode, Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -1984,7 +1984,7 @@ impl Evolve<LedgerEvent> for Book {
 impl Terminal for Book {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

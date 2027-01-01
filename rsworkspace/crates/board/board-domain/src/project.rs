@@ -5,7 +5,8 @@ use crate::issue::IssueStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
+    WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 
@@ -584,7 +585,7 @@ impl Evolve<ProjectEvent> for ProjectState {
 impl Terminal for ProjectState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

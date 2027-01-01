@@ -15,7 +15,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa::{Message as _, MessageField};
 use trogon_decider::{
     Active, Decider, Decision, EventData, EventDecode, EventEncode, EventPayloadError, EventType, Evolve, Terminal,
-    WritePrecondition,
+    TerminalCheck, WritePrecondition,
 };
 use trogon_decider_nats::{
     EnsureStreamError, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
@@ -165,7 +165,7 @@ pub enum DefaultKeyEvolveError {
 impl Terminal for DefaultKeyState {
     type Outcome = Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

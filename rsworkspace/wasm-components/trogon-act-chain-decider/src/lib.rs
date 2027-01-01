@@ -9,7 +9,7 @@
 
 use trogon_decider::{
     Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, StateSnapshot, Terminal,
-    WritePrecondition,
+    TerminalCheck, WritePrecondition,
 };
 use trogon_decider_guest_sdk::export_decider;
 
@@ -64,7 +64,7 @@ pub struct PlanState {
     progress: TwoStepPlanOutcome,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TwoStepPlanOutcome {
     pub steps_applied: u32,
 }
@@ -127,8 +127,8 @@ pub struct PlanEvolveError;
 impl Terminal for PlanState {
     type Outcome = TwoStepPlanOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.progress.steps_applied != 0).then_some(&self.progress)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        (state.progress.steps_applied != 0).then_some(state.progress)
     }
 }
 

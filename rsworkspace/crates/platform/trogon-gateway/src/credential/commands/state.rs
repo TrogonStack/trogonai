@@ -9,7 +9,7 @@ use trogon_credential_domain::{
     CredentialId, CredentialIdentity, CredentialKey, CredentialMetadata, CredentialRef, CredentialStatus,
     CredentialVersion,
 };
-use trogon_decider_runtime::{Evolve, StateSnapshot, Terminal};
+use trogon_decider_runtime::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, state_v1, v1};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +50,7 @@ impl Default for CredentialState {
 impl Terminal for CredentialState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

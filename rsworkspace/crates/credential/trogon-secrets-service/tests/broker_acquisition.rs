@@ -2,7 +2,7 @@
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Empty;
-use trogon_decider::{DecisionError, Evolve, Terminal};
+use trogon_decider::{DecisionError, Evolve};
 use trogon_decider_testing::evaluate_decision;
 use trogon_secrets_service::broker::acquisition::{
     AcquisitionCommandError, AcquisitionEvolveError, AcquisitionState, BrokerAcquisitionOutcome,
@@ -115,7 +115,7 @@ fn folds_the_full_success_and_publication_path() {
         .expect("dispatched")
         .evolve(&succeeded())
         .expect("succeeded");
-    assert!(state.terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
     let AcquisitionState::Present(acquisition) = &state else {
         panic!("expected a present acquisition");
     };
@@ -128,7 +128,7 @@ fn folds_the_full_success_and_publication_path() {
             }),
         )))
         .expect("reserved");
-    assert!(state.terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
     let state = state
         .evolve(&AcquisitionEvent::from_event(acquisition_event::Event::ReplyPublished(
             Box::new(AcquisitionReplyPublished {
@@ -137,8 +137,8 @@ fn folds_the_full_success_and_publication_path() {
         )))
         .expect("published");
     assert_eq!(
-        state.terminal_outcome(),
-        Some(&BrokerAcquisitionOutcome::ReplyPublished)
+        trogon_decider_testing::terminal_outcome(&state),
+        Some(BrokerAcquisitionOutcome::ReplyPublished)
     );
 
     let status = state.status().expect("status");
@@ -172,8 +172,8 @@ fn an_unknown_publication_outcome_ends_the_acquisition() {
     };
     let (state, _) = evaluate_decision(state, &unknown).expect("record unknown publication");
     assert_eq!(
-        state.terminal_outcome(),
-        Some(&BrokerAcquisitionOutcome::ReplyOutcomeUnknown)
+        trogon_decider_testing::terminal_outcome(&state),
+        Some(BrokerAcquisitionOutcome::ReplyOutcomeUnknown)
     );
     assert!(matches!(
         evaluate_decision(state, &reserve),
@@ -281,7 +281,10 @@ fn failure_before_dispatch_is_terminal() {
         .expect("accepted")
         .evolve(&failed)
         .expect("failed");
-    assert_eq!(state.terminal_outcome(), Some(&BrokerAcquisitionOutcome::Failed));
+    assert_eq!(
+        trogon_decider_testing::terminal_outcome(&state),
+        Some(BrokerAcquisitionOutcome::Failed)
+    );
     let status = state.status().expect("status");
     assert!(matches!(
         status.custody,
@@ -310,7 +313,10 @@ fn withheld_requires_a_successful_custody_outcome() {
             }),
         )))
         .expect("withheld");
-    assert_eq!(state.terminal_outcome(), Some(&BrokerAcquisitionOutcome::ReplyWithheld));
+    assert_eq!(
+        trogon_decider_testing::terminal_outcome(&state),
+        Some(BrokerAcquisitionOutcome::ReplyWithheld)
+    );
     let status = state.status().expect("status");
     let Some(trogonai_credential_broker_proto::v1alpha1::acquisition_status::Custody::Succeeded(completed)) =
         status.custody

@@ -14,7 +14,7 @@ use trogon_decider_nats::{
 use trogon_decider_runtime::{
     Active, CommandExecution, CommandId, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity,
     EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest, ReplayLimit, StreamPosition, StreamRead,
-    Terminal, WritePrecondition,
+    Terminal, TerminalCheck, WritePrecondition,
 };
 use trogon_policy_eval::{
     Action, AgentId, Chain, Effective, EnforcementMode, Evaluator, InMemoryPolicyView, ModelCeiling, ModelId, Phase,
@@ -129,7 +129,7 @@ enum InvalidError {
 impl Terminal for State {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

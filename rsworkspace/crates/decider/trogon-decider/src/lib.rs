@@ -15,7 +15,7 @@
 //!
 //! ```
 //! use trogon_decider::{
-//!     Active, Decider, Decision, Evolve, Terminal, WritePrecondition,
+//!     Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition,
 //! };
 //!
 //! struct PlaceOrder {
@@ -62,10 +62,10 @@
 //! impl Terminal for OrderState {
 //!     type Outcome = OrderOutcome;
 //!
-//!     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-//!         match self {
+//!     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+//!         match state.into_state() {
 //!             Self::New => None,
-//!             Self::Finished(outcome) => Some(outcome),
+//!             Self::Finished(outcome) => Some(outcome.clone()),
 //!         }
 //!     }
 //! }
@@ -96,6 +96,10 @@
 //! ```compile_fail,E0432
 //! use trogon_decider::evaluate_decision;
 //! ```
+//!
+//! ```compile_fail,E0432
+//! use trogon_decider::terminal_outcome;
+//! ```
 
 pub mod event;
 
@@ -103,5 +107,5 @@ pub use event::{EventData, EventDecode, EventEncode, EventPayloadError, EventTyp
 pub use trogon_decider_codec::{SnapshotRestoreError, StateSnapshot};
 pub use trogon_decider_engine::{
     Act, ActBuilder, Active, Decider, DeciderState, Decision, DecisionError, DecisionResult, Events, Evolve,
-    EvolveError, Terminal, TerminalOutcome, WritePrecondition,
+    EvolveError, Terminal, TerminalCheck, TerminalOutcome, WritePrecondition,
 };

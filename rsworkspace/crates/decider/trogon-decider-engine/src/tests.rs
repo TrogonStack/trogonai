@@ -29,7 +29,7 @@ impl Evolve<&'static str> for TestState {
 impl Terminal for TestState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }
@@ -68,7 +68,7 @@ impl Evolve<&'static str> for PublishState {
 impl Terminal for PublishState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }
@@ -98,7 +98,7 @@ impl Decider for PublishCommand {
 #[test]
 fn a_rejected_command_does_not_imply_a_terminal_state() {
     let state = PublishState::default();
-    assert_eq!(state.terminal_outcome(), None);
+    assert_eq!(terminal_outcome(&state), None);
     assert_eq!(
         evaluate_decision(state, &PublishCommand),
         Err(DecisionError::Rejected(TestError::Decide))

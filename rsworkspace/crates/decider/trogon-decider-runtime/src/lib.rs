@@ -26,6 +26,10 @@
 //! use trogon_decider_runtime::evaluate_decision;
 //! ```
 //!
+//! ```compile_fail,E0432
+//! use trogon_decider_runtime::terminal_outcome;
+//! ```
+//!
 //! # Snapshot Policy
 //!
 //! The application selects a [`SnapshotPolicy`] when starting an execution.
@@ -151,7 +155,7 @@ pub use stream::{
 };
 pub use trogon_decider::{
     Act, ActBuilder, Active, Decider, DeciderState, Decision, DecisionError, DecisionResult, Events, Evolve,
-    EvolveError, SnapshotRestoreError, StateSnapshot, Terminal, TerminalOutcome, WritePrecondition,
+    EvolveError, SnapshotRestoreError, StateSnapshot, Terminal, TerminalCheck, TerminalOutcome, WritePrecondition,
 };
 pub use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 pub use verification::{VerificationError, validate_command, verify_recorded_event};

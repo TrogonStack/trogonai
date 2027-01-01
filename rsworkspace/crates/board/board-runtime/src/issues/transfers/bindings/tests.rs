@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::Server;
 use board_domain::issue_book::{IssueLocation, Transfer, TransferIdentity, TransferReceipt};
 use tokio::sync::Barrier;
+use trogon_decider_testing::terminal_outcome;
 
 const BOARD: &str = "brd_01jd0000000000000000000060";
 const ROOT: &str = "iss_01jd000000brd0000000000000";
@@ -99,13 +100,11 @@ fn owner(revision: u64, destination: &str) -> Binding {
 #[test]
 fn only_home_bindings_are_permanent() {
     let state = Bound::default();
-    assert_eq!(state.terminal_outcome(), None);
+    assert_eq!(terminal_outcome(&state), None);
     let home_state = state.evolve(&home(BOARD)).unwrap();
-    assert_eq!(home_state.terminal_outcome().unwrap().location.board, BOARD);
-    assert_eq!(
-        Bound::default().evolve(&owner(1, BOARD)).unwrap().terminal_outcome(),
-        None
-    );
+    assert_eq!(terminal_outcome(&home_state).unwrap().location.board, BOARD);
+    let owner_state = Bound::default().evolve(&owner(1, BOARD)).unwrap();
+    assert_eq!(terminal_outcome(&owner_state), None);
 }
 
 #[tokio::test]

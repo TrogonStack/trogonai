@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use std::ops::Deref;
-use trogon_decider::{Evolve, StateSnapshot, Terminal};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogonai_scheduler_proto::{ScheduleEventCase, ScheduleStatusKind, state_v1, v1};
 
 use super::domain::{Lifecycle, LifecycleError};
@@ -42,9 +42,9 @@ pub enum ScheduleOutcome {
 impl Terminal for ScheduleState {
     type Outcome = ScheduleOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.lifecycle() {
-            Lifecycle::Deleted => Some(&ScheduleOutcome::Removed),
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.lifecycle() {
+            Lifecycle::Deleted => Some(ScheduleOutcome::Removed),
             Lifecycle::Missing | Lifecycle::PresentEnabled | Lifecycle::PresentDisabled => None,
         }
     }

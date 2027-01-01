@@ -3,7 +3,7 @@
 use std::ops::Deref;
 
 use buffa::MessageField;
-use trogon_decider::{Evolve, StateSnapshot, Terminal};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogonai_t3code_tasks_proto::{
     TaskEventCase, TaskRunStartedSource, TimerStatusKind, state_v1alpha1 as state, v1alpha1,
 };
@@ -33,11 +33,8 @@ pub enum TaskOutcome {
 impl Terminal for TaskStateView {
     type Outcome = TaskOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.lifecycle() {
-            Lifecycle::LIFECYCLE_REMOVED => Some(&TaskOutcome::Removed),
-            Lifecycle::LIFECYCLE_UNSPECIFIED | Lifecycle::LIFECYCLE_PRESENT => None,
-        }
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        state.is_removed().then_some(TaskOutcome::Removed)
     }
 }
 
@@ -57,8 +54,11 @@ impl TaskStateView {
         self.lifecycle() == Lifecycle::LIFECYCLE_PRESENT
     }
 
-    pub fn is_removed(&self) -> bool {
-        self.terminal_outcome() == Some(&TaskOutcome::Removed)
+    pub(crate) fn is_removed(&self) -> bool {
+        match self.lifecycle() {
+            Lifecycle::LIFECYCLE_REMOVED => true,
+            Lifecycle::LIFECYCLE_UNSPECIFIED | Lifecycle::LIFECYCLE_PRESENT => false,
+        }
     }
 
     pub fn enabled(&self) -> bool {

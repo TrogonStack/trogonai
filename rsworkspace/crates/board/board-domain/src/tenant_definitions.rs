@@ -10,7 +10,7 @@ pub use constants::{STARTER_ALREADY_INITIALIZED, TENANT_DEFINITIONS_STREAM_ID};
 use crate::issue::{FieldValue, IssueError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -222,7 +222,7 @@ impl Evolve<v1::TenantDefinitionsEvent> for TenantDefinitionsState {
 impl Terminal for TenantDefinitionsState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

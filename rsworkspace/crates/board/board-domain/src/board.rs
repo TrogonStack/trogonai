@@ -36,7 +36,7 @@ pub use grant_types::{
 pub use grant_writes::{GrantChange, GrantRemoval};
 pub use snapshot_codec::BoardSnapshotDecodeError;
 use transfer_permits::HeldPermit;
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 
 pub fn valid_prefixed_ulid(value: &str, prefix: &str) -> bool {
     let Some(id) = value.strip_prefix(prefix) else {
@@ -988,7 +988,7 @@ impl Evolve<BoardEvent> for Board {
 impl Terminal for Board {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

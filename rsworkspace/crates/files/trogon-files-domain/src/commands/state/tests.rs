@@ -47,7 +47,7 @@ fn connection_change_replaces_the_connection() {
 #[test]
 fn outcomes_close_the_attempt() {
     let stored_state = replay(&[requested("board:thread-1", "connection-a"), started(1), stored(1)]).unwrap();
-    assert!(stored_state.terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(&stored_state).is_none());
     assert!(matches!(
         stored_state.latest_attempt().unwrap().status,
         AttemptStatus::Stored(_)
@@ -59,7 +59,7 @@ fn outcomes_close_the_attempt() {
         failed(1, FetchFailureReason::NotFound),
     ])
     .unwrap();
-    assert!(failed_state.terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(&failed_state).is_none());
     assert!(matches!(
         failed_state.latest_attempt().unwrap().status,
         AttemptStatus::Failed(_)

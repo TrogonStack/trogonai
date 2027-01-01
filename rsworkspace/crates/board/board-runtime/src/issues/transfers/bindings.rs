@@ -5,7 +5,8 @@ use trogonai_board_issues_proto::v1::TransferStep;
 use anyhow::Result;
 use buffa::Message;
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
+    WritePrecondition,
 };
 use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DecisionError, EventIdentity, Headers,
@@ -125,9 +126,9 @@ impl Evolve<Binding> for Bound {
 impl Terminal for Bound {
     type Outcome = IssueHomeBindingOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.0.as_ref()? {
-            Binding::Home(home) => Some(home),
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.0.as_ref()? {
+            Binding::Home(home) => Some(home.clone()),
             Binding::Owner(_) => None,
         }
     }

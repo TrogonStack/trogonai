@@ -6,7 +6,8 @@ use buffa::{Inline, Message as _, MessageField, MessageName as _};
 use trogon_decider_runtime::{
     Active, AdmissionError, AppendFailure, CommandError, CommandExecution, CommandId, Decider, Decision, DecisionError,
     EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom,
-    ReadStreamRequest, StoreError, StreamAppend, StreamPosition, StreamRead, Terminal, WritePrecondition,
+    ReadStreamRequest, StoreError, StreamAppend, StreamPosition, StreamRead, Terminal, TerminalCheck,
+    WritePrecondition,
 };
 use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
     ClearEgressPermission, EgressPermissionCleared, EgressPermissionInitialized, EgressPermissionPolicy,
@@ -126,7 +127,7 @@ impl EventDecode for EgressPermissionEvent {
 impl Terminal for EgressPermissionState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

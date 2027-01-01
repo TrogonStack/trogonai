@@ -5,7 +5,7 @@
 
 use crate::board::Principal;
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_board_coordination_proto::inbox::{InboxEventCase, v1};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -455,7 +455,7 @@ impl Evolve<v1::InboxEvent> for InboxState {
 impl Terminal for InboxState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

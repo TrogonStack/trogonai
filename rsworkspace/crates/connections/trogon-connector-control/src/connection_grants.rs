@@ -10,7 +10,9 @@ mod constants;
 pub mod workload;
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField, MessageName as _};
-use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType, Evolve, Terminal};
+use trogon_decider::{
+    EventData, EventDecode, EventEncode, EventPayloadError, EventType, Evolve, Terminal, TerminalCheck,
+};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
@@ -312,17 +314,23 @@ pub enum ConnectionGrantOutcome {
     Expired,
 }
 
-impl Terminal for ConnectionGrantState {
-    type Outcome = ConnectionGrantOutcome;
-
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.present()?.lifecycle.as_known()? {
-            v1::ConnectionGrantLifecycle::Revoked => Some(&ConnectionGrantOutcome::Revoked),
-            v1::ConnectionGrantLifecycle::Expired => Some(&ConnectionGrantOutcome::Expired),
+impl ConnectionGrantOutcome {
+    pub(super) fn from_lifecycle(lifecycle: Option<v1::ConnectionGrantLifecycle>) -> Option<Self> {
+        match lifecycle? {
+            v1::ConnectionGrantLifecycle::Revoked => Some(Self::Revoked),
+            v1::ConnectionGrantLifecycle::Expired => Some(Self::Expired),
             v1::ConnectionGrantLifecycle::Unspecified
             | v1::ConnectionGrantLifecycle::Prepared
             | v1::ConnectionGrantLifecycle::Activated => None,
         }
+    }
+}
+
+impl Terminal for ConnectionGrantState {
+    type Outcome = ConnectionGrantOutcome;
+
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        ConnectionGrantOutcome::from_lifecycle(state.present()?.lifecycle.as_known())
     }
 }
 

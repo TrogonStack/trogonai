@@ -1,5 +1,4 @@
 use std::time::Duration;
-use trogon_decider::Terminal as _;
 
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, PullConsumer, pull};
 use async_nats::jetstream::{AckKind, Message};
@@ -133,9 +132,8 @@ pub(super) async fn publish_completion(
     timestamp: Timestamp,
 ) -> Result<(), OutboxError> {
     let key = state.key().ok_or(CompletionError::InvalidReceipt)?;
-    let outcome = state.terminal_outcome().ok_or(CompletionError::InvalidReceipt)?;
-    let event_id = state.completion_event_id().ok_or(CompletionError::InvalidReceipt)?;
-    if event_id != key.completion_event_id() {
+    let completion = state.completion().ok_or(CompletionError::InvalidReceipt)?;
+    if completion.event_id != key.completion_event_id() {
         return Err(CompletionError::InvalidReceipt.into());
     }
     let Some(accepted) = state.acceptance() else {
@@ -176,16 +174,16 @@ pub(super) async fn publish_completion(
     let total_duration = audit_duration(accepted_at, &timestamp)?;
     let is_mcp_tool = fact.mode == Some(ConnectionUseMode::McpSession.into()) && fact.mcp_tool.as_option().is_some();
     let completed = completed_fact(
-        outcome,
-        state.terminal_provider_status(),
-        state.terminal_provider_bytes_read(),
+        &completion.outcome,
+        completion.provider_status,
+        completion.provider_bytes_read,
         total_duration,
         is_mcp_tool,
     )?;
     fact.occurred_at = MessageField::some(timestamp);
     fact.fact = Some(connection_audit_fact::Fact::Completed(Box::new(completed)));
     writer
-        .append_completion_after(&receipt.acknowledgement, event_id, &fact)
+        .append_completion_after(&receipt.acknowledgement, &completion.event_id, &fact)
         .await?;
     Ok(())
 }

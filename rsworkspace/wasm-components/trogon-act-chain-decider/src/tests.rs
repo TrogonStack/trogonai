@@ -88,7 +88,7 @@ fn the_second_step_observes_state_evolved_by_the_first() {
         stream_id: "plan-7".to_owned(),
     };
     assert_eq!(command.stream_id(), "plan-7");
-    assert_eq!(PlanState::default().terminal_outcome(), None);
+    assert_eq!(trogon_decider_testing::terminal_outcome(&PlanState::default()), None);
     let completed = TestCase::<RunTwoStepPlan>::new()
         .given_no_history()
         .when(command)
@@ -99,8 +99,8 @@ fn the_second_step_observes_state_evolved_by_the_first() {
             },
         ]);
     assert_eq!(
-        completed.resulting_state().terminal_outcome(),
-        Some(&TwoStepPlanOutcome { steps_applied: 2 })
+        trogon_decider_testing::terminal_outcome(completed.resulting_state()),
+        Some(TwoStepPlanOutcome { steps_applied: 2 })
     );
 }
 

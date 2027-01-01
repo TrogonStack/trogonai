@@ -30,9 +30,9 @@ pub trait Evolve<Event>: Sized {
     fn evolve(self, event: &Event) -> Result<Self, Self::Error>;
 }
 
-pub trait Terminal {
-    type Outcome: Clone + std::fmt::Debug + Send + Sync + 'static;
-    fn terminal_outcome(&self) -> Option<&Self::Outcome>;
+pub trait Terminal: Sized {
+    type Outcome: std::fmt::Debug + Send + Sync + 'static;
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome>;
 }
 
 pub trait DeciderState<Event>: Default + Evolve<Event> + Terminal {}
@@ -81,9 +81,10 @@ A valid deadline that has passed can still be a reason to reject a command.
 
 ### When state is terminal
 
-A stream is terminal when no further command can change it. Define this
-rule once on its state. `terminal_outcome()` borrows the domain value that
-explains how the stream ended. An open-ended state declares
+A stream is terminal when no further command can change it. Implement
+`Terminal` on the command's state to define that rule once. The engine
+supplies a read-only `TerminalCheck`. The rule returns an owned value
+explaining how the stream ended. An open-ended stream declares
 `type Outcome = std::convert::Infallible` and returns `None`.
 
 Name the concrete type `<DomainSubject>Outcome`. Use the full subject a
@@ -93,7 +94,7 @@ use attempt succeeded earlier. The current command was rejected. The
 `Terminal` variant already tells the caller that the instance has ended.
 
 Scheduler can resume a paused schedule and remove a completed
-schedule. Only a removed schedule yields `Some(&ScheduleOutcome::Removed)`.
+schedule. Only a removed schedule yields `Some(ScheduleOutcome::Removed)`.
 Board schedules have a different lifecycle. Finishing, cancellation and
 revoked access each end a Board schedule.
 
@@ -101,17 +102,19 @@ Run a native command through the runtime, even with an in-memory store.
 
 ```rust
 let success = CommandExecution::new(&store, &command).execute().await?;
-let outcome = success.state.terminal_outcome();
+let outcome = success.terminal_outcome;
 ```
 
-The runtime loads the state and checks `terminal_outcome()` once per attempt.
-Only the internal engine can create the `Active<State>` borrow required by
-`Decider::decide`. The runtime returns the resulting state and events after
-the store acknowledges the append.
+Only the engine can construct `TerminalCheck<State>` and `Active<State>`.
+After replay, the engine checks admission once per attempt. If the stream
+is open, it calls `Decider::decide` with `Active<State>`. Native execution
+runs the terminal rule again after evolving the entire decision. The caller
+receives the outcome only after the store acknowledges the append.
 
 Domain tests can add `trogon-decider-testing` to dev-dependencies and use
-`TestCase` or `evaluate_decision` without a store. Application crates cannot
-enable these helpers through a feature of the domain or runtime crate.
+`TestCase` or `evaluate_decision` without a store. Tests can also use
+`trogon_decider_testing::terminal_outcome(&state)` to exercise the rule
+in isolation. The domain and runtime crates expose none of these helpers.
 To exercise replay, write preconditions and the append together, use
 `CommandExecution` with `InMemoryStore`.
 
@@ -121,8 +124,8 @@ no schedule to remove. Admission already handles `Lifecycle::Deleted`.
 Replay still needs to handle deletion because it rebuilds state without
 running command admission.
 
-- When removal succeeds, the caller receives the events and resulting state.
-  Read `success.state.terminal_outcome()` on the native `CommandSuccess`.
+- When removal succeeds, `success.terminal_outcome` is
+  `Some(ScheduleOutcome::Removed)`. A successful pause yields `None`.
 - When a later command encounters that state, domain logic never runs.
   Native execution returns `CommandError::Decision(DecisionError::Terminal(ScheduleOutcome::Removed))`
   without appending events or writing a snapshot.
@@ -280,13 +283,14 @@ let execution = CommandExecution::new(&event_store, &command)
 
 Native `execute().await` returns a `CommandResult`. Applying `?` propagates a
 `CommandError` or gives the caller a `CommandSuccess` containing the state,
-events and stream position from the same append.
+events, stream position and optional terminal outcome from the same append.
 
 ```rust
 let success = execution.execute().await?;
 let position = success.stream_position;
 let events = success.events;
 let state = success.state;
+let outcome = success.terminal_outcome;
 ```
 
 Borrow a field with `&` or move it out directly. Neither operation clones the
@@ -301,8 +305,8 @@ return `()` on success. Neither exposes a proposed batch or authorizes an append
 
 When a host recovers a previously acknowledged write, it can use
 `CommandSuccess::recover(prior_state, events, position)`. The host identifies
-the stored batch and its final position. Replay derives the resulting state
-without running command admission or deciding again.
+the stored batch and its final position. Recovery replays the full batch
+and classifies the final state without admitting or deciding the command again.
 
 There is one `execute`. Whether `.with_snapshot(...)` was called is a type state (`S`, either
 `WithoutSnapshots` or `Snapshots`), and the difference between the two is confined to the

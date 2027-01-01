@@ -98,7 +98,7 @@ impl Evolve<Added> for CounterState {
 impl trogon_decider_runtime::Terminal for CounterState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: trogon_decider_runtime::TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

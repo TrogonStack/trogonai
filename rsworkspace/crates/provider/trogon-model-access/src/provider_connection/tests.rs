@@ -1,5 +1,5 @@
 use buffa::{EnumValue, Message, MessageField};
-use trogon_decider::{Decider, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Decider, Evolve, WritePrecondition};
 use trogon_decider_testing::TestCase;
 use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest;
 use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
@@ -139,7 +139,7 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         &ProviderConnectionState::try_from(&registration).expect("preview registration"),
         registered.resulting_state()
     );
-    assert!(registered.resulting_state().terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(registered.resulting_state()).is_none());
     let pending = present(registered.resulting_state());
     assert_eq!(
         pending.lifecycle.as_known(),
@@ -170,7 +170,7 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         .when(activation_for(&registration))
         .then([activated_event(&registration)]);
 
-    assert!(activated.resulting_state().terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(activated.resulting_state()).is_none());
     let active = present(activated.resulting_state());
     assert_eq!(
         active.lifecycle.as_known(),
@@ -188,8 +188,8 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         .then([revoked_event(&registration)]);
 
     assert_eq!(
-        revoked.resulting_state().terminal_outcome(),
-        Some(&ProviderConnectionOutcome::Revoked)
+        trogon_decider_testing::terminal_outcome(revoked.resulting_state()),
+        Some(ProviderConnectionOutcome::Revoked)
     );
     let revoked = present(revoked.resulting_state());
     assert_eq!(

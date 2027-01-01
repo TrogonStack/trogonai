@@ -6,7 +6,6 @@ use crate::journal::{RelayInvocationOutcome, RelayJournal};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
-use trogon_decider::Terminal as _;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     HttpMethod, HttpRequestRestrictions, HttpRequestRule,
 };
@@ -670,20 +669,18 @@ async fn rejected_provider_response_is_durable_without_upstream_content() {
     };
     assert_eq!(rejection.code(), "PROVIDER_RESPONSE_REJECTED");
     assert_eq!(rejection.status(), 502);
-    let terminal = journal.load(&key).await.unwrap();
+    let state = journal.load(&key).await.unwrap();
+    let completion = state.completion().expect("recorded provider response");
     assert_eq!(
-        terminal.terminal_outcome(),
-        Some(&RelayInvocationOutcome::Completed {
+        completion.outcome,
+        RelayInvocationOutcome::Completed {
             result: "PROVIDER_RESPONSE_REJECTED".to_owned(),
             response_bytes: 0,
-        }),
+        },
         "{outcome:?}"
     );
-    assert_eq!(terminal.terminal_provider_status(), Some(200));
-    assert_eq!(
-        terminal.terminal_provider_bytes_read(),
-        Some("fixture-body".len() as u64)
-    );
+    assert_eq!(completion.provider_status, Some(200));
+    assert_eq!(completion.provider_bytes_read, Some("fixture-body".len() as u64));
     assert!(matches!(
         admission.admit(&request.as_request(), 7).await,
         Err(HttpAdmissionFailure::Replay(ReplayStatus::Completed))

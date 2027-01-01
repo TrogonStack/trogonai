@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::{Evolve, Terminal};
+use trogon_decider::{Evolve, Terminal, TerminalCheck};
 use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 pub use super::evolve_error::EvolveError;
@@ -10,7 +10,7 @@ pub(super) use super::state_values::{compare_time, read_time, timestamp_seconds_
 impl Terminal for PeerState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

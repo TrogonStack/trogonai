@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField, ProtoBox};
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{Evolve, StateSnapshot, Terminal};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogonai_files_proto::imports::{AttemptOutcomeKind, FileImportEventCase, state_v1alpha1 as state, v1alpha1};
 use trogonai_files_proto::types_v1alpha1 as types;
 
@@ -145,7 +145,7 @@ fn attempt_status(attempt: &state::Attempt) -> AttemptStatus<'_> {
 impl Terminal for FileImportState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

@@ -35,8 +35,9 @@ no verification hooks.
 
 [llbc.py](llbc.py) interprets the relevant branches in Charon's structured
 intermediate representation. [project.py](project.py) checks the stream ID
-and evaluates `ScheduleState::terminal_outcome`. A removed schedule returns
-its existing outcome. Otherwise the projection passes the active state to
+and passes a `TerminalCheck<ScheduleState>` to `ScheduleState::terminal_outcome`.
+A removed schedule returns the owned `ScheduleOutcome::Removed` value.
+Otherwise the projection passes the active state to
 `ResumeSchedule::decide`, follows the generated event conversion, and reads
 the type name and string field from the Buffa encoder. It specializes the
 fold and decision for each known lifecycle state and each completion flag
@@ -65,7 +66,7 @@ translation is trusted. Aeneas supplies the Charon distribution. Its Lean
 backend cannot currently translate the original fold.
 
 The domain extraction treats generic Decider calls as opaque. The evaluator
-models the admission check in [`Active::try_new` and `Deref`](../../rsworkspace/crates/decider/trogon-decider-engine/src/decider_state.rs)
+models [`terminal_outcome`, `Active::try_new` and both `Deref` implementations](../../rsworkspace/crates/decider/trogon-decider-engine/src/decider_state.rs)
 and the ordering in [`evaluate_decision`](../../rsworkspace/crates/decider/trogon-decider-engine/src/decision.rs).
 The runner checks the whitespace-normalized Rust definitions against reviewed
 hashes. A changed definition stops the proof for review. This source check
@@ -81,8 +82,9 @@ that width. It omits allocation failures, destructor effects, malformed
 messages, unknown enum values and the contents of unrelated fields.
 
 The [Rust tests](../../rsworkspace/crates/scheduler/trogon-scheduler/src/mocks/tests.rs)
-capture the actual `CommandExecution` append request and check that a deleted
-schedule never reaches append. For a successful resume they check the
+capture the actual `CommandExecution` append request. Creation returns
+`terminal_outcome: None`. Removal returns `Some(ScheduleOutcome::Removed)`,
+and the next resume never reaches append. For a successful resume they check the
 stream, position, type and bytes. They pass the captured batches through
 the JetStream marshaller with a mock publisher and inspect the subject,
 payload, event type, message ID and expected sequence. The test supplies

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use buffa::MessageField;
-use trogon_decider::{Evolve, Terminal};
+use trogon_decider::{Evolve, Terminal, TerminalCheck};
 
 use crate::event_codec::KeyBackendEvent;
 use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
@@ -110,10 +110,11 @@ pub enum KeyBackendOutcome {
 impl Terminal for KeyCustodyState {
     type Outcome = KeyBackendOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.registration()
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        state
+            .registration()
             .is_some_and(|registration| registration.lifecycle == pb::KeyBackendLifecycle::Retired)
-            .then_some(&KeyBackendOutcome::Retired)
+            .then_some(KeyBackendOutcome::Retired)
     }
 }
 

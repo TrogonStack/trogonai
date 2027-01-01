@@ -5,7 +5,7 @@ use crate::{board::ChannelPath, issue::IssueError};
 use buffa::MessageField;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -91,7 +91,7 @@ impl Evolve<v1::IssueFormEvent> for IssueFormState {
 impl Terminal for IssueFormState {
     type Outcome = Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

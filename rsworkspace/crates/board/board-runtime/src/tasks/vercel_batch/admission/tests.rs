@@ -1,5 +1,5 @@
 use super::*;
-use trogon_decider_testing::TestCase;
+use trogon_decider_testing::{TestCase, terminal_outcome};
 use trogonai_board_threads_proto::threads::v1::TaskBatchItem;
 
 fn attempt(id: &str) -> TaskBatchReservationAttempt {
@@ -106,7 +106,7 @@ fn completed_manifest_cannot_omit_an_accepted_item_to_skip_readiness() {
         .unwrap()
         .evolve(&AdmissionEvent::Accepted(manifest))
         .unwrap();
-    assert_eq!(state.terminal_outcome(), None);
+    assert_eq!(terminal_outcome(&state), None);
     TestCase::new()
         .given_state(state)
         .when(record(AdmissionEvent::Completed(empty)))

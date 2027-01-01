@@ -1,6 +1,6 @@
 use buffa::Message as _;
-use trogon_decider::{DecisionError, EventData, EventDecode, Evolve, Terminal};
-use trogon_decider_testing::evaluate_decision;
+use trogon_decider::{DecisionError, EventData, EventDecode, Evolve};
+use trogon_decider_testing::{evaluate_decision, terminal_outcome};
 use trogonai_board_issues_proto::v1;
 
 use super::{
@@ -39,7 +39,7 @@ fn steps_record_in_order_exactly_once() {
     ];
     for (index, step) in order.iter().enumerate() {
         let state = reached(&order[..index]);
-        assert_eq!(state.terminal_outcome(), None);
+        assert_eq!(terminal_outcome(&state), None);
         assert!(evaluate_decision(state, &command(*step)).is_ok());
         if *step == DeletionStep::Completed {
             continue;
@@ -96,7 +96,7 @@ fn a_completed_marker_decodes_as_a_completed_process() {
     assert_eq!(marker.step, DeletionStep::Completed);
     assert_eq!(marker.record, record);
     let state = DeletionProcess::default().evolve(&marker).unwrap();
-    assert_eq!(state.terminal_outcome(), Some(&IssueDeletionOutcome::Completed));
+    assert_eq!(terminal_outcome(&state), Some(IssueDeletionOutcome::Completed));
     assert!(matches!(
         evaluate_decision(state, &command(DeletionStep::Started)),
         Err(DecisionError::Terminal(IssueDeletionOutcome::Completed))

@@ -6,7 +6,7 @@
 //! evidence. A replayed event never grants dispatch or provider I/O rights.
 
 use buffa::MessageField;
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_credential_broker_proto::custody::state::v1alpha1::CustodyOperation;
 use trogonai_credential_broker_proto::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationClaimed, CustodyOperationReceipt, CustodyOperationRef,
@@ -91,10 +91,10 @@ pub enum CustodyOperationOutcome {
 impl Terminal for CustodyOperationState {
     type Outcome = CustodyOperationOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.present()?.receipt.as_option()?.settlement.as_ref()? {
-            custody_operation_receipt::Settlement::Succeeded(_) => Some(&CustodyOperationOutcome::Succeeded),
-            custody_operation_receipt::Settlement::Failed(_) => Some(&CustodyOperationOutcome::Failed),
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.present()?.receipt.as_option()?.settlement.as_ref()? {
+            custody_operation_receipt::Settlement::Succeeded(_) => Some(CustodyOperationOutcome::Succeeded),
+            custody_operation_receipt::Settlement::Failed(_) => Some(CustodyOperationOutcome::Failed),
             custody_operation_receipt::Settlement::Pending(_)
             | custody_operation_receipt::Settlement::OutcomeUnknown(_) => None,
         }

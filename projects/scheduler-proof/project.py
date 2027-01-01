@@ -53,7 +53,7 @@ def marshal(proto, event):
 def admit_and_decide(domain, proto, terminal, decide, state, command):
     # check_admission pins the generic Rust control flow modeled here. The
     # scheduler classification and admitted decision both come from LLBC.
-    match domain.evaluate(terminal, state):
+    match domain.evaluate(terminal, Value("TerminalCheck", (state,))):
         case Value("Some", (Value("Removed", ()),)):
             return ".terminal .Removed"
         case Value("None", ()):

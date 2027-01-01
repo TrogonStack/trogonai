@@ -24,33 +24,38 @@ class AdmissionTests(unittest.TestCase):
                 (workspace / source).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(WORKSPACE / source, workspace / source)
             check_admission(workspace)
-            for source, original, changed, method in (
-                (ADMISSION, "pub(crate) fn try_new", "pub fn try_new", "try_new"),
-                (ADMISSION, "state.terminal_outcome()", "None::<&S::Outcome>", "try_new"),
-                (ADMISSION, "self.state", "unreachable!()", "deref"),
-                (EVALUATE, "DecisionError::Terminal", "DecisionError::Rejected", "evaluate_decision"),
+            for source, original, changed, item in (
+                (ADMISSION, "pub(crate) fn try_new", "pub fn try_new", "fn try_new"),
+                (ADMISSION, "match terminal_outcome(state)", "match None::<S::Outcome>", "fn try_new"),
+                (ADMISSION, "S::terminal_outcome(TerminalCheck { state })", "None", "fn terminal_outcome"),
+                (ADMISSION, "self.state", "unreachable!()", "impl<S> Deref for TerminalCheck"),
+                (ADMISSION, "self.state", "unreachable!()", "impl<S> Deref for Active"),
+                (EVALUATE, "map_err(DecisionError::Terminal)", "map_err(DecisionError::Rejected)",
+                 "fn evaluate_decision"),
             ):
-                with self.subTest(method=method):
+                with self.subTest(item=item):
                     path = workspace / source
                     text = path.read_text()
-                    path.write_text(text.replace(original, changed))
-                    with self.assertRaisesRegex(ValueError, f"Review changed {method}"):
+                    start = text.index(item) if item.startswith("impl") else 0
+                    path.write_text(text[:start] + text[start:].replace(original, changed, 1))
+                    with self.assertRaisesRegex(ValueError, f"Review changed {item}"):
                         check_admission(workspace)
                     path.write_text(text)
 
     def test_removed_short_circuits_but_an_active_state_reaches_decide(self):
         domain = Mock()
         wrapped, command = object(), object()
+        check = Value("TerminalCheck", (wrapped,))
         domain.evaluate.return_value = some(Value("Removed"))
         result = admit_and_decide(domain, None, "terminal", "decide", wrapped, command)
         self.assertEqual(result, ".terminal .Removed")
-        domain.evaluate.assert_called_once_with("terminal", wrapped)
+        domain.evaluate.assert_called_once_with("terminal", check)
         domain.reset_mock()
         domain.evaluate.side_effect = [NONE, Value("Err", (Value("AlreadyActive", (IDENTIFIER,)),))]
         result = admit_and_decide(domain, None, "terminal", "decide", wrapped, command)
         self.assertEqual(result, ".reject .AlreadyActive id")
         self.assertEqual(domain.evaluate.call_args_list, [
-            call("terminal", wrapped), call("decide", Value("Active", (wrapped,)), command),
+            call("terminal", check), call("decide", Value("Active", (wrapped,)), command),
         ])
 
     def test_admission_bypass_and_acceptance_are_distinct_controls(self):

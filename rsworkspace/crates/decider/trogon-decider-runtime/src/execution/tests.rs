@@ -936,6 +936,7 @@ fn executes_from_initial_state_without_snapshot_or_history() {
 
     assert_eq!(result.stream_position, position(1));
     assert_eq!(result.state, TestState::Present { enabled: true });
+    assert_eq!(result.terminal_outcome, None);
     assert_eq!(
         result.events,
         Events::one(TestEvent::Registered {
@@ -2175,7 +2176,10 @@ fn cadence_changes_snapshot_writes_without_changing_the_command_result() {
 
     let (due, written) = run(SnapshotCadence::every_events(2));
     let (below_threshold, skipped) = run(SnapshotCadence::every_events(3));
-    assert_eq!(due, below_threshold);
+    assert_eq!(due.stream_position, below_threshold.stream_position);
+    assert_eq!(due.events, below_threshold.events);
+    assert_eq!(due.state, below_threshold.state);
+    assert_eq!(due.terminal_outcome, below_threshold.terminal_outcome);
     assert_eq!(
         written,
         [Snapshot::new(position(3), TestState::Present { enabled: false })]
@@ -3414,15 +3418,15 @@ impl crate::Evolve<TestEvent> for TestState {
 impl crate::Terminal for TestState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: crate::TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }
 
 #[derive(Debug, Default)]
-struct RemovalState(Option<RemovalOutcome>);
+struct RemovalState(Option<String>);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 struct RemovalOutcome {
     id: String,
 }
@@ -3430,8 +3434,8 @@ struct RemovalOutcome {
 impl crate::Terminal for RemovalState {
     type Outcome = RemovalOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.0.as_ref()
+    fn terminal_outcome(state: crate::TerminalCheck<Self>) -> Option<Self::Outcome> {
+        state.0.as_ref().map(|id| RemovalOutcome { id: id.clone() })
     }
 }
 
@@ -3440,7 +3444,7 @@ impl Evolve<TestEvent> for RemovalState {
 
     fn evolve(self, event: &TestEvent) -> Result<Self, Self::Error> {
         match event {
-            TestEvent::Removed { id } => Ok(Self(Some(RemovalOutcome { id: id.clone() }))),
+            TestEvent::Removed { id } => Ok(Self(Some(id.clone()))),
             TestEvent::Broken { .. } => Err(TestCommandError::BrokenEvent),
             _ => Ok(self),
         }
@@ -3474,10 +3478,7 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome()
     let runtime = ContendedRuntime::losing(0);
     let command = RemoveOnce::default();
     let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
-    assert_eq!(
-        crate::Terminal::terminal_outcome(&result.state).map(|outcome| outcome.id.as_str()),
-        Some("alpha")
-    );
+    assert_eq!(result.terminal_outcome, Some(RemovalOutcome { id: "alpha".into() }));
     assert_eq!(result.events.len(), 1);
     let runtime = runtime.starting_at(
         result.stream_position,
@@ -3490,6 +3491,43 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome()
     assert!(matches!(error, CommandError::Decision(DecisionError::Terminal(RemovalOutcome { id })) if id == "alpha"));
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);
+}
+
+#[test]
+fn execution_and_recovery_report_only_the_final_outcome_of_an_atomic_act() {
+    struct RemoveBatch;
+
+    impl Decider for RemoveBatch {
+        type StreamId = str;
+        type State = RemovalState;
+        type Event = TestEvent;
+        type DecideError = std::convert::Infallible;
+        const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+        fn stream_id(&self) -> &str {
+            "alpha"
+        }
+
+        fn decide(_: crate::Active<Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
+            Decision::<Self>::act()
+                .execute(|_, _| Decision::event(TestEvent::Removed { id: "first".into() }))
+                .execute(|state, _| {
+                    assert_eq!(state.0.as_deref(), Some("first"));
+                    Decision::event(TestEvent::Removed { id: "last".into() })
+                })
+                .into()
+        }
+    }
+
+    let runtime = ContendedRuntime::losing(0);
+    let success = block_on(CommandExecution::new(&runtime, &RemoveBatch).execute()).unwrap();
+    assert_eq!(success.events.len(), 2);
+    assert_eq!(runtime.attempts(), 1);
+    assert_eq!(success.terminal_outcome, Some(RemovalOutcome { id: "last".into() }));
+
+    let recovered = CommandSuccess::recover(RemovalState::default(), success.events, success.stream_position).unwrap();
+    assert_eq!(recovered.terminal_outcome, success.terminal_outcome);
+    assert_eq!(recovered.state.0, success.state.0);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used)]
 
 use buffa::MessageField;
-use trogon_decider::{DecisionError, Evolve, Terminal};
+use trogon_decider::{DecisionError, Evolve};
 use trogon_decider_testing::evaluate_decision;
 use trogon_secrets_service::broker::codec::CustodyOperationEventEnvelope as CustodyOperationEvent;
 use trogon_secrets_service::broker::custody::{
@@ -68,7 +68,7 @@ fn folds_claim_links_reservation_and_success() {
             custody_operation_event::Event::OutcomeUnknown(Box::default()),
         ))
         .expect("unknown");
-    assert!(state.terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
     let state = state
         .evolve(&CustodyOperationEvent::from_parts(
             operation(),
@@ -78,7 +78,10 @@ fn folds_claim_links_reservation_and_success() {
             })),
         ))
         .expect("succeeded");
-    assert_eq!(state.terminal_outcome(), Some(&CustodyOperationOutcome::Succeeded));
+    assert_eq!(
+        trogon_decider_testing::terminal_outcome(&state),
+        Some(CustodyOperationOutcome::Succeeded)
+    );
     let receipt = state.receipt().expect("receipt");
     assert!(matches!(
         receipt.settlement,
@@ -144,7 +147,10 @@ fn rejects_events_after_terminal_settlement() {
         .expect("claimed")
         .evolve(&failed)
         .expect("failed");
-    assert_eq!(state.terminal_outcome(), Some(&CustodyOperationOutcome::Failed));
+    assert_eq!(
+        trogon_decider_testing::terminal_outcome(&state),
+        Some(CustodyOperationOutcome::Failed)
+    );
     assert_eq!(
         state.evolve(&CustodyOperationEvent::from_parts(
             operation(),

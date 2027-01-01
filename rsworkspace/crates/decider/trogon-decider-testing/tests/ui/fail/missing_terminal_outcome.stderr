@@ -4,4 +4,4 @@ error[E0046]: not all trait items implemented, missing: `terminal_outcome`
 15 | impl Terminal for State {
    | ^^^^^^^^^^^^^^^^^^^^^^^ missing `terminal_outcome` in implementation
    |
-   = help: implement the missing item: `fn terminal_outcome(&self) -> Option<&<Self as trogon_decider::Terminal>::Outcome> { todo!() }`
+   = help: implement the missing item: `fn terminal_outcome(_: TerminalCheck<'_, Self>) -> Option<<Self as trogon_decider::Terminal>::Outcome> { todo!() }`

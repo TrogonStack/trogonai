@@ -11,7 +11,7 @@ use crate::task::{TaskEventCase, TaskStatusCase};
 pub use crate::thread_error::ThreadError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use trogon_decider::{Active, Decider, Decision, Events, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, Evolve, Terminal, TerminalCheck, WritePrecondition};
 pub use trogonai_board_threads_proto::threads::ThreadEventPayloadError as EventDecodeError;
 use trogonai_board_threads_proto::threads::v1;
 use trogonai_board_threads_proto::threads::v1::__buffa::oneof::attachment::Source;
@@ -2823,7 +2823,7 @@ impl Evolve<ThreadEvent> for ThreadState {
 impl Terminal for ThreadState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

@@ -8,7 +8,7 @@ use std::{
     num::{NonZeroU32, NonZeroU64},
     time::Duration,
 };
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::EventIdentity;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,11 +280,11 @@ pub enum BoardScheduleOutcome {
 impl Terminal for ScheduleState {
     type Outcome = BoardScheduleOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.0.as_ref()?.status {
-            ScheduleStatus::Finished => Some(&BoardScheduleOutcome::Finished),
-            ScheduleStatus::Canceled => Some(&BoardScheduleOutcome::Canceled),
-            ScheduleStatus::AccessRevoked => Some(&BoardScheduleOutcome::AccessRevoked),
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.0.as_ref()?.status {
+            ScheduleStatus::Finished => Some(BoardScheduleOutcome::Finished),
+            ScheduleStatus::Canceled => Some(BoardScheduleOutcome::Canceled),
+            ScheduleStatus::AccessRevoked => Some(BoardScheduleOutcome::AccessRevoked),
             ScheduleStatus::Pending { .. } | ScheduleStatus::Delivering { .. } => None,
         }
     }

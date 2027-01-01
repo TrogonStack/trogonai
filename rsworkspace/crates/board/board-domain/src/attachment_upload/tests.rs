@@ -1,6 +1,6 @@
 use super::*;
 use trogon_decider_runtime::SnapshotPayloadData;
-use trogon_decider_testing::TestCase;
+use trogon_decider_testing::{TestCase, terminal_outcome};
 
 const OBJECT: &str = "brd/direct/att/one";
 
@@ -125,7 +125,9 @@ fn every_stage_survives_a_snapshot() {
         let decoded = <UploadState as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
         assert_eq!(decoded, state);
         assert_eq!(
-            decoded.terminal_outcome().map(|outcome| outcome.object_key.as_str()),
+            terminal_outcome(&decoded)
+                .as_ref()
+                .map(|outcome| outcome.object_key.as_str()),
             (applied == history.len()).then_some(OBJECT)
         );
     }

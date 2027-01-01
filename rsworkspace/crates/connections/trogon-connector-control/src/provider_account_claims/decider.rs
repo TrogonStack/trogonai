@@ -2,7 +2,7 @@ use std::convert::Infallible;
 
 use base64::Engine as _;
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use trogonai_connections_proto::account_claims::state::v1alpha1 as state_v1;
@@ -287,7 +287,7 @@ fn validate_provisioning(
 impl Terminal for ProviderAccountClaimState {
     type Outcome = Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         // A released account can be held again.
         None
     }

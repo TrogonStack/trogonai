@@ -1,4 +1,4 @@
-use trogon_decider::{Evolve, Terminal as _};
+use trogon_decider::Evolve;
 use trogon_decider_testing::TestCase;
 use trogonai_agent_vault_proto::v1alpha1;
 
@@ -580,7 +580,7 @@ fn attempt_state_tracks_status() {
     let id = item(1);
     let started_state: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn)]);
     assert_eq!(started_state.status(), Some(AttemptStatus::Started));
-    assert!(started_state.terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(&started_state).is_none());
     assert_eq!(started_state.attempt_id(), Some(a.clone()));
     assert_eq!(started_state.item_id(), Some(id.clone()));
     assert_eq!(started_state.agent_id(), Some(agent()));
@@ -589,13 +589,19 @@ fn attempt_state_tracks_status() {
     assert_eq!(started_state.grant_id(), Some(grant(&id, UseKind::LoginSignIn)));
     let done: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)]);
     assert_eq!(done.status(), Some(AttemptStatus::Succeeded));
-    assert_eq!(done.terminal_outcome(), Some(&VaultUseAttemptOutcome::Succeeded));
+    assert_eq!(
+        trogon_decider_testing::terminal_outcome(&done),
+        Some(VaultUseAttemptOutcome::Succeeded)
+    );
     let failed: AttemptState = fold([
         started(&a, &id, UseKind::LoginSignIn),
         sign_in_failed(&a, &id, UseFailureReason::SiteUnreachable),
     ]);
     assert_eq!(failed.status(), Some(AttemptStatus::Failed));
-    assert_eq!(failed.terminal_outcome(), Some(&VaultUseAttemptOutcome::Failed));
+    assert_eq!(
+        trogon_decider_testing::terminal_outcome(&failed),
+        Some(VaultUseAttemptOutcome::Failed)
+    );
     assert!(event_attempt_id(&signed_in(&a, &id)).is_some());
     assert!(event_attempt_id(&v1alpha1::VaultUseAttemptEvent::default()).is_none());
 }

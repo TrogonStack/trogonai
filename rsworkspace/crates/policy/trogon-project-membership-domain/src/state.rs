@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, ops::Deref};
 
 use buffa::MessageField;
-use trogon_decider::{Evolve, StateSnapshot, Terminal};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogonai_project_memberships_proto::{
     ProjectMembershipEventCase, projects_v1alpha1, state_v1alpha1 as state, v1alpha1,
 };
@@ -148,7 +148,7 @@ pub enum EvolveError {
 impl Terminal for ProjectMembershipStateView {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

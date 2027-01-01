@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use trogon_decider::{Active, Decider, Decision, Events, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_board_coordination_proto::tasks::v1::{
     __buffa::oneof::task_claim_event::Event, ClaimOpened, ClaimPinned, TaskClaimEvent,
 };
@@ -73,9 +73,9 @@ impl Evolve<TaskClaimEvent> for TaskClaimState {
 impl Terminal for TaskClaimState {
     type Outcome = Arc<TaskClaimOutcome>;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self {
-            Self::Won(winner) => Some(winner),
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.into_state() {
+            Self::Won(winner) => Some(Arc::clone(winner)),
             _ => None,
         }
     }

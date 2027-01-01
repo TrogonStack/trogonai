@@ -1,6 +1,4 @@
-use trogon_decider_runtime::{
-    CommandError, CommandExecution, DecisionError, Evolve as _, InMemoryStore, Terminal as _,
-};
+use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, Evolve as _, InMemoryStore};
 
 use super::{
     AcceptReservation, ControlRequestPhase, ControlRequestRecord, ImportLegacyReservation, LifecycleError,
@@ -88,8 +86,8 @@ async fn expired_claim_cannot_settle_after_takeover() {
         .await
         .expect("settle");
     assert_eq!(
-        execution.state.terminal_outcome(),
-        Some(&StaticCredentialReservationOutcome::Committed)
+        execution.terminal_outcome,
+        Some(StaticCredentialReservationOutcome::Committed)
     );
     assert_eq!(
         execution.state.present().expect("present").state,
@@ -108,8 +106,8 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
     let recorded = CommandExecution::new(&store, &import).execute().await.expect("import");
     assert_eq!(recorded.state.present(), Some(&import.snapshot));
     assert_eq!(
-        recorded.state.terminal_outcome(),
-        Some(&StaticCredentialReservationOutcome::Committed)
+        recorded.terminal_outcome,
+        Some(StaticCredentialReservationOutcome::Committed)
     );
     let reclaim = claim(stream_id, b"later-owner", 100);
     assert!(matches!(

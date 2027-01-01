@@ -1,5 +1,5 @@
 use buffa::EnumValue;
-use trogon_decider::{Evolve, Terminal as _};
+use trogon_decider::Evolve;
 use trogon_decider_testing::TestCase;
 use trogonai_agent_vault_proto::{AgentVaultEventCase, types_v1alpha1, v1alpha1};
 
@@ -315,7 +315,7 @@ fn evolve_tracks_open_admitted_items_and_close() {
     assert_eq!(state.admitted_count(), 0);
     let state = replay([opened(), closed()]).unwrap();
     assert!(!state.is_open());
-    assert!(state.terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
 }
 
 fn released_after_admit() -> Vec<v1alpha1::AgentVaultEvent> {

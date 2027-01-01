@@ -3,16 +3,75 @@ use std::ops::Deref;
 
 /// Describes when a stream can no longer accept commands.
 ///
-/// The outcome belongs to the state. An open-ended stream uses
-/// [`std::convert::Infallible`] and explicitly returns `None`.
-pub trait Terminal {
+/// An open-ended stream uses [`std::convert::Infallible`] and returns `None`.
+pub trait Terminal: Sized {
     /// The domain value that explains how this instance ended.
     /// Name it `<DomainSubject>Outcome`, for example `VaultUseAttemptOutcome`,
     /// so callers can identify the instance from the error alone.
-    type Outcome: Clone + std::fmt::Debug + Send + Sync + 'static;
+    type Outcome: std::fmt::Debug + Send + Sync + 'static;
 
-    /// Borrows the existing outcome, or returns `None` while commands are possible.
-    fn terminal_outcome(&self) -> Option<&Self::Outcome>;
+    /// Classifies a decision at admission or after its complete event batch.
+    /// Return `None` while the stream can still accept commands.
+    ///
+    /// ```compile_fail,E0308
+    /// use trogon_decider_engine::Terminal;
+    /// fn bypass<S: Terminal>(state: &S) {
+    ///     S::terminal_outcome(state);
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0599
+    /// use trogon_decider_engine::Terminal;
+    /// fn bypass<S: Terminal>(state: &S) {
+    ///     state.terminal_outcome();
+    /// }
+    /// ```
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome>;
+}
+
+/// A read-only borrow supplied by the engine to the terminal rule.
+///
+/// ```compile_fail,E0451
+/// use trogon_decider_engine::TerminalCheck;
+/// fn forge<S>(state: &S) -> TerminalCheck<S> {
+///     TerminalCheck { state }
+/// }
+/// ```
+///
+/// ```compile_fail,E0594
+/// use trogon_decider_engine::TerminalCheck;
+/// fn change(mut state: TerminalCheck<u64>) {
+///     *state += 1;
+/// }
+/// ```
+#[derive(Debug)]
+pub struct TerminalCheck<'a, S> {
+    state: &'a S,
+}
+
+impl<'a, S> TerminalCheck<'a, S> {
+    /// Delegates this check to a nested state with the same lifetime rule.
+    pub fn outcome_for<T: Terminal>(self, select: impl FnOnce(&S) -> &T) -> Option<T::Outcome> {
+        terminal_outcome(select(self.state))
+    }
+
+    /// Borrows the state for pattern matching.
+    pub fn into_state(self) -> &'a S {
+        self.state
+    }
+}
+
+impl<S> Deref for TerminalCheck<'_, S> {
+    type Target = S;
+
+    fn deref(&self) -> &Self::Target {
+        self.state
+    }
+}
+
+/// Runs the domain rule at a decision boundary.
+pub fn terminal_outcome<S: Terminal>(state: &S) -> Option<S::Outcome> {
+    S::terminal_outcome(TerminalCheck { state })
 }
 
 /// The state required by a decider for initialization, replay and command admission.
@@ -50,8 +109,8 @@ pub struct Active<'a, S> {
 
 impl<'a, S: Terminal> Active<'a, S> {
     pub(crate) fn try_new(state: &'a S) -> Result<Self, S::Outcome> {
-        match state.terminal_outcome() {
-            Some(outcome) => Err(outcome.clone()),
+        match terminal_outcome(state) {
+            Some(outcome) => Err(outcome),
             None => Ok(Self { state }),
         }
     }

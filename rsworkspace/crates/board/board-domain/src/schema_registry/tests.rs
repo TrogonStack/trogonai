@@ -1,8 +1,8 @@
 use std::num::NonZeroU64;
 
 use serde_json::{Value, json};
-use trogon_decider::{Evolve, Terminal};
-use trogon_decider_testing::TestCase;
+use trogon_decider::Evolve;
+use trogon_decider_testing::{TestCase, terminal_outcome};
 
 use super::*;
 use crate::board::Principal;
@@ -89,10 +89,10 @@ fn board_schema_versions_are_immutable_and_capped() {
         .collect();
     let mut registry = BoardSchemaRegistry::default();
     for event in &full {
-        assert!(registry.terminal_outcome().is_none());
+        assert!(terminal_outcome(&registry).is_none());
         registry = registry.evolve(event).unwrap();
     }
-    let at_capacity = registry.terminal_outcome().unwrap();
+    let at_capacity = terminal_outcome(&registry).unwrap();
     let existing = board_schema("fixture", 1, json!(true));
     let conflicting = board_schema("fixture", 1, json!(false));
     let new = board_schema("another", 1, json!(true));

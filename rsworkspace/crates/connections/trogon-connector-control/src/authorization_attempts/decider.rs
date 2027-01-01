@@ -6,7 +6,7 @@ use v1::AuthorizationFailureReason as Reason;
 use std::collections::BTreeSet;
 
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use trogonai_connections_proto::authorization_attempts::state::v1alpha1 as state_v1;
@@ -74,6 +74,10 @@ impl AuthorizationAttemptState {
 
     pub fn phase(&self) -> Option<v1::AuthorizationAttemptPhase> {
         self.0.as_ref().map(|record| record.phase)
+    }
+
+    pub(super) fn releases_reconnect_slot(&self) -> bool {
+        self.phase().and_then(terminal_phase).is_some()
     }
 
     fn record(attempt: state_v1::AuthorizationAttempt) -> Result<Self, AuthorizationAttemptEvolveError> {
@@ -592,12 +596,12 @@ pub enum AuthorizationAttemptOutcome {
     Cancelled,
 }
 
-fn terminal_phase(phase: v1::AuthorizationAttemptPhase) -> Option<&'static AuthorizationAttemptOutcome> {
+fn terminal_phase(phase: v1::AuthorizationAttemptPhase) -> Option<AuthorizationAttemptOutcome> {
     match phase {
-        v1::AuthorizationAttemptPhase::Completed => Some(&AuthorizationAttemptOutcome::Completed),
-        v1::AuthorizationAttemptPhase::Failed => Some(&AuthorizationAttemptOutcome::Failed),
-        v1::AuthorizationAttemptPhase::Expired => Some(&AuthorizationAttemptOutcome::Expired),
-        v1::AuthorizationAttemptPhase::Cancelled => Some(&AuthorizationAttemptOutcome::Cancelled),
+        v1::AuthorizationAttemptPhase::Completed => Some(AuthorizationAttemptOutcome::Completed),
+        v1::AuthorizationAttemptPhase::Failed => Some(AuthorizationAttemptOutcome::Failed),
+        v1::AuthorizationAttemptPhase::Expired => Some(AuthorizationAttemptOutcome::Expired),
+        v1::AuthorizationAttemptPhase::Cancelled => Some(AuthorizationAttemptOutcome::Cancelled),
         v1::AuthorizationAttemptPhase::Unspecified
         | v1::AuthorizationAttemptPhase::AwaitingConsent
         | v1::AuthorizationAttemptPhase::CallbackClaimed
@@ -609,8 +613,8 @@ fn terminal_phase(phase: v1::AuthorizationAttemptPhase) -> Option<&'static Autho
 impl Terminal for AuthorizationAttemptState {
     type Outcome = AuthorizationAttemptOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        terminal_phase(self.phase()?)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        terminal_phase(state.phase()?)
     }
 }
 

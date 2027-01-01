@@ -6,7 +6,8 @@ use buffa::Message;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
+    WritePrecondition,
 };
 use trogon_decider_nats::{StreamSubject, record_stream_message, subject_current_position};
 use trogon_decider_runtime::{
@@ -150,8 +151,8 @@ enum IssueTransferPrefixOutcome {
 impl Terminal for Prefix {
     type Outcome = IssueTransferPrefixOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.deleted.then_some(&IssueTransferPrefixOutcome::Deleted)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        state.deleted.then_some(IssueTransferPrefixOutcome::Deleted)
     }
 }
 

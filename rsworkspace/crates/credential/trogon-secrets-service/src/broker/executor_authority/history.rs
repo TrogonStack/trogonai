@@ -7,7 +7,7 @@
 
 use std::convert::Infallible;
 
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 
 use super::{AuthoritativeExecutorRegistration, ExecutorProjectScope, ExecutorRegistrationKey};
 
@@ -197,7 +197,7 @@ impl Decider for WithdrawExecutorRegistration {
 impl Terminal for ExecutorRegistrationState {
     type Outcome = Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         // A withdrawn registration can be reissued at a higher revision.
         None
     }

@@ -6,7 +6,7 @@ use buffa_types::google::protobuf::Timestamp;
 use nkeys::KeyPair;
 use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadFrom, ReadStreamRequest, ReadStreamResponse,
-    StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition, Terminal as _,
+    StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, CleanupObligationKind, ConnectionId,
@@ -677,7 +677,7 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .expect("stage snapshot");
     let staged = snapshot.present().expect("present");
     assert_eq!(staged.lifecycle, StagedLifecycle::Retired);
-    assert!(snapshot.state.terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(&snapshot.state).is_none());
     assert!(
         staged
             .cleanup_debt
@@ -696,8 +696,8 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .await
         .expect("stage snapshot");
     assert_eq!(
-        snapshot.state.terminal_outcome(),
-        Some(&StagedCredentialOutcome::Destroyed)
+        trogon_decider_testing::terminal_outcome(&snapshot.state),
+        Some(StagedCredentialOutcome::Destroyed)
     );
     let staged = snapshot.present().expect("promoted stage");
     assert_eq!(staged.lifecycle, StagedLifecycle::Destroyed);

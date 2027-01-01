@@ -3,7 +3,7 @@ use std::error::Error;
 
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_nats::{
     JetStreamStore, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position,
 };
@@ -166,8 +166,8 @@ enum ProvisioningIntentOutcome {
 impl Terminal for ProvisioningState {
     type Outcome = ProvisioningIntentOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.0.as_ref().map(|_| &ProvisioningIntentOutcome::Recorded)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        state.0.as_ref().map(|_| ProvisioningIntentOutcome::Recorded)
     }
 }
 

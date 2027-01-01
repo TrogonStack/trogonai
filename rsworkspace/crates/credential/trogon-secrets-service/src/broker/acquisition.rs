@@ -5,7 +5,7 @@
 //! stream; replay never acquires material or grants publication rights.
 
 use buffa::MessageField;
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_credential_broker_proto::state::v1alpha1::{
     SuccessfulAcquisition, acquisition::Phase, successful_acquisition::Reply,
@@ -165,13 +165,13 @@ pub enum BrokerAcquisitionOutcome {
 impl Terminal for AcquisitionState {
     type Outcome = BrokerAcquisitionOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.present()?.phase.as_ref()? {
-            Phase::Failed(_) => Some(&BrokerAcquisitionOutcome::Failed),
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.present()?.phase.as_ref()? {
+            Phase::Failed(_) => Some(BrokerAcquisitionOutcome::Failed),
             Phase::Succeeded(success) => match success.reply.as_ref()? {
-                Reply::ReplyPublished(_) => Some(&BrokerAcquisitionOutcome::ReplyPublished),
-                Reply::ReplyWithheld(_) => Some(&BrokerAcquisitionOutcome::ReplyWithheld),
-                Reply::ReplyOutcomeUnknown(_) => Some(&BrokerAcquisitionOutcome::ReplyOutcomeUnknown),
+                Reply::ReplyPublished(_) => Some(BrokerAcquisitionOutcome::ReplyPublished),
+                Reply::ReplyWithheld(_) => Some(BrokerAcquisitionOutcome::ReplyWithheld),
+                Reply::ReplyOutcomeUnknown(_) => Some(BrokerAcquisitionOutcome::ReplyOutcomeUnknown),
                 Reply::AwaitingReply(_) | Reply::ReplyReserved(_) => None,
             },
             Phase::Accepted(_) | Phase::Dispatched(_) | Phase::OutcomeUnknown(_) => None,

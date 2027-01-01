@@ -2,7 +2,6 @@ use async_nats::jetstream;
 use trogon_connection_audit::relay_journal::{
     JetStreamRelayJournal, RelayInvocationKey, RelayJournal, RestoreFence, jetstream_journal,
 };
-use trogon_decider::Terminal as _;
 use trogon_decider_nats::require_protected_history;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, ConnectionGrantRef};
 
@@ -39,7 +38,7 @@ where
         if state.key() != Some(&key) {
             return Err(AdmissionError::Denied("audit correlation"));
         }
-        if state.terminal_outcome().is_some() {
+        if state.completion().is_some() {
             return Err(AdmissionError::Denied("invocation not active"));
         }
         let acceptance = state.acceptance().ok_or(AdmissionError::Denied("audit correlation"))?;

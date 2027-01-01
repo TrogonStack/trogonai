@@ -1,6 +1,6 @@
 use std::num::NonZeroU64;
 
-use trogon_decider::{Evolve, StateSnapshot, Terminal};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogonai_teams_proto::{AgentId, Event, TeamEvent, TeamScope, TeamStateSnapshot};
 
 use super::{TeamError, TeamStreamId};
@@ -118,7 +118,7 @@ impl TeamState {
 impl Terminal for TeamState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

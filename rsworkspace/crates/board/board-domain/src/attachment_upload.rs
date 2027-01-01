@@ -5,7 +5,7 @@
 //! payload as the attachment. The stream's expected version serializes racing
 //! payloads, so exactly one is ever selected.
 use std::convert::Infallible;
-use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -117,9 +117,9 @@ impl Evolve<v1::UploadEvent> for UploadState {
 impl Terminal for UploadState {
     type Outcome = AttachmentUploadOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self.stage()? {
-            UploadStage::Finished(outcome) => Some(outcome),
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.stage()? {
+            UploadStage::Finished(outcome) => Some(outcome.clone()),
             UploadStage::Pending | UploadStage::Uploaded(_) => None,
         }
     }

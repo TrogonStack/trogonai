@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::{Decider, DecisionError, Terminal};
+use trogon_decider::{Decider, DecisionError};
 use trogon_decider_testing::evaluate_decision;
 use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
@@ -140,9 +140,12 @@ fn failed_resume_stays_paused() {
 fn retired_is_terminal() {
     let retire = RetireKeyBackendCommand::new("backend-1").expect("valid retire");
     let state = active();
-    assert!(state.terminal_outcome().is_none());
+    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
     let retired = decide(state, &retire).expect("retire succeeds");
-    assert_eq!(retired.terminal_outcome(), Some(&KeyBackendOutcome::Retired));
+    assert_eq!(
+        trogon_decider_testing::terminal_outcome(&retired),
+        Some(KeyBackendOutcome::Retired)
+    );
     assert_eq!(
         retired.registration().expect("registered").lifecycle,
         pb::KeyBackendLifecycle::Retired

@@ -759,8 +759,8 @@ enum CreationOutcome {
 impl trogon_decider_runtime::Terminal for CreateState {
     type Outcome = CreationOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        matches!(self, Self::Created).then_some(&CreationOutcome::Created)
+    fn terminal_outcome(state: trogon_decider_runtime::TerminalCheck<Self>) -> Option<Self::Outcome> {
+        matches!(state.into_state(), Self::Created).then_some(CreationOutcome::Created)
     }
 }
 
@@ -778,7 +778,7 @@ impl trogon_decider_runtime::Evolve<AppendedEvent> for AppendState {
 impl trogon_decider_runtime::Terminal for AppendState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: trogon_decider_runtime::TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

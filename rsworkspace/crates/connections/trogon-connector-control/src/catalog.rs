@@ -5,7 +5,7 @@
 
 use buffa::{Message as _, MessageName as _};
 use sha2::{Digest as _, Sha256};
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use trogonai_connections_proto::catalog::state::v1alpha1::{self as state_v1, ConnectorRelease};
@@ -236,9 +236,9 @@ pub enum ConnectorReleaseOutcome {
 impl Terminal for ReleaseState {
     type Outcome = ConnectorReleaseOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.present()?.standing.as_known()? == v1::ConnectorReleaseStanding::Blocked)
-            .then_some(&ConnectorReleaseOutcome::Blocked)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        (state.present()?.standing.as_known()? == v1::ConnectorReleaseStanding::Blocked)
+            .then_some(ConnectorReleaseOutcome::Blocked)
     }
 }
 

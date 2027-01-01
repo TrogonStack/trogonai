@@ -5,6 +5,7 @@ use crate::{
 };
 use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType};
+use trogon_decider_testing::terminal_outcome;
 use trogonai_board_coordination_proto::schedules::{state_v1, v1};
 
 fn created() -> ScheduleEvent {
@@ -42,7 +43,7 @@ fn scheduled() -> ScheduleState {
 #[test]
 fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
     let first = scheduled().evolve(&ScheduleEvent::Started { due_at_ms: 100 }).unwrap();
-    assert_eq!(first.terminal_outcome(), None);
+    assert_eq!(terminal_outcome(&first), None);
     assert_eq!(
         first.clone().evolve(&ScheduleEvent::Canceled),
         Err(ScheduleError::InFlight)
@@ -60,7 +61,7 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
         }),
         Err(ScheduleError::Inactive)
     );
-    assert_eq!(next.terminal_outcome(), None);
+    assert_eq!(terminal_outcome(&next), None);
     let finished = next
         .evolve(&ScheduleEvent::Started { due_at_ms: 110 })
         .unwrap()
@@ -69,7 +70,7 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
             message_id: None,
         })
         .unwrap();
-    assert_eq!(finished.terminal_outcome(), Some(&BoardScheduleOutcome::Finished));
+    assert_eq!(terminal_outcome(&finished), Some(BoardScheduleOutcome::Finished));
     let finished = finished.0.unwrap();
     assert_eq!(finished.status, ScheduleStatus::Finished);
     assert_eq!(finished.delivered, 2);
@@ -81,7 +82,7 @@ fn canceled_or_revoked_schedules_never_start_an_occurrence() {
         (ScheduleEvent::AccessRevoked, BoardScheduleOutcome::AccessRevoked),
     ] {
         let state = scheduled().evolve(&terminal).unwrap();
-        assert_eq!(state.terminal_outcome(), Some(&outcome));
+        assert_eq!(terminal_outcome(&state), Some(outcome));
         trogon_decider_testing::TestCase::<ScheduleCommand>::new()
             .given([created(), terminal])
             .when(ScheduleCommand {
@@ -177,7 +178,7 @@ fn restore_rejects_occurrences_inconsistent_with_the_schedule() {
     );
     view.delivered = 2;
     let finished = ScheduleState::try_from(Some(view.clone())).unwrap();
-    assert_eq!(finished.terminal_outcome(), Some(&BoardScheduleOutcome::Finished));
+    assert_eq!(terminal_outcome(&finished), Some(BoardScheduleOutcome::Finished));
     view.delivered = 3;
     assert_eq!(ScheduleState::try_from(Some(view)), Err(ScheduleError::InvalidTiming));
 }

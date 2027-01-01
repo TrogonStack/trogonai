@@ -10,7 +10,6 @@
 //! returns provider content.
 
 use std::future::Future;
-use trogon_decider::Terminal as _;
 
 use trogon_aauth_verify::{SystemTimeSource, TimeSource as _};
 use trogon_decider_runtime::StreamPosition;
@@ -1142,7 +1141,9 @@ where
             Ok(state)
                 if state.phase() == RelayPhase::Completed
                     && state.owner_fence() == authority.owner_fence()
-                    && state.terminal_outcome() == Some(&terminal) =>
+                    && state
+                        .completion()
+                        .is_some_and(|completion| completion.outcome == terminal) =>
             {
                 JournaledMcpOutcome::Completed(response)
             }

@@ -3,7 +3,7 @@ use std::future::Future;
 use std::str::FromStr;
 
 use buffa::MessageField;
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{CommandExecution, CommandId, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CredentialResourceParent, credential_resource_parent,
@@ -222,7 +222,7 @@ struct EmptyStaticStream {
 impl Terminal for EmptyStaticStream {
     type Outcome = Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         // This creation check cannot establish when the credential's shared history ends.
         None
     }

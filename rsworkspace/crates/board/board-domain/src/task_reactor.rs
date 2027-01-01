@@ -1,4 +1,4 @@
-use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_board_coordination_proto::tasks::{
     state_v1::TaskReactorStateSnapshot,
     v1::{__buffa::oneof::task_reactor_event::Event, ReactionPlanned, TaskReactorEvent},
@@ -86,7 +86,7 @@ impl Evolve<TaskReactorEvent> for TaskReactor {
 impl Terminal for TaskReactor {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

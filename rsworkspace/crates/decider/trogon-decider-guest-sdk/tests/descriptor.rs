@@ -78,7 +78,7 @@ impl Evolve<PausedEvent> for DeclaredState {
 impl trogon_decider::Terminal for DeclaredState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: trogon_decider::TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

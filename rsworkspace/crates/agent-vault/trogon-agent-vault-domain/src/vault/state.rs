@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField};
-use trogon_decider::{Evolve, StateSnapshot, Terminal};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogonai_agent_vault_proto::{AgentVaultEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
 
 use super::Admission;
@@ -207,7 +207,7 @@ pub enum EvolveError {
 impl Terminal for VaultState {
     type Outcome = Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         // A closed vault can reopen on the same stream.
         None
     }

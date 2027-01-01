@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use serde::{Deserialize, Serialize};
 use trogon_decider_runtime::{
     Active, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType, Evolve, Terminal,
-    WritePrecondition,
+    TerminalCheck, WritePrecondition,
 };
 use trogonai_connections_proto::control::v1alpha1::{ControlRequestPhase, ControlRequestRecord};
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
@@ -76,10 +76,10 @@ fn is_pending(phase: Option<ControlRequestPhase>) -> bool {
     )
 }
 
-fn reservation_outcome(phase: Option<ControlRequestPhase>) -> Option<&'static StaticCredentialReservationOutcome> {
+fn reservation_outcome(phase: Option<ControlRequestPhase>) -> Option<StaticCredentialReservationOutcome> {
     match phase? {
-        ControlRequestPhase::Committed => Some(&StaticCredentialReservationOutcome::Committed),
-        ControlRequestPhase::Failed => Some(&StaticCredentialReservationOutcome::Failed),
+        ControlRequestPhase::Committed => Some(StaticCredentialReservationOutcome::Committed),
+        ControlRequestPhase::Failed => Some(StaticCredentialReservationOutcome::Failed),
         ControlRequestPhase::Unspecified | ControlRequestPhase::Accepted | ControlRequestPhase::OutcomeUnknown => None,
     }
 }
@@ -116,8 +116,8 @@ pub(super) enum StaticCredentialReservationOutcome {
 impl Terminal for LifecycleState {
     type Outcome = StaticCredentialReservationOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        reservation_outcome(self.present()?.receipt.phase.as_known())
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        reservation_outcome(state.present()?.receipt.phase.as_known())
     }
 }
 

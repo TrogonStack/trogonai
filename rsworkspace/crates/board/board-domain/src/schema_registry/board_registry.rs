@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_board_threads_proto::schemas::{BoardSchemaEventCase, v1};
 
 use super::{
@@ -67,8 +67,8 @@ impl Evolve<v1::BoardSchemaEvent> for BoardSchemaRegistry {
 impl Terminal for BoardSchemaRegistry {
     type Outcome = BoardSchemaRegistryOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.schemas.0.len() >= MAX_BOARD_SCHEMAS).then_some(&self.schemas)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        (state.schemas.0.len() >= MAX_BOARD_SCHEMAS).then(|| state.schemas.clone())
     }
 }
 

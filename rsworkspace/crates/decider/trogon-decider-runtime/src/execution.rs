@@ -37,8 +37,8 @@ use crate::{
     ConflictRetryLimit, Decider, Event, EventDecode, EventEncode, EventId, EventIdentity, EventType, Events, Evolve,
     EvolveError, Headers, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, StreamEvent, WritePrecondition,
 };
-use trogon_decider::{DecisionError, SnapshotRestoreError, StateSnapshot, TerminalOutcome};
-use trogon_decider_engine::evaluate_decision;
+use trogon_decider::{DecisionError, SnapshotRestoreError, StateSnapshot, Terminal, TerminalOutcome};
+use trogon_decider_engine::{evaluate_decision, terminal_outcome};
 use trogon_semconv::{attribute, metric, span};
 use trogon_std::{NowV7, UuidV7Generator};
 
@@ -310,30 +310,32 @@ impl SnapshotTaskScheduler for ImmediateSnapshotTaskScheduler {
     }
 }
 
-/// The position, domain events and resulting state of an acknowledged append.
+/// The result of one acknowledged command.
 ///
 /// Callers can move out each field. Constructing a result from recorded events
 /// requires [`CommandSuccess::recover`] to replay the batch.
 ///
 /// ```compile_fail,E0639
-/// use trogon_decider_runtime::{CommandSuccess, Events, StreamPosition};
+/// use trogon_decider_runtime::{CommandSuccess, Events, StreamPosition, Terminal};
 ///
-/// fn fabricate(stream_position: StreamPosition, events: Events<u64>) -> CommandSuccess<u64, u64> {
-///     CommandSuccess { stream_position, events, state: 42 }
+/// fn fabricate<S: Terminal>(state: S, stream_position: StreamPosition, events: Events<u64>) -> CommandSuccess<S, u64> {
+///     CommandSuccess { stream_position, events, state, terminal_outcome: None }
 /// }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 #[non_exhaustive]
-pub struct CommandSuccess<State, Event> {
+pub struct CommandSuccess<State: Terminal, Event> {
     /// The stream position after the append.
     pub stream_position: StreamPosition,
     /// The domain events acknowledged by the store.
     pub events: Events<Event>,
     /// The state after applying the acknowledged events.
     pub state: State,
+    /// How this command ended the stream, or `None` if it remains open.
+    pub terminal_outcome: Option<State::Outcome>,
 }
 
-impl<State, Event> CommandSuccess<State, Event> {
+impl<State: Terminal, Event> CommandSuccess<State, Event> {
     /// Recovers an acknowledged append by replaying its batch from the prior state.
     ///
     /// The caller identifies the stored batch and its final position. Recovery
@@ -353,10 +355,12 @@ impl<State, Event> CommandSuccess<State, Event> {
         for event in events.iter() {
             state = state.evolve(event)?;
         }
+        let terminal_outcome = terminal_outcome(&state);
         Ok(Self {
             stream_position,
             events,
             state,
+            terminal_outcome,
         })
     }
 }
@@ -1618,6 +1622,7 @@ where
         );
 
         let (state, events) = evaluate_decision(state, self.command)?;
+        let terminal_outcome = terminal_outcome(&state);
         let mut encoded_events = Vec::with_capacity(events.len());
         for (index, event) in events.iter().enumerate() {
             let id = event.event_id().unwrap_or_else(|| match self.command_id {
@@ -1646,6 +1651,7 @@ where
             stream_position: append_outcome.stream_position,
             events,
             state,
+            terminal_outcome,
         })
     }
 }

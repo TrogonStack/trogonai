@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use trogon_decider_runtime::{Evolve, Terminal as DeciderTerminal};
+use trogon_decider_runtime::{Evolve, Terminal as DeciderTerminal, TerminalCheck};
 
 use super::event::{AcceptanceRecorded, Claimed, RelayInvocationEvent, Terminal};
 use super::key::{RelayAuditEvent, RelayInvocationKey};
@@ -25,6 +25,15 @@ pub enum RelayInvocationOutcome {
     OutcomeUnknown { reason: String },
 }
 
+/// Completion evidence from one durable relay journal event.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelayCompletion {
+    pub event_id: String,
+    pub outcome: RelayInvocationOutcome,
+    pub provider_status: Option<u16>,
+    pub provider_bytes_read: Option<u64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RelayInvocationState {
     phase: RelayPhase,
@@ -35,10 +44,7 @@ pub struct RelayInvocationState {
     max_acknowledged_expiry: Option<i64>,
     workload: bool,
     acceptance: Option<AcceptanceRecorded>,
-    terminal_event_id: Option<String>,
-    terminal: Option<RelayInvocationOutcome>,
-    terminal_provider_status: Option<u16>,
-    terminal_provider_bytes_read: Option<u64>,
+    completion: Option<RelayCompletion>,
 }
 
 impl RelayInvocationState {
@@ -83,20 +89,8 @@ impl RelayInvocationState {
         self.acceptance.as_ref().map(|acceptance| acceptance.event_id.as_str())
     }
 
-    pub fn terminal_event_id(&self) -> Option<&str> {
-        self.terminal_event_id.as_deref()
-    }
-
-    pub fn completion_event_id(&self) -> Option<&str> {
-        self.terminal_event_id()
-    }
-
-    pub const fn terminal_provider_status(&self) -> Option<u16> {
-        self.terminal_provider_status
-    }
-
-    pub const fn terminal_provider_bytes_read(&self) -> Option<u64> {
-        self.terminal_provider_bytes_read
+    pub const fn completion(&self) -> Option<&RelayCompletion> {
+        self.completion.as_ref()
     }
 
     /// The instant through which the consumed nonce must stay retained.
@@ -112,7 +106,7 @@ impl RelayInvocationState {
     /// A non-terminal receipt always has an owner in flight, so it can never
     /// authorize pruning even if the caller's retention view is stale.
     pub fn may_prune_nonce(&self, retention: &NonceRetention, now: SystemTime) -> Result<(), NoncePruneRefusal> {
-        if self.terminal_outcome().is_none() {
+        if self.completion.is_none() {
             return Err(NoncePruneRefusal::OwnerInFlight);
         }
         retention.may_prune(now)
@@ -136,10 +130,7 @@ impl RelayInvocationState {
             max_acknowledged_expiry: claimed.max_acknowledged_expiry,
             workload: claimed.workload,
             acceptance: None,
-            terminal_event_id: None,
-            terminal: None,
-            terminal_provider_status: None,
-            terminal_provider_bytes_read: None,
+            completion: None,
         })
     }
 
@@ -177,8 +168,8 @@ pub enum RelayEvolveError {
 impl DeciderTerminal for RelayInvocationState {
     type Outcome = RelayInvocationOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.terminal.as_ref()
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        Some(state.completion()?.outcome.clone())
     }
 }
 
@@ -253,33 +244,38 @@ impl Evolve<RelayInvocationEvent> for RelayInvocationState {
                     (RelayPhase::SendIntent, Terminal::OutcomeUnknown { .. }) => RelayPhase::OutcomeUnknown,
                     _ => return Err(RelayEvolveError::InvalidTransition),
                 };
-                let (terminal_provider_status, terminal_provider_bytes_read) = match terminal {
+                let (outcome, provider_status, provider_bytes_read) = match terminal {
                     Terminal::Completed {
+                        result,
+                        response_bytes,
                         provider_status,
                         provider_bytes_read,
                         ..
-                    } => (*provider_status, *provider_bytes_read),
-                    _ => (None, None),
-                };
-                let terminal_event_id = terminal.event_id().to_owned();
-                let terminal = match terminal {
-                    Terminal::Completed {
-                        result, response_bytes, ..
-                    } => RelayInvocationOutcome::Completed {
-                        result: result.clone(),
-                        response_bytes: *response_bytes,
-                    },
-                    Terminal::NotSent { reason, .. } => RelayInvocationOutcome::NotSent { reason: reason.clone() },
-                    Terminal::OutcomeUnknown { reason, .. } => {
-                        RelayInvocationOutcome::OutcomeUnknown { reason: reason.clone() }
+                    } => (
+                        RelayInvocationOutcome::Completed {
+                            result: result.clone(),
+                            response_bytes: *response_bytes,
+                        },
+                        *provider_status,
+                        *provider_bytes_read,
+                    ),
+                    Terminal::NotSent { reason, .. } => {
+                        (RelayInvocationOutcome::NotSent { reason: reason.clone() }, None, None)
                     }
+                    Terminal::OutcomeUnknown { reason, .. } => (
+                        RelayInvocationOutcome::OutcomeUnknown { reason: reason.clone() },
+                        None,
+                        None,
+                    ),
                 };
                 Ok(Self {
                     phase,
-                    terminal_event_id: Some(terminal_event_id),
-                    terminal: Some(terminal),
-                    terminal_provider_status,
-                    terminal_provider_bytes_read,
+                    completion: Some(RelayCompletion {
+                        event_id: terminal.event_id().to_owned(),
+                        outcome,
+                        provider_status,
+                        provider_bytes_read,
+                    }),
                     ..self
                 })
             }

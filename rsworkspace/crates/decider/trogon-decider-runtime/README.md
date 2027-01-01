@@ -13,13 +13,15 @@ error preserves the operation and its typed cause. The runtime also owns snapsho
 payloads), and stream position semantics (`StreamPosition`, `ReadFrom`).
 
 After an acknowledged append, `CommandSuccess` exposes the resulting state,
-the complete event batch and the stream position as public fields.
+the complete event batch, the stream position and the optional terminal outcome
+as public fields.
 
 ```rust
 let success = CommandExecution::new(&events, &command).execute().await?;
 let position = success.stream_position;
 let batch = success.events;
 let state = success.state;
+let outcome = success.terminal_outcome;
 ```
 
 The host chooses a snapshot policy once per execution. It can use the same

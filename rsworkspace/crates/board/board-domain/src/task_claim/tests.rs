@@ -1,4 +1,5 @@
 use super::*;
+use trogon_decider_testing::terminal_outcome;
 use trogonai_board_coordination_proto::tasks::v1::{ClaimMissed, ClaimWon};
 
 fn apply(state: &TaskClaimState, transition: impl Into<Event>) -> Result<TaskClaimState, ClaimError> {
@@ -37,7 +38,7 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
     let pinned = apply(&idle, first.clone()).unwrap();
     assert_eq!(apply(&pinned, first.clone()), Err(ClaimError::AlreadyApplied));
     let idle = apply(&pinned, miss).unwrap();
-    assert_eq!(idle.terminal_outcome(), None);
+    assert_eq!(terminal_outcome(&idle), None);
     assert_eq!(apply(&idle, first.clone()), Err(ClaimError::InvalidTransition));
     let second = ClaimPinned { attempt: 2, ..first };
     let pinned = apply(&idle, second.clone()).unwrap();
@@ -55,10 +56,10 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
         ),
         Err(ClaimError::InvalidTransition)
     );
-    assert_eq!(pinned.terminal_outcome(), None);
+    assert_eq!(terminal_outcome(&pinned), None);
     let won = apply(&pinned, win.clone()).unwrap();
     let expected = TaskClaimOutcome { request, pin: second };
-    assert_eq!(won.terminal_outcome().map(Arc::as_ref), Some(&expected));
+    assert_eq!(terminal_outcome(&won).as_deref(), Some(&expected));
     for transition in [
         Event::from(win),
         ClaimPinned {

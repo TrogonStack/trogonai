@@ -8,7 +8,7 @@
 use std::convert::Infallible;
 
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use trogonai_connections_proto::provider_apps::state::v1alpha1::{self as state_v1, ProviderApp};
@@ -272,7 +272,7 @@ fn replace_role_credential(
 impl Terminal for ProviderAppState {
     type Outcome = Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         // Cleanup steps can still be recorded after revocation.
         None
     }

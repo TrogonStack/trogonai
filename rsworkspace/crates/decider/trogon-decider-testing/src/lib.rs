@@ -13,7 +13,7 @@
 //! # Command emits events
 //!
 //! ```
-//! use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+//! use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 //! use trogon_decider_testing::TestCase;
 //!
 //! #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +51,7 @@
 //!
 //! impl Terminal for AccountState {
 //!     type Outcome = std::convert::Infallible;
-//!     fn terminal_outcome(&self) -> Option<&Self::Outcome> { None }
+//!     fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> { None }
 //! }
 //!
 //! impl Decider for OpenAccount {
@@ -83,7 +83,7 @@
 //! # Command rejects
 //!
 //! ```
-//! # use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+//! # use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 //! # use trogon_decider_testing::TestCase;
 //! #
 //! # #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,7 +117,7 @@
 //! # }
 //! # impl Terminal for AccountState {
 //! #     type Outcome = std::convert::Infallible;
-//! #     fn terminal_outcome(&self) -> Option<&Self::Outcome> { None }
+//! #     fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> { None }
 //! # }
 //! # impl Decider for OpenAccount {
 //! #     type StreamId = str;
@@ -144,7 +144,7 @@
 use std::{fmt::Debug, marker::PhantomData};
 
 use trogon_decider::{Decider, DecisionError, DecisionResult, Events, Evolve, EvolveError, TerminalOutcome};
-pub use trogon_decider_engine::evaluate_decision;
+pub use trogon_decider_engine::{evaluate_decision, terminal_outcome};
 
 /// Prior events used to rebuild decider state in tests.
 ///
@@ -306,7 +306,7 @@ where
     /// # Example
     ///
     /// ```
-    /// # use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+    /// # use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
     /// # use trogon_decider_testing::TestCase;
     /// #
     /// # #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,7 +340,7 @@ where
     /// # }
     /// # impl Terminal for AccountState {
     /// #     type Outcome = std::convert::Infallible;
-    /// #     fn terminal_outcome(&self) -> Option<&Self::Outcome> { None }
+    /// #     fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> { None }
     /// # }
     /// # impl Decider for OpenAccount {
     /// #     type StreamId = str;

@@ -128,7 +128,7 @@ class Crate:
                 return x == y
             case "core::bool::then_some", [bool(enabled), value]:
                 return some(value) if enabled else NONE
-            case "trogon_decider_engine::decider_state::deref", [Value("Active", (state,))]:
+            case "trogon_decider_engine::decider_state::deref", [Value("Active" | "TerminalCheck", (state,))]:
                 return state
             case "trogon_scheduler_domain::commands::domain::generated::eq", [Value(x, ()), Value(y, ())]:
                 return x == y

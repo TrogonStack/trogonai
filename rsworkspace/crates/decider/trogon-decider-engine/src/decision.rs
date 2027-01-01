@@ -78,7 +78,7 @@ where
     /// # Example
     ///
     /// ```
-    /// # use trogon_decider_engine::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+    /// # use trogon_decider_engine::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
     /// # struct PlaceAndDiscount { order_id: String }
     /// # #[derive(Debug, PartialEq, Eq)]
     /// # enum OrderEvent {
@@ -104,7 +104,7 @@ where
     /// # }
     /// # impl Terminal for OrderState {
     /// #     type Outcome = std::convert::Infallible;
-    /// #     fn terminal_outcome(&self) -> Option<&Self::Outcome> { None }
+    /// #     fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> { None }
     /// # }
     /// # impl Decider for PlaceAndDiscount {
     /// #     type StreamId = str;

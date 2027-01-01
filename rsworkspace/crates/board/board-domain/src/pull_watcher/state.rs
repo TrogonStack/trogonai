@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use trogon_decider::{Evolve, StateSnapshot, Terminal};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogon_decider_runtime::{InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
 use trogonai_board_coordination_proto::pull_watchers::{PullWatcherEventCase, v1};
 
@@ -238,7 +238,7 @@ impl Evolve<v1::PullWatcherEvent> for PullWatcherState {
 impl Terminal for PullWatcherState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

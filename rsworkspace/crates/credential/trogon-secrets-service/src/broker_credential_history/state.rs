@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use buffa::MessageField;
-use trogon_decider::{Evolve, Terminal};
+use trogon_decider::{Evolve, Terminal, TerminalCheck};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CleanupObligationKind, ConnectionHealthReason, CredentialOperationId, CredentialResourceParent, GrantedAuthority,
     ProjectResourceParent, ProviderAppRef, credential_resource_parent, provider_app_parent,
@@ -231,7 +231,7 @@ fn authority_is_subset(candidate: &GrantedAuthority, current: &GrantedAuthority)
 impl Terminal for CredentialHistoryState {
     type Outcome = Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         // Provider revocation can still settle after the material is destroyed.
         None
     }

@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 
 use buffa_types::google::protobuf::Timestamp;
 use connections_v1::{ConnectionLifecycle, authentication::Method};
-use trogon_decider::Terminal as _;
 
 use super::*;
 
@@ -496,7 +495,7 @@ where
                     .and_then(|target| target.connection_id.as_option())
                     != Some(&target.connection)
                     || existing.resource_parent.as_option() != Some(&target.parent)
-                    || state.terminal_outcome().is_none()
+                    || !state.releases_reconnect_slot()
                 {
                     return Err(ConsentError::AttemptInProgress);
                 }
@@ -773,7 +772,7 @@ where
                 .load_attempt(&target.parent, &previous_attempt.value)
                 .await
                 .map_err(unavailable)?;
-            if state.terminal_outcome().is_none() {
+            if !state.releases_reconnect_slot() {
                 return Err(ConsentError::AttemptInProgress);
             }
         }
@@ -903,7 +902,7 @@ where
                 .and_then(|target| target.connection_id.as_option())
                 != Some(&target.connection)
                 || existing.resource_parent.as_option() != Some(&target.parent)
-                || state.terminal_outcome().is_none()
+                || !state.releases_reconnect_slot()
             {
                 return Err(ConsentError::AttemptInProgress);
             }

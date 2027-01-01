@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use buffa::Message;
 use sha2::{Digest, Sha256};
 
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 pub use trogonai_board_issues_proto::v1::__buffa::oneof::transfer_decision::Decision as IssueTransferOutcome;
 use trogonai_board_issues_proto::v1::{
     __buffa::oneof::transfer_process_event::Event, TransferDecision, TransferEffectConfirmed, TransferLock,
@@ -376,15 +376,17 @@ impl Evolve<TransferProcessEvent> for TransferProcess {
 impl Terminal for TransferProcess {
     type Outcome = IssueTransferOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        if !self.completed {
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        if !state.completed {
             return None;
         }
         // A completed transfer may still admit a late reservation manifest or cancellation.
-        let outcome = self.plan.as_ref()?.decision.decision.as_ref()?;
+        let outcome = state.plan.as_ref()?.decision.decision.as_ref()?;
         match outcome {
-            IssueTransferOutcome::Accepted(_) if self.manifest.is_some() || self.fence.is_none() => Some(outcome),
-            IssueTransferOutcome::Rejected(_) if self.reservation_rejection.is_some() => Some(outcome),
+            IssueTransferOutcome::Accepted(_) if state.manifest.is_some() || state.fence.is_none() => {
+                Some(outcome.clone())
+            }
+            IssueTransferOutcome::Rejected(_) if state.reservation_rejection.is_some() => Some(outcome.clone()),
             _ => None,
         }
     }

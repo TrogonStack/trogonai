@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField};
-use trogon_decider::{Evolve, StateSnapshot, Terminal};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogonai_agent_vault_proto::{
     VaultItemEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
@@ -341,8 +341,8 @@ pub enum VaultItemOutcome {
 impl Terminal for ItemState {
     type Outcome = VaultItemOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.lifecycle()? == ItemLifecycle::Destroyed).then_some(&VaultItemOutcome::Destroyed)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        (state.lifecycle()? == ItemLifecycle::Destroyed).then_some(VaultItemOutcome::Destroyed)
     }
 }
 

@@ -19,7 +19,7 @@ mod write_precondition;
 pub use act::{Act, ActBuilder};
 #[doc(hidden)]
 pub use act::{ActChain, First, Steps, Then};
-pub use decider_state::{Active, DeciderState, Terminal};
+pub use decider_state::{Active, DeciderState, Terminal, TerminalCheck, terminal_outcome};
 pub use decision::{Decision, DecisionError, DecisionResult, evaluate_decision};
 pub use events::Events;
 pub use write_precondition::WritePrecondition;

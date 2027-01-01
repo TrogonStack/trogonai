@@ -1,5 +1,5 @@
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{Evolve, Terminal};
+use trogon_decider::{Evolve, Terminal, TerminalCheck};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CleanupObligationKind, ConnectionId, CredentialResourceParent, ProjectResourceParent,
     StageDiscardEvidence, StageDiscardTerminalOutcome, StagePromotionBinding, StagePromotionProtection,
@@ -218,8 +218,8 @@ pub enum StagedCredentialOutcome {
 impl Terminal for StagedCredentialState {
     type Outcome = StagedCredentialOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.present()?.lifecycle == StagedLifecycle::Destroyed).then_some(&StagedCredentialOutcome::Destroyed)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        (state.present()?.lifecycle == StagedLifecycle::Destroyed).then_some(StagedCredentialOutcome::Destroyed)
     }
 }
 

@@ -3,7 +3,7 @@
 //! The first request to bind a key fixes the thread and reply it lands on. The stream's expected
 //! version serializes racing requests, so every retry of a key resolves to the same destination.
 use std::convert::Infallible;
-use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -70,8 +70,8 @@ impl Evolve<v1::RequestEvent> for RequestBindingState {
 impl Terminal for RequestBindingState {
     type Outcome = RequestBindingOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.outcome.as_ref()
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        state.outcome.clone()
     }
 }
 

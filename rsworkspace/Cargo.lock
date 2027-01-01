@@ -12987,7 +12987,6 @@ dependencies = [
  "trogon-connection-audit",
  "trogon-connector-control",
  "trogon-credential-domain",
- "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
  "trogon-nats",

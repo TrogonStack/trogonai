@@ -7,7 +7,8 @@
 use std::convert::Infallible;
 
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
+    WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 
@@ -46,8 +47,8 @@ impl Evolve<DeletionFenced> for Fence {
 impl Terminal for Fence {
     type Outcome = IssueDeletionFenceOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.fenced.then_some(&IssueDeletionFenceOutcome::Fenced)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        state.fenced.then_some(IssueDeletionFenceOutcome::Fenced)
     }
 }
 

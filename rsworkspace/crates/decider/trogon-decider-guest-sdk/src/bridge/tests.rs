@@ -83,9 +83,9 @@ impl Evolve<FixtureEvent> for FixtureState {
 impl trogon_decider::Terminal for FixtureState {
     type Outcome = AccountFundingOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        match self {
-            Self::Funded(outcome) => Some(outcome),
+    fn terminal_outcome(state: trogon_decider::TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match state.into_state() {
+            Self::Funded(outcome) => Some(*outcome),
             _ => None,
         }
     }

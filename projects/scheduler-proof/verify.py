@@ -149,7 +149,7 @@ def result(identity, axioms, controls, directory):
         "assumptions": [
             "One ordered stream, known lifecycle state and well-formed event cases",
             "Charon and the reviewed LLBC evaluator preserve the relevant Rust semantics",
-            "Generic command admission follows the source-checked Active::try_new and evaluate_decision contracts",
+            "Generic admission follows the source-checked TerminalCheck, Active and evaluate_decision contracts",
             "Schedule ID rendering yields the supplied 40 bytes and modeled library calls obey their contracts",
             "Buffa encodes the observed string field using standard protobuf framing",
         ],

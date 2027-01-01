@@ -3,7 +3,7 @@ use super::{ContentPhase, TransferContentState};
 use crate::{Family, Store};
 use anyhow::Result;
 use std::collections::BTreeSet;
-use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_board_issues_proto::v1;
 
@@ -69,7 +69,7 @@ impl Evolve<LifecycleEvent> for Lifecycle {
 impl Terminal for Lifecycle {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

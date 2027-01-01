@@ -8,7 +8,8 @@ use std::convert::Infallible;
 
 use buffa::Message as _;
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
+    WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 use trogonai_board_issues_proto::v1;
@@ -100,8 +101,8 @@ pub(super) enum IssueDeletionOutcome {
 impl Terminal for DeletionProcess {
     type Outcome = IssueDeletionOutcome;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.reached == Some(DeletionStep::Completed)).then_some(&IssueDeletionOutcome::Completed)
+    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+        (state.reached == Some(DeletionStep::Completed)).then_some(IssueDeletionOutcome::Completed)
     }
 }
 

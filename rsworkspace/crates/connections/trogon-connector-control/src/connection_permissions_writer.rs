@@ -16,7 +16,7 @@ use std::convert::Infallible;
 
 use async_nats::jetstream::{self, kv};
 use buffa::MessageField;
-use trogon_decider::{Active, Decider, Decision, DecisionError, Evolve, Terminal, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, DecisionError, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ProtectedHistoryError};
 use trogon_decider_runtime::{
     CommandError, CommandExecution, CommandId, EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError,
@@ -73,7 +73,7 @@ pub struct ConnectionPermissionWriteState(ConnectionPermissionState);
 impl Terminal for ConnectionPermissionWriteState {
     type Outcome = Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }

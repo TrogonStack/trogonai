@@ -828,11 +828,13 @@ async fn resume_marshals_one_event_at_the_observed_stream_position() {
 async fn deleted_resume_never_reaches_the_append_boundary() {
     let probe = ResumeAppendProbe::default();
     let create = command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11");
-    CommandExecution::new(&probe.store, &create).execute().await.unwrap();
-    CommandExecution::new(&probe.store, &RemoveSchedule::new(create.id.clone()))
+    let created = CommandExecution::new(&probe.store, &create).execute().await.unwrap();
+    assert_eq!(created.terminal_outcome, None);
+    let removed = CommandExecution::new(&probe.store, &RemoveSchedule::new(create.id.clone()))
         .execute()
         .await
         .unwrap();
+    assert_eq!(removed.terminal_outcome, Some(crate::ScheduleOutcome::Removed));
 
     let result = CommandExecution::new(&probe, &ResumeSchedule::new(create.id.clone()))
         .execute()

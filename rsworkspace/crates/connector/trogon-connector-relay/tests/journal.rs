@@ -1,7 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::time::{Duration, SystemTime};
-use trogon_decider::Terminal as _;
 
 use trogon_connector_relay::journal::{
     FenceOwner, NONCE_RETENTION_SAFETY_MARGIN, NoncePruneRefusal, NonceRetention, RESTORE_FENCE_BUCKET,
@@ -68,8 +67,9 @@ async fn records_the_durable_invocation_history() {
         .unwrap();
     let state = journal.load(&key).await.unwrap();
     assert_eq!(state.phase(), RelayPhase::Completed);
-    assert_eq!(state.terminal_outcome(), Some(&terminal));
-    assert_eq!(state.terminal_event_id(), Some(key.completion_event_id().as_str()));
+    let completion = state.completion().expect("recorded completion");
+    assert_eq!(completion.outcome, terminal);
+    assert_eq!(completion.event_id, key.completion_event_id());
     assert_eq!(state.binding_id(), Some("binding-1"));
     assert_eq!(state.owner_fence(), 7);
     assert_eq!(
@@ -126,7 +126,10 @@ async fn records_not_sent_only_before_send_intent() {
         .unwrap();
     let state = journal.load(&key).await.unwrap();
     assert_eq!(state.phase(), RelayPhase::NotSent);
-    assert_eq!(state.terminal_outcome(), Some(&terminal));
+    assert_eq!(
+        state.completion().map(|completion| &completion.outcome),
+        Some(&terminal)
+    );
 }
 
 #[tokio::test]
@@ -179,7 +182,7 @@ async fn jetstream_backs_the_same_history() {
     let state = journal.load(&key).await.unwrap();
     assert_eq!(state.phase(), RelayPhase::OutcomeUnknown);
     assert_eq!(
-        state.terminal_outcome(),
+        state.completion().map(|completion| &completion.outcome),
         Some(&RelayInvocationOutcome::OutcomeUnknown {
             reason: "lost reply".to_owned()
         })

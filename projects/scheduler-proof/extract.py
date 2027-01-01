@@ -29,25 +29,29 @@ ENCODER = WIRE / "src/gen/trogonai.scheduler.schedules.v1.schedule_resumed.rs"
 # The domain LLBC calls into the generic Decider library through opaque methods.
 # Bind each trusted behavior to its reviewed, whitespace-normalized Rust definition.
 ADMISSION_CONTRACTS = (
-    (ADMISSION, "try_new", "restrict construction to the crate and return the existing outcome or a checked borrow",
-     "a84ba94280cc64dfe295c362cb6bc19a009c265f047522c724af733793cba3d5"),
-    (ADMISSION, "deref", "borrow the original checked state",
-     "4674edcdd39cdbff4ea6197a7ed21010aa7eecefecacbe50d39a806e2ad242f9"),
-    (EVALUATE, "evaluate_decision", "check admission once before deciding and handling the decision",
+    (ADMISSION, "fn terminal_outcome", "supply the original state to the domain rule inside TerminalCheck",
+     "9466f77ec29f0e81f74dc2752fed63f0c45772f27501e2f01a57882fa88df437"),
+    (ADMISSION, "impl<S> Deref for TerminalCheck", "borrow the state supplied for classification",
+     "8a8fed55001d3322a6888b52491fa49ed22ac7fca6431e8c5cbd3a9e58b4ade6"),
+    (ADMISSION, "fn try_new", "restrict construction to the crate and return the owned outcome or a checked borrow",
+     "1e307de02f51729bd1015d15f4d7e6d434596844d429205f9c90fee68cd052c9"),
+    (ADMISSION, "impl<S> Deref for Active", "borrow the original checked state",
+     "e531b5544bba37b93eec67b3c10b1a28ddbe463628b72425060f365baf1f2abc"),
+    (EVALUATE, "fn evaluate_decision", "check admission once before deciding and handling the decision",
      "52b7d2b3610618c5420b1ade2d2ba5f7c6cfcca34b425100bd906b062bb92ac2"),
 )
 
 
 def check_admission(workspace):
-    for path, method, contract, expected in ADMISSION_CONTRACTS:
+    for path, item, contract, expected in ADMISSION_CONTRACTS:
         source = (workspace / path).read_text()
-        pattern = rf"^([ \t]*)(?:pub(?:\(crate\))? )?fn {method}[<(].*?^\1\}}$"
+        pattern = rf"^([ \t]*)(?:pub(?:\(crate\))? )?{re.escape(item)}[<(][^;{{]*\{{.*?^\1\}}$"
         definitions = list(re.finditer(pattern, source, re.MULTILINE | re.DOTALL))
         if len(definitions) != 1:
-            raise ValueError(f"Expected one {method} definition in {path}")
+            raise ValueError(f"Expected one {item} definition in {path}")
         normalized = " ".join(definitions[0].group().split())
         if hashlib.sha256(normalized.encode()).hexdigest() != expected:
-            raise ValueError(f"Review changed {method} in {path}. Expected it to {contract}")
+            raise ValueError(f"Review changed {item} in {path}. Expected it to {contract}")
 
 
 def prepare(workspace):
@@ -90,7 +94,7 @@ def extract(tools, workspace, crate, output):
 def mutation(path, control):
     text = path.read_text()
     if control in ("admitDeleted", "acceptDeleted") and path.name == EVOLVE.name:
-        old = "Lifecycle::Deleted => Some(&ScheduleOutcome::Removed)"
+        old = "Lifecycle::Deleted => Some(ScheduleOutcome::Removed)"
         new = "Lifecycle::Deleted => None"
     elif control == "acceptDeleted":
         old = "if state.is_completed() {"

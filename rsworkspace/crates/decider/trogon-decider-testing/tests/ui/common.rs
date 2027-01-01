@@ -68,7 +68,7 @@ impl trogon_decider::Evolve<TestEvent> for TestState {
 impl trogon_decider::Terminal for TestState {
     type Outcome = std::convert::Infallible;
 
-    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+    fn terminal_outcome(_: trogon_decider::TerminalCheck<Self>) -> Option<Self::Outcome> {
         None
     }
 }
