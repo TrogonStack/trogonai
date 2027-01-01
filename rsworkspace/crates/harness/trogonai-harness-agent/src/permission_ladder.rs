@@ -229,7 +229,7 @@ fn approval_origin(
 }
 
 /// Keeps the feedback from the admitted outcome when a revalidation returned none.
-fn restore_feedback<'mutation>(
+pub(crate) fn restore_feedback<'mutation>(
     outcome: PermissionOutcome<'mutation>,
     feedback: Option<String>,
 ) -> PermissionOutcome<'mutation> {
@@ -366,8 +366,11 @@ impl TurnCallPermission<'_> {
         });
         let decision = match (decision, revalidated) {
             (ApprovalPolicyDecision::Revalidate, true) => ApprovalPolicyDecision::Accept,
-            (ApprovalPolicyDecision::Escalate, _)
-                if human_approval != HumanApprovalProvenance::None
+            // The initial one-shot prompt already asked about this exact change. A second
+            // request would replay the same durable child approval ID.
+            (ApprovalPolicyDecision::Escalate, false)
+                if prompt.is_some()
+                    && human_approval == HumanApprovalProvenance::Once
                     && matches!(&authority, ToolExecutionAuthority::FileMutation(file)
                         if file.change().is_some() && file.grant_offer().is_some()) =>
             {

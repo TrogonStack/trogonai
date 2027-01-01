@@ -1336,3 +1336,168 @@ fn revalidating_an_always_answer_keeps_only_the_grants_shown_for_the_write() {
         assert!(mismatch.execution_authority().is_none());
     });
 }
+
+struct EscalateRevalidatedWrite;
+
+impl ApprovalDecisionPolicy for EscalateRevalidatedWrite {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        assert!(context.revalidated);
+        assert_eq!(context.origin, ApprovalOrigin::HumanAlways);
+        ApprovalPolicyDecision::Escalate
+    }
+}
+
+struct DenyWrite;
+
+#[async_trait::async_trait(?Send)]
+impl Prompter for DenyWrite {
+    async fn request(
+        &self,
+        _request: PermissionRequest,
+        _call: &ToolCall,
+        review: Option<&trogonai_harness_text::FileReview<'_>>,
+        _grant_offer: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailedError> {
+        assert!(review.is_some());
+        Ok(PromptResponse::new(PromptAnswer::Deny, Some("stop".into())))
+    }
+}
+
+#[test]
+fn escalating_a_revalidated_always_write_requires_fresh_consent() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .unwrap();
+    let change = CallChange::of(Some(Box::new(prepared)));
+    bench.with_policy(PermissionMode::Ask, None, Some(&RevalidateAll), |initial| {
+        let first = RememberWrite::default();
+        let PermissionOutcome::Admitted {
+            authority,
+            human_approval,
+            ..
+        } = futures_executor::block_on(initial.decide_asking(&call, &change, None, None, None, Some((&first, 42))))
+            .unwrap()
+        else {
+            panic!("the original write must be admitted");
+        };
+        assert_eq!(human_approval, HumanApprovalProvenance::Always);
+        let previous = LivePermissionRevalidation::Action {
+            authority,
+            human_approval,
+        };
+        bench.with_policy(PermissionMode::Ask, None, Some(&EscalateRevalidatedWrite), |seam| {
+            let ask = |prompt: Option<&dyn Prompter>| {
+                futures_executor::block_on(seam.decide_asking(
+                    &call,
+                    &change,
+                    None,
+                    Some(&previous),
+                    None,
+                    prompt.map(|p| (p, 42)),
+                ))
+                .unwrap()
+            };
+            let unavailable = ask(None);
+            assert_eq!(unavailable.denial_reason(), Some(DenialReason::PermissionRequired));
+            assert!(unavailable.execution_authority().is_none());
+
+            let denied = ask(Some(&DenyWrite));
+            assert_eq!(denied.denial_reason(), Some(DenialReason::UserDenied));
+            assert_eq!(denied.feedback(), Some("stop"));
+            assert!(denied.execution_authority().is_none());
+
+            let fresh = RememberWrite::default();
+            let approved = ask(Some(&fresh));
+            assert_eq!(approved.human_approval(), HumanApprovalProvenance::Always);
+            let Some(ToolExecutionAuthority::FileMutation(write)) = approved.execution_authority() else {
+                panic!("only a fresh answer can authorize the write");
+            };
+            let offered = first.0.get().unwrap().as_slice();
+            assert_eq!(fresh.0.get().unwrap().as_slice(), offered);
+            assert_eq!(write.grant_offer().unwrap().grants(), offered);
+            assert!(
+                write
+                    .prepared()
+                    .unwrap()
+                    .binding()
+                    .matches(call.id.as_str(), &call.arguments_json)
+            );
+        });
+    });
+}
+
+#[derive(Default)]
+struct NarrowWrite {
+    initial: RememberWrite,
+}
+
+#[async_trait::async_trait(?Send)]
+impl Prompter for NarrowWrite {
+    async fn request(
+        &self,
+        request: PermissionRequest,
+        call: &ToolCall,
+        review: Option<&trogonai_harness_text::FileReview<'_>>,
+        grant_offer: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailedError> {
+        if let Some(offered) = self.initial.0.get() {
+            assert_eq!(grant_offer, offered.as_slice());
+            assert!(review.is_some());
+            return Ok(PromptResponse::new(PromptAnswer::Once, Some(String::new())));
+        }
+        self.initial.request(request, call, review, grant_offer).await
+    }
+}
+
+#[test]
+fn escalating_an_always_write_can_narrow_it_to_once_without_losing_feedback() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .unwrap();
+    let change = CallChange::of(Some(Box::new(prepared)));
+    bench.with_policy(PermissionMode::Ask, None, Some(&EscalateRiskyEffects), |seam| {
+        let prompt = NarrowWrite::default();
+        let outcome =
+            futures_executor::block_on(seam.decide_asking(&call, &change, None, None, None, Some((&prompt, 42))))
+                .unwrap();
+        assert_eq!(outcome.human_approval(), HumanApprovalProvenance::Once);
+        assert_eq!(outcome.feedback(), Some("remember"));
+        assert!(seam.kept_grants().grants().is_empty());
+
+        let PermissionOutcome::Admitted {
+            authority,
+            human_approval,
+            ..
+        } = outcome
+        else {
+            panic!("the fresh Once answer must admit the write");
+        };
+        let previous = LivePermissionRevalidation::Action {
+            authority,
+            human_approval,
+        };
+        let denied = futures_executor::block_on(seam.decide_asking(
+            &call,
+            &change,
+            None,
+            Some(&previous),
+            None,
+            Some((&DenyWrite, 43)),
+        ))
+        .unwrap();
+        assert_eq!(denied.denial_reason(), Some(DenialReason::UserDenied));
+        assert!(denied.execution_authority().is_none());
+    });
+}
