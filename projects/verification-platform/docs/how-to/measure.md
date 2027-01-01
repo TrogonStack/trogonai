@@ -84,12 +84,38 @@ no release authority. Hydro stays local, including its build step.
 
 ## Reproduce the local baseline
 
-The sample below used commit `ad61ceb4f022fdb030df1360d59b32f4cabb445e`.
-Start with a new checkout and an empty checkout-local `XDG_CACHE_HOME`.
-Prepare the pinned toolchains and Docker image before the trial. Run
-`init` once, then `run --cache cold` and `run --cache warm` with distinct
-output paths and the same manifest. Use one pass per command and leave the
-cache intact between passes.
+Start with a clean, new checkout of `ad61ceb4f022fdb030df1360d59b32f4cabb445e`.
+Prepare the pinned toolchains and Docker image without building Hydro.
+Check that Cargo configuration and any build manager will give Hydro an
+empty target directory once `CARGO_TARGET_DIR` is unset. If the target is
+populated or you cannot verify its state, use the [mixed capture](#record-a-baseline)
+instead. Never clear a shared cache.
+
+Run this from the repository root. The ignored `.trogonai/` directory keeps
+the checkout clean. Both passes share the manifest and caches. A failed
+cold pass stops the trial before the warm pass.
+
+```sh
+(
+  set -e
+  unset CARGO_TARGET_DIR
+  mkdir -p .trogonai/verification
+  trial=$(mktemp -d "$PWD/.trogonai/verification/trial.XXXXXXXX")
+  export XDG_CACHE_HOME="$trial/cache"
+  mkdir "$XDG_CACHE_HOME"
+  printf 'Trial directory: %s\n' "$trial"
+  runner=projects/verification-platform/baseline.py
+  mise exec -- python3 -B "$runner" init --output "$trial/manifest.json"
+  for state in cold warm; do
+    mise exec -- python3 -B "$runner" run --manifest "$trial/manifest.json" \
+      --cache "$state" --repeats 1 --output "$trial/$state.json"
+  done
+)
+```
+
+The sample manifest records macOS on arm64 and Python 3.14.5. The TLC
+launcher used `-workers auto`. The CPU allocation and actual worker count
+were not recorded. For new trials, record both alongside the manifest.
 
 Cold refers to the checkout's Hydro build and TLC jar cache. The system
 toolchains, Docker image and shared compiler cache were available for both
