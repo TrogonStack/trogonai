@@ -82,10 +82,10 @@ impl Store {
         let adapter = self.aggregate(board, Family::Artifacts)?;
         let result = self
             .snapshot(board)
-            .command(&adapter, &command)
-            .with_headers(Headers::from_entries([("actor", event.actor.as_str())])?)
+            .runtime(&adapter)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-            .execute()
+            .execute(&command)
+            .with_headers(Headers::from_entries([("actor", event.actor.as_str())])?)
             .await;
         match result {
             Ok(result) => {

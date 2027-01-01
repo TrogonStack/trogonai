@@ -11,11 +11,10 @@ use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use trogon_decider_nats::{StreamSubject, ensure_stream, subject_current_position};
 use trogon_decider_runtime::{
-    AdmissionError, CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure,
-    ReplayChunkSize, Snapshots, StoreError, StreamPosition, TokioSnapshotTaskScheduler,
+    AdmissionError, CommandError, ConflictRetryLimit, DecisionError, StoreError, StreamPosition,
 };
 
-use crate::snapshot::{PAGE, SNAPSHOT_CADENCE};
+use crate::snapshot::paged_runtime;
 use crate::subject_journal::{Journal, JournalError};
 use crate::{Store, board_id};
 
@@ -190,19 +189,16 @@ impl PullWatchers {
     }
 
     async fn execute(&self, command: &PullWatcherCommand, guard: Guard) -> Result<Outcome> {
-        let execution = CommandExecution::new(&self.journal, command)
-            .with_snapshot(Snapshots::new(&self.cache, SNAPSHOT_CADENCE))
-            .with_task_runtime(TokioSnapshotTaskScheduler)
-            .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-            .with_replay_chunk_size(ReplayChunkSize::new(PAGE));
-        let execution = match guard {
-            Guard::At(revision) => match StreamPosition::try_new(revision) {
-                Ok(position) => execution.with_expected_revision(position),
-                Err(_) => execution,
-            },
-            Guard::Latest => execution.with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?),
+        let mut runtime = paged_runtime(&self.journal, &self.cache);
+        let expected = match guard {
+            Guard::At(revision) => StreamPosition::try_new(revision).ok(),
+            Guard::Latest => {
+                runtime = runtime.with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?);
+                None
+            }
         };
-        match Box::pin(execution.execute()).await {
+        let execution = runtime.execute(command).with_expected_revision(expected);
+        match Box::pin(execution.into_future()).await {
             Ok(result) => {
                 let state = Arc::new(result.state);
                 self.cache

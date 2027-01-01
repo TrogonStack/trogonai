@@ -151,15 +151,13 @@ fn create_schedule(id: ScheduleId, status: ScheduleEventStatus) -> CreateSchedul
 async fn store_with_schedule(status: ScheduleEventStatus) -> (MemoryEventStore, ScheduleId) {
     let store = MemoryEventStore::default();
     let id = schedule_id();
-    CommandExecution::new(&store, &create_schedule(id.clone(), status))
-        .execute()
-        .await
-        .unwrap();
+    let runtime = DeciderRuntime::new(&store, Native);
+    runtime.execute(&create_schedule(id.clone(), status)).await.unwrap();
     // Enabled schedules are armed by the execution processor reacting to
     // ScheduleCreated; arm here so the wakeup matches the planned occurrence.
     if status == ScheduleEventStatus::Scheduled {
-        CommandExecution::new(&store, &ScheduleNextOccurrence::new(id.clone(), occurrence_at()))
-            .execute()
+        runtime
+            .execute(&ScheduleNextOccurrence::new(id.clone(), occurrence_at()))
             .await
             .unwrap();
     }
@@ -291,8 +289,8 @@ async fn wakeup_for_paused_schedule_without_pending_occurrence_is_duplicate_stal
 #[tokio::test]
 async fn a_wakeup_after_removal_is_obsolete_without_another_append() {
     let (store, id) = store_with_schedule(ScheduleEventStatus::Scheduled).await;
-    CommandExecution::new(&store, &crate::RemoveSchedule::new(id.clone()))
-        .execute()
+    DeciderRuntime::new(&store, Native)
+        .execute(&crate::RemoveSchedule::new(id.clone()))
         .await
         .unwrap();
     let before = store.events(&id.to_string()).len();

@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use trogon_decider_runtime::store_contract::assert_store_contract;
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType,
-    ReadFrom, ReadStreamRequest, ReplayError, ReplayLimit, ReplayLimitExceededError, StoreError, StreamRead,
+    CommandError, Decider, DeciderRuntime, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType,
+    Native, ReadFrom, ReadStreamRequest, ReplayError, ReplayLimit, ReplayLimitExceededError, StoreError, StreamRead,
     StreamWritePrecondition, WritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
@@ -355,8 +355,8 @@ async fn a_no_stream_command_creates_a_fresh_stream_through_command_execution() 
     let harness = Harness::start().await;
     let command = CreateCommand::new("fresh");
 
-    let result = CommandExecution::new(&harness.store, &command)
-        .execute()
+    let result = DeciderRuntime::new(&harness.store, Native)
+        .execute(&command)
         .await
         .expect("fresh create should succeed");
 
@@ -374,14 +374,14 @@ async fn a_no_stream_command_creates_a_fresh_stream_through_command_execution() 
 async fn a_no_stream_command_rejects_an_existing_stream_at_append_without_replay() {
     let harness = Harness::start().await;
     let first = CreateCommand::new("existing");
-    let first_result = CommandExecution::new(&harness.store, &first)
-        .execute()
+    let first_result = DeciderRuntime::new(&harness.store, Native)
+        .execute(&first)
         .await
         .expect("first create should succeed");
     let second = CreateCommand::new("existing");
 
-    let error = CommandExecution::new(&harness.store, &second)
-        .execute()
+    let error = DeciderRuntime::new(&harness.store, Native)
+        .execute(&second)
         .await
         .expect_err("second create should conflict");
 
@@ -407,10 +407,8 @@ async fn concurrent_no_stream_creates_have_one_winner_and_one_append_conflict() 
     let first = CreateCommand::new("concurrent");
     let second = CreateCommand::new("concurrent");
 
-    let (first_result, second_result) = tokio::join!(
-        CommandExecution::new(&harness.store, &first).execute(),
-        CommandExecution::new(&harness.store, &second).execute(),
-    );
+    let runtime = DeciderRuntime::new(&harness.store, Native);
+    let (first_result, second_result) = tokio::join!(runtime.execute(&first), runtime.execute(&second),);
 
     let (success, conflict) = match (first_result, second_result) {
         (Ok(success), Err(conflict)) | (Err(conflict), Ok(success)) => (success, conflict),
@@ -453,8 +451,8 @@ async fn a_stream_exists_command_rejects_a_missing_stream() {
     let harness = Harness::start().await;
     let command = ExistingAppendCommand::new("stream-exists-missing");
 
-    let error = CommandExecution::new(&harness.store, &command)
-        .execute()
+    let error = DeciderRuntime::new(&harness.store, Native)
+        .execute(&command)
         .await
         .expect_err("StreamExists should reject a stream with no prior events");
 
@@ -477,14 +475,14 @@ async fn a_stream_exists_command_accepts_an_already_created_stream() {
     let harness = Harness::start().await;
     let stream_id = "stream-exists-present";
     let first = UnguardedAppendCommand::new(stream_id);
-    CommandExecution::new(&harness.store, &first)
-        .execute()
+    DeciderRuntime::new(&harness.store, Native)
+        .execute(&first)
         .await
         .expect("first append should succeed");
 
     let second = ExistingAppendCommand::new(stream_id);
-    let result = CommandExecution::new(&harness.store, &second)
-        .execute()
+    let result = DeciderRuntime::new(&harness.store, Native)
+        .execute(&second)
         .await
         .expect("StreamExists should accept a stream with a prior event");
 
@@ -496,15 +494,15 @@ async fn an_expected_revision_matching_the_current_position_is_accepted() {
     let harness = Harness::start().await;
     let stream_id = "at-precondition-expected";
     let first = UnguardedAppendCommand::new(stream_id);
-    let first_result = CommandExecution::new(&harness.store, &first)
-        .execute()
+    let first_result = DeciderRuntime::new(&harness.store, Native)
+        .execute(&first)
         .await
         .expect("first append should succeed");
 
     let second = AppendCommand::new(stream_id);
-    let result = CommandExecution::new(&harness.store, &second)
+    let result = DeciderRuntime::new(&harness.store, Native)
+        .execute(&second)
         .with_expected_revision(first_result.stream_position)
-        .execute()
         .await
         .expect("an expected revision matching the current position should succeed");
 
@@ -516,22 +514,22 @@ async fn a_stale_expected_revision_is_rejected() {
     let harness = Harness::start().await;
     let stream_id = "at-precondition-stale";
     let first = UnguardedAppendCommand::new(stream_id);
-    let first_result = CommandExecution::new(&harness.store, &first)
-        .execute()
+    let first_result = DeciderRuntime::new(&harness.store, Native)
+        .execute(&first)
         .await
         .expect("first append should succeed");
 
     let second = AppendCommand::new(stream_id);
-    CommandExecution::new(&harness.store, &second)
+    DeciderRuntime::new(&harness.store, Native)
+        .execute(&second)
         .with_expected_revision(first_result.stream_position)
-        .execute()
         .await
         .expect("second append should succeed");
 
     let third = AppendCommand::new(stream_id);
-    let error = CommandExecution::new(&harness.store, &third)
+    let error = DeciderRuntime::new(&harness.store, Native)
+        .execute(&third)
         .with_expected_revision(first_result.stream_position)
-        .execute()
         .await
         .expect_err("an expected revision against a stale position should conflict");
 
@@ -556,17 +554,17 @@ async fn append_with_replay_limit_caps_the_replay_read_below_the_stream_length()
     let stream_id = "replay-limit-bounded";
 
     for _ in 0..5 {
-        CommandExecution::new(&harness.store, &UnguardedAppendCommand::new(stream_id))
-            .execute()
+        DeciderRuntime::new(&harness.store, Native)
+            .execute(&UnguardedAppendCommand::new(stream_id))
             .await
             .expect("seed append should succeed");
     }
 
     let limit = ReplayLimit::try_new(2).expect("non-zero replay limit");
     let command = UnguardedAppendCommand::new(stream_id);
-    let error = CommandExecution::new(&harness.store, &command)
+    let error = DeciderRuntime::new(&harness.store, Native)
         .with_replay_limit(limit)
-        .execute()
+        .execute(&command)
         .await
         .expect_err("a five-event stream should exceed a replay limit of two");
 
@@ -648,8 +646,8 @@ async fn a_resolver_that_leaves_its_declared_scope_is_refused_before_the_append(
     let (_server, store) = escaping_harness().await;
     let command = CreateCommand::new("escapee");
 
-    let error = CommandExecution::new(&store, &command)
-        .execute()
+    let error = DeciderRuntime::new(&store, Native)
+        .execute(&command)
         .await
         .expect_err("a subject outside the declared scope must not be written");
 
@@ -735,8 +733,8 @@ async fn a_resolver_inside_its_declared_scope_is_left_alone() {
         });
 
     let command = CreateCommand::new("resident");
-    let result = CommandExecution::new(&store, &command)
-        .execute()
+    let result = DeciderRuntime::new(&store, Native)
+        .execute(&command)
         .await
         .expect("a subject inside the declared scope is written normally");
 

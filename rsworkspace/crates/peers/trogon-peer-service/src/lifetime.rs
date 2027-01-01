@@ -5,8 +5,8 @@ use crate::{
     peer_service::PeerService,
 };
 use trogon_decider_runtime::{
-    AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, DecisionError, PrincipalId,
-    PrincipalKind, StoreError, StreamAppend, StreamRead,
+    AdmissionError, CommandAuthorizer, CommandError, CommandPrincipal, DeciderRuntime, DecisionError, Native,
+    PrincipalId, PrincipalKind, StoreError, StreamAppend, StreamRead,
 };
 use trogon_peer::{Detach, DetachError, Heartbeat, HeartbeatError, PeerId, PeerObservation, TrustedPeerOwner};
 use trogonai_base_proto::convert::datetime_from_timestamp;
@@ -45,6 +45,9 @@ where
         let observation = PeerObservation::new(availability, condition, active)?;
         let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(owner.caller().as_str())?);
         let mut retries_left = CONFLICT_RETRY_LIMIT.as_u32();
+        let runtime = DeciderRuntime::new(&self.store, Native)
+            .with_authorizer(&self.authorizer)
+            .with_replay_limit(PEER_REPLAY_LIMIT);
         let mut validated_position = None;
         let result = loop {
             let command = Heartbeat::new(owner.clone(), reference.clone(), observation.clone(), self.clock.now())?;
@@ -63,12 +66,10 @@ where
                 }
             };
             let command = Heartbeat::new(owner.clone(), reference.clone(), observation.clone(), self.clock.now())?;
-            let result = CommandExecution::new(&self.store, &command)
+            let result = runtime
+                .execute(&command)
                 .with_expected_revision(position)
                 .with_principal(principal.clone())
-                .with_authorizer(&self.authorizer)
-                .with_replay_limit(PEER_REPLAY_LIMIT)
-                .execute()
                 .await;
             if retries_left > 0
                 && matches!(
@@ -114,6 +115,9 @@ where
         let reference = attachment(request.attachment_ref.as_option().ok_or(PeerApplicationError::Input)?)?;
         let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(owner.caller().as_str())?);
         let mut retries_left = CONFLICT_RETRY_LIMIT.as_u32();
+        let runtime = DeciderRuntime::new(&self.store, Native)
+            .with_authorizer(&self.authorizer)
+            .with_replay_limit(PEER_REPLAY_LIMIT);
         let mut validated_position = None;
         let result = loop {
             let command = Detach::new(owner.clone(), reference.clone(), self.clock.now())?;
@@ -132,12 +136,10 @@ where
                 }
             };
             let command = Detach::new(owner.clone(), reference.clone(), self.clock.now())?;
-            let result = CommandExecution::new(&self.store, &command)
+            let result = runtime
+                .execute(&command)
                 .with_expected_revision(position)
                 .with_principal(principal.clone())
-                .with_authorizer(&self.authorizer)
-                .with_replay_limit(PEER_REPLAY_LIMIT)
-                .execute()
                 .await;
             if retries_left > 0
                 && matches!(

@@ -224,11 +224,16 @@ impl Store {
         )?;
         let adapter = self.aggregate(board, Family::Artifacts)?;
         let snapshots = self.snapshot(board);
-        let execution = snapshots
-            .command(&adapter, &command)
-            .with_headers(Headers::from_entries([("actor", command.actor())])?)
+        let runtime = snapshots
+            .runtime(&adapter)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
-        let result = Box::pin(execution.execute()).await;
+        let result = Box::pin(
+            runtime
+                .execute(&command)
+                .with_headers(Headers::from_entries([("actor", command.actor())])?)
+                .into_future(),
+        )
+        .await;
         let (number, revision) = match result {
             Ok(result) => {
                 return result

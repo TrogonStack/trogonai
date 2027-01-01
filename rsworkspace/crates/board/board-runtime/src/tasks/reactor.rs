@@ -120,10 +120,10 @@ impl TaskQueue<'_> {
             Some(StreamPosition::try_new(position)?)
         };
         if let Err(error) = snapshots
-            .command(&adapter, &command)
+            .runtime(&adapter)
+            .execute(&command)
             .with_expected_revision(expected)
             .with_headers(Headers::from_entries([("board", board)])?)
-            .execute()
             .await
         {
             let error = anyhow::Error::from(error);
@@ -293,11 +293,11 @@ impl TaskQueue<'_> {
         let adapter = self.store.aggregate(board, Family::Thread)?;
         let snapshots = self.store.snapshot(board);
         if let Err(error) = snapshots
-            .command(&adapter, &write)
+            .runtime(&adapter)
+            .execute(&write)
             .with_expected_revision(head)
             .with_command_id(command_id)
             .with_headers(Headers::from_entries([("board", board)])?)
-            .execute()
             .await
         {
             let error = anyhow::Error::from(error);

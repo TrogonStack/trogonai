@@ -5,7 +5,8 @@ use async_nats::jetstream::consumer::pull;
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, ReplayPolicy};
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, DecisionError, StoreError, StreamAppend, StreamPosition, StreamRead,
+    CommandError, CommandId, DeciderRuntime, DecisionError, Native, StoreError, StreamAppend, StreamPosition,
+    StreamRead,
 };
 use trogon_std::time::{EpochClock, SystemClock};
 
@@ -122,9 +123,9 @@ where
         let recorded_at = DateTime::<Utc>::from(self.clock.system_time());
         let command_id = wakeup_command_id(&schedule_id, occurrence_at);
         let command = RecordScheduleOccurrence::new(schedule_id, occurrence_at, recorded_at);
-        match CommandExecution::new(&self.event_store, &command)
+        match DeciderRuntime::new(&self.event_store, Native)
+            .execute(&command)
             .with_command_id(command_id)
-            .execute()
             .await
         {
             Ok(result) => Ok(RRuleWakeupOutcome::Recorded {

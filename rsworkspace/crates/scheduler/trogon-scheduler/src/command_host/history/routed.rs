@@ -5,12 +5,10 @@ use std::collections::BTreeSet;
 use futures::future::BoxFuture;
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend,
-    StreamRead, WritePrecondition,
+    AppendStreamRequest, AppendStreamResponse, DeciderRuntime, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    StreamAppend, StreamRead, WritePrecondition,
 };
-use trogon_decider_wasm_runtime::{
-    WasmCommandError, WasmCommandExecution, WasmDeciderEngine, WasmDeciderModule, WasmEngineConfig,
-};
+use trogon_decider_wasm_runtime::{Wasm, WasmCommandError, WasmDeciderEngine, WasmDeciderModule, WasmEngineConfig};
 use trogonai_scheduler_proto::{
     CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, REMOVE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL,
 };
@@ -141,11 +139,11 @@ impl CommandHistory<'_> {
             route,
             expected: Some(expected),
         };
-        match WasmCommandExecution::new(&route.module, &guest, self.input.command())
+        match DeciderRuntime::new(&guest, Wasm::new(&route.module))
+            .execute(self.input.command())
             .with_expected_revision(self.input.expected_revision())
             .with_command_id(self.command_id)
             .with_headers(headers)
-            .execute()
             .await
         {
             Ok(outcome) => Ok(AppendStreamResponse {
@@ -163,9 +161,9 @@ impl CommandHistory<'_> {
             route,
             expected: None,
         };
-        match WasmCommandExecution::new(&route.module, &guest, self.input.command())
+        match DeciderRuntime::new(&guest, Wasm::new(&route.module))
+            .execute(self.input.command())
             .with_expected_revision(self.input.expected_revision())
-            .execute()
             .await
         {
             Err(WasmCommandError::Rejected(error)) if error.code == code && error.message == message => {

@@ -19,10 +19,10 @@ date: 2026-08-15
 
 The WASM decider path is complete as a library. A component declares its command
 types in a `module-descriptor`, `DeciderRegistry` routes a command type to the
-module that claims it, `WasmCommandExecution` runs the load/decide/append/snapshot
-cycle, and `JetStreamStore` persists the result. Nothing puts that library behind
-a network surface, so today the only way to execute a WASM decider command is to
-link the runtime into a process and call it in-process.
+module that claims it, `DeciderRuntime` runs the load/decide/append/snapshot
+cycle through its `Wasm` adapter, and `JetStreamStore` persists the result.
+Before this decision, a caller had to link the runtime into its own process
+to execute a WASM decider command.
 
 The host crate that closes that gap needs a wire contract, and there is none.
 [ADR#0016](./0016-protobuf-rpc-over-nats-micro-binding.md) binds annotated

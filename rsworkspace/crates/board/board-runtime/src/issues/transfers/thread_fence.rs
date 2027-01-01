@@ -4,7 +4,7 @@ use board_domain::{
     thread::{ThreadChange, ThreadChangeCase, ThreadError, ThreadEvent, ThreadState},
 };
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 use trogonai_board_threads_proto::threads::v1::{
     TransferFenceAcquired, TransferFenceDeclined, TransferFenceReleased, transfer_fence_declined::Reason,
 };
@@ -103,9 +103,9 @@ impl Store {
         let aggregate = self.aggregate(board, Family::TransferThread)?;
         let thread = &crate::issues::discussion_id(issue_id)?;
         let command = Fence { action, thread, owner };
-        match CommandExecution::new(&aggregate, &command)
+        match DeciderRuntime::new(&aggregate, Native)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-            .execute()
+            .execute(&command)
             .await
         {
             Ok(result) => match result

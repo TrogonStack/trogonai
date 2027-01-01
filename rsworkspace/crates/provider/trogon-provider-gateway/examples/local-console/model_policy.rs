@@ -12,8 +12,8 @@ use trogon_decider_nats::{
     ensure_stream, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    Active, CommandExecution, CommandId, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity,
-    EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest, ReplayLimit, StreamPosition, StreamRead,
+    Active, CommandId, Decider, DeciderRuntime, Decision, EventData, EventDecode, EventEncode, EventIdentity,
+    EventPayloadError, EventType, Evolve, Native, ReadFrom, ReadStreamRequest, ReplayLimit, StreamPosition, StreamRead,
     Terminal, TerminalCheck, WritePrecondition,
 };
 use trogon_policy_eval::{
@@ -339,11 +339,11 @@ impl ModelPolicy {
         let mut key = SetModelCeiling::FULL_NAME.as_bytes().to_vec();
         key.extend(revision.map_or(0, StreamPosition::as_u64).to_be_bytes());
         key.extend(assignment(&change.agent, &change.model).encode_to_vec());
-        CommandExecution::new(&self.store, &change)
+        DeciderRuntime::new(&self.store, Native)
+            .with_replay_limit(ReplayLimit::try_new(constants::MAX_EVENTS - 1).map_err(|_| ())?)
+            .execute(&change)
             .with_command_id(CommandId::derive(&uuid::Uuid::NAMESPACE_URL, &key))
             .with_expected_revision(revision)
-            .with_replay_limit(ReplayLimit::try_new(constants::MAX_EVENTS - 1).map_err(|_| ())?)
-            .execute()
             .await
             .map(|_| ())
             .map_err(|_| ())

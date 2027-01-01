@@ -5,7 +5,6 @@ use std::sync::atomic::Ordering;
 use trogon_decider_runtime::AdmissionError;
 use trogon_decider_runtime::CommandAuthorizer as _;
 use trogon_decider_runtime::CommandError;
-use trogon_decider_runtime::CommandExecution;
 use trogon_decider_runtime::CommandPrincipal;
 use trogon_decider_runtime::DecisionError;
 use trogon_decider_runtime::EventEncode;
@@ -16,6 +15,7 @@ use trogon_decider_runtime::ReadStreamRequest;
 use trogon_decider_runtime::ReplayLimit;
 use trogon_decider_runtime::StreamAppend;
 use trogon_decider_runtime::StreamRead;
+use trogon_decider_runtime::{DeciderRuntime, Native};
 use trogon_peer::AcceptedMessage;
 use trogon_peer::AcknowledgeBatch;
 use trogon_peer::AttachmentRef;
@@ -772,11 +772,11 @@ async fn status_reports_terminal_backend_dispositions_without_claiming_sender_se
             trogon_decider_runtime::PrincipalKind::Agent,
             trogon_decider_runtime::PrincipalId::new(f.alice.caller().as_str())?,
         );
-        trogon_decider_runtime::CommandExecution::new(&f.store, &command)
-            .with_principal(principal)
+        DeciderRuntime::new(&f.store, Native)
             .with_authorizer(&f.policy)
             .with_replay_limit(trogon_decider_runtime::ReplayLimit::try_new(4096)?)
-            .execute()
+            .execute(&command)
+            .with_principal(principal)
             .await?;
         let appends = f.store.appends.load(Ordering::SeqCst);
         let status = f
@@ -935,11 +935,11 @@ async fn independent_cross_collaboration_fixture() -> TestResult<(Fixture, trogo
         trogon_decider_runtime::PrincipalKind::Agent,
         trogon_decider_runtime::PrincipalId::new(f.alice.caller().as_str())?,
     );
-    trogon_decider_runtime::CommandExecution::new(&f.store, &command)
-        .with_principal(principal)
+    DeciderRuntime::new(&f.store, Native)
         .with_authorizer(&f.policy)
         .with_replay_limit(trogon_decider_runtime::ReplayLimit::try_new(4096)?)
-        .execute()
+        .execute(&command)
+        .with_principal(principal)
         .await?;
     Ok((f, sender, message_id))
 }
@@ -1557,10 +1557,10 @@ async fn public_preparation_receipts_drive_status_and_preserve_the_exact_present
     )?;
     let evidence = AcceptedMessage::from_sender_history(&service_coverage_public_history(&f, &sender).await?, &id)?;
     let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(f.bob.caller().as_str())?);
-    CommandExecution::new(&f.store, &IntakeMessage::new(evidence, f.clock.now())?)
+    let runtime = DeciderRuntime::new(&f.store, Native).with_authorizer(&f.policy);
+    runtime
+        .execute(&IntakeMessage::new(evidence, f.clock.now())?)
         .with_principal(principal.clone())
-        .with_authorizer(&f.policy)
-        .execute()
         .await?;
     let intake_status = f
         .app()
@@ -1589,15 +1589,17 @@ async fn public_preparation_receipts_drive_status_and_preserve_the_exact_present
     }];
     let frame = trogon_peer_context::PeerContext::render(&draft_batch, &messages)?;
     let plan = TrustedBatchPlan::from_renderer(vec![id], frame.as_str().len())?;
-    let prepared = CommandExecution::new(
-        &f.store,
-        &PrepareBatch::new(f.bob.clone(), reference.clone(), batch_id.clone(), plan, f.clock.now())?,
-    )
-    .with_principal(principal.clone())
-    .with_authorizer(&f.policy)
-    .execute()
-    .await?
-    .state;
+    let prepared = runtime
+        .execute(&PrepareBatch::new(
+            f.bob.clone(),
+            reference.clone(),
+            batch_id.clone(),
+            plan,
+            f.clock.now(),
+        )?)
+        .with_principal(principal.clone())
+        .await?
+        .state;
     let batch = prepared.batches.first().ok_or(PeerPortError::Integrity)?.clone();
     let record = PreparedPresentation::from_port(batch.clone(), messages.clone(), frame.as_str().to_owned());
     let key = PresentationKey::new(f.bob.tenant().clone(), recipient.clone(), batch_id.clone());
@@ -1620,14 +1622,15 @@ async fn public_preparation_receipts_drive_status_and_preserve_the_exact_present
         status.status.and_then(|status| status.as_known()),
         Some(proto::MessageStatus::MESSAGE_STATUS_BATCH_PREPARED)
     );
-    CommandExecution::new(
-        &f.store,
-        &AcknowledgeBatch::new(f.bob.clone(), reference, batch_id, f.clock.now())?,
-    )
-    .with_principal(principal)
-    .with_authorizer(&f.policy)
-    .execute()
-    .await?;
+    runtime
+        .execute(&AcknowledgeBatch::new(
+            f.bob.clone(),
+            reference,
+            batch_id,
+            f.clock.now(),
+        )?)
+        .with_principal(principal)
+        .await?;
     let status = f.app().status(&f.alice, status_request).await?;
     assert_eq!(
         status.status.and_then(|status| status.as_known()),
@@ -1792,13 +1795,13 @@ impl trogon_peer_service::PresentationInsert for ConcurrentPreparationCache {
             trogon_decider_runtime::PrincipalId::new(self.owner.caller().as_str())
                 .map_err(|_| PeerPortError::Integrity)?,
         );
-        trogon_decider_runtime::CommandExecution::new(&self.store, &command)
-            .with_principal(principal)
+        DeciderRuntime::new(&self.store, Native)
             .with_authorizer(&self.policy)
             .with_replay_limit(
                 trogon_decider_runtime::ReplayLimit::try_new(4096).map_err(|_| PeerPortError::Integrity)?,
             )
-            .execute()
+            .execute(&command)
+            .with_principal(principal)
             .await
             .map_err(|_| PeerPortError::Integrity)?;
         Ok(())
@@ -3955,11 +3958,11 @@ async fn a_full_recipient_defers_only_its_obligation_and_retries_after_capacity_
     let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(f.alice.caller().as_str())?);
     let appends = f.store.appends.load(Ordering::SeqCst);
     assert!(matches!(
-        CommandExecution::new(&f.store, &IntakeMessage::new(evidence, f.clock.now())?)
-            .with_principal(principal)
+        DeciderRuntime::new(&f.store, Native)
             .with_authorizer(&f.policy)
             .with_replay_limit(ReplayLimit::try_new(4096)?)
-            .execute()
+            .execute(&IntakeMessage::new(evidence, f.clock.now())?)
+            .with_principal(principal)
             .await,
         Err(CommandError::Decision(DecisionError::Rejected(
             MessageError::DeferIntake

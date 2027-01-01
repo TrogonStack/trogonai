@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use buffa::MessageField;
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandExecution, StreamAppend, StreamRead};
+use trogon_decider_runtime::{DeciderRuntime, Native, StreamAppend, StreamRead};
 use trogon_std::time::{EpochClock, SystemClock};
 use trogonai_credential_broker_proto::custody::v1alpha1::{
     CustodyOperationReceipt, CustodyOperationRef, CustodyRequestFailure, custody_operation_receipt,
@@ -58,7 +58,7 @@ impl LiveCustodyDispatch<'_> {
 
 /// The acquisition runtime.
 pub struct BrokerRuntime<S, A, C, K, T, F, Cl = SystemClock> {
-    store: S,
+    commands: DeciderRuntime<S, Native>,
     admission: A,
     custody: C,
     key_policy: K,
@@ -72,7 +72,7 @@ impl<S, A, C, K, T, F> BrokerRuntime<S, A, C, K, T, F, SystemClock> {
     /// Wires the runtime to its ports.
     pub fn new(store: S, admission: A, custody: C, key_policy: K, tenants: T, restore_fence: F) -> Self {
         Self {
-            store,
+            commands: DeciderRuntime::new(store, Native),
             admission,
             custody,
             key_policy,
@@ -142,7 +142,7 @@ where
 
         let accepted = AcceptAcquisition::new(stream_id.clone(), context.acquisition_ref().clone(), acceptance.clone())
             .map_err(|_| acquisition_failure(AcquisitionFailureReason::ACQUISITION_FAILURE_REASON_DENIED))?;
-        if CommandExecution::new(&self.store, &accepted).execute().await.is_err() {
+        if self.commands.execute(&accepted).await.is_err() {
             return self.existing_status(&context, &stream_id).await;
         }
 
@@ -155,7 +155,7 @@ where
                     acquisition_failure(AcquisitionFailureReason::ACQUISITION_FAILURE_REASON_INTERNAL)
                 })?,
             };
-        if CommandExecution::new(&self.store, &dispatch).execute().await.is_err() {
+        if self.commands.execute(&dispatch).await.is_err() {
             // A lost append acknowledgement is not permission to dispatch.
             return self.status_of(&stream_id).await;
         }
@@ -204,7 +204,7 @@ where
                     )?,
                     access_metadata: metadata.clone(),
                 };
-                if CommandExecution::new(&self.store, &succeeded).execute().await.is_err() {
+                if self.commands.execute(&succeeded).await.is_err() {
                     return self.status_of(&stream_id).await;
                 }
                 self.publish_success(
@@ -327,7 +327,7 @@ where
                         stream_id: stream_id.clone(),
                         acquisition_ref: acquisition_ref.clone(),
                     };
-                    let _ = CommandExecution::new(&self.store, &command).execute().await;
+                    let _ = self.commands.execute(&command).await;
                 }
                 Some(Reply::AwaitingReply(_)) if !self.has_publish_right(&stream_id).await => {
                     self.record_withheld_if_awaiting(
@@ -391,7 +391,7 @@ where
     }
 
     async fn load_acquisition(&self, stream_id: &str) -> Result<Option<AcquisitionState>, AcquisitionFailure> {
-        read_acquisition(&self.store, stream_id).await
+        read_acquisition(self.commands.store(), stream_id).await
     }
 
     async fn existing_status(
@@ -447,7 +447,7 @@ where
             acquisition_ref: acquisition_ref.clone(),
             credential_operation_id: operation_id,
         };
-        let _ = CommandExecution::new(&self.store, &command).execute().await;
+        let _ = self.commands.execute(&command).await;
     }
 
     async fn settle_receipt(
@@ -472,7 +472,7 @@ where
                     )?,
                     access_metadata: (**metadata).clone(),
                 };
-                let _ = CommandExecution::new(&self.store, &command).execute().await;
+                let _ = self.commands.execute(&command).await;
                 // This path has no sealed material, so it cannot publish.
                 self.record_withheld_if_awaiting(
                     stream_id,
@@ -511,7 +511,7 @@ where
                     credential_operation_id: operation_id,
                     access_metadata: (**metadata).clone(),
                 };
-                if CommandExecution::new(&self.store, &command).execute().await.is_ok() {
+                if self.commands.execute(&command).await.is_ok() {
                     self.record_withheld_if_awaiting(
                         stream_id,
                         acquisition_ref,
@@ -546,7 +546,7 @@ where
                 failure: MessageField::some(failure.clone()),
             })),
         };
-        let _ = CommandExecution::new(&self.store, &command).execute().await;
+        let _ = self.commands.execute(&command).await;
     }
 
     async fn settle_request_failure(
@@ -571,7 +571,7 @@ where
                         )),
                     })),
                 };
-                let _ = CommandExecution::new(&self.store, &command).execute().await;
+                let _ = self.commands.execute(&command).await;
             }
             _ => {
                 self.record_outcome_unknown(stream_id, context.acquisition_ref(), operation)
@@ -618,7 +618,7 @@ where
             stream_id: stream_id.to_owned(),
             acquisition_ref: context.acquisition_ref().clone(),
         };
-        if CommandExecution::new(&self.store, &reserve).execute().await.is_err() {
+        if self.commands.execute(&reserve).await.is_err() {
             return self.status_of(stream_id).await;
         }
 
@@ -656,7 +656,7 @@ where
                     stream_id: stream_id.to_owned(),
                     acquisition_ref: context.acquisition_ref().clone(),
                 };
-                let _ = CommandExecution::new(&self.store, &command).execute().await;
+                let _ = self.commands.execute(&command).await;
             }
             Err(ReplyPublishError::NotSent(reason)) => {
                 self.publish_rights
@@ -674,7 +674,7 @@ where
                     stream_id: stream_id.to_owned(),
                     acquisition_ref: context.acquisition_ref().clone(),
                 };
-                let _ = CommandExecution::new(&self.store, &command).execute().await;
+                let _ = self.commands.execute(&command).await;
             }
         }
         self.status_of(stream_id).await
@@ -755,7 +755,7 @@ where
         let Ok(command) = RecordReplyWithheld::new(stream_id.to_owned(), acquisition_ref.clone(), reason) else {
             return;
         };
-        let _ = CommandExecution::new(&self.store, &command).execute().await;
+        let _ = self.commands.execute(&command).await;
     }
 
     async fn record_withheld_if_awaiting(
@@ -767,7 +767,7 @@ where
         let Ok(command) = WithholdAwaitingReply::new(stream_id.to_owned(), acquisition_ref.clone(), reason) else {
             return;
         };
-        let _ = CommandExecution::new(&self.store, &command).execute().await;
+        let _ = self.commands.execute(&command).await;
     }
 
     async fn has_publish_right(&self, stream_id: &str) -> bool {

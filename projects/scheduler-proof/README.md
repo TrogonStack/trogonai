@@ -83,7 +83,7 @@ that width. It omits allocation failures, destructor effects, malformed
 messages, unknown enum values and the contents of unrelated fields.
 
 The [Rust tests](../../rsworkspace/crates/scheduler/trogon-scheduler/src/mocks/tests.rs)
-capture the actual `CommandExecution` append request. Creation returns
+capture the actual `DeciderRuntime` append request. Creation returns
 `terminal_reason: None`. Removal returns `Some(ScheduleTerminalReason::Removed)`,
 and the next resume returns the same full state and reason without reaching
 append. For a successful resume they check the

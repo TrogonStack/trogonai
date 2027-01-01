@@ -1080,12 +1080,13 @@ impl Store {
         let adapter = self.aggregate(board, Family::Issues)?;
         let snapshots = self.snapshot(board);
         let headers = Headers::from_entries([("actor", actor)])?;
-        let execution = snapshots.command(&adapter, command).with_headers(headers);
+        let runtime = snapshots.runtime(&adapter);
+        let execution = runtime.execute(command).with_headers(headers);
         let execution = match NonZeroU64::new(at) {
             Some(at) => execution.with_expected_revision(StreamPosition::new(at)),
             None => execution.expect_empty_stream(),
         };
-        match execution.execute().await {
+        match execution.await {
             Ok(_) => Ok(true),
             Err(CommandError::Store(StoreError::Append(error)))
                 if StreamAppend::<str>::classify_append_failure(&adapter, &error) == AppendFailure::WriteConflict =>
@@ -1111,9 +1112,9 @@ impl Store {
         };
         let snapshots = self.snapshot(board);
         match snapshots
-            .command(&adapter, command)
+            .runtime(&adapter)
+            .execute(command)
             .with_headers(Headers::from_entries([("actor", actor)])?)
-            .execute()
             .await
         {
             Ok(_) => Ok(true),
@@ -1484,19 +1485,23 @@ impl Store {
             Box::pin(self.guarded_shared_issue(board, callers, cmd)).await
         } else {
             let snapshots = self.snapshot(board);
-            let execution = snapshots
-                .command(&adapter, &cmd)
-                .with_headers(Headers::from_entries([("actor", caller.actor())])?)
+            let runtime = snapshots
+                .runtime(&adapter)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
-            Box::pin(execution.execute())
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|written| {
-                    let event = written.events.first();
-                    Ok(proto::decode_issue(event)?
-                        .context("issue command emitted non-issue event")?
-                        .issue)
-                })
+            Box::pin(
+                runtime
+                    .execute(&cmd)
+                    .with_headers(Headers::from_entries([("actor", caller.actor())])?)
+                    .into_future(),
+            )
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|written| {
+                let event = written.events.first();
+                Ok(proto::decode_issue(event)?
+                    .context("issue command emitted non-issue event")?
+                    .issue)
+            })
         };
         if let Some(attempt) = &attempt {
             #[cfg(all(test, feature = "test-support"))]

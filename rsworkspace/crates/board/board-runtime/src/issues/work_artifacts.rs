@@ -155,13 +155,18 @@ impl Store {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let thread = command.thread_command();
-        let execution = snapshots
-            .command(&adapter, command)
-            .with_headers(Headers::from_entries([
-                ("board", board),
-                ("actor", thread.actor.as_str()),
-            ])?);
-        match Box::pin(execution.execute()).await {
+        let runtime = snapshots.runtime(&adapter);
+        match Box::pin(
+            runtime
+                .execute(command)
+                .with_headers(Headers::from_entries([
+                    ("board", board),
+                    ("actor", thread.actor.as_str()),
+                ])?)
+                .into_future(),
+        )
+        .await
+        {
             Ok(result) => Ok(result.events.into_iter().next()),
             Err(CommandError::Store(StoreError::Append(error)))
                 if StreamAppend::<str>::classify_append_failure(&adapter, &error) == AppendFailure::WriteConflict =>

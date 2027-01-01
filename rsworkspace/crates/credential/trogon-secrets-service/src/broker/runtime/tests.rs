@@ -395,7 +395,7 @@ async fn another_replica_preserves_the_live_publication_reservation() {
     };
     let (_server, runtime, request) = runtime(custody.clone()).await;
     let observer = BrokerRuntime::new(
-        runtime.store.clone(),
+        runtime.commands.store().clone(),
         runtime.admission.clone(),
         custody,
         FakeKeyPolicy,

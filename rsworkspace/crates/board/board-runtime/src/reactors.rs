@@ -168,10 +168,10 @@ impl ProcessManager {
     {
         let adapter = self.streams.store()?;
         let snapshots = self.store.snapshot(SNAPSHOTS);
-        let execution = snapshots
-            .command(&adapter, command)
+        let runtime = snapshots
+            .runtime(&adapter)
             .with_conflict_retry(ConflictRetryLimit::try_new(CONFLICT_RETRIES)?);
-        match Box::pin(execution.execute()).await {
+        match Box::pin(runtime.execute(command).into_future()).await {
             Ok(_) => Ok(Ok(())),
             Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Err(error)),
             Err(error) => Err(error.into()),

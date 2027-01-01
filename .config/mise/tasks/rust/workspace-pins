@@ -26,7 +26,7 @@ ALLOWED = {
     ("crates/scheduler/trogon-scheduler-domain/Cargo.toml", "uuid"): "turns default features off; the workspace entry turns them on",
 }
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
-# Direct evaluation is for tests. Applications must go through CommandExecution.
+# Direct evaluation is for tests. Applications must go through DeciderRuntime.
 DEV_ONLY = {"trogon-decider-testing"}
 
 root = pathlib.Path.cwd()

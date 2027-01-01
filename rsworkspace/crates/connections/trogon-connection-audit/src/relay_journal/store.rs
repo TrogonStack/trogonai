@@ -11,7 +11,7 @@ use trogon_decider_nats::{
     require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamPosition, StreamRead,
+    DeciderRuntime, Evolve, Native, ReadFrom, ReadStreamRequest, StreamAppend, StreamPosition, StreamRead,
 };
 
 use super::commands::{ClaimInvocation, FenceOwner, RecordAcceptance, RecordSendIntent, RecordTerminal};
@@ -147,8 +147,8 @@ where
             + Sync,
         C::DecideError: Send + Sync + 'static,
     {
-        CommandExecution::new(&self.store, command)
-            .execute()
+        DeciderRuntime::new(&self.store, Native)
+            .execute(command)
             .await
             .map(|result| result.stream_position)
             .map_err(|error| RelayJournalError::Command(Box::new(error)))

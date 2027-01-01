@@ -382,8 +382,8 @@ async fn enabled_rrule_arms_then_publishes_the_next_one_shot_wakeup() {
         delivery: Delivery::nats_event("agent.run").unwrap(),
         message: message(),
     };
-    CommandExecution::new(&harness.event_store, &create)
-        .execute()
+    DeciderRuntime::new(&harness.event_store, Native)
+        .execute(&create)
         .await
         .expect("seed schedule");
 
@@ -429,8 +429,8 @@ async fn rrule_recorded_dispatches_scheduled_publishes_and_completed_expires() {
         delivery: Delivery::nats_event("agent.run").unwrap(),
         message: message(),
     };
-    CommandExecution::new(&harness.event_store, &create)
-        .execute()
+    DeciderRuntime::new(&harness.event_store, Native)
+        .execute(&create)
         .await
         .expect("seed schedule");
 
@@ -525,17 +525,12 @@ async fn arm_is_idempotent_when_already_armed() {
         delivery: Delivery::nats_event("agent.run").unwrap(),
         message: message(),
     };
-    CommandExecution::new(&harness.event_store, &create)
-        .execute()
+    let runtime = DeciderRuntime::new(&harness.event_store, Native);
+    runtime.execute(&create).await.expect("seed schedule");
+    runtime
+        .execute(&crate::ScheduleNextOccurrence::new(schedule_id(id), recorded_at()))
         .await
-        .expect("seed schedule");
-    CommandExecution::new(
-        &harness.event_store,
-        &crate::ScheduleNextOccurrence::new(schedule_id(id), recorded_at()),
-    )
-    .execute()
-    .await
-    .expect("arm once");
+        .expect("arm once");
     let armed_len = harness.event_store.events(id).len();
     assert_eq!(armed_len, 2);
 
@@ -559,8 +554,8 @@ async fn arm_is_idempotent_when_completion_was_appended_before_checkpoint_save()
         delivery: Delivery::nats_event("agent.run").unwrap(),
         message: message(),
     };
-    CommandExecution::new(&harness.event_store, &create)
-        .execute()
+    DeciderRuntime::new(&harness.event_store, Native)
+        .execute(&create)
         .await
         .expect("seed schedule");
 
@@ -599,27 +594,24 @@ async fn arm_retries_a_missing_schedule_and_settles_a_deleted_one() {
         .unwrap_err();
     assert!(matches!(missing, RetryableError::ArmSchedule { .. }));
 
-    CommandExecution::new(
-        &harness.event_store,
-        &crate::CreateSchedule {
+    let runtime = DeciderRuntime::new(&harness.event_store, Native);
+    runtime
+        .execute(&crate::CreateSchedule {
             catchup_window: None,
             id: schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c18"),
             status: ScheduleEventStatus::Scheduled,
             schedule: Schedule::rrule("2026-06-03T00:00:00Z", "FREQ=DAILY;COUNT=3", None).unwrap(),
             delivery: Delivery::nats_event("agent.run").unwrap(),
             message: message(),
-        },
-    )
-    .execute()
-    .await
-    .expect("seed schedule");
-    CommandExecution::new(
-        &harness.event_store,
-        &crate::RemoveSchedule::new(schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c18")),
-    )
-    .execute()
-    .await
-    .expect("delete schedule");
+        })
+        .await
+        .expect("seed schedule");
+    runtime
+        .execute(&crate::RemoveSchedule::new(schedule_id(
+            "0198fa2f6d0a7b1a8cf9f762e73a1c18",
+        )))
+        .await
+        .expect("delete schedule");
 
     harness
         .processor
@@ -650,10 +642,8 @@ async fn rrule_pause_purges_then_resume_rearms() {
         delivery: Delivery::nats_event("agent.run").unwrap(),
         message: message(),
     };
-    CommandExecution::new(&harness.event_store, &create)
-        .execute()
-        .await
-        .expect("seed schedule");
+    let runtime = DeciderRuntime::new(&harness.event_store, Native);
+    runtime.execute(&create).await.expect("seed schedule");
 
     // Created -> arm -> publish the first wakeup.
     let events = harness.event_store.events(id);
@@ -663,8 +653,8 @@ async fn rrule_pause_purges_then_resume_rearms() {
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
 
     // Pause purges the live timer.
-    CommandExecution::new(&harness.event_store, &crate::PauseSchedule::new(schedule_id(id)))
-        .execute()
+    runtime
+        .execute(&crate::PauseSchedule::new(schedule_id(id)))
         .await
         .expect("pause");
     let events = harness.event_store.events(id);
@@ -673,8 +663,8 @@ async fn rrule_pause_purges_then_resume_rearms() {
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 0);
 
     // Resume re-arms a fresh occurrence and re-publishes the wakeup.
-    CommandExecution::new(&harness.event_store, &crate::ResumeSchedule::new(schedule_id(id)))
-        .execute()
+    runtime
+        .execute(&crate::ResumeSchedule::new(schedule_id(id)))
         .await
         .expect("resume");
     let events = harness.event_store.events(id);
@@ -696,10 +686,8 @@ async fn paused_rrule_recorded_occurrence_still_dispatches_user_message() {
         delivery: Delivery::nats_event("agent.run").unwrap(),
         message: message(),
     };
-    CommandExecution::new(&harness.event_store, &create)
-        .execute()
-        .await
-        .expect("seed schedule");
+    let runtime = DeciderRuntime::new(&harness.event_store, Native);
+    runtime.execute(&create).await.expect("seed schedule");
 
     let events = harness.event_store.events(id);
     harness.process_stream(&events[0]).await;
@@ -707,8 +695,8 @@ async fn paused_rrule_recorded_occurrence_still_dispatches_user_message() {
     harness.process_stream(&events[1]).await;
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
 
-    CommandExecution::new(&harness.event_store, &crate::PauseSchedule::new(schedule_id(id)))
-        .execute()
+    runtime
+        .execute(&crate::PauseSchedule::new(schedule_id(id)))
         .await
         .expect("pause");
     let events = harness.event_store.events(id);
@@ -719,13 +707,14 @@ async fn paused_rrule_recorded_occurrence_still_dispatches_user_message() {
     let occurrence_at = DateTime::parse_from_rfc3339("2026-06-04T00:00:00Z")
         .unwrap()
         .with_timezone(&Utc);
-    CommandExecution::new(
-        &harness.event_store,
-        &crate::RecordScheduleOccurrence::new(schedule_id(id), occurrence_at, recorded_at()),
-    )
-    .execute()
-    .await
-    .expect("record paused occurrence");
+    runtime
+        .execute(&crate::RecordScheduleOccurrence::new(
+            schedule_id(id),
+            occurrence_at,
+            recorded_at(),
+        ))
+        .await
+        .expect("record paused occurrence");
 
     let events = harness.event_store.events(id);
     let dispatched = harness.process_stream(events.last().unwrap()).await;
@@ -1491,6 +1480,7 @@ async fn catchup_window_dispatches_due_and_expired_slots_using_the_recorded_time
         (limit + chrono::Duration::nanoseconds(1), Some("true")),
     ] {
         let harness = Harness::new();
+        let runtime = DeciderRuntime::new(&harness.event_store, Native);
         let at = now() - late_by;
         let create = crate::CreateSchedule {
             id: schedule_id(id),
@@ -1500,19 +1490,13 @@ async fn catchup_window_dispatches_due_and_expired_slots_using_the_recorded_time
             delivery: Delivery::nats_event("agent.run").unwrap(),
             message: message(),
         };
-        CommandExecution::new(&harness.event_store, &create)
-            .execute()
-            .await
-            .unwrap();
+        runtime.execute(&create).await.unwrap();
         harness.process_stream(&harness.event_store.events(id)[0]).await;
         harness.process_stream(&harness.event_store.events(id)[1]).await;
-        CommandExecution::new(
-            &harness.event_store,
-            &crate::RecordScheduleOccurrence::new(schedule_id(id), at, now()),
-        )
-        .execute()
-        .await
-        .expect("late slots must still be armed");
+        runtime
+            .execute(&crate::RecordScheduleOccurrence::new(schedule_id(id), at, now()))
+            .await
+            .expect("late slots must still be armed");
 
         let events = harness.event_store.events(id);
         let result = harness
@@ -1549,13 +1533,11 @@ async fn resuming_an_overdue_one_shot_expires_only_when_completion_is_processed(
         delivery: Delivery::nats_event("agent.run").unwrap(),
         message: message(),
     };
-    CommandExecution::new(&harness.event_store, &create)
-        .execute()
-        .await
-        .unwrap();
+    let runtime = DeciderRuntime::new(&harness.event_store, Native);
+    runtime.execute(&create).await.unwrap();
     harness.process_stream(&harness.event_store.events(id)[0]).await;
-    CommandExecution::new(&harness.event_store, &crate::ResumeSchedule::new(schedule_id(id)))
-        .execute()
+    runtime
+        .execute(&crate::ResumeSchedule::new(schedule_id(id)))
         .await
         .unwrap();
     let resumed = harness.process_stream(&harness.event_store.events(id)[1]).await;
@@ -1581,6 +1563,7 @@ async fn catchup_window_recovers_delayed_creation_without_synthesizing_earlier_s
         Schedule::rrule("2026-06-04T00:01:00Z", "FREQ=DAILY;COUNT=1", None).unwrap(),
     ] {
         let harness = Harness::new();
+        let runtime = DeciderRuntime::new(&harness.event_store, Native);
         let create = crate::CreateSchedule {
             id: schedule_id(id),
             status: ScheduleEventStatus::Scheduled,
@@ -1589,20 +1572,14 @@ async fn catchup_window_recovers_delayed_creation_without_synthesizing_earlier_s
             delivery: Delivery::nats_event("agent.run").unwrap(),
             message: message(),
         };
-        CommandExecution::new(&harness.event_store, &create)
-            .execute()
-            .await
-            .unwrap();
+        runtime.execute(&create).await.unwrap();
         let created = harness.event_store.events(id);
         harness.processor.process(&created[0], processing).await.unwrap();
         harness.process_stream(&harness.event_store.events(id)[1]).await;
-        CommandExecution::new(
-            &harness.event_store,
-            &crate::RecordScheduleOccurrence::new(schedule_id(id), due, processing),
-        )
-        .execute()
-        .await
-        .expect("slot after creation was missed while the processor was down");
+        runtime
+            .execute(&crate::RecordScheduleOccurrence::new(schedule_id(id), due, processing))
+            .await
+            .expect("slot after creation was missed while the processor was down");
         let events = harness.event_store.events(id);
         harness.process_stream(&events[2]).await;
         let headers = harness.execution.headers_for("agent.run").unwrap();

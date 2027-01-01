@@ -10,7 +10,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{
-    AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, Decider, DecisionError,
+    AdmissionError, CommandAuthorizer, CommandError, CommandPrincipal, Decider, DeciderRuntime, DecisionError, Native,
     PrincipalId, PrincipalKind, StoreError, StreamAppend, StreamRead,
 };
 use trogon_peer::{AttachmentRef, MessageError, PeerId, PeerState, TrustedPeerOwner, guard_live_attachment};
@@ -102,6 +102,9 @@ where
         Build: FnMut(DateTime<Utc>) -> Result<Cmd, MessageError>,
     {
         let mut retries_left = CONFLICT_RETRY_LIMIT.as_u32();
+        let runtime = DeciderRuntime::new(&self.store, Native)
+            .with_authorizer(&self.policy)
+            .with_replay_limit(PEER_REPLAY_LIMIT);
         let mut validated_position = None;
         loop {
             let command = build(authorized_at)?;
@@ -120,12 +123,10 @@ where
                 }
             };
             let command = build(self.clock.now())?;
-            let result = CommandExecution::new(&self.store, &command)
+            let result = runtime
+                .execute(&command)
                 .with_expected_revision(position)
                 .with_principal(principal)
-                .with_authorizer(&self.policy)
-                .with_replay_limit(PEER_REPLAY_LIMIT)
-                .execute()
                 .await
                 .map(|result| result.state)
                 .map_err(CommandError::without_terminal_state)
@@ -173,12 +174,12 @@ where
                 PeerApplicationError::Message(CommandError::Admission(AdmissionError::Unauthorized(error)))
             })?;
         let (_, position) = crate::history::load_with_position(&self.store, command.stream_id()).await?;
-        CommandExecution::new(&self.store, command)
-            .with_expected_revision(position)
-            .with_principal(principal)
+        DeciderRuntime::new(&self.store, Native)
             .with_authorizer(&self.policy)
             .with_replay_limit(PEER_REPLAY_LIMIT)
-            .execute()
+            .execute(command)
+            .with_expected_revision(position)
+            .with_principal(principal)
             .await
             .map(|result| result.state)
             .map_err(CommandError::without_terminal_state)

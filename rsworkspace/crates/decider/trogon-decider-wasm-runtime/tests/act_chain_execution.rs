@@ -7,10 +7,10 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend,
-    StreamEvent, StreamPosition, StreamRead,
+    AppendStreamRequest, AppendStreamResponse, DeciderRuntime, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    StreamAppend, StreamEvent, StreamPosition, StreamRead,
 };
-use trogon_decider_wasm_runtime::{WasmCommandExecution, WasmDeciderEngine, WasmDeciderModule, WasmEngineConfig};
+use trogon_decider_wasm_runtime::{Wasm, WasmDeciderEngine, WasmDeciderModule, WasmEngineConfig};
 use trogon_decider_wit::host::CommandEnvelope;
 
 const STREAM_ID: &str = "act-chain-stream-1";
@@ -137,8 +137,8 @@ async fn a_two_step_act_chain_crosses_the_wasm_boundary_and_threads_state_betwee
     let module = act_chain_module();
     let event_store = InMemoryEventStore::default();
 
-    let result = WasmCommandExecution::new(&module, &event_store, &run_two_step_plan_command(STREAM_ID))
-        .execute()
+    let result = DeciderRuntime::new(&event_store, Wasm::new(&module))
+        .execute(&run_two_step_plan_command(STREAM_ID))
         .await
         .expect("the two-step act chain succeeds");
 

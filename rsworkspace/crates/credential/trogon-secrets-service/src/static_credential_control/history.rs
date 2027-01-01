@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
-use trogon_decider_runtime::{CommandExecution, CommandId, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead};
+use trogon_decider_runtime::{CommandId, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CredentialResourceParent, credential_resource_parent,
 };
@@ -82,9 +82,11 @@ where
         }
         let command = EstablishStaticCredential { stream_id, event };
         let command_id = command_id(&write.request_key)?;
-        match CommandExecution::new(self.history.inner(), &command)
+        match self
+            .history
+            .commands
+            .execute(&command)
             .with_command_id(command_id)
-            .execute()
             .await
         {
             Ok(_) => Ok(()),

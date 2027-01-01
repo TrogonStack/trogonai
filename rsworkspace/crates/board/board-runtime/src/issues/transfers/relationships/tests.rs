@@ -130,7 +130,7 @@ async fn a_concurrent_relocation_replays_the_quarantined_edge_after_restart() ->
     };
     let graph = store.relationship_feed(board);
     let existing = RelationshipCommand::try_from(depends("A", "B"))?;
-    graph.command(&existing).execute().await?;
+    graph.runtime().execute(&existing).await?;
     let input = TransferGraphCommand {
         transfer_id: "transfer".into(),
         step: "copy".into(),

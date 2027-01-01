@@ -2,7 +2,7 @@
 //!
 //! The runtime owns durable consumers, delivery identity, command identity,
 //! acknowledgement, retry, and poison handling. Source modules only translate
-//! provider payloads and execute their commands through `CommandExecution`.
+//! provider payloads and execute their commands through `DeciderRuntime`.
 
 use std::time::Duration;
 
@@ -288,7 +288,7 @@ pub trait GatewayTranslator: Send + Sync {
 }
 
 /// Source-specific execution of one translated command. Implementations must
-/// call `CommandExecution::with_command_id(context.command_id)` for every
+/// call `runtime.execute(&command).with_command_id(context.command_id)` for every
 /// Board write.
 #[async_trait::async_trait]
 pub trait GatewayCommandExecutor<C>: Send + Sync {

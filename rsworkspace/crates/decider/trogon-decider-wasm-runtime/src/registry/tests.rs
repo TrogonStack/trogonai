@@ -1,6 +1,8 @@
 use buffa::Message as _;
 use buffa::MessageField;
-use trogon_decider_runtime::{ImmediateSnapshotTaskScheduler, ReadFrom, SnapshotCadence, StreamPosition};
+use trogon_decider_runtime::{
+    DeciderRuntime, ImmediateSnapshotTaskScheduler, ReadFrom, SnapshotCadence, StreamPosition,
+};
 use trogon_decider_wit::host::CommandEnvelope;
 use trogonai_base_proto::trogon::content::v1alpha1 as content_v1alpha1;
 use trogonai_scheduler_proto::v1;
@@ -16,7 +18,7 @@ use trogon_nats::test_support::JetStreamTestServer;
 use super::*;
 use crate::test_doubles::{InMemoryEventStore, InMemorySnapshotStore};
 use crate::test_fixture::schedules_module;
-use crate::{WasmCommandExecution, WasmSnapshotId};
+use crate::{Wasm, WasmSnapshotId, WithSnapshotStore};
 
 const SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181be9";
 const HOT_SWAP_SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181bee";
@@ -331,9 +333,13 @@ async fn activating_a_new_module_version_starts_cold_and_keeps_the_prior_snapsho
     let scheduler = ImmediateSnapshotTaskScheduler;
 
     let v1_create_module = handle.route(&create_type()).expect("v1 routes create");
-    WasmCommandExecution::new(&v1_create_module, &event_store, &create_command(SCHEDULE_ID))
-        .with_snapshot_store(&snapshot_store, &scheduler, SnapshotCadence::every_events(1))
-        .execute()
+    DeciderRuntime::new(&event_store, Wasm::new(v1_create_module.as_ref()))
+        .with_snapshot(WithSnapshotStore::new(
+            &snapshot_store,
+            &scheduler,
+            SnapshotCadence::every_events(1),
+        ))
+        .execute(&create_command(SCHEDULE_ID))
         .await
         .expect("create succeeds against v1");
 
@@ -352,9 +358,13 @@ async fn activating_a_new_module_version_starts_cold_and_keeps_the_prior_snapsho
     let v2_pause_module = handle.route(&pause_type()).expect("v2 now routes pause");
     assert_eq!(v2_pause_module.version().as_str(), "0.2.0");
 
-    let result = WasmCommandExecution::new(&v2_pause_module, &event_store, &pause_command(SCHEDULE_ID))
-        .with_snapshot_store(&snapshot_store, &scheduler, SnapshotCadence::every_events(1))
-        .execute()
+    let result = DeciderRuntime::new(&event_store, Wasm::new(v2_pause_module.as_ref()))
+        .with_snapshot(WithSnapshotStore::new(
+            &snapshot_store,
+            &scheduler,
+            SnapshotCadence::every_events(1),
+        ))
+        .execute(&pause_command(SCHEDULE_ID))
         .await
         .expect("pause against v2 replays from the beginning instead of resuming a v1 snapshot");
 
@@ -399,8 +409,8 @@ async fn activate_under_live_jetstream_keeps_in_flight_dispatch_pinned_to_its_re
     let activated = handle.activate(module_v2);
     assert_eq!(activated.len(), 4);
 
-    WasmCommandExecution::new(&in_flight_module, &store, &create_command(HOT_SWAP_SCHEDULE_ID))
-        .execute()
+    DeciderRuntime::new(&store, Wasm::new(in_flight_module.as_ref()))
+        .execute(&create_command(HOT_SWAP_SCHEDULE_ID))
         .await
         .expect("dispatch resolved before the swap still completes against its pinned v1 module");
     assert_eq!(
@@ -416,8 +426,8 @@ async fn activate_under_live_jetstream_keeps_in_flight_dispatch_pinned_to_its_re
     );
     assert_eq!(next_dispatch_module.version().as_str(), "0.2.0");
 
-    let result = WasmCommandExecution::new(&next_dispatch_module, &store, &pause_command(HOT_SWAP_SCHEDULE_ID))
-        .execute()
+    let result = DeciderRuntime::new(&store, Wasm::new(next_dispatch_module.as_ref()))
+        .execute(&pause_command(HOT_SWAP_SCHEDULE_ID))
         .await
         .expect("the next dispatch resolves and executes against the swapped-in v2 module");
     assert_eq!(result.stream_position, position(2));

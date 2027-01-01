@@ -17,17 +17,14 @@ use trogon_decider_nats::{
     JetStreamStore, SnapshotStoreError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, TROGON_EVENT_TYPE, read_snapshot, snapshot_key, subject_current_position,
 };
-use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure, Headers,
-    ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
-};
+use trogon_decider_runtime::{CommandError, DecisionError, Headers, ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_board_coordination_proto::gateway_ingress::{GatewayIngressEventCase, state_v1, v1};
 
 use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
 use crate::gateway_ingress::replayers::{GatewayIntegrationNotConsumedError, GatewayReplayOperator};
 use crate::gateway_ingress::{gateway_poison_action_command_id, gateway_poison_command_id, is_duplicate_event_id};
-use crate::snapshot::SNAPSHOT_CADENCE;
+use crate::snapshot::tenant_runtime;
 use crate::{Store, board_id};
 use board_domain::gateway_ingress::GATEWAY_INGRESS_SUBJECT_SCOPE;
 
@@ -106,7 +103,7 @@ impl From<PoisonCommandError> for anyhow::Error {
     }
 }
 
-/// Runs one poison decider through `CommandExecution`. A duplicate of a
+/// Runs one poison decider through `DeciderRuntime`. A duplicate of a
 /// command id that already landed counts as success. Yields the store
 /// position of the last event the command appended, or `None` for a
 /// duplicate.
@@ -116,16 +113,12 @@ macro_rules! execute_gateway_poison {
             let store = $store.gateway_poison_store().map_err(PoisonCommandError::Other)?;
             let headers =
                 Headers::from_entries([("actor", $actor)]).map_err(|error| PoisonCommandError::Other(error.into()))?;
-            let retry = ConflictRetryLimit::try_new(10).map_err(|error| PoisonCommandError::Other(error.into()))?;
             let result = Box::pin(
-                CommandExecution::new(&store, $command)
+                tenant_runtime(&store)
+                    .execute($command)
                     .with_headers(headers)
-                    .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
-                    .with_task_runtime(TokioSnapshotTaskScheduler)
-                    .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-                    .with_conflict_retry(retry)
                     .with_command_id($command_id)
-                    .execute(),
+                    .into_future(),
             )
             .await;
             match result {
@@ -264,13 +257,10 @@ impl Store {
         let command = BindGatewayLocation::new(integration.clone(), location.clone(), board)?;
         let store = self.gateway_binding_store()?;
         let result = Box::pin(
-            CommandExecution::new(&store, &command)
+            tenant_runtime(&store)
+                .execute(&command)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
-                .with_task_runtime(TokioSnapshotTaskScheduler)
-                .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute(),
+                .into_future(),
         )
         .await;
         match result {
@@ -303,13 +293,10 @@ impl Store {
         let command = UnbindGatewayLocation::new(integration.clone(), location.clone(), board)?;
         let store = self.gateway_binding_store()?;
         let result = Box::pin(
-            CommandExecution::new(&store, &command)
+            tenant_runtime(&store)
+                .execute(&command)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
-                .with_task_runtime(TokioSnapshotTaskScheduler)
-                .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute(),
+                .into_future(),
         )
         .await;
         match result {

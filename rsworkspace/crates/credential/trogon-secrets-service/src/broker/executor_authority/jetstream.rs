@@ -5,7 +5,7 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandExecution, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    AppendStreamRequest, AppendStreamResponse, DeciderRuntime, Native, ReadFrom, ReadStreamRequest, ReadStreamResponse,
     StreamAppend, StreamEvent, StreamPosition, StreamRead,
 };
 
@@ -109,8 +109,8 @@ impl JetStreamExecutorRegistrationOwner {
             > + Sync,
     {
         self.require_current_fence(fence).await?;
-        let result = CommandExecution::new(&self.history, command)
-            .execute()
+        let result = DeciderRuntime::new(&self.history, Native)
+            .execute(command)
             .await
             .map_err(|error| ExecutorRegistrationStoreError::Command(Box::new(error)))?;
         self.require_current_fence(fence).await?;

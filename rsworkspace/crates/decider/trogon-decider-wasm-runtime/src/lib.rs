@@ -7,21 +7,13 @@
 //! the command, appending the resulting events, and best-effort snapshotting
 //! guest state.
 //!
-//! # Why not the typed `Decider` trait
+//! # Host execution
 //!
-//! [`trogon_decider_runtime::execution::CommandExecution`] adapts a native,
-//! statically typed [`trogon_decider::Decider`] implementation. A WASM module
-//! cannot be adapted behind that trait: its session state lives behind
-//! `&mut wasmtime::Store` and a `wasmtime::component::ResourceAny` handle, not
-//! a value the trait's static `evolve`/`decide` functions could address; its
-//! write preconditions are declared per command in the module descriptor
-//! rather than as one `Decider::WRITE_PRECONDITION` const; and its event
-//! payloads are already encoded bytes crossing the WIT boundary, so a host
-//! `EventEncode`/`EventDecode` adapter would only be an identity codec. This
-//! crate reuses the storage-neutral ports from `trogon_decider_runtime`
-//! ([`StreamRead`], [`StreamAppend`], [`SnapshotRead`], [`SnapshotWrite`],
-//! [`SnapshotTaskScheduler`]) and reimplements execution against the WIT
-//! `session` resource directly. See [`execution`] for the full flow.
+//! Pass [`Wasm::new`] a loaded module and use it as the adapter in
+//! [`trogon_decider_runtime::DeciderRuntime::new`]. The runtime handles admission,
+//! authorization, append and conflict retry. The adapter reads the command
+//! descriptor, rebuilds guest state, and returns the events encoded by the
+//! guest. Its state remains in the guest until the session is dropped.
 //!
 //! # Zero-import enforcement
 //!
@@ -35,7 +27,7 @@
 //!
 //! # Snapshot identity
 //!
-//! [`snapshot::SnapshotType::snapshot_type`] is a static function, so it
+//! [`trogon_decider_runtime::SnapshotType::snapshot_type`] is a static function, so it
 //! cannot see a runtime-loaded module's identity. This crate uses one fixed
 //! [`OpaqueSnapshotPayload`] snapshot type for every WASM module and instead
 //! folds module identity into the snapshot id: see [`WasmSnapshotId`]. A
@@ -44,7 +36,7 @@
 //!
 //! # Snapshot cadence and recovery
 //!
-//! [`WasmCommandExecution::with_snapshot_store`] takes a host-selected
+//! [`WithSnapshotStore::new`] takes a host-selected
 //! [`trogon_decider_runtime::SnapshotCadence`] for the whole execution, including retries.
 //! `Never` allows reading snapshots while disabling all writes, including repairs.
 //!
@@ -53,7 +45,7 @@
 //! [`WasmCommandError::InvalidSnapshot`]. A policy can match
 //! [`SnapshotRestoreError::DecodeFailed`] or [`SnapshotRestoreError::InvalidState`]
 //! to choose which failures warrant a full replay. Opt into recovery for all three with
-//! [`WasmCommandExecution::with_snapshot_failure_policy`] and
+//! [`WithSnapshotStore::with_snapshot_failure_policy`] and
 //! [`trogon_decider_runtime::DiscardAndReplaySnapshotFailure`]. Recovery respects
 //! replay limits and refreshes an enabled snapshot after a successful append.
 //!
@@ -95,9 +87,8 @@ pub use constants::{
 };
 pub use engine::{WasmDeciderEngine, WasmEngineConfig, WasmEngineError};
 pub use execution::{
-    ReplayContext, WasmCommandError, WasmCommandExecution, WasmCommandSuccess, WasmExecutionSnapshots,
-    WasmLoadReplayError, WasmLoadReplayResult, WasmSnapshotFailureContext, WasmSnapshotFailurePolicy,
-    WithSnapshotStore, WithoutSnapshotStore,
+    ReplayContext, Wasm, WasmCommandError, WasmCommandSuccess, WasmExecutionSnapshots, WasmLoadReplayError,
+    WasmLoadReplayResult, WasmSnapshotFailureContext, WasmSnapshotFailurePolicy, WithSnapshotStore,
 };
 pub use guest_command_diagnostic::GuestCommandDiagnostic;
 pub use module::{InvalidDescriptorError, LoadWasmDeciderError, WasmDeciderModule};

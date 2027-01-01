@@ -623,8 +623,8 @@ async fn revoke(
     // revoked record. Only retry destruction for that same credential.
     let before = history.load(secret).await.map_err(|_| ())?;
     if before.present().ok_or(())?.lifecycle.as_known() != Some(CredentialLifecycle::Revoked) {
-        CommandExecution::new(history.inner(), &revoke)
-            .execute()
+        DeciderRuntime::new(history.inner(), Native)
+            .execute(&revoke)
             .await
             .map_err(|_| ())?;
     }

@@ -33,7 +33,7 @@ Implement the corresponding core command authorizers as well: `Enroll`, `Attach`
 `Heartbeat`, `Detach`, `SendMessage`, `IntakeMessage`, `DisposeMessage`,
 `PrepareBatch`, `AcknowledgeBatch` and `SettleMessage`. The core exposes read-only
 command accessors for inspecting real authorization inputs. No permissive
-command authorizer is installed by this crate. `CommandExecution` authorizes
+command authorizer is installed by this crate. `DeciderRuntime` authorizes
 again before its own history reads and guarded append.
 
 All writes use core decisions and the existing runtime's storage and CAS

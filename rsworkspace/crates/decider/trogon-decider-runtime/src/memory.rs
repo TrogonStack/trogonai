@@ -2,7 +2,7 @@
 //!
 //! [`InMemoryStore`] implements [`StreamRead`], [`StreamAppend`],
 //! [`SnapshotRead`], and [`SnapshotWrite`] entirely in process memory. It
-//! exists so tests can exercise a [`CommandExecution`](crate::CommandExecution)
+//! exists so tests can exercise a [`DeciderRuntime`](crate::DeciderRuntime)
 //! or a projection against real optimistic concurrency semantics without
 //! standing up a backing store such as NATS JetStream or Postgres.
 //!

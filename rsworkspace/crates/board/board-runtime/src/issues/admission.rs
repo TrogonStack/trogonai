@@ -87,9 +87,9 @@ impl Store {
         let command = Record { attempt, action };
         match self
             .snapshot(board)
-            .command(&adapter, &command)
+            .runtime(&adapter)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-            .execute()
+            .execute(&command)
             .await
         {
             Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(RootError::Recorded))) => Ok(()),

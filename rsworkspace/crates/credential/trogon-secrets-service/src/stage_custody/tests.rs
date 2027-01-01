@@ -7,9 +7,8 @@ use buffa_types::google::protobuf::Timestamp;
 use nkeys::KeyPair;
 use trogon_decider::Evolve as _;
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError, ReadFrom,
-    ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead,
-    StreamWritePrecondition,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, DecisionError, ReadFrom, ReadStreamRequest,
+    ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, CleanupObligationKind, ConnectionId,
@@ -360,9 +359,7 @@ async fn protection_must_match_the_staged_connection_at_decision_and_replay() {
         binding: raw.binding,
     };
     assert!(matches!(
-        CommandExecution::new(service.store().history().inner(), &command)
-            .execute()
-            .await,
+        service.store().history().commands.execute(&command).await,
         Err(CommandError::Decision(DecisionError::Rejected(
             super::StageCommandError::ScopeMismatch
         )))

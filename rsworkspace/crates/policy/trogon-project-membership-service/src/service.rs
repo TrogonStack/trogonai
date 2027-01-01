@@ -8,7 +8,7 @@ use std::sync::Arc;
 use buffa::Message as _;
 use trogon_decider::Decider;
 use trogon_decider_runtime::{
-    AppendFailure, CommandAuthorizer, CommandExecution, CommandPrincipal, StreamAppend, StreamRead,
+    AppendFailure, CommandAuthorizer, CommandPrincipal, DeciderRuntime, Native, StreamAppend, StreamRead,
 };
 use trogon_project_membership_domain::{
     EstablishProjectMembership, GrantProjectRole, PrincipalId, ProjectId, ProjectMembershipStateView, ProjectRole,
@@ -122,11 +122,11 @@ impl<S: MembershipStore> MembershipService<S> {
         MembershipAuthorizer: CommandAuthorizer<C>,
     {
         let store = &self.inner.store;
-        CommandExecution::new(store, command)
-            .with_principal(principal.clone())
+        DeciderRuntime::new(store, Native)
             .with_authorizer(MembershipAuthorizer)
             .with_conflict_retry(CONFLICT_RETRIES)
-            .execute()
+            .execute(command)
+            .with_principal(principal.clone())
             .await
             .map(|_| ())
             .map_err(|error| {

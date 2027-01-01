@@ -4,8 +4,8 @@ use buffa::Message as _;
 use buffa::MessageName as _;
 use trogon_decider::Evolve as _;
 use trogon_decider_runtime::{
-    AppendFailure, CommandError, CommandExecution, CommandId, DecisionError, ReadFrom, ReadStreamRequest, StoreError,
-    StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    AppendFailure, CommandError, CommandId, DecisionError, ReadFrom, ReadStreamRequest, StoreError, StreamAppend,
+    StreamEvent, StreamPosition, StreamRead,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CredentialResourceParent, StagePromotionProtection,
@@ -25,10 +25,12 @@ use crate::broker_credential_history::{
 
 macro_rules! execute_stage {
     ($self:expr, $command:expr, $command_id:expr, $expected:expr) => {{
-        let result = CommandExecution::new($self.history.inner(), $command)
+        let result = $self
+            .history
+            .commands
+            .execute($command)
             .with_command_id($command_id)
             .with_expected_revision($expected)
-            .execute()
             .await;
         match result {
             Ok(result) => Ok(result.stream_position.as_u64()),
@@ -49,10 +51,12 @@ macro_rules! execute_stage {
 
 macro_rules! execute_live {
     ($self:expr, $command:expr, $command_id:expr, $expected:expr) => {{
-        let result = CommandExecution::new($self.history.inner(), $command)
+        let result = $self
+            .history
+            .commands
+            .execute($command)
             .with_command_id($command_id)
             .with_expected_revision($expected)
-            .execute()
             .await;
         match result {
             Ok(result) => Ok(result.stream_position.as_u64()),

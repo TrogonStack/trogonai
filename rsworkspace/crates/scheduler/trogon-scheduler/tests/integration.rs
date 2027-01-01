@@ -7,7 +7,7 @@ use async_nats::jetstream;
 use chrono::{DateTime, TimeDelta, Utc};
 use tracing::instrument::WithSubscriber;
 use trogon_decider_runtime::{
-    CommandExecution, CommandPrincipal, PrincipalId, PrincipalKind, ReadFrom, ReadSnapshotRequest,
+    CommandPrincipal, DeciderRuntime, Native, PrincipalId, PrincipalKind, ReadFrom, ReadSnapshotRequest,
     ReadSnapshotResponse, ReadStreamRequest, Snapshot, SnapshotRead, SnapshotWrite, Snapshots, StreamRead,
     TokioSnapshotTaskScheduler, WriteSnapshotRequest,
 };
@@ -87,10 +87,8 @@ async fn catch_up_skips_invalid_events_without_losing_valid_state_or_checkpoint_
     let (_server, client) = nats_support::start().await;
     let store = connect_store(client.clone()).await.unwrap();
     let js = jetstream::new(client.clone());
-    CommandExecution::new(&store.event_store, &base_schedule("eventful"))
-        .execute()
-        .await
-        .unwrap();
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
+    runtime.execute(&base_schedule("eventful")).await.unwrap();
     events::publish_anomalies(&js, &fixture_schedule_id("retired"), &fixture_schedule_id("eventful")).await;
     js.publish(
         format!(
@@ -104,8 +102,8 @@ async fn catch_up_skips_invalid_events_without_losing_valid_state_or_checkpoint_
     .unwrap()
     .await
     .unwrap();
-    CommandExecution::new(&store.event_store, &PauseSchedule::new(command_schedule_id("eventful")))
-        .execute()
+    runtime
+        .execute(&PauseSchedule::new(command_schedule_id("eventful")))
         .await
         .unwrap();
 
@@ -240,11 +238,9 @@ async fn key_value_provisioning_reopens_an_existing_bucket_and_reports_invalid_n
 async fn listing_skips_a_corrupt_row_and_restart_repairs_it_from_history() {
     let (_server, client) = nats_support::start().await;
     let store = connect_store(client.clone()).await.unwrap();
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
     for id in ["eventful", "second"] {
-        CommandExecution::new(&store.event_store, &base_schedule(id))
-            .execute()
-            .await
-            .unwrap();
+        runtime.execute(&base_schedule(id)).await.unwrap();
     }
     store
         .schedules_bucket
@@ -259,8 +255,8 @@ async fn listing_skips_a_corrupt_row_and_restart_repairs_it_from_history() {
         .unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, schedule_object_id("second"));
-    CommandExecution::new(&store.event_store, &PauseSchedule::new(command_schedule_id("eventful")))
-        .execute()
+    runtime
+        .execute(&PauseSchedule::new(command_schedule_id("eventful")))
         .await
         .unwrap();
     let fresh = connect_store(client).await.unwrap();
@@ -297,11 +293,12 @@ async fn failed_projection_writes_leave_checkpoint_behind_until_replay_can_repai
     .unwrap();
     let observer = projection_observer::ProjectionFailureObserver::default();
     let command = base_schedule("eventful");
-    let execution = CommandExecution::new(&store.event_store, &command);
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
+    let execution = runtime.execute(&command).into_future();
     let appended = if logs.is_some() {
-        execution.execute().await
+        execution.await
     } else {
-        execution.execute().with_subscriber(observer.clone()).await
+        execution.with_subscriber(observer.clone()).await
     }
     .expect("projection failure must not turn a durable append into a failed command");
     if let Some(logs) = logs {
@@ -410,11 +407,14 @@ async fn event_store_rebuilds_current_state_for_new_client() {
         timezone_version: Some(chrono_tz::IANA_TZDB_VERSION.to_string()),
     };
 
-    CommandExecution::new(&store.event_store, &job).execute().await.unwrap();
-    CommandExecution::new(&store.event_store, &PauseSchedule::new(command_schedule_id("eventful")))
+    DeciderRuntime::new(&store.event_store, Native)
+        .execute(&job)
+        .await
+        .unwrap();
+    DeciderRuntime::new(&store.event_store, Native)
         .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
-        .execute()
+        .execute(&PauseSchedule::new(command_schedule_id("eventful")))
         .await
         .unwrap();
 
@@ -437,14 +437,14 @@ async fn removed_schedule_reads_back_as_absent() {
     let store = connect_store(nats.clone()).await.unwrap();
 
     let id = command_schedule_id("retired");
-    CommandExecution::new(&store.event_store, &base_schedule("retired"))
-        .execute()
+    DeciderRuntime::new(&store.event_store, Native)
+        .execute(&base_schedule("retired"))
         .await
         .unwrap();
-    CommandExecution::new(&store.event_store, &RemoveSchedule::new(id))
+    DeciderRuntime::new(&store.event_store, Native)
         .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
-        .execute()
+        .execute(&RemoveSchedule::new(id))
         .await
         .unwrap();
 
@@ -487,16 +487,14 @@ async fn catch_up_rebuilds_read_model_after_a_multi_event_append() {
     let id = command_schedule_id("recurring");
     let mut create = base_schedule("recurring");
     create.schedule = command_domain::Schedule::rrule("2026-06-03T00:00:00Z", "FREQ=DAILY;COUNT=5", None).unwrap();
-    CommandExecution::new(&store.event_store, &create)
-        .execute()
-        .await
-        .unwrap();
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
+    runtime.execute(&create).await.unwrap();
 
     let now = DateTime::parse_from_rfc3339("2026-06-04T00:00:00Z")
         .unwrap()
         .with_timezone(&Utc);
-    CommandExecution::new(&store.event_store, &ScheduleNextOccurrence::new(id.clone(), now))
-        .execute()
+    runtime
+        .execute(&ScheduleNextOccurrence::new(id.clone(), now))
         .await
         .unwrap();
 
@@ -520,20 +518,14 @@ async fn catch_up_rebuilds_read_model_after_a_multi_event_append() {
         })
         .expect("an occurrence was armed");
 
-    CommandExecution::new(
-        &store.event_store,
-        &RecordScheduleOccurrence::new(id.clone(), armed, now),
-    )
-    .execute()
-    .await
-    .unwrap();
+    runtime
+        .execute(&RecordScheduleOccurrence::new(id.clone(), armed, now))
+        .await
+        .unwrap();
 
     // A second schedule created after the stall: its ScheduleCreated now lives in
     // the replay window while it is already present in the KV.
-    CommandExecution::new(&store.event_store, &base_schedule("second"))
-        .execute()
-        .await
-        .unwrap();
+    runtime.execute(&base_schedule("second")).await.unwrap();
 
     // The fresh client must rebuild from the event stream without failing and
     // surface both schedules.
@@ -571,13 +563,11 @@ async fn projection_preserves_canonical_schedule_ids_through_live_and_catch_up()
     let (_server, nats) = nats_support::start().await;
     let js = jetstream::new(nats.clone());
     let store = connect_store(nats.clone()).await.unwrap();
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
 
     let labels = ["report-v2", "orders-created", "namespace-thing", "nightly"];
     for id in labels {
-        CommandExecution::new(&store.event_store, &base_schedule(id))
-            .execute()
-            .await
-            .unwrap();
+        runtime.execute(&base_schedule(id)).await.unwrap();
         assert!(
             get_schedule(&store.schedules_bucket, GetScheduleCommand::new(query_schedule_id(id)))
                 .await
@@ -636,16 +626,14 @@ async fn completed_recurring_schedule_is_marked_completed_in_read_model() {
     let id = command_schedule_id("finite");
     let mut create = base_schedule("finite");
     create.schedule = command_domain::Schedule::rrule("2020-01-01T00:00:00Z", "FREQ=DAILY;COUNT=1", None).unwrap();
-    CommandExecution::new(&store.event_store, &create)
-        .execute()
-        .await
-        .unwrap();
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
+    runtime.execute(&create).await.unwrap();
 
     let now = DateTime::parse_from_rfc3339("2026-06-19T00:00:00Z")
         .unwrap()
         .with_timezone(&Utc);
-    CommandExecution::new(&store.event_store, &ScheduleNextOccurrence::new(id.clone(), now))
-        .execute()
+    runtime
+        .execute(&ScheduleNextOccurrence::new(id.clone(), now))
         .await
         .unwrap();
 
@@ -694,8 +682,8 @@ async fn catch_up_reconcile_removes_rows_absent_from_the_folded_state() {
     let (_server, nats) = nats_support::start().await;
     let js = jetstream::new(nats.clone());
     let store = connect_store(nats.clone()).await.unwrap();
-    CommandExecution::new(&store.event_store, &base_schedule("alpha"))
-        .execute()
+    DeciderRuntime::new(&store.event_store, Native)
+        .execute(&base_schedule("alpha"))
         .await
         .unwrap();
 
@@ -752,8 +740,8 @@ async fn catch_up_self_heals_from_a_corrupt_checkpoint() {
     let (_server, nats) = nats_support::start().await;
     let js = jetstream::new(nats.clone());
     let store = connect_store(nats.clone()).await.unwrap();
-    CommandExecution::new(&store.event_store, &base_schedule("durable"))
-        .execute()
+    DeciderRuntime::new(&store.event_store, Native)
+        .execute(&base_schedule("durable"))
         .await
         .unwrap();
 
@@ -788,43 +776,34 @@ async fn commands_execute_full_lifecycle_against_event_store() {
     let job = base_schedule("lifecycle");
     let command_id = command_schedule_id("lifecycle");
 
-    let added = CommandExecution::new(&store.event_store, &job).execute().await.unwrap();
+    let added = DeciderRuntime::new(&store.event_store, Native)
+        .execute(&job)
+        .await
+        .unwrap();
     let added_position = added.stream_position;
     assert_eq!(
         added.state.state.as_ref().and_then(|value| value.as_known()),
         Some(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED)
     );
 
-    let paused = CommandExecution::new(&store.event_store, &PauseSchedule::new(command_id.clone()))
+    let runtime = DeciderRuntime::new(&store.event_store, Native)
         .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
-        .with_task_runtime(TokioSnapshotTaskScheduler)
-        .execute()
-        .await
-        .unwrap();
+        .with_task_runtime(TokioSnapshotTaskScheduler);
+    let paused = runtime.execute(&PauseSchedule::new(command_id.clone())).await.unwrap();
     assert_eq!(paused.stream_position.as_u64(), added_position.as_u64() + 1);
     assert_eq!(
         paused.state.state.as_ref().and_then(|value| value.as_known()),
         Some(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED)
     );
 
-    let resumed = CommandExecution::new(&store.event_store, &ResumeSchedule::new(command_id.clone()))
-        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
-        .with_task_runtime(TokioSnapshotTaskScheduler)
-        .execute()
-        .await
-        .unwrap();
+    let resumed = runtime.execute(&ResumeSchedule::new(command_id.clone())).await.unwrap();
     assert_eq!(resumed.stream_position.as_u64(), paused.stream_position.as_u64() + 1);
     assert_eq!(
         resumed.state.state.as_ref().and_then(|value| value.as_known()),
         Some(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED)
     );
 
-    let removed = CommandExecution::new(&store.event_store, &RemoveSchedule::new(command_id.clone()))
-        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
-        .with_task_runtime(TokioSnapshotTaskScheduler)
-        .execute()
-        .await
-        .unwrap();
+    let removed = runtime.execute(&RemoveSchedule::new(command_id.clone())).await.unwrap();
     assert_eq!(removed.stream_position.as_u64(), resumed.stream_position.as_u64() + 1);
     assert_eq!(
         removed.state.state.as_ref().and_then(|value| value.as_known()),
@@ -859,8 +838,8 @@ async fn persisted_command_snapshot_round_trips_and_survives_reopening() {
     let (_server, client) = nats_support::start().await;
     let store = connect_store(client.clone()).await.unwrap();
     let id = command_schedule_id("lifecycle");
-    let result = CommandExecution::new(&store.event_store, &base_schedule("lifecycle"))
-        .execute()
+    let result = DeciderRuntime::new(&store.event_store, Native)
+        .execute(&base_schedule("lifecycle"))
         .await
         .unwrap();
     let info = store.event_store.events_stream().get_info().await.unwrap();
@@ -905,6 +884,7 @@ async fn persisted_command_snapshot_round_trips_and_survives_reopening() {
 async fn queries_follow_occurrences_of_every_schedule_kind() {
     let (_server, client) = nats_support::start().await;
     let store = connect_store(client.clone()).await.unwrap();
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
     let now = "2026-06-19T11:55:00Z".parse::<DateTime<Utc>>().unwrap();
     let first = now + TimeDelta::minutes(5);
     let tomorrow = first + TimeDelta::days(1);
@@ -943,33 +923,24 @@ async fn queries_follow_occurrences_of_every_schedule_kind() {
             assert_eq!(listed, row);
             row
         };
-        CommandExecution::new(&store.event_store, &create)
-            .execute()
-            .await
-            .unwrap();
-        CommandExecution::new(&store.event_store, &arm).execute().await.unwrap();
+        runtime.execute(&create).await.unwrap();
+        runtime.execute(&arm).await.unwrap();
         let armed = get().await;
         assert_eq!(armed.next_occurrence_at, Some(first), "{name}");
         assert_eq!(armed.last_occurrence_at, None);
 
-        CommandExecution::new(&store.event_store, &PauseSchedule::new(id.clone()))
-            .execute()
-            .await
-            .unwrap();
+        runtime.execute(&PauseSchedule::new(id.clone())).await.unwrap();
         let paused = get().await;
         assert!(!paused.is_enabled());
         assert_eq!(paused.next_occurrence_at, None, "a paused {name} has no due time");
 
-        CommandExecution::new(&store.event_store, &ResumeSchedule::new(id.clone()))
-            .execute()
-            .await
-            .unwrap();
+        runtime.execute(&ResumeSchedule::new(id.clone())).await.unwrap();
         assert_eq!(get().await.next_occurrence_at, None);
-        CommandExecution::new(&store.event_store, &arm).execute().await.unwrap();
+        runtime.execute(&arm).await.unwrap();
         assert_eq!(get().await, armed);
 
-        CommandExecution::new(&store.event_store, &RecordScheduleOccurrence::new(id, first, first))
-            .execute()
+        runtime
+            .execute(&RecordScheduleOccurrence::new(id, first, first))
             .await
             .unwrap();
         let fired = get().await;
@@ -996,6 +967,7 @@ async fn queries_follow_occurrences_of_every_schedule_kind() {
 async fn owner_queries_reject_other_namespaces_and_misfiled_rows() {
     let (_server, client) = nats_support::start().await;
     let store = connect_store(client).await.unwrap();
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
     let bucket = &store.schedules_bucket;
     let owner = |id| {
         ScheduleOwner::from_principal(&CommandPrincipal::new(
@@ -1007,10 +979,7 @@ async fn owner_queries_reject_other_namespaces_and_misfiled_rows() {
     for namespace in [office, home] {
         let mut create = base_schedule("alpha");
         create.id = namespace.schedule_id(1);
-        CommandExecution::new(&store.event_store, &create)
-            .execute()
-            .await
-            .unwrap();
+        runtime.execute(&create).await.unwrap();
     }
     let foreign = home.schedule_id(1);
     let foreign_row = bucket.get(foreign.storage_key()).await.unwrap().unwrap();

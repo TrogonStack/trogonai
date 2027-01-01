@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use trogon_decider::Evolve;
-use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{DeciderRuntime, Native, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
@@ -97,8 +97,8 @@ async fn appends_and_replays_acquisition_events_through_jetstream() {
         .expect("open stores");
     let command = AcceptAcquisition::new("acquisition-stream".to_owned(), acquisition_ref(), acceptance())
         .expect("valid command");
-    CommandExecution::new(&stores.acquisition, &command)
-        .execute()
+    DeciderRuntime::new(&stores.acquisition, Native)
+        .execute(&command)
         .await
         .expect("append accepted");
 
@@ -156,8 +156,8 @@ async fn appends_and_replays_custody_events_through_jetstream() {
         },
     )
     .expect("valid command");
-    CommandExecution::new(&stores.custody, &command)
-        .execute()
+    DeciderRuntime::new(&stores.custody, Native)
+        .execute(&command)
         .await
         .expect("append claim");
 

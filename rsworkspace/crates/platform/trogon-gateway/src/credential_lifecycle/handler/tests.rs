@@ -505,7 +505,7 @@ fn credential_snapshots_are_due_after_32_events() {
 async fn invalid_snapshot_cannot_resume_a_pending_write() {
     let events = HandlerTestStreamStore::default();
     let request = RequestCredentialWrite::new(identity());
-    CommandExecution::new(&events, &request).execute().await.unwrap();
+    DeciderRuntime::new(&events, Native).execute(&request).await.unwrap();
     events.snapshots.lock().unwrap().insert(
         stream_id().to_string(),
         Snapshot::new(position(1), state_v1::CredentialStateSnapshot::default()),

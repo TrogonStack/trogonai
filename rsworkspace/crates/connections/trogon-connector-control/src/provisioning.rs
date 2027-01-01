@@ -8,7 +8,7 @@ use trogon_decider_nats::{
     JetStreamStore, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, EventData, EventDecode, EventEncode, EventIdentity, EventType, ReadFrom, ReadStreamRequest,
+    DeciderRuntime, EventData, EventDecode, EventEncode, EventIdentity, EventType, Native, ReadFrom, ReadStreamRequest,
     StreamRead,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef;
@@ -38,7 +38,7 @@ pub enum ProvisioningWrite {
 }
 
 #[derive(Clone)]
-pub(crate) struct ProvisioningStore(JetStreamStore<ProvisioningSubjects>);
+pub(crate) struct ProvisioningStore(DeciderRuntime<JetStreamStore<ProvisioningSubjects>, Native>);
 
 impl ProvisioningStore {
     pub(crate) fn new(
@@ -48,14 +48,13 @@ impl ProvisioningStore {
         prefix: &str,
     ) -> Result<Self, ResolveError> {
         let scope = SubjectScope::new(format!("{prefix}.provisioning").as_str())?;
-        Ok(Self(
-            JetStreamStore::builder(js, events, snapshots).with_subject_resolver(ProvisioningSubjects(scope)),
-        ))
+        let store = JetStreamStore::builder(js, events, snapshots).with_subject_resolver(ProvisioningSubjects(scope));
+        Ok(Self(DeciderRuntime::new(store, Native)))
     }
 
     pub(crate) async fn save(&self, intent: ProvisioningRef) -> Result<ProvisioningWrite, ProvisioningError> {
         let command = RecordProvisioning::try_from(intent)?;
-        match CommandExecution::new(&self.0, &command).execute().await {
+        match self.0.execute(&command).await {
             Ok(_) => Ok(ProvisioningWrite::Recorded),
             Err(error) => match self.load(command.stream_id()).await? {
                 Some(recorded) if recorded == command.0 => Ok(ProvisioningWrite::Existing),
@@ -68,6 +67,7 @@ impl ProvisioningStore {
     pub(crate) async fn load(&self, operation_id: &str) -> Result<Option<ProvisioningRef>, ProvisioningError> {
         let response = self
             .0
+            .store()
             .read_stream(ReadStreamRequest {
                 stream_id: operation_id,
                 from: ReadFrom::Beginning,

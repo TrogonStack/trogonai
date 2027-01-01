@@ -24,8 +24,8 @@ async fn runtime_recovers_a_stored_command_and_delivers_after_reopening() {
         schedule: Schedule::At { at },
         ..create_schedule(id.clone())
     };
-    CommandExecution::new(&store.event_store, &command)
-        .execute()
+    DeciderRuntime::new(&store.event_store, Native)
+        .execute(&command)
         .await
         .unwrap();
 
@@ -101,21 +101,16 @@ async fn runtime_keeps_completion_behind_a_pending_delivery_without_blocking_oth
         schedule: Schedule::At { at },
         ..create_schedule(id)
     };
-    CommandExecution::new(&store.event_store, &create_at(id.clone()))
-        .execute()
+    let commands = DeciderRuntime::new(&store.event_store, Native);
+    commands.execute(&create_at(id.clone())).await.unwrap();
+    commands
+        .execute(&crate::ScheduleNextOccurrence::new(id.clone(), at))
         .await
         .unwrap();
-    CommandExecution::new(&store.event_store, &crate::ScheduleNextOccurrence::new(id.clone(), at))
-        .execute()
+    let completion = commands
+        .execute(&crate::RecordScheduleOccurrence::new(id.clone(), at, at))
         .await
         .unwrap();
-    let completion = CommandExecution::new(
-        &store.event_store,
-        &crate::RecordScheduleOccurrence::new(id.clone(), at, at),
-    )
-    .execute()
-    .await
-    .unwrap();
     assert!(matches!(
         completion.events.as_slice().last().unwrap().event,
         Some(crate::ScheduleEventCase::ScheduleCompleted(_))
@@ -148,20 +143,14 @@ async fn runtime_keeps_completion_behind_a_pending_delivery_without_blocking_oth
     first.double_ack().await.unwrap();
     second.double_ack().await.unwrap();
     let other = test_schedule_id();
-    CommandExecution::new(&store.event_store, &create_at(other.clone()))
-        .execute()
-        .await
-        .unwrap();
+    commands.execute(&create_at(other.clone())).await.unwrap();
 
     // Interleave another subject before the independent schedule arms its first timer.
     let paused = CreateSchedule {
         status: ScheduleEventStatus::Paused,
         ..create_at(test_schedule_id())
     };
-    CommandExecution::new(&store.event_store, &paused)
-        .execute()
-        .await
-        .unwrap();
+    commands.execute(&paused).await.unwrap();
 
     // Simulate a crash after pulling OccurrenceRecorded, leaving Completed ready for the new worker.
     let runtime = ExecutionRuntime::provision(client, &store).await.unwrap();
@@ -201,14 +190,9 @@ async fn runtime_settles_schedules_removed_before_it_processed_them() {
     let context = jetstream::new(client.clone());
     let store = crate::connect_store(client.clone()).await.unwrap();
     let id = test_schedule_id();
-    CommandExecution::new(&store.event_store, &create_schedule(id.clone()))
-        .execute()
-        .await
-        .unwrap();
-    let removed = CommandExecution::new(&store.event_store, &crate::RemoveSchedule::new(id.clone()))
-        .execute()
-        .await
-        .unwrap();
+    let commands = DeciderRuntime::new(&store.event_store, Native);
+    commands.execute(&create_schedule(id.clone())).await.unwrap();
+    let removed = commands.execute(&crate::RemoveSchedule::new(id.clone())).await.unwrap();
 
     let runtime = ExecutionRuntime::provision(client, &store).await.unwrap();
     let checkpoints = ScheduleCheckpointStore::new(key_value(&context, SCHEDULE_STATE_BUCKET).await);

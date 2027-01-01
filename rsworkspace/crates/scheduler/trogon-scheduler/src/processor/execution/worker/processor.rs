@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use tracing::Instrument;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, DecisionError, StreamAppend, StreamEvent, StreamRead,
+    CommandError, CommandId, DeciderRuntime, DecisionError, Native, StreamAppend, StreamEvent, StreamRead,
 };
 
 use crate::commands::domain::{Delivery, MessageContent, Schedule, ScheduleHeaders, ScheduleId, ScheduleMessage};
@@ -576,9 +576,9 @@ where
         command_id: CommandId,
     ) -> Result<(), RetryableError> {
         let command = ScheduleNextOccurrence::new(schedule_id.clone(), now).activated_at(activated_at);
-        match CommandExecution::new(&self.event_store, &command)
+        match DeciderRuntime::new(&self.event_store, Native)
+            .execute(&command)
             .with_command_id(command_id)
-            .execute()
             .await
         {
             // A later removal in the stream purges the timer.

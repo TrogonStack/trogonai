@@ -25,7 +25,7 @@ async fn interval_slots_missed_during_broker_restart_arrive_in_order() {
             catchup_window: Some(CatchupWindow::new(Duration::ZERO).unwrap()),
             ..create_schedule(id.clone())
         };
-        CommandExecution::new(&store, &command).execute().await.unwrap();
+        DeciderRuntime::new(&store, Native).execute(&command).await.unwrap();
         for index in 0..2 {
             let history = store
                 .read_stream(ReadStreamRequest {

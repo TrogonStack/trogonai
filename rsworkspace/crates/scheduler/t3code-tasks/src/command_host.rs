@@ -22,9 +22,9 @@ use trogon_decider_nats_server::{
     CommandEndpoint, CommandEndpointError, CommandRequest, FaultClass, SubjectPrefix, TenantPosition, status,
 };
 use trogon_decider_runtime::{
-    AdmissionError, AppendFailure, AuthorizationDeniedError, CommandAuthorizer, CommandError, CommandExecution,
-    CommandId, CommandPrincipal, ConflictRetryLimit, Decider, DecisionError, EventEncode, EventId, EventType, Headers,
-    SnapshotCadence, Snapshots, StoreError, StreamAppend, StreamPosition, TokioSnapshotTaskScheduler,
+    AdmissionError, AppendFailure, AuthorizationDeniedError, CommandAuthorizer, CommandError, CommandId,
+    CommandPrincipal, ConflictRetryLimit, Decider, DeciderRuntime, DecisionError, EventEncode, EventId, EventType,
+    Headers, Native, SnapshotCadence, Snapshots, StoreError, StreamAppend, StreamPosition, TokioSnapshotTaskScheduler,
 };
 use trogonai_base_proto::google::rpc::Status;
 use trogonai_base_proto::trogonai::decider::v1::{DecideResponse, DecidedEvent};
@@ -386,20 +386,19 @@ impl Handler {
         metadata
             .insert(FINGERPRINT_HEADER.parse().map_err(internal)?, &digest)
             .map_err(internal)?;
-        let mut execution = CommandExecution::new(&self.store, command)
+        let runtime = DeciderRuntime::new(&self.store, Native)
             .with_snapshot(Snapshots::new(&self.tasks, SnapshotCadence::Never))
             .with_task_runtime(TokioSnapshotTaskScheduler)
-            .with_principal(principal)
             .with_authorizer(OwnerOnly)
+            .with_conflict_retry(conflict_retries());
+        let result = match runtime
+            .execute(command)
+            .with_principal(principal)
             .with_expected_revision(input.expected_revision())
             .with_headers(metadata)
-            .with_command_id(command_id);
-        if input.expected_revision().is_none()
-            && let Some(limit) = conflict_retries()
+            .with_command_id(command_id)
+            .await
         {
-            execution = execution.with_conflict_retry(limit);
-        }
-        let result = match execution.execute().await {
             Ok(result) => result,
             // A concurrent retry may have committed between the check and the decision.
             Err(error) => {

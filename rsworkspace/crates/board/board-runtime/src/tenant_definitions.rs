@@ -1,7 +1,7 @@
 use crate::{
     Store,
     access::{AccessError, Caller},
-    snapshot::SNAPSHOT_CADENCE,
+    snapshot::tenant_runtime,
 };
 use anyhow::{Result, ensure};
 use async_nats::jetstream::stream::RawMessageErrorKind;
@@ -18,10 +18,7 @@ use trogon_decider_nats::{
     JetStreamStore, SnapshotStoreError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, read_snapshot, record_stream_message, subject_current_position,
 };
-use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure, Headers,
-    Snapshots, TokioSnapshotTaskScheduler,
-};
+use trogon_decider_runtime::{CommandError, DecisionError, Headers};
 use trogonai_board_coordination_proto::tenants::{TenantDefinitionsEventCase, v1};
 
 mod constants;
@@ -110,13 +107,10 @@ impl Store {
         let store = self.tenant_decider_store()?;
         let command = InitializeTenantDefinitions;
         let result = Box::pin(
-            CommandExecution::new(&store, &command)
+            tenant_runtime(&store)
+                .execute(&command)
                 .with_headers(Headers::from_entries([("actor", actor)])?)
-                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
-                .with_task_runtime(TokioSnapshotTaskScheduler)
-                .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute(),
+                .into_future(),
         )
         .await;
         match result {
@@ -219,13 +213,10 @@ impl Store {
             definition,
         };
         let result = Box::pin(
-            CommandExecution::new(&store, &command)
+            tenant_runtime(&store)
+                .execute(&command)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
-                .with_task_runtime(TokioSnapshotTaskScheduler)
-                .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute(),
+                .into_future(),
         )
         .await;
         match result {

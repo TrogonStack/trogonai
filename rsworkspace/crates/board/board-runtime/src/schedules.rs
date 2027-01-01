@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, Headers, ReadFrom, ReadStreamRequest,
+    CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Headers, Native, ReadFrom, ReadStreamRequest,
     StoreError, StreamRead,
 };
 use trogon_nats::jetstream::ReadConsumer;
@@ -112,7 +112,13 @@ impl Schedules {
 
     async fn retire(&self, board: &str, id: &str, due: u64) -> Result<()> {
         let command = RemoveSchedule::new(timer_id(board, id, due));
-        match Box::pin(CommandExecution::new(&self.timers.event_store, &command).execute()).await {
+        match Box::pin(
+            DeciderRuntime::new(&self.timers.event_store, Native)
+                .execute(&command)
+                .into_future(),
+        )
+        .await
+        {
             Ok(_)
             | Err(CommandError::Decision(
                 DecisionError::Rejected(RemoveScheduleError::ScheduleNotFound { .. })
@@ -173,8 +179,15 @@ impl Schedules {
             _ => ScheduleError::Inactive,
         };
         let cmd = ScheduleCommand::new(id.into(), event)?;
-        let execution = CommandExecution::new(&adapter, &cmd).with_headers(Headers::from_entries([("actor", actor)])?);
-        match Box::pin(execution.execute()).await {
+        let runtime = DeciderRuntime::new(&adapter, Native);
+        match Box::pin(
+            runtime
+                .execute(&cmd)
+                .with_headers(Headers::from_entries([("actor", actor)])?)
+                .into_future(),
+        )
+        .await
+        {
             Ok(written) => written.state.into_view().context("missing schedule after write"),
             Err(CommandError::Decision(DecisionError::Terminal { .. })) => Err(terminal.into()),
             Err(error) => Err(error.into()),
@@ -210,7 +223,13 @@ impl Schedules {
                 ..Default::default()
             },
         };
-        match Box::pin(CommandExecution::new(&self.timers.event_store, &create).execute()).await {
+        match Box::pin(
+            DeciderRuntime::new(&self.timers.event_store, Native)
+                .execute(&create)
+                .into_future(),
+        )
+        .await
+        {
             Ok(_)
             | Err(
                 CommandError::Decision(
@@ -947,10 +966,11 @@ impl Schedules {
         let adapter = self.store.aggregate(board, Family::Schedule)?;
         let cmd = ScheduleCommand::new(id.into(), event)?;
         let result = Box::pin(
-            CommandExecution::new(&adapter, &cmd)
-                .with_headers(Headers::from_entries([("actor", actor)])?)
+            DeciderRuntime::new(&adapter, Native)
                 .with_conflict_retry(ConflictRetryLimit::try_new(SCHEDULE_RETRIES)?)
-                .execute(),
+                .execute(&cmd)
+                .with_headers(Headers::from_entries([("actor", actor)])?)
+                .into_future(),
         )
         .await;
         match result {

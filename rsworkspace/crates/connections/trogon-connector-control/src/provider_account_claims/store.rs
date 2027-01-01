@@ -5,7 +5,7 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, DecisionError, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    CommandError, CommandId, DeciderRuntime, DecisionError, Native, ReadFrom, ReadStreamRequest, ReadStreamResponse,
     StoreError, StreamEvent, StreamPosition, StreamRead, VerificationError, verify_recorded_event,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
@@ -114,7 +114,7 @@ impl StreamSubjectResolver<str> for ProviderAccountClaimSubjects {
 
 #[derive(Clone)]
 pub struct ProviderAccountClaimStore {
-    inner: JetStreamStore<ProviderAccountClaimSubjects>,
+    runtime: DeciderRuntime<JetStreamStore<ProviderAccountClaimSubjects>, Native>,
     project_id: String,
 }
 
@@ -134,7 +134,10 @@ impl ProviderAccountClaimStore {
         }
         let project_id = subjects.project_id.clone();
         Ok(Self {
-            inner: JetStreamStore::builder(js, events, snapshots).with_subject_resolver(subjects),
+            runtime: DeciderRuntime::new(
+                JetStreamStore::builder(js, events, snapshots).with_subject_resolver(subjects),
+                Native,
+            ),
             project_id,
         })
     }
@@ -192,11 +195,7 @@ impl ProviderAccountClaimStore {
         if let Some(revision) = self.recover_command(claim_id, command_id, command, None).await? {
             return Ok(revision);
         }
-        match CommandExecution::new(&self.inner, command)
-            .with_command_id(scoped_command_id)
-            .execute()
-            .await
-        {
+        match self.runtime.execute(command).with_command_id(scoped_command_id).await {
             Ok(result) => Ok(result.stream_position.as_u64()),
             Err(error) => {
                 if let Some(revision) = self.recover_command(claim_id, command_id, command, None).await? {
@@ -229,11 +228,7 @@ impl ProviderAccountClaimStore {
         if let Some(revision) = self.recover_command(claim_id, command_id, command, None).await? {
             return Ok(revision);
         }
-        match CommandExecution::new(&self.inner, command)
-            .with_command_id(scoped_command_id)
-            .execute()
-            .await
-        {
+        match self.runtime.execute(command).with_command_id(scoped_command_id).await {
             Ok(result) => Ok(result.stream_position.as_u64()),
             Err(error) => {
                 if let Some(revision) = self.recover_command(claim_id, command_id, command, None).await? {
@@ -272,10 +267,11 @@ impl ProviderAccountClaimStore {
         {
             return Ok(revision);
         }
-        match CommandExecution::new(&self.inner, command)
+        match self
+            .runtime
+            .execute(command)
             .with_command_id(scoped_command_id)
             .with_expected_revision(Some(expected))
-            .execute()
             .await
         {
             Ok(result) => Ok(result.stream_position.as_u64()),
@@ -349,10 +345,11 @@ impl ProviderAccountClaimStore {
         {
             return Ok(revision);
         }
-        match CommandExecution::new(&self.inner, command)
+        match self
+            .runtime
+            .execute(command)
             .with_command_id(scoped_command_id)
             .with_expected_revision(Some(expected))
-            .execute()
             .await
         {
             Ok(result) => Ok(result.stream_position.as_u64()),
@@ -449,7 +446,8 @@ impl ProviderAccountClaimStore {
     }
 
     async fn read_history(&self, claim_id: &str) -> Result<ReadStreamResponse, ProviderAccountClaimStoreError> {
-        self.inner
+        self.runtime
+            .store()
             .read_stream(ReadStreamRequest {
                 stream_id: claim_id,
                 from: ReadFrom::Beginning,

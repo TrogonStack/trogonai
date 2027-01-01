@@ -1,6 +1,6 @@
 use super::*;
 use chrono::{SubsecRound, TimeDelta, Utc};
-use trogon_decider_runtime::CommandExecution;
+use trogon_decider_runtime::{DeciderRuntime, Native};
 use trogon_scheduler::query_host::{ScheduleQueryHost, ScheduleReadModel};
 use trogon_scheduler::{PauseSchedule, RecordScheduleOccurrence, ScheduleNextOccurrence, Store};
 #[cfg(feature = "postgres")]
@@ -144,17 +144,15 @@ async fn owners_see_projected_times_and_no_foreign_schedules(backend: Backend) {
     // Postgres keeps timestamps to the microsecond.
     let start = Utc::now().trunc_subsecs(6);
     let last = start + TimeDelta::minutes(1);
-    CommandExecution::new(&store.event_store, &ScheduleNextOccurrence::new(alice.clone(), start))
-        .execute()
+    let runtime = DeciderRuntime::new(&store.event_store, Native);
+    runtime
+        .execute(&ScheduleNextOccurrence::new(alice.clone(), start))
         .await
         .unwrap();
-    CommandExecution::new(
-        &store.event_store,
-        &RecordScheduleOccurrence::new(alice.clone(), last, last),
-    )
-    .execute()
-    .await
-    .unwrap();
+    runtime
+        .execute(&RecordScheduleOccurrence::new(alice.clone(), last, last))
+        .await
+        .unwrap();
 
     backend.settle(&client).await;
 
@@ -212,10 +210,7 @@ async fn owners_see_projected_times_and_no_foreign_schedules(backend: Backend) {
         Code::UNAUTHENTICATED,
     );
 
-    CommandExecution::new(&store.event_store, &PauseSchedule::new(alice.clone()))
-        .execute()
-        .await
-        .unwrap();
+    runtime.execute(&PauseSchedule::new(alice.clone())).await.unwrap();
     backend.settle(&client).await;
     let reply = get(&client, alice.to_string()).await;
     let paused = GetScheduleResponse::decode_from_slice(&reply.payload).unwrap();

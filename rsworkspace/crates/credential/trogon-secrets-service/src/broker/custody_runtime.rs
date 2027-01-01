@@ -7,7 +7,7 @@
 //! material.
 
 use buffa::MessageField;
-use trogon_decider_runtime::{CommandExecution, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead};
+use trogon_decider_runtime::{DeciderRuntime, Evolve, Native, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead};
 use trogonai_credential_broker_proto::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationReceipt, CustodyOperationRef, CustodyRequestFailure, LiveCustodyResult,
 };
@@ -26,7 +26,7 @@ use super::store::{CustodyStore, custody_stream_id};
 
 /// The custody operation runtime.
 pub struct CustodyRuntime<S, A, M, K> {
-    store: S,
+    commands: DeciderRuntime<S, Native>,
     admission: A,
     material: M,
     key_policy: K,
@@ -36,7 +36,7 @@ impl<S, A, M, K> CustodyRuntime<S, A, M, K> {
     /// Wires the custody runtime to its ports.
     pub fn new(store: S, admission: A, material: M, key_policy: K) -> Self {
         Self {
-            store,
+            commands: DeciderRuntime::new(store, Native),
             admission,
             material,
             key_policy,
@@ -81,7 +81,7 @@ where
             context.correlation_id.clone(),
         )
         .map_err(|_| CustodyRuntimeError::InvalidOperation)?;
-        if CommandExecution::new(&self.store, &claim).execute().await.is_err() {
+        if self.commands.execute(&claim).await.is_err() {
             return match self.load(&stream_id).await? {
                 Some(state) if state.operation_ref() == Some(&context.operation) => {
                     Ok(CustodyDispatchOutcome::Receipt(receipt_of(&state)?))
@@ -176,7 +176,7 @@ where
                     operation: context.operation.clone(),
                     access_metadata: outcome.access_metadata.clone(),
                 };
-                let _ = CommandExecution::new(&self.store, &succeeded).execute().await;
+                let _ = self.commands.execute(&succeeded).await;
                 return Ok(CustodyDispatchOutcome::Receipt(self.receipt_now(&stream_id).await?));
             }
             Err(_) => {
@@ -190,7 +190,7 @@ where
             operation: context.operation.clone(),
             access_metadata: outcome.access_metadata.clone(),
         };
-        if CommandExecution::new(&self.store, &succeeded).execute().await.is_err() {
+        if self.commands.execute(&succeeded).await.is_err() {
             return Ok(CustodyDispatchOutcome::Receipt(self.receipt_now(&stream_id).await?));
         }
         Ok(CustodyDispatchOutcome::Acquired(LiveCustodyResult {
@@ -220,7 +220,7 @@ where
         operation: &CustodyOperationRef,
         refresh: CredentialRefreshRef,
     ) -> Result<(), CustodyRuntimeError> {
-        write_refresh_link(&self.store, operation, refresh).await
+        write_refresh_link(&self.commands, operation, refresh).await
     }
 
     /// Reserves a provider exchange that can spend an assertion or rotate
@@ -229,11 +229,11 @@ where
         &self,
         operation: &CustodyOperationRef,
     ) -> Result<(), CustodyRuntimeError> {
-        write_exchange_reservation(&self.store, operation).await
+        write_exchange_reservation(&self.commands, operation).await
     }
 
     async fn load(&self, stream_id: &str) -> Result<Option<CustodyOperationState>, CustodyRuntimeError> {
-        read_custody(&self.store, stream_id).await
+        read_custody(self.commands.store(), stream_id).await
     }
 
     async fn fail(
@@ -247,7 +247,7 @@ where
             operation: operation.clone(),
             failure: acquisition_failure(reason),
         };
-        let _ = CommandExecution::new(&self.store, &command).execute().await;
+        let _ = self.commands.execute(&command).await;
         self.receipt_now(stream_id).await
     }
 
@@ -260,7 +260,7 @@ where
             stream_id: stream_id.to_owned(),
             operation: operation.clone(),
         };
-        let _ = CommandExecution::new(&self.store, &command).execute().await;
+        let _ = self.commands.execute(&command).await;
         Ok(())
     }
 
@@ -301,16 +301,16 @@ impl CustodyOperationWriter for CustodyStore {
         operation: &CustodyOperationRef,
         refresh: CredentialRefreshRef,
     ) -> Result<(), Self::Error> {
-        write_refresh_link(self, operation, refresh).await
+        write_refresh_link(&DeciderRuntime::new(self, Native), operation, refresh).await
     }
 
     async fn reserve_consumptive_exchange(&self, operation: &CustodyOperationRef) -> Result<(), Self::Error> {
-        write_exchange_reservation(self, operation).await
+        write_exchange_reservation(&DeciderRuntime::new(self, Native), operation).await
     }
 }
 
 async fn write_refresh_link<S>(
-    store: &S,
+    commands: &DeciderRuntime<S, Native>,
     operation: &CustodyOperationRef,
     refresh: CredentialRefreshRef,
 ) -> Result<(), CustodyRuntimeError>
@@ -323,14 +323,17 @@ where
         refresh,
     )
     .map_err(|_| CustodyRuntimeError::InvalidOperation)?;
-    CommandExecution::new(store, &command)
-        .execute()
+    commands
+        .execute(&command)
         .await
         .map_err(|_| CustodyRuntimeError::Store)?;
     Ok(())
 }
 
-async fn write_exchange_reservation<S>(store: &S, operation: &CustodyOperationRef) -> Result<(), CustodyRuntimeError>
+async fn write_exchange_reservation<S>(
+    commands: &DeciderRuntime<S, Native>,
+    operation: &CustodyOperationRef,
+) -> Result<(), CustodyRuntimeError>
 where
     S: StreamRead<str> + StreamAppend<str>,
 {
@@ -338,8 +341,8 @@ where
         stream_id: custody_stream_id(operation).map_err(|_| CustodyRuntimeError::InvalidOperation)?,
         operation: operation.clone(),
     };
-    CommandExecution::new(store, &command)
-        .execute()
+    commands
+        .execute(&command)
         .await
         .map_err(|_| CustodyRuntimeError::Store)?;
     Ok(())

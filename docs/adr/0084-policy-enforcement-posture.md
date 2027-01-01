@@ -49,9 +49,8 @@ exist (`tier1_declarative/loader.rs:72-79`). The other half is open:
   `NoopTier1DeclarativeGate` returns the same `Allow { rule: None }`
   (`evaluator.rs:83-86`), and the dispatcher does not tell the operator which
   layers are enforcing.
-- **The decider host admits by default.** `CommandExecution` defaults to
-  `WithoutAuthorization`
-  (`rsworkspace/crates/decider/trogon-decider-runtime/src/execution.rs:1249`).
+- **The decider host admits by default.** `DeciderRuntime` defaults to
+  `WithoutAuthorization`.
   [ADR#0082](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md)
   Decision 2 closed the absent-authorizer case in the NATS host by making
   `AdmitAnyPrincipal` its default

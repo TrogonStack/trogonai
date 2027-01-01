@@ -26,12 +26,12 @@ use trogon_decider_nats::{
     ensure_bucket, ensure_stream,
 };
 use trogon_decider_runtime::{
-    CommandAuthorizer, CommandPrincipal, ConcurrencyAdmission, DrainableSnapshotTaskScheduler, ReplayLimit,
-    SnapshotCadence, SnapshotTaskScheduler as _,
+    CommandAuthorizer, CommandPrincipal, ConcurrencyAdmission, DeciderRuntime, DrainableSnapshotTaskScheduler,
+    ReplayLimit, SnapshotCadence, SnapshotTaskScheduler as _,
 };
 use trogon_decider_wasm_runtime::{
-    CommandType, DeciderRegistry, DeciderRegistryHandle, LoadWasmDeciderError, ModuleName, RegisterModuleError,
-    WasmCommandExecution, WasmDeciderEngine, WasmDeciderModule, WasmEngineConfig, WasmEngineError,
+    CommandType, DeciderRegistry, DeciderRegistryHandle, LoadWasmDeciderError, ModuleName, RegisterModuleError, Wasm,
+    WasmDeciderEngine, WasmDeciderModule, WasmEngineConfig, WasmEngineError, WithSnapshotStore,
 };
 use trogon_decider_wit::host::CommandEnvelope;
 
@@ -280,17 +280,20 @@ impl DeciderHost {
             Ok(headers) => headers,
             Err(error) => return CommandReply::internal(&error),
         };
-        let execution = WasmCommandExecution::new(&routed.module, store, routed.request.command())
-            .with_headers(headers)
-            .with_snapshot_store(store, &self.snapshots, self.snapshot_cadence)
-            .with_expected_revision(routed.request.expected_revision())
+        let runtime = DeciderRuntime::new(store, Wasm::new(routed.module.as_ref()))
+            .with_snapshot(WithSnapshotStore::new(store, &self.snapshots, self.snapshot_cadence))
             .with_replay_limit(self.replay_limit)
-            .with_command_id(routed.request.command_id())
             .with_admission(&self.admission)
-            .with_principal(routed.principal)
             .with_authorizer(&*self.authorizer);
 
-        match execution.execute().await {
+        match runtime
+            .execute(routed.request.command())
+            .with_headers(headers)
+            .with_expected_revision(routed.request.expected_revision())
+            .with_command_id(routed.request.command_id())
+            .with_principal(routed.principal)
+            .await
+        {
             Ok(result) => CommandReply::decided(result),
             Err(error) => CommandReply::from_command_error(routed.module.name(), &error),
         }

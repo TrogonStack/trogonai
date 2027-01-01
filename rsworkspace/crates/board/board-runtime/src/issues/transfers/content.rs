@@ -10,7 +10,7 @@ mod lifecycle;
 use crate::Family;
 use board_domain::artifact::{ArtifactError, fence::ChangeTransferFence};
 use std::collections::BTreeSet;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native};
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::stream::{LastRawMessageErrorKind, RawMessageErrorKind};
@@ -391,9 +391,9 @@ impl Store {
     ) -> Result<()> {
         let aggregate = self.aggregate(board, Family::TransferArtifacts)?;
         let command = ChangeTransferFence::new(issue, transfer, "transfer", release);
-        match CommandExecution::new(&aggregate, &command)
+        match DeciderRuntime::new(&aggregate, Native)
             .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
-            .execute()
+            .execute(&command)
             .await
         {
             Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(ArtifactError::AlreadyFenced))) => Ok(()),

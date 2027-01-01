@@ -8,7 +8,7 @@ use buffa::Message;
 use sha2::{Digest, Sha256};
 use trogon_decider::Evolve;
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, ReadFrom, ReadStreamRequest, StreamRead,
+    CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Native, ReadFrom, ReadStreamRequest, StreamRead,
 };
 use trogonai_board_issues_proto::v1::TransferProcessEvent;
 use trogonai_board_issues_proto::v1::{TransferEffectConfirmed, TransferSourceAdmission, TransferStep};
@@ -60,9 +60,9 @@ impl Store {
             channel: &lock.issue.data.channel,
             is_author: caller.actor() == lock.issue.author,
         };
-        let outcome = match CommandExecution::new(&aggregate, &command)
+        let outcome = match DeciderRuntime::new(&aggregate, Native)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-            .execute()
+            .execute(&command)
             .await
         {
             Ok(committed) => {
@@ -126,9 +126,9 @@ impl Store {
         command: &RecordTransferProgress<'_>,
     ) -> Result<bool> {
         let aggregate = self.aggregate(board, Family::IssueTransfer)?;
-        match CommandExecution::new(&aggregate, command)
+        match DeciderRuntime::new(&aggregate, Native)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-            .execute()
+            .execute(command)
             .await
         {
             Ok(_) => Ok(true),

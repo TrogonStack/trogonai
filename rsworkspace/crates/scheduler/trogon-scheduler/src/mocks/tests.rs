@@ -1,7 +1,7 @@
 use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_MESSAGE_ID};
 use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, append_stream};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, DecisionError, ImmediateSnapshotTaskScheduler, SnapshotTypeName, Snapshots,
+    CommandError, DeciderRuntime, DecisionError, ImmediateSnapshotTaskScheduler, Native, SnapshotTypeName, Snapshots,
     StoreError,
 };
 use trogon_nats::jetstream::mocks::MockJetStreamPublishMessage;
@@ -83,8 +83,9 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
         .unwrap();
     assert_eq!(seeded, expected_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c12"));
 
-    CommandExecution::new(&store, &command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11"))
-        .execute()
+    let runtime = DeciderRuntime::new(&store, Native);
+    runtime
+        .execute(&command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11"))
         .await
         .unwrap();
     let alpha = store
@@ -96,15 +97,15 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
         .unwrap();
     assert_eq!(alpha, expected_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11"));
 
-    CommandExecution::new(
-        &store,
-        &PauseSchedule::new(command_schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c11")),
-    )
-    .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
-    .with_task_runtime(ImmediateSnapshotTaskScheduler)
-    .execute()
-    .await
-    .unwrap();
+    let snapshotted = DeciderRuntime::new(&store, Native)
+        .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
+        .with_task_runtime(ImmediateSnapshotTaskScheduler);
+    snapshotted
+        .execute(&PauseSchedule::new(command_schedule_id(
+            "0198fa2f6d0a7b1a8cf9f762e73a1c11",
+        )))
+        .await
+        .unwrap();
     assert_eq!(
         store
             .get_schedule(GetSchedule::new(
@@ -120,15 +121,12 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
     let listed = store.list_schedules(ListSchedules).await.unwrap();
     assert_eq!(listed.len(), 2);
 
-    CommandExecution::new(
-        &store,
-        &RemoveSchedule::new(command_schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c11")),
-    )
-    .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
-    .with_task_runtime(ImmediateSnapshotTaskScheduler)
-    .execute()
-    .await
-    .unwrap();
+    snapshotted
+        .execute(&RemoveSchedule::new(command_schedule_id(
+            "0198fa2f6d0a7b1a8cf9f762e73a1c11",
+        )))
+        .await
+        .unwrap();
     assert!(
         store
             .get_schedule(GetSchedule::new(
@@ -139,8 +137,8 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
             .is_none()
     );
 
-    let deleted_error = CommandExecution::new(&store, &command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11"))
-        .execute()
+    let deleted_error = runtime
+        .execute(&command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11"))
         .await
         .unwrap_err();
     assert!(matches!(
@@ -162,19 +160,19 @@ async fn mock_scheduler_store_rejects_invalid_specs_and_state_errors() {
         command_domain::SamplingSubjectError::Invalid { .. }
     ));
 
-    CommandExecution::new(&store, &command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11"))
-        .execute()
+    DeciderRuntime::new(&store, Native)
+        .execute(&command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11"))
         .await
         .unwrap();
-    let same_state_error = CommandExecution::new(
-        &store,
-        &ResumeSchedule::new(command_schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c11")),
-    )
-    .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
-    .with_task_runtime(ImmediateSnapshotTaskScheduler)
-    .execute()
-    .await
-    .unwrap_err();
+    let runtime = DeciderRuntime::new(&store, Native)
+        .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
+        .with_task_runtime(ImmediateSnapshotTaskScheduler);
+    let same_state_error = runtime
+        .execute(&ResumeSchedule::new(command_schedule_id(
+            "0198fa2f6d0a7b1a8cf9f762e73a1c11",
+        )))
+        .await
+        .unwrap_err();
     assert!(matches!(
         same_state_error,
         CommandError::Decision(DecisionError::Rejected(
@@ -182,15 +180,12 @@ async fn mock_scheduler_store_rejects_invalid_specs_and_state_errors() {
         ))
     ));
 
-    let missing_error = CommandExecution::new(
-        &store,
-        &PauseSchedule::new(command_schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c14")),
-    )
-    .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
-    .with_task_runtime(ImmediateSnapshotTaskScheduler)
-    .execute()
-    .await
-    .unwrap_err();
+    let missing_error = runtime
+        .execute(&PauseSchedule::new(command_schedule_id(
+            "0198fa2f6d0a7b1a8cf9f762e73a1c14",
+        )))
+        .await
+        .unwrap_err();
     assert!(matches!(
         missing_error,
         CommandError::Decision(DecisionError::Rejected(
@@ -645,38 +640,25 @@ async fn snapshot_failures_preserve_their_sources_without_persisting_partial_sta
 async fn lifecycle_commands_share_the_scheduler_snapshot_cadence() {
     let store = MockSchedulerStore::new();
     let create = command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c35");
-    CommandExecution::new(&store, &create).execute().await.unwrap();
+    DeciderRuntime::new(&store, Native).execute(&create).await.unwrap();
 
     let pause = PauseSchedule::new(create.id.clone());
     let resume = ResumeSchedule::new(create.id.clone());
-    let snapshots = || Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE);
+    let runtime = DeciderRuntime::new(&store, Native)
+        .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
+        .with_task_runtime(ImmediateSnapshotTaskScheduler);
     let read = || {
         store
             .read_command_snapshot::<crate::state_v1::State>(&create.id.to_string())
             .unwrap()
     };
     for _ in 0..15 {
-        CommandExecution::new(&store, &pause)
-            .with_snapshot(snapshots())
-            .with_task_runtime(ImmediateSnapshotTaskScheduler)
-            .execute()
-            .await
-            .unwrap();
-        CommandExecution::new(&store, &resume)
-            .with_snapshot(snapshots())
-            .with_task_runtime(ImmediateSnapshotTaskScheduler)
-            .execute()
-            .await
-            .unwrap();
+        runtime.execute(&pause).await.unwrap();
+        runtime.execute(&resume).await.unwrap();
     }
     assert!(read().is_none());
 
-    let paused = CommandExecution::new(&store, &pause)
-        .with_snapshot(snapshots())
-        .with_task_runtime(ImmediateSnapshotTaskScheduler)
-        .execute()
-        .await
-        .unwrap();
+    let paused = runtime.execute(&pause).await.unwrap();
     let snapshot = read().unwrap();
     assert_eq!(snapshot.position, position(32));
     assert_eq!(&snapshot.payload, paused.state.as_ref());
@@ -783,12 +765,10 @@ async fn resume_marshals_one_event_at_the_observed_stream_position() {
     let raw = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c11";
     let mut create = command_base_schedule(raw);
     create.status = command_domain::ScheduleEventStatus::Paused;
-    CommandExecution::new(&probe, &create).execute().await.unwrap();
+    let runtime = DeciderRuntime::new(&probe, Native);
+    runtime.execute(&create).await.unwrap();
 
-    CommandExecution::new(&probe, &ResumeSchedule::new(create.id.clone()))
-        .execute()
-        .await
-        .unwrap();
+    runtime.execute(&ResumeSchedule::new(create.id.clone())).await.unwrap();
 
     let requests = probe.requests.into_inner().unwrap();
     assert_eq!(requests.len(), 2);
@@ -828,16 +808,14 @@ async fn resume_marshals_one_event_at_the_observed_stream_position() {
 async fn deleted_resume_never_reaches_the_append_boundary() {
     let probe = ResumeAppendProbe::default();
     let create = command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11");
-    let created = CommandExecution::new(&probe.store, &create).execute().await.unwrap();
+    let runtime = DeciderRuntime::new(&probe.store, Native);
+    let created = runtime.execute(&create).await.unwrap();
     assert_eq!(created.terminal_reason, None);
-    let removed = CommandExecution::new(&probe.store, &RemoveSchedule::new(create.id.clone()))
-        .execute()
-        .await
-        .unwrap();
+    let removed = runtime.execute(&RemoveSchedule::new(create.id.clone())).await.unwrap();
     assert_eq!(removed.terminal_reason, Some(crate::ScheduleTerminalReason::Removed));
 
-    let result = CommandExecution::new(&probe, &ResumeSchedule::new(create.id.clone()))
-        .execute()
+    let result = DeciderRuntime::new(&probe, Native)
+        .execute(&ResumeSchedule::new(create.id.clone()))
         .await;
     assert!(matches!(
         result,

@@ -7,8 +7,9 @@
 //! goes to the live stream the winner already moved.
 
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError,
-    InMemoryStore, ReadStreamRequest, ReadStreamResponse, StoreError, StreamAppend, StreamAppendError, StreamRead,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, DeciderRuntime, DecisionError,
+    InMemoryStore, Native, ReadStreamRequest, ReadStreamResponse, StoreError, StreamAppend, StreamAppendError,
+    StreamRead,
 };
 
 use super::super::domain::AbandonmentCause;
@@ -71,11 +72,12 @@ fn abandon_after_deadline() -> AbandonFileImportAttempt {
 /// A store holding a requested import whose first attempt started.
 async fn started_import() -> InMemoryStore {
     let store = InMemoryStore::new();
-    CommandExecution::new(&store, &import_file("board:thread-1", "connection-a"))
-        .execute()
+    let runtime = DeciderRuntime::new(&store, Native);
+    runtime
+        .execute(&import_file("board:thread-1", "connection-a"))
         .await
         .unwrap();
-    CommandExecution::new(&store, &start()).execute().await.unwrap();
+    runtime.execute(&start()).await.unwrap();
     store
 }
 
@@ -84,14 +86,15 @@ async fn sweeper_deciding_on_the_workers_read_position_conflicts() {
     let live = started_import().await;
     let frozen = started_import().await;
 
-    CommandExecution::new(&live, &record_stored(1)).execute().await.unwrap();
+    let runtime = DeciderRuntime::new(&live, Native);
+    runtime.execute(&record_stored(1)).await.unwrap();
 
     let stale = StaleRead {
         frozen: &frozen,
         live: &live,
     };
-    let error = CommandExecution::new(&stale, &abandon_after_deadline())
-        .execute()
+    let error = DeciderRuntime::new(&stale, Native)
+        .execute(&abandon_after_deadline())
         .await
         .unwrap_err();
     assert!(
@@ -102,10 +105,7 @@ async fn sweeper_deciding_on_the_workers_read_position_conflicts() {
         "unexpected error: {error:?}"
     );
 
-    let error = CommandExecution::new(&live, &abandon_after_deadline())
-        .execute()
-        .await
-        .unwrap_err();
+    let error = runtime.execute(&abandon_after_deadline()).await.unwrap_err();
     assert!(
         matches!(
             error,
@@ -122,8 +122,8 @@ async fn worker_deciding_on_the_sweepers_read_position_conflicts() {
     let live = started_import().await;
     let frozen = started_import().await;
 
-    CommandExecution::new(&live, &abandon_after_deadline())
-        .execute()
+    DeciderRuntime::new(&live, Native)
+        .execute(&abandon_after_deadline())
         .await
         .unwrap();
 
@@ -131,8 +131,8 @@ async fn worker_deciding_on_the_sweepers_read_position_conflicts() {
         frozen: &frozen,
         live: &live,
     };
-    let error = CommandExecution::new(&stale, &record_stored(1))
-        .execute()
+    let error = DeciderRuntime::new(&stale, Native)
+        .execute(&record_stored(1))
         .await
         .unwrap_err();
     assert!(
@@ -147,23 +147,20 @@ async fn worker_deciding_on_the_sweepers_read_position_conflicts() {
 #[tokio::test]
 async fn caller_pinned_read_position_conflicts_after_the_stream_moved() {
     let store = InMemoryStore::new();
-    CommandExecution::new(&store, &import_file("board:thread-1", "connection-a"))
-        .execute()
+    let runtime = DeciderRuntime::new(&store, Native);
+    runtime
+        .execute(&import_file("board:thread-1", "connection-a"))
         .await
         .unwrap();
-    let observed = CommandExecution::new(&store, &start())
-        .execute()
-        .await
-        .unwrap()
-        .stream_position;
-    CommandExecution::new(&store, &import_file("board:thread-2", "connection-a"))
-        .execute()
+    let observed = runtime.execute(&start()).await.unwrap().stream_position;
+    runtime
+        .execute(&import_file("board:thread-2", "connection-a"))
         .await
         .unwrap();
 
-    let error = CommandExecution::new(&store, &record_stored(1))
+    let error = runtime
+        .execute(&record_stored(1))
         .with_expected_revision(observed)
-        .execute()
         .await
         .unwrap_err();
     assert!(

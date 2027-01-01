@@ -5,8 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use buffa::{Message as _, MessageField, MessageName as _};
 use buffa_types::google::protobuf::Timestamp;
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, DecisionError, EventId, ReadFrom, ReadStreamRequest, StreamAppend,
-    StreamEvent, StreamRead,
+    CommandError, CommandId, DecisionError, EventId, ReadFrom, ReadStreamRequest, StreamAppend, StreamEvent, StreamRead,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionHealthReason, CredentialOperationId,
@@ -226,10 +225,10 @@ where
                 resource_parent: MessageField::some(self.resource_parent().clone()),
             },
         )?;
-        CommandExecution::new(self.inner(), &command)
+        self.commands
+            .execute(&command)
             .with_command_id(command_id)
             .with_expected_revision(Some(revision))
-            .execute()
             .await
             .map_err(append_error)?;
         Ok(())
@@ -276,10 +275,10 @@ where
         if dispatch_recorded(&events, &dispatch.operation_id)? {
             return Err(CredentialJournalError::DispatchAlreadyRecorded);
         }
-        CommandExecution::new(self.inner(), &command)
+        self.commands
+            .execute(&command)
             .with_command_id(command_id)
             .with_expected_revision(Some(expected_revision(&snapshot)?))
-            .execute()
             .await
             .map_err(|error| match error {
                 CommandError::Decision(DecisionError::Rejected(error)) => CredentialJournalError::Command(error),
@@ -312,10 +311,10 @@ where
         if match_committed_replay(&events, command.intent())? {
             return Ok(());
         }
-        CommandExecution::new(self.inner(), &command)
+        self.commands
+            .execute(&command)
             .with_command_id(command_id)
             .with_expected_revision(Some(expected_revision(&snapshot)?))
-            .execute()
             .await
             .map_err(append_error)?;
         Ok(())
@@ -370,10 +369,11 @@ where
                 resource_parent: MessageField::some(self.resource_parent().clone()),
             },
         )?;
-        if let Err(error) = CommandExecution::new(self.inner(), &command)
+        if let Err(error) = self
+            .commands
+            .execute(&command)
             .with_command_id(command_id)
             .with_expected_revision(Some(expected_revision(&snapshot)?))
-            .execute()
             .await
         {
             if self
@@ -434,10 +434,10 @@ where
                 resource_parent: MessageField::some(self.resource_parent().clone()),
             },
         )?;
-        CommandExecution::new(self.inner(), &command)
+        self.commands
+            .execute(&command)
             .with_command_id(command_id)
             .with_expected_revision(Some(expected_revision(&snapshot)?))
-            .execute()
             .await
             .map_err(append_error)?;
         Ok(())
@@ -467,10 +467,10 @@ where
                 resource_parent: MessageField::some(self.resource_parent().clone()),
             },
         )?;
-        CommandExecution::new(self.inner(), &command)
+        self.commands
+            .execute(&command)
             .with_command_id(command_id)
             .with_expected_revision(Some(expected_revision(&snapshot)?))
-            .execute()
             .await
             .map_err(append_error)?;
         Ok(())

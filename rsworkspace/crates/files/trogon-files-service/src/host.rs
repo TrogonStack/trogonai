@@ -22,8 +22,9 @@ use trogon_decider_nats_server::{
     QueryRequest,
 };
 use trogon_decider_runtime::{
-    AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandId, CommandPrincipal, DecisionError,
-    ReplayError, SnapshotCadence, Snapshots, StoreError, StreamPosition, TokioSnapshotTaskScheduler, UnauthorizedError,
+    AdmissionError, CommandAuthorizer, CommandError, CommandId, CommandPrincipal, DeciderRuntime, DecisionError,
+    Native, ReplayError, SnapshotCadence, Snapshots, StoreError, StreamPosition, TokioSnapshotTaskScheduler,
+    UnauthorizedError,
 };
 use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogon_files_domain::domain::{FileImportId, TenantAccount};
@@ -196,17 +197,17 @@ impl FilesHost {
         C::DecideError: Refusal + 'static,
     {
         let inner = &*self.inner;
-        let mut execution = CommandExecution::new(&inner.commands, &command)
+        let execution = DeciderRuntime::new(&inner.commands, Native)
             .with_snapshot(Snapshots::new(&inner.store, inner.snapshot_cadence))
             .with_task_runtime(TokioSnapshotTaskScheduler)
+            .with_authorizer(&inner.authorizer)
+            .with_conflict_retry(CONFLICT_RETRIES)
+            .execute(&command)
             .with_command_id(input.command_id)
             .with_expected_revision(input.expected_revision)
             .with_principal(principal)
-            .with_authorizer(&inner.authorizer);
-        if input.expected_revision.is_none() {
-            execution = execution.with_conflict_retry(CONFLICT_RETRIES);
-        }
-        let execution = execution.execute_observed().await;
+            .observed()
+            .await;
         match execution.result {
             Ok(result) => decided(input.command_id, result.stream_position, result.events.iter()),
             Err(CommandError::Decision(DecisionError::Rejected(refusal))) if refusal.is_no_change() => decided(

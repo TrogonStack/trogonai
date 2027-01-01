@@ -11,7 +11,7 @@ use trogon_connector_relay::{
     RelayCommandError, RelayCompletionDetails, RelayInvocationKey, RelayInvocationTerminalReason, RelayJournal,
     RelayJournalError, RelayPhase, protected_relay_stream_config, provision_jetstream_journal,
 };
-use trogon_decider_runtime::{CommandExecution, DecisionError, InMemoryStore};
+use trogon_decider_runtime::{DeciderRuntime, DecisionError, InMemoryStore, Native};
 use trogon_decider_testing::evaluate_decision;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, InvocationId};
@@ -101,8 +101,8 @@ async fn terminal_admission_preserves_the_original_completion_buffer() {
         },
     )
     .unwrap();
-    let success = CommandExecution::new(journal.store(), &command)
-        .execute()
+    let success = DeciderRuntime::new(journal.store(), Native)
+        .execute(&command)
         .await
         .unwrap();
     assert_eq!(success.terminal_reason, Some(RelayInvocationTerminalReason::NotSent));

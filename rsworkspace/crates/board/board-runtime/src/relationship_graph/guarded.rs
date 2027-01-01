@@ -28,12 +28,13 @@ impl Store {
     ) -> Result<Guarded> {
         let feed = self.relationship_feed(board);
         let headers = Headers::from_entries([("actor", actor)])?;
-        let execution = feed.command(command).with_headers(headers);
+        let runtime = feed.runtime();
+        let execution = runtime.execute(command).with_headers(headers);
         let execution = match NonZeroU64::new(cursor) {
             Some(at) => execution.with_expected_revision(StreamPosition::new(at)),
             None => execution.expect_empty_stream(),
         };
-        match execution.execute().await {
+        match execution.await {
             Ok(_) => Ok(Guarded::Committed),
             Err(
                 CommandError::Store(StoreError::Append(FeedError::Conflict))

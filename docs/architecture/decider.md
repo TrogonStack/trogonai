@@ -1,11 +1,9 @@
 # Decider Platform
 
-The decider platform is this workspace's event-sourcing runtime: a `Decider` trait for
-domain decision logic, a native execution boundary that replays and appends JetStream
-streams, a WASM host that runs the exact same decision logic compiled to a component, and
-shared testing/observability tooling so both paths stay provably in sync. This is the guide
-to read first; it links out to the ADRs and per-crate READMEs for anything it only
-summarizes.
+A `Decider` defines a single stream's domain rules. `DeciderRuntime` applies a
+command to that stream through a native Rust implementation or a WASM
+component. The application chooses the adapter and store when it builds the
+runtime. Both paths use the same admission, retry and append rules.
 
 ## State replay and command decisions
 
@@ -107,7 +105,8 @@ revoked access each end a Board schedule.
 Run a native command through the runtime, even with an in-memory store.
 
 ```rust
-let success = CommandExecution::new(&store, &command).execute().await?;
+let runtime = DeciderRuntime::new(&store, Native);
+let success = runtime.execute(&command).await?;
 let reason = success.terminal_reason;
 ```
 
@@ -128,7 +127,7 @@ Domain tests can add `trogon-decider-testing` to dev-dependencies and use
 `trogon_decider_testing::terminal_reason(&state)` to exercise the rule
 in isolation. The domain and runtime crates expose none of these helpers.
 To exercise replay, write preconditions and the append together, use
-`CommandExecution` with `InMemoryStore`.
+`DeciderRuntime` with `InMemoryStore`.
 
 In `decide`, check only the rules that can reject an admitted command.
 For example, `RemoveSchedule` rejects `Lifecycle::Missing` because there is
@@ -263,42 +262,63 @@ must independently accept the transfer, give the transfer a durable ID and recor
 step in its owner's stream. The transfer stays pending until the destination accepts it,
 and a retry uses the same ID.
 
-## The native path: `CommandExecution`
+## Executing a command
 
-`trogon-decider-runtime`'s
-`CommandExecution<'a, E, C, S, G, A = WithoutAdmission, Auth = WithoutAuthorization>`
-(`crates/decider/trogon-decider-runtime/src/execution.rs`) is the runtime boundary that applies one
-command to one stream: authorize, read, replay, decide, append. Both defaults are the absence
-of a policy, so an execution that configures neither behaves exactly as it did before either
-seam existed: whoever can construct a `CommandExecution` can apply any command the decider
-accepts, unless the host configures an authorizer (see Authorization below).
+Configure a `DeciderRuntime` once and borrow it for each command. Use the
+`Native` adapter from `trogon-decider-runtime` for a typed Rust command.
+For a [WASM guest](#guest-decisions-and-snapshots), use `Wasm` from
+`trogon-decider-wasm-runtime` and submit a command envelope.
 
-Build one with `CommandExecution::new` and configure it with builder methods before calling
-`execute`:
+| Adapter | Runtime configuration | Invocation | Success |
+| --- | --- | --- | --- |
+| Rust | `DeciderRuntime::new(&store, Native)` | `runtime.execute(&command).await?` | Typed events, resulting state, optional terminal reason and stream position |
+| WASM | `DeciderRuntime::new(&store, Wasm::new(&module))` | `runtime.execute(&envelope).await?` | Encoded events and stream position |
+
+Each call has its own command metadata. Each attempt owns the state it
+reconstructs, or a fresh guest session. Reusing a runtime shares the store
+and policies across calls without carrying over a previous command's state,
+principal, headers or expected revision.
+
+The runtime acquires the configured admission permit and authorizes the
+command once, before any I/O or guest work. On each attempt the adapter
+loads and replays history, evaluates the command and prepares the batch.
+The runtime appends it under the resolved write precondition. A retry repeats
+the attempt against fresh history while holding the same permit. Only a
+successful append can publish a snapshot.
+
+### Configuring a native runtime
+
+Set the concurrency limit, authorizer, replay bounds, conflict retry budget
+and snapshot policy on the runtime. Without a limiter or an authorizer the
+runtime defaults to `WithoutAdmission` and `WithoutAuthorization`. See
+[Authorization](#authorization) for the NATS host's stricter requirements.
 
 ```rust
-let execution = CommandExecution::new(&event_store, &command)
-    .with_expected_revision(revision)        // strengthens C::WRITE_PRECONDITION to At(revision)
-    .with_headers(headers)
-    .with_command_id(command_id)             // derives deterministic event ids for a redelivery
+let runtime = DeciderRuntime::new(&event_store, Native)
     .with_event_id_generator(generator)
-    .with_replay_limit(limit)                // optional cap on replayed events per command
-    .with_replay_chunk_size(chunk_size)      // optional bound on how much of it is resident at once
-    .with_conflict_retry(retry_limit)        // optional in-place OCC retry, off by default
-    .with_admission(&limiter)                // optional concurrency gate, off by default
-    .with_principal(principal)               // who is submitting; None unless the caller sets it
-    .with_authorizer(&authorizer)            // optional authorization gate, off by default
+    .with_replay_limit(limit)
+    .with_replay_chunk_size(chunk_size)
+    .with_conflict_retry(retry_limit)
+    .with_admission(&limiter)
+    .with_authorizer(&authorizer)
     .with_snapshot(Snapshots::new(&snapshot_store, cadence))
     .with_task_runtime(scheduler)
     .with_snapshot_failure_policy(recovery);
 ```
 
-Native `execute().await` returns a `CommandResult`. Applying `?` propagates a
-`CommandError` or gives the caller a `CommandSuccess` containing the state,
-events, stream position and optional terminal reason from the same append.
+Supply request-specific values on the `Invocation` returned by `execute`.
+Awaiting it yields a `CommandResult`. Applying `?` propagates a `CommandError`
+or gives the caller a `CommandSuccess` for the acknowledged batch.
 
 ```rust
-let success = execution.execute().await?;
+let success = runtime
+    .execute(&command)
+    .with_principal(principal)
+    .with_expected_revision(revision)
+    .with_headers(headers)
+    .with_command_id(command_id)
+    .await?;
+
 let position = success.stream_position;
 let events = success.events;
 let state = success.state;
@@ -309,13 +329,23 @@ Borrow a field with `&` or move it out directly. Neither operation clones the
 value. A background snapshot write owns a separate payload only when the
 runtime schedules a write.
 
+To also get the stream position the final attempt read, call `.observed()`
+on the invocation before awaiting it. The returned `ObservedExecution`
+pairs `result` with `observed`, which is `None` for an empty or unread
+stream. On success, `success.stream_position` identifies the end of the
+appended batch.
+
+`Invocation` implements `IntoFuture`. Use `.await` directly or call
+`.into_future()` when passing an invocation to an API that requires a
+`Future`. Keep the runtime and the command alive until the future completes.
+
 Parse input and check relationships between fields when constructing a command.
 For example, `SetConnectionPermissionCommand::try_from` requires a policy
 and a matching subject and parent. The caller can then execute the command.
 
 ```rust
 let command = SetConnectionPermissionCommand::try_from(request)?;
-let success = CommandExecution::new(&store, &command).execute().await?;
+let success = runtime.execute(&command).with_principal(principal).await?;
 ```
 
 `decide` checks that the stream already has an initialized policy. Each
@@ -338,12 +368,10 @@ When a host recovers a previously acknowledged write, it can use
 the stored batch and its final position. Recovery replays the full batch
 and classifies the final state without admitting or deciding the command again.
 
-There is one `execute`. Whether `.with_snapshot(...)` was called is a type state (`S`, either
-`WithoutSnapshots` or `Snapshots`), and the difference between the two is confined to the
-`ExecutionSnapshots<C>` trait that type state implements: it owns loading the replay context
-and storing a new snapshot, and `execute` calls it the same way either way. The trait is
-public because it appears in `execute`'s signature, but it is sealed, so the two shipped type
-states are the only implementations. The phases are:
+### Native replay and append
+
+The runtime uses `WithoutSnapshots` by default. Attaching `Snapshots`
+selects snapshot loading and storage through `ExecutionSnapshots<C>`.
 
 - **Load.** If the effective write precondition is `NoStream`, neither the snapshot store nor
   the stream is read and the command is decided straight against `C::State::default()`: any
@@ -541,27 +569,27 @@ bucket, so a host serving several tenants would let one tenant's commands replay
 another tenant's streams. `DeciderHost::start` therefore refuses `DECIDER_TENANT_POSITION=wildcard`
 before it fetches or provisions anything, and nothing overrides that refusal.
 
-Every execution the host runs is built with `with_principal` and `with_authorizer`. A host given
-no policy of its own authorizes with `AdmitAnyPrincipal`, which admits any derived principal and,
-through the trait's default, refuses an execution that has none; `DeciderHost::with_authorizer`
-replaces it, and a denial answers `PERMISSION_DENIED` with `PRINCIPAL_UNAUTHORIZED`. Execution
-paths the host does not serve still populate no principal on their own.
+The host configures `with_authorizer` on the runtime and supplies each request's
+principal with `with_principal`. The host's default policy, `AdmitAnyPrincipal`,
+accepts any derived principal and refuses an execution that has none.
+`DeciderHost::with_authorizer` replaces that policy. A denial returns
+`PERMISSION_DENIED` with `PRINCIPAL_UNAUTHORIZED`. Other callers must supply
+their own principal when they configure authorization.
 
 ### Snapshot policy and failure recovery
 
 The command owns its stream ID and write precondition because both affect which
 writes are valid. The application chooses how much replay to trade for snapshot
 writes. It can read a setting at startup or resolve a cached setting once before
-building the execution. Retries use the same policy.
+building the runtime. Retries use the same policy.
 
 ```rust
 let cadence = SnapshotCadence::every_events(config.snapshot_every_events);
 let snapshots = Snapshots::new(&store, cadence);
-let result = CommandExecution::new(&store, &command)
+let runtime = DeciderRuntime::new(&store, Native)
     .with_snapshot(snapshots)
-    .with_task_runtime(TokioSnapshotTaskScheduler)
-    .execute()
-    .await?;
+    .with_task_runtime(TokioSnapshotTaskScheduler);
+let success = runtime.execute(&command).await?;
 ```
 
 `SnapshotCadence` implements `SnapshotPolicy<C>` for every decider. One value
@@ -617,7 +645,7 @@ identity.
 Event headers are operational metadata (correlation, tenancy, causation, transport
 routing), distinct from event payloads, which are the canonical domain facts. The runtime
 does not derive required headers from commands or events through a generic callback;
-callers set headers explicitly via `CommandExecution::with_headers`. See
+callers use `runtime.execute(&command).with_headers(headers)`. See
 [Event Metadata](./event-metadata.md) for the full policy, and
 [ADR#0013](../adr/0013-origin-stream-sequence-header.md) for the one reserved header name
 this repository defines today, `Trogon-Origin-Stream-Sequence`, used only for provenance
@@ -629,7 +657,7 @@ stream's current sequence.
 
 ## JetStream storage layer (`trogon-decider-nats`)
 
-`trogon-decider-nats` implements the native runtime's storage traits (stream read/append,
+`trogon-decider-nats` implements the runtime's storage traits (stream read/append,
 snapshot read/write) against NATS JetStream. Per [ADR#0002](../adr/0002-rust-crate-boundaries.md),
 this crate is the adapter layer: it knows how to store and replay a stream, not how to
 `decide`/`evolve`.
@@ -675,7 +703,7 @@ recreating the consumer from the last successfully processed sequence, bounded b
 `ReplayRetryPolicy`: 5 attempts, 100ms base delay, 5s max delay, exponential backoff between
 attempts. `replay_ordered_range` also takes an optional `max_events`, which stops the replay
 once that many events have been fetched even if the target sequence has not been reached yet;
-`JetStreamStore::read_stream_bounded` uses it to give `CommandExecution`'s `ReplayLimit` a
+`JetStreamStore::read_stream_bounded` uses it to give the runtime's `ReplayLimit` a
 real bound on the wire, not just on the folded result.
 
 ### KV-backed snapshots
@@ -829,41 +857,35 @@ for cheap per-command instantiation, and probes the guest's `descriptor()` expor
 
 ### Guest decisions and snapshots
 
-`WasmCommandExecution<'a, E, Snapshots, G, A = WithoutAdmission, Auth = WithoutAuthorization>`
-mirrors the native
-`CommandExecution` boundary against the WIT `session` resource. Guest calls run via
-`spawn_guest`, which wraps `tokio::task::spawn_blocking` so a guest's fuel- and epoch-bounded
-call never occupies the async executor for its duration. Like the native path it has one
-`execute`, with the snapshot-store type state confined behind its own sealed trait,
-`WasmExecutionSnapshots`. The seam is per-crate rather than shared: a single session
-abstraction spanning both paths would have to split the wasm path's guest calls into
-separately awaited phases and pay a thread hop for each, so the two crates keep parallel
-skeletons that are verified against each other by tests rather than one skeleton reused. The
-crates do share the pieces that carry no session state: `resolve_write_precondition`,
-`read_stream_for_execution`, `ensure_replay_within_limit`, and the `ReplayBounds` and
-`ReplayCursor` that drive a chunked replay.
+The `Wasm` adapter runs guest calls on Tokio's blocking pool under the
+engine's fuel and epoch limits. The host supplies the module and the event
+store. The guest owns its typed state behind a WIT `session` resource.
 
-Before loading state, execution resolves the command descriptor's write precondition through
-the same shared `resolve_write_precondition` the native path uses, so a caller's expected
-revision strengthens the module's declared guard by exactly the rules described above. An
-effective `NoStream` precondition starts the guest from initial state without reading a
-snapshot or stream history. The same resolved value is later used for append, so replay
-planning and optimistic concurrency cannot disagree about precedence.
+```rust
+let snapshots = WithSnapshotStore::new(&snapshot_store, &scheduler, cadence)
+    .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure);
+let runtime = DeciderRuntime::new(&event_store, Wasm::new(&module))
+    .with_snapshot(snapshots)
+    .with_conflict_retry(retry_limit);
 
-`with_replay_limit`, `with_replay_chunk_size`, `with_conflict_retry`, `with_admission`,
-`with_principal`, and `with_authorizer`
-mirror their native
-counterparts, including the bounded read: a configured `ReplayLimit` caps the read at one past the limit through
-`StreamRead::read_stream_bounded` on both the store-less and the snapshot-resumed path.
-`WasmCommandError::ReplayLimitExceeded` stops execution before any history reaches the guest. A limiter
-that cannot admit fails the command with `WasmCommandError::Overloaded` before a wasm store
-exists at all, which is what makes `limit x max_memory_bytes` a real bound on the host's
-worst-case guest memory rather than an estimate. An authorizer that refuses fails the command
-with `WasmCommandError::Unauthorized` at the same point, before any guest is instantiated and
-therefore before the stream id the guest would compute exists, which is why an authorizer on
-this path is handed the `CommandEnvelope` and nothing else. A retried conflict costs a fresh guest
-session, a fresh replay, and a fresh decide, which is why it is bounded by the same
-`ConflictRetryLimit` and refused under the same three conditions as on the native path.
+let success = runtime
+    .execute(&envelope)
+    .with_command_id(command_id)
+    .with_expected_revision(revision)
+    .await?;
+```
+
+The runtime checks admission and authorization before instantiating the guest.
+An overloaded host returns `WasmCommandError::Overloaded`. An authorizer
+receives the principal and `CommandEnvelope` because the guest has yet to
+compute the stream ID. A denial returns `WasmCommandError::Unauthorized`.
+
+The adapter takes the command's write precondition from the module descriptor.
+An effective `NoStream` skips the snapshot and history reads. Otherwise, the
+same replay bounds apply as for native execution. Exceeding the replay limit
+returns `WasmCommandError::ReplayLimitExceeded`. A caller-supplied revision
+pins the append and disables conflict retries. An eligible retry starts with a
+fresh guest session.
 
 A chunk size buys the guest path one thing more than it buys the native one. An unchunked
 replay hands the whole stream to a single `evolve` call, whose fuel and epoch budget is
@@ -874,10 +896,9 @@ between chunks while the next read happens on the async executor. The session's 
 owed either way: a fold that fails runs it before returning, and so does a read between two
 chunks that fails.
 
-The Wasm host attaches a store with
-`.with_snapshot_store(&store, &scheduler, cadence)`. It uses the same
-`SnapshotCadence` calculation as native execution. The guest owns the typed
-state, so the host only needs event counts and the recovery flag.
+The WASM host uses the same `SnapshotCadence` calculation as native execution.
+The guest owns the typed state, so the host only needs event counts and the
+recovery flag.
 
 The NATS host reads `DECIDER_SNAPSHOT_EVERY_EVENTS` and the Files host reads
 `FILES_SNAPSHOT_EVERY_EVENTS`. Both default to 32 events. The
@@ -890,7 +911,7 @@ serialize that state directly. The host persists the bytes at the acknowledged
 position only after a successful append. A conflict discards the attempt,
 including any snapshot bytes.
 
-On the host, `execute().await?` yields a `WasmCommandSuccess` with public
+On the host, `runtime.execute(&envelope).await?` yields a `WasmCommandSuccess` with public
 `events` and `stream_position` fields. The domain state stays in the guest.
 
 Build the guests with `mise run artifacts:wasm-components` and upgrade
@@ -928,7 +949,7 @@ a decode failure and surface an invariant violation for investigation.
 A failed store read returns `ReadSnapshot`. Wasmtime traps and deadlines
 bypass the snapshot policy.
 
-Use `WasmCommandExecution::with_snapshot_failure_policy` to select
+Use `WithSnapshotStore::with_snapshot_failure_policy` to select
 `DiscardAndReplaySnapshotFailure` or supply a custom policy. The policy sees
 the module, version, command type, stream ID and `SnapshotFailure`. It can
 recover from a read failure, a snapshot ahead of the stream, or a guest

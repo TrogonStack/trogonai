@@ -28,7 +28,7 @@ async fn late_at_wakes_and_delivers_its_original_instant_with_the_recorded_expir
             catchup_window: Some(CatchupWindow::new(Duration::from_secs(600)).unwrap()),
             ..create_schedule(id.clone())
         };
-        CommandExecution::new(&store, &command).execute().await.unwrap();
+        DeciderRuntime::new(&store, Native).execute(&command).await.unwrap();
         let history = || {
             store.read_stream(ReadStreamRequest {
                 stream_id: &id,

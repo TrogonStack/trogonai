@@ -181,11 +181,10 @@ impl Store {
             at: chrono::Utc::now().timestamp_millis(),
         };
         let snapshots = self.snapshot(board);
-        let execution = snapshots
-            .command(&adapter, &command)
-            .with_headers(headers)
+        let runtime = snapshots
+            .runtime(&adapter)
             .with_conflict_retry(ConflictRetryLimit::try_new(3)?);
-        let result = Box::pin(execution.execute()).await;
+        let result = Box::pin(runtime.execute(&command).with_headers(headers).into_future()).await;
         match result {
             Ok(committed) => {
                 ensure_change_completed(&committed)?;
@@ -343,11 +342,10 @@ impl Store {
         let adapter = self.aggregate(&cmd.board, Family::Board)?;
         let headers = cmd.caller.actor_headers()?;
         let snapshots = self.snapshot(&cmd.board);
-        let execution = snapshots
-            .command(&adapter, &cmd)
-            .with_headers(headers)
+        let runtime = snapshots
+            .runtime(&adapter)
             .with_conflict_retry(ConflictRetryLimit::try_new(3)?);
-        let result = Box::pin(execution.execute()).await?;
+        let result = Box::pin(runtime.execute(&cmd).with_headers(headers).into_future()).await?;
         ensure_change_completed(&result)?;
         Ok(result)
     }

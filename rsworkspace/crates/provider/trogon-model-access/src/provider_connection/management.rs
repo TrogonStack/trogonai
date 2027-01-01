@@ -8,7 +8,7 @@ use buffa::{Message, MessageName};
 use trogon_decider::{Decider, DecisionError, EventPayloadError, WritePrecondition};
 use trogon_decider_nats::{StreamStoreError, StreamSubject, append_stream};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, CommandId, EventId, ReadFrom,
+    AppendStreamRequest, AppendStreamResponse, CommandError, CommandId, DeciderRuntime, EventId, Native, ReadFrom,
     ReadStreamRequest, ReadStreamResponse, ReplayError, StoreError, StreamAppend, StreamEvent, StreamPosition,
     StreamRead, StreamWritePrecondition, verify_recorded_event,
 };
@@ -274,10 +274,10 @@ impl ProviderConnectionManagement {
             publisher: &self.publisher,
             not_after,
         };
-        match CommandExecution::new(&store, command)
+        match DeciderRuntime::new(&store, Native)
+            .execute(command)
             .with_command_id(scoped)
             .with_expected_revision(expected)
-            .execute()
             .await
         {
             Ok(success) => Ok(success.stream_position),

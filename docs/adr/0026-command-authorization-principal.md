@@ -17,34 +17,25 @@ date: 2026-07-15
 
 ## Context
 
-`trogon_decider_runtime::execution::CommandExecution` is the single entry
-point every native command execution goes through: it loads history, replays
-it, calls `Decider::decide`, encodes the resulting events, and appends them.
-Its builder carries an [event](../glossary/event) store, the command, an optional [write
-precondition](../glossary/write-precondition), an optional [snapshot](../glossary/snapshot) policy, an event id generator, and
-`headers: Headers` -- a freeform, caller-supplied metadata bag. Nothing in
-that builder, nothing in the `Decider` trait itself, and nothing in the [WASM](../glossary/wasm)
-mirror (`trogon_decider_wasm_runtime::execution::WasmCommandExecution`, which
-has the identical shape) represents who is submitting a command or what they
-are allowed to do. `decide` runs against decider state and the command
-payload only.
+Native and [WASM](../glossary/wasm) callers use
+`trogon_decider_runtime::DeciderRuntime::execute`. The runtime loads history,
+replays it, obtains a decision and appends the resulting [events](../glossary/event).
+Before this decision, callers could set freeform `Headers`, but neither
+adapter had a way to check who was submitting a
+command or what they were allowed to do. The domain's `decide` function
+takes the admitted state and the command only.
 
-`docs/architecture/event-metadata.md` is explicit that the runtime should not
-derive headers generically: an application that wants a fixed header
-([tenancy](../glossary/tenant), correlation, and by the same reasoning, caller identity) must build
-it itself before calling `CommandExecution::with_headers`. In practice this
-means the closest thing to "who acted" today is whatever string an
-application chooses to put in a header, which `decide` never sees and which
-carries no authorization semantics -- it is envelope metadata for storage, not
-an input the runtime checks before evaluating a decision.
+[Event metadata](../architecture/event-metadata.md) requires applications to
+build and validate any required headers, such as [tenancy](../glossary/tenant)
+or correlation, before calling `runtime.execute(&command).with_headers(headers)`.
+An audit header may record who acted, but the runtime cannot trust it to
+establish the caller's authority.
 
 Command execution is also reached from more than one direction. The [A2A](../glossary/a2a)
 gateway resolves caller identity at ingress
 ([ADR#0017](./0017-aauth-agent-authentication.md)), but internal callers such
-as `trogon-scheduler`'s worker processor construct `CommandExecution::new`
-directly, off the gateway path entirely. Any authorization hook that only
-lives at the gateway leaves every non-gateway caller of `CommandExecution`
-unenforced.
+as `trogon-scheduler`'s worker processor call `DeciderRuntime::execute`
+directly. A gateway-only authorization hook would miss those callers.
 
 [AAuth](../glossary/aauth) itself is not a ready-made carrier for this. Its three-party auth token
 (`aa-auth+jwt`) does carry a `principal` claim, but on the wire it is an
@@ -60,9 +51,8 @@ absent claim from an empty one.
 
 ### 1. A typed `CommandPrincipal`, separate from `Headers`
 
-Introduce a `CommandPrincipal` value type carried on `CommandExecution` and
-`WasmCommandExecution` through a new builder method
-(`with_principal`), distinct from `Headers`. `Headers` stays what
+Supply a typed `CommandPrincipal` on each invocation through
+`runtime.execute(&command).with_principal(principal)`. `Headers` stays what
 `event-metadata.md` already defines it as: envelope metadata for the stored
 event. `CommandPrincipal` is an authorization-time input evaluated before
 `decide` runs; it is not required to be persisted verbatim, and applications
@@ -83,16 +73,14 @@ generic parameter rather than a `Decider` bound: the WASM path's command is a
 `CommandEnvelope`, which is not a `Decider`, so a `Decider` bound would make
 Decision 3 unimplementable and split the trait in two.
 
-`CommandExecution`/`WasmCommandExecution` gain an optional builder slot for an
-authorizer, defaulting to a `WithoutAuthorization` no-op -- the same opt-in
+Configure the authorizer with `DeciderRuntime::with_authorizer`. The runtime
+defaults to a `WithoutAuthorization` no-op, following the opt-in
 shape `WithoutSnapshots` and `WithoutAdmission` already use. The default is
 named for the absence of a policy rather than for a permissive one: "allow
 all" reads like a decision somebody made, and nothing here was decided.
-`WithoutAuthorization` preserves runtime behavior only: existing call sites
-keep building and behaving exactly as they do today, but the `Unauthorized`
-variant Decision 5 adds to the shared error enums is source-breaking for any
-exhaustive match on them, including in consumers that never configure an
-authorizer.
+`WithoutAuthorization` preserves runtime behavior for callers with no
+authorizer. Decision 5 still affects consumers that match exhaustively
+on the shared errors.
 
 The trait carries two methods rather than one. Implementations write
 `authorize`, which is only ever handed a principal that exists. The runtime
@@ -139,9 +127,9 @@ a denial, never a silent anonymous principal.
 With no authorizer configured, behavior is unchanged (today's implicit
 "anyone can submit any command"). Once an authorizer is configured, a command
 executed with no principal, or a principal the authorizer cannot validate, is
-a hard failure -- a new `Unauthorized` variant on `CommandError`/
-`WasmCommandError` -- not a fallback to an anonymous or default-trust
-principal.
+a hard failure. Native execution returns
+`CommandError::Admission(AdmissionError::Unauthorized(_))`. WASM execution
+returns `WasmCommandError::Unauthorized(_)`.
 
 ## Alternatives Considered
 
@@ -157,15 +145,15 @@ already defines headers to be.
 ### Authorize only at the gateway, trust everything past it
 
 Rejected. Not every command execution path goes through the A2A gateway --
-`trogon-scheduler`'s worker processor calls `CommandExecution::new` directly.
+`trogon-scheduler`'s worker processor calls `DeciderRuntime::execute` directly.
 An authorization hook that only exists at one ingress point leaves every
 other caller of the decider runtime unenforced, and the decider crate itself
 would have no way to reason about whether a given execution was ever checked.
 
 ### Put the principal on every `Decider`-implementing command struct
 
-Rejected. `Decider::decide` takes `&self` as the command and already defines
-`stream_id()`; adding a principal field to every command type conflates
+Rejected. `Decider::decide` takes the admitted state and a borrowed command.
+Adding a principal field to every command type conflates
 domain payload (business intent) with cross-cutting authorization context,
 forces every decider author to remember to carry and validate it, and cannot
 be composed, tested, or swapped independently of the domain type.
@@ -176,7 +164,7 @@ Rejected, with the reasoning in Resolved Question 1. The decider crate family
 is reusable and business-agnostic, and its admission bar is that a concern is
 domain-level and makes sense for every consumer with no business context;
 authorization is application-level policy. Under that boundary the natural
-shape is a wrapper the application composes around `CommandExecution`
+shape is a wrapper the application composes around `DeciderRuntime`
 (authorize, then execute): no hook in the shared crates, no new builder slot,
 no new variant on the shared error enums. Its cost is the property Decisions
 1-3 buy by moving the hook inside: the runtime itself can no longer state that
@@ -202,11 +190,8 @@ pub enum AppError<E> {
     Execution(E),
 }
 
-// The application's one entry point for executing a command: authorize,
-// assemble every required boundary input (audit headers among them), then
-// run the untouched CommandExecution.
 pub struct CommandBoundary<E, A> {
-    event_store: E,
+    runtime: DeciderRuntime<E, Native>,
     authorizer: A,
 }
 
@@ -217,14 +202,14 @@ impl<E, A> CommandBoundary<E, A> {
         command: &C,
     ) -> Result<ExecutionOutcome, AppError<ExecutionError>>
     where
-        C: Decider, // plus the store bounds CommandExecution already requires
+        C: Decider, // plus the store bounds DeciderRuntime already requires
         A: Authorize<C>,
     {
         self.authorizer.authorize(principal, command).map_err(AppError::Denied)?;
         let headers = required_headers(principal, command)?;
-        CommandExecution::new(&self.event_store, command)
+        self.runtime
+            .execute(command)
             .with_headers(headers)
-            .execute()
             .await
             .map_err(AppError::Execution)
     }
@@ -317,13 +302,11 @@ constructed.
 
 ## Consequences
 
-- `CommandExecution` and `WasmCommandExecution` gain a new builder slot and,
-  once populated, a new phase in the execution pipeline; the default no-op
-  authorizer keeps every existing call site behaving unchanged at runtime.
-- `CommandError`/`WasmCommandError` gain an `Unauthorized` variant, additive
-  but immediately source-breaking for exhaustive matches on those enums
-  whether or not a caller ever configures an authorizer, consistent with how
-  every other execution phase already gets its own variant.
+- `DeciderRuntime` checks its configured authorizer once per invocation for
+  both native and WASM commands. The default no-op preserves the behavior
+  of callers that have no authorization policy.
+- Callers matching errors exhaustively must handle authorization failures
+  on both paths, even if they never configure an authorizer.
 - The decider host derives a `CommandPrincipal` from the subject tokens and
   runs every execution through an authorizer. Outside the host, enforcement
   is opt-in per call site: this ADR does not retroactively close the "anyone

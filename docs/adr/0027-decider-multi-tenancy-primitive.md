@@ -25,7 +25,7 @@ and wrote whatever the resolver computed.
 The event-metadata story is the same convention, not a type: if a workflow
 needs tenancy recorded, `docs/architecture/event-metadata.md` says the
 application builds it as a header at the boundary, validated there, before
-calling `CommandExecution::with_headers`. The stream store's own tests
+calling `runtime.execute(&command).with_headers(headers)`. The stream store's own tests
 demonstrate exactly this pattern with `Headers::from_entries([("tenant",
 "trogon"), ...])` -- a plain string key an application chose to set, invisible
 to the store, and unrelated to which physical subject or KV key the event

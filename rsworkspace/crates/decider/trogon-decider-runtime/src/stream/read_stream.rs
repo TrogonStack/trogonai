@@ -99,3 +99,22 @@ pub trait StreamRead<StreamId: ?Sized>: Send + Sync {
         self.read_stream(request)
     }
 }
+
+impl<Id: ?Sized, E: StreamRead<Id> + ?Sized> StreamRead<Id> for &E {
+    type Error = E::Error;
+
+    fn read_stream(
+        &self,
+        request: ReadStreamRequest<'_, Id>,
+    ) -> impl std::future::Future<Output = Result<ReadStreamResponse, Self::Error>> + Send {
+        (**self).read_stream(request)
+    }
+
+    fn read_stream_bounded(
+        &self,
+        request: ReadStreamRequest<'_, Id>,
+        max_events: u64,
+    ) -> impl std::future::Future<Output = Result<ReadStreamResponse, Self::Error>> + Send {
+        (**self).read_stream_bounded(request, max_events)
+    }
+}

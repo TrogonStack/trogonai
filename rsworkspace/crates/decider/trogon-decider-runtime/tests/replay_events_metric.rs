@@ -7,8 +7,8 @@ use std::time::Duration;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider, in_memory_exporter::InMemoryMetricExporter};
 use trogon_decider_runtime::{
-    CommandExecution, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType, Evolve,
-    InMemoryStore, WritePrecondition,
+    Decider, DeciderRuntime, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType, Evolve,
+    InMemoryStore, Native, WritePrecondition,
 };
 use trogon_semconv::metric;
 
@@ -111,10 +111,10 @@ fn replay_events_metric_records_replayed_count() {
 
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     runtime
-        .block_on(CommandExecution::new(&store, &command).execute())
+        .block_on(DeciderRuntime::new(&store, Native).execute(&command).into_future())
         .expect("first command executes");
     runtime
-        .block_on(CommandExecution::new(&store, &command).execute())
+        .block_on(DeciderRuntime::new(&store, Native).execute(&command).into_future())
         .expect("second command replays the first event");
 
     provider.force_flush().expect("metrics flush");

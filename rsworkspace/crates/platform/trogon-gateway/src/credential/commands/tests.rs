@@ -17,8 +17,8 @@ use trogon_credential_domain::{
     CredentialScope, CredentialStatus, CredentialVersion, SourceIntegrationId, SourceKind,
 };
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError, EventData, EventDecode,
-    EventEncode, EventType, ReadFrom, ReadStreamRequest, ReadStreamResponse, SnapshotPayloadData,
+    AppendStreamRequest, AppendStreamResponse, CommandError, DeciderRuntime, DecisionError, EventData, EventDecode,
+    EventEncode, EventType, Native, ReadFrom, ReadStreamRequest, ReadStreamResponse, SnapshotPayloadData,
     SnapshotPayloadDecode, SnapshotPayloadEncode, StoreError, StreamAppend, StreamEvent, StreamPosition, StreamRead,
     StreamWritePrecondition,
 };
@@ -1154,7 +1154,8 @@ fn previous_version_decode_errors_name_the_full_field_path() {
 async fn command_execution_persists_and_replays_events() {
     let store = CredentialTestStore::default();
 
-    let request_result = CommandExecution::new(&store, &request_write()).execute().await.unwrap();
+    let runtime = DeciderRuntime::new(&store, Native);
+    let request_result = runtime.execute(&request_write()).await.unwrap();
     assert_eq!(request_result.stream_position, position(1));
     assert_eq!(request_result.events.as_slice(), &[write_requested()]);
     assert!(matches!(
@@ -1164,7 +1165,7 @@ async fn command_execution_persists_and_replays_events() {
     assert_eq!(store.write_preconditions(), [StreamWritePrecondition::NoStream]);
 
     let activation = ActivateCredentialWrite::new(metadata(1)).expect("active metadata");
-    let activation_result = CommandExecution::new(&store, &activation).execute().await.unwrap();
+    let activation_result = runtime.execute(&activation).await.unwrap();
     assert_eq!(activation_result.stream_position, position(2));
     assert_eq!(activation_result.events.as_slice(), &[activated(1)]);
     assert_eq!(
@@ -1186,11 +1187,9 @@ async fn command_execution_persists_and_replays_events() {
 async fn command_execution_rejects_duplicate_write_without_appending() {
     let store = CredentialTestStore::default();
 
-    CommandExecution::new(&store, &request_write()).execute().await.unwrap();
-    let error = CommandExecution::new(&store, &request_write())
-        .execute()
-        .await
-        .unwrap_err();
+    let runtime = DeciderRuntime::new(&store, Native);
+    runtime.execute(&request_write()).await.unwrap();
+    let error = runtime.execute(&request_write()).await.unwrap_err();
 
     assert!(matches!(
         error,
@@ -1237,9 +1236,10 @@ async fn command_execution_lets_only_one_concurrent_first_write_succeed() {
     };
     let request = request_write();
 
+    let runtime = DeciderRuntime::new(&store, Native);
     let (first, second) = tokio::join!(
-        CommandExecution::new(&store, &request).execute(),
-        CommandExecution::new(&store, &request).execute()
+        runtime.execute(&request).into_future(),
+        runtime.execute(&request).into_future()
     );
 
     let outcomes = [first, second];

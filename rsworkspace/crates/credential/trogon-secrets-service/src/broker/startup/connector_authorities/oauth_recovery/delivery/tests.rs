@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use trogon_decider_runtime::CommandExecution;
+use trogon_decider_runtime::{DeciderRuntime, Native};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
@@ -47,26 +47,23 @@ async fn retries_only_the_link_on_its_custody_subject_and_resumes_the_same_durab
         .into(),
         ..Default::default()
     };
+    let runtime = DeciderRuntime::new(&stores.custody, Native);
     for stream_id in ["other".to_owned(), exact_stream.clone()] {
-        CommandExecution::new(
-            &stores.custody,
-            &ClaimCustodyOperation::new(
-                stream_id.clone(),
-                operation.clone(),
-                AuditCorrelationId { value: "audit".into() },
+        runtime
+            .execute(
+                &ClaimCustodyOperation::new(
+                    stream_id.clone(),
+                    operation.clone(),
+                    AuditCorrelationId { value: "audit".into() },
+                )
+                .expect("valid command"),
             )
-            .expect("valid command"),
-        )
-        .execute()
-        .await
-        .unwrap();
-        CommandExecution::new(
-            &stores.custody,
-            &LinkCustodyRefresh::new(stream_id, operation.clone(), refresh.clone()).expect("valid command"),
-        )
-        .execute()
-        .await
-        .unwrap();
+            .await
+            .unwrap();
+        runtime
+            .execute(&LinkCustodyRefresh::new(stream_id, operation.clone(), refresh.clone()).expect("valid command"))
+            .await
+            .unwrap();
     }
 
     let deliveries = AtomicUsize::new(0);
@@ -112,13 +109,12 @@ async fn retries_only_the_link_on_its_custody_subject_and_resumes_the_same_durab
         refresh_operation_id: CredentialOperationId { value: "next".into() }.into(),
         ..refresh
     };
-    CommandExecution::new(
-        &stores.custody,
-        &LinkCustodyRefresh::new(exact_stream, operation.clone(), next_refresh.clone()).expect("valid command"),
-    )
-    .execute()
-    .await
-    .unwrap();
+    runtime
+        .execute(
+            &LinkCustodyRefresh::new(exact_stream, operation.clone(), next_refresh.clone()).expect("valid command"),
+        )
+        .await
+        .unwrap();
     let restarted = CancellationToken::new();
     tokio::time::timeout(
         Duration::from_secs(5),

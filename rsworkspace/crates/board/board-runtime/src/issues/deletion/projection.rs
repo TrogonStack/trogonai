@@ -6,7 +6,7 @@ use trogon_decider_nats::{
     TROGON_EVENT_TYPE, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, Headers, ReplayError, StreamEvent,
+    CommandError, ConflictRetryLimit, DeciderRuntime, DecisionError, Headers, Native, ReplayError, StreamEvent,
 };
 use trogonai_board_issues_proto::v1;
 
@@ -33,7 +33,7 @@ struct UnreadableDeletionError;
 pub(crate) struct DeletionProjection {
     stream: jetstream::stream::Stream,
     checkpoints: kv::Store,
-    store: JetStreamStore<DeletionSubjects>,
+    runtime: DeciderRuntime<JetStreamStore<DeletionSubjects>, Native>,
 }
 
 impl DeletionProjection {
@@ -47,7 +47,7 @@ impl DeletionProjection {
         Ok(Self {
             stream,
             checkpoints,
-            store,
+            runtime: DeciderRuntime::new(store, Native).with_conflict_retry(ConflictRetryLimit::try_new(STEP_RETRIES)?),
         })
     }
 
@@ -158,10 +158,10 @@ impl DeletionProjection {
             record: record.clone(),
         };
         let result = Box::pin(
-            CommandExecution::new(&self.store, &command)
+            self.runtime
+                .execute(&command)
                 .with_headers(Headers::from_entries([("actor", actor)])?)
-                .with_conflict_retry(ConflictRetryLimit::try_new(STEP_RETRIES)?)
-                .execute(),
+                .into_future(),
         )
         .await;
         match result {
@@ -184,10 +184,10 @@ impl DeletionProjection {
     async fn fence(&self, stream_id: String, payload: Vec<u8>, actor: &str) -> Result<()> {
         let command = FenceDeletedIssue { stream_id, payload };
         let result = Box::pin(
-            CommandExecution::new(&self.store, &command)
+            self.runtime
+                .execute(&command)
                 .with_headers(Headers::from_entries([("actor", actor)])?)
-                .with_conflict_retry(ConflictRetryLimit::try_new(STEP_RETRIES)?)
-                .execute(),
+                .into_future(),
         )
         .await;
         match result {

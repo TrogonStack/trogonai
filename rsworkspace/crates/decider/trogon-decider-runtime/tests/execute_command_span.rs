@@ -9,8 +9,8 @@ use opentelemetry::trace::TracerProvider;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
 use tracing_subscriber::layer::SubscriberExt;
 use trogon_decider_runtime::{
-    CommandExecution, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType, Evolve,
-    InMemoryStore, WritePrecondition,
+    Decider, DeciderRuntime, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType, Evolve,
+    InMemoryStore, Native, WritePrecondition,
 };
 use trogon_semconv::{attribute, span};
 
@@ -118,7 +118,7 @@ fn execute_command_span_records_stream_and_decision_attributes() {
     tracing::subscriber::with_default(subscriber, || {
         let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
         runtime
-            .block_on(CommandExecution::new(&store, &command).execute())
+            .block_on(DeciderRuntime::new(&store, Native).execute(&command).into_future())
             .expect("command executes");
     });
 
