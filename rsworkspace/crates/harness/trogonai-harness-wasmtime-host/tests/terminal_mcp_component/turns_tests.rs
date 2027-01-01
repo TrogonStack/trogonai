@@ -1,3 +1,6 @@
+#[path = "../support/terminal_parity_policy.rs"]
+mod terminal_parity_policy;
+
 use super::*;
 use std::sync::atomic::AtomicUsize;
 use trogonai_harness_host::Severity;
@@ -435,7 +438,7 @@ async fn child_approval_journey(answer: ChildApprovalAnswer) -> anyhow::Result<(
         })
         .with_terminal(Arc::new(ScriptedTerminal { keys: keys.clone() }));
     let tool_calls = Arc::new(Mutex::new(Vec::new()));
-    let policy = crate::terminal_parity_policy::CountingPolicy {
+    let policy = terminal_parity_policy::CountingPolicy {
         inner: trogonai_harness_wasmtime_host::NativeHostPolicy::new(capabilities),
         calls: tool_calls.clone(),
         approvals: Arc::default(),
@@ -447,10 +450,9 @@ async fn child_approval_journey(answer: ChildApprovalAnswer) -> anyhow::Result<(
         steps: AtomicUsize::new(0),
     });
     let backend = native_image_disk::backend(&home.0, &workspace.0).await?;
-    let state =
-        crate::terminal_parity_policy::state(policy, HostStores::in_memory().with_sessions(backend.clone()), wasi)
-            .with_store_scope(scope.clone())
-            .with_provider_service(support::host_provider_service(provider.clone()));
+    let state = terminal_parity_policy::state(policy, HostStores::in_memory().with_sessions(backend.clone()), wasi)
+        .with_store_scope(scope.clone())
+        .with_provider_service(support::host_provider_service(provider.clone()));
     let application = state.application_client();
     let run = run_terminal_with_state(&path, state, Some(br#"{"model":"rust/test1"}"#.to_vec()));
     let person = async {

@@ -329,6 +329,26 @@ impl AutomaticReviewer for SequenceReviewing {
     }
 }
 
+struct DefaultApprovalPolicy;
+
+impl ApprovalDecisionPolicy for DefaultApprovalPolicy {}
+
+struct RevalidateRememberedWrite;
+
+impl ApprovalDecisionPolicy for RevalidateRememberedWrite {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.tool_risk == Some(ToolRisk::Irreversible)
+            && context.mode == PermissionMode::Auto
+            && context.origin == ApprovalOrigin::RememberedDecision
+            && !context.revalidated
+        {
+            ApprovalPolicyDecision::Revalidate
+        } else {
+            ApprovalPolicyDecision::Accept
+        }
+    }
+}
+
 /// Escalates admitted effects that can change state, leaving read-only calls alone.
 struct EscalateRiskyEffects;
 
@@ -859,4 +879,37 @@ fn a_policy_sees_a_rule_admitted_risky_effect_and_can_escalate_it() {
         assert_eq!(outcome.denial_reason(), Some(DenialReason::PermissionRequired));
         assert!(outcome.execution_authority().is_none());
     });
+}
+
+#[test]
+fn the_default_policy_accepts_an_admitted_decision() {
+    let reviewer = Reviewing::answering(Some(Decision::Clear));
+    let decided = decided_in_auto_with_policy(&reviewer, Some(&DefaultApprovalPolicy), &a_memory_save(), true);
+
+    assert_eq!(decided.denial, None);
+    assert_eq!(decided.verdict, Some(Decision::Clear));
+    assert_eq!(reviewer.asked(), 1);
+}
+
+#[test]
+fn a_policy_sees_risk_origin_mode_and_revalidation_state() {
+    let tool = name("write_file");
+    let mut context = ApprovalContext {
+        tool_name: &tool,
+        tool_risk: Some(ToolRisk::Irreversible),
+        origin: ApprovalOrigin::RememberedDecision,
+        mode: PermissionMode::Auto,
+        review: None,
+        revalidated: false,
+    };
+
+    assert_eq!(
+        RevalidateRememberedWrite.decide(&context),
+        ApprovalPolicyDecision::Revalidate
+    );
+    context.revalidated = true;
+    assert_eq!(
+        RevalidateRememberedWrite.decide(&context),
+        ApprovalPolicyDecision::Accept
+    );
 }

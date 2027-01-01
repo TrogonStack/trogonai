@@ -72,6 +72,3 @@ pub trait ApprovalDecisionPolicy: Send + Sync {
         ApprovalPolicyDecision::Accept
     }
 }
-
-#[cfg(test)]
-mod tests;
