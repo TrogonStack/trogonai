@@ -216,7 +216,7 @@ const forwarded = [
   'connect-timeout-ms',
 ];
 
-function proxyAuthorization(req: ConsoleRequest) {
+function bearerHeader(req: ConsoleRequest) {
   const values = headerValues(req, 'authorization');
   if (values?.length === 1 && /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(values[0])) {
     return values[0];
@@ -225,7 +225,7 @@ function proxyAuthorization(req: ConsoleRequest) {
 
 // Private chunks need the same verified session as the page, even on a direct asset request.
 async function proxyAssetStatus(req: ConsoleRequest, port: number) {
-  const authorization = proxyAuthorization(req);
+  const authorization = bearerHeader(req);
   if (!authorization) return 401;
   try {
     const reply = await fetch('http://127.0.0.1:' + port + '/auth/session', {
@@ -246,7 +246,7 @@ async function proxyAssetStatus(req: ConsoleRequest, port: number) {
 // Only the relay can tell which session a verified bearer belongs to, so it compares the tag a Board page sent with
 // the exact bearer the Board call would spend.
 async function proxySession(req: ConsoleRequest, port: number, tag: string): Promise<SessionCheck> {
-  const authorization = proxyAuthorization(req);
+  const authorization = bearerHeader(req);
   if (!authorization) return 'signed-out';
   const reply = await fetch('http://127.0.0.1:' + port + '/auth/session', {
     headers: { authorization, 'trogonai-session': tag },
@@ -303,7 +303,7 @@ function forward(
   const path = req.url?.split('?', 1)[0];
   if (credentials === 'bearer') {
     // Only the Rust relay verifies the signature and authorizes the subject.
-    const authorization = proxyAuthorization(req);
+    const authorization = bearerHeader(req);
     if (!authorization) return res.writeHead(401).end();
     headers.authorization = authorization;
     const tags = headerValues(req, 'trogonai-session');
@@ -474,7 +474,7 @@ export function providerConsole(
             ? undefined
             : async (req) =>
                 tokenRequest(req)
-                  ? proxyAuthorization(req)?.slice('Bearer '.length)
+                  ? bearerHeader(req)?.slice('Bearer '.length)
                   : relayCredential(req, options.relayPort, origin),
           sessionTag: proxy ? undefined : (req) => sessionTag(req as ConsoleRequest),
           verifySession: async (req, tag) => {
@@ -501,7 +501,7 @@ export function providerConsole(
       return forwardWorkflow(req, res, workflow, async (tag) => {
         if (proxy) {
           const state = await proxySession(req, options.relayPort, tag);
-          return state === 'current' ? proxyAuthorization(req) : state === 'changed' ? 'changed' : undefined;
+          return state === 'current' ? bearerHeader(req) : state === 'changed' ? 'changed' : undefined;
         }
         if (!requestCookie(req)) return undefined;
         if (sessionTag(req) !== tag) return 'changed';
