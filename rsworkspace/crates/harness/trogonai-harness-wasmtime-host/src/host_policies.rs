@@ -43,9 +43,19 @@ impl HostState {
     /// Binds one host-approved contract to the host workspace and pins its baseline.
     ///
     /// # Errors
-    /// Returns the checker error when no workspace or checker is available or a protected file cannot be read.
+    /// Returns an error if a timeout loses precision on the wire, the workspace or checker is unavailable,
+    /// the approver rejects the contract, or a protected file cannot be read.
     pub async fn bind_host_contract(&mut self, contract: TaskContract) -> Result<(), CheckerError> {
         self.contract_binding = None;
+        if contract
+            .checks()
+            .iter()
+            .any(|check| !check.timeout().subsec_nanos().is_multiple_of(1_000_000))
+        {
+            return Err(CheckerError::Failed(
+                "host contract timeouts must use whole milliseconds".to_owned(),
+            ));
+        }
         let component = self
             .contract_checker
             .clone()

@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Wake, Waker};
 
 use futures_executor::block_on;
 use trogonai_harness_auth::{CatalogAccess, CatalogAuthority};
@@ -1369,6 +1371,34 @@ fn a_zero_backoff_retries_an_unsent_request_immediately() {
     let _stream = block_on(provider.stream(a_turn())).expect("the retry succeeded");
     assert_eq!(clock.elapsed(), Duration::ZERO);
     assert_eq!(transport.asked(), 2);
+}
+
+struct RetryTask(AtomicBool);
+
+impl Wake for RetryTask {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn a_finished_retry_releases_its_task_before_the_provider_is_cancelled() {
+    let (_, attempts) = ladder(2);
+    let cancel = CancelToken::new();
+    let transport = Sequenced::of(vec![Answer::Failing(unsent), Answer::Answering(200)]);
+    let provider = GatewayProvider::new(transport, credential()).retrying(attempts.stopped_by(cancel.clone()));
+    let task = Arc::new(RetryTask(AtomicBool::new(false)));
+    {
+        let waker = Waker::from(Arc::clone(&task));
+        let mut context = Context::from_waker(&waker);
+        let mut request = provider.stream(a_turn());
+        assert!(request.as_mut().poll(&mut context).is_pending());
+        assert!(matches!(request.as_mut().poll(&mut context), Poll::Ready(Ok(_))));
+    }
+    assert_eq!(Arc::strong_count(&task), 1, "the retry still holds its task waker");
+    task.0.store(false, Ordering::Relaxed);
+    cancel.cancel();
+    assert!(!task.0.load(Ordering::Relaxed), "cancellation woke a completed retry");
 }
 
 #[test]

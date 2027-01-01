@@ -211,6 +211,7 @@ impl SessionTurns {
                 || runtime.mcp.is_some()
                 || runtime.language.is_some()
                 || runtime.journal_granted
+                || runtime.policies.requires_agent()
             {
                 runtime
                     .rendering

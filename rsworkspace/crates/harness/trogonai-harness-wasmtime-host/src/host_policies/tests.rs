@@ -149,17 +149,35 @@ async fn the_model_bridge_sends_only_the_outline_and_aborts_on_traps_or_excerpts
 }
 
 fn approved_contract() -> anyhow::Result<TaskContract> {
+    contract_with_timeout(Duration::from_millis(2500))
+}
+
+fn contract_with_timeout(timeout: Duration) -> anyhow::Result<TaskContract> {
     Ok(TaskContract::new(
         ContractId::new("bound")?,
         "Check results",
         vec![AcceptanceCheck::new(
             CheckId::new("unit")?,
             vec!["cargo".into(), "--version".into()],
-            Duration::from_millis(2500),
+            timeout,
         )?],
         vec![ProtectedPattern::new("src/**")?],
         AttemptBudget::new(1)?,
     )?)
+}
+
+#[tokio::test]
+async fn a_fractional_millisecond_timeout_is_rejected_before_requesting_a_checker() -> anyhow::Result<()> {
+    let mut state = HostState::denied();
+    let result = state
+        .bind_host_contract(contract_with_timeout(Duration::from_micros(1500))?)
+        .await;
+    assert!(
+        matches!(&result, Err(CheckerError::Failed(reason)) if reason.contains("millisecond")),
+        "{result:?}"
+    );
+    assert!(state.contract_binding.is_none());
+    Ok(())
 }
 
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires the built contract components")]

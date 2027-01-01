@@ -27,6 +27,11 @@ pub trait AdmittedChildDispatch {
 
 /// Rebuilds a surface's dispatch state for one admitted child call.
 pub trait ChildDispatchFactory {
+    /// Host restrictions that apply to the child before dispatch.
+    fn approval_policy(&self) -> Option<&dyn trogonai_harness_permissions::approval_policy::ApprovalDecisionPolicy> {
+        None
+    }
+
     /// Carries the exact admission through the surface's final dispatch gate.
     fn for_call(&self, request: &crate::tool_contracts::ToolExecutionRequest<'_>) -> Box<dyn AdmittedChildDispatch>;
 }
@@ -291,7 +296,7 @@ impl Prompter for ForwardingPrompter<'_, '_> {
 /// Adds the parent's approval surface to a child's ordinary permission ladder.
 pub struct ChildCallPermission<'a> {
     /// The policy and live authority that settle the call first.
-    pub inner: &'a dyn crate::step_run::CallPermission,
+    pub inner: &'a crate::permission_ladder::TurnCallPermission<'a>,
     /// The same target judgement used by that policy.
     pub judgement: &'a trogonai_harness_tooling::CallJudgement<'a>,
     /// The authorized parent surface, when this runner can reach one.
@@ -313,7 +318,14 @@ impl crate::step_run::CallPermission for ChildCallPermission<'_> {
         trogonai_harness_tooling::command_admission::PermissionOutcome<'grant>,
         crate::tool_admission::PermissionRequestFailedError,
     > {
-        let settled = self.inner.decide(call, change, authority, revalidation, review).await?;
+        let prompt = change.prepared().and_then(|_| self.file_prompt());
+        let settled = self
+            .inner
+            .decide_asking(call, change, authority, revalidation, review, prompt)
+            .await?;
+        if change.prepared().is_some() {
+            return Ok(settled);
+        }
         self.ask(settled, self.judgement, call).await
     }
 
@@ -327,12 +339,29 @@ impl crate::step_run::CallPermission for ChildCallPermission<'_> {
         trogonai_harness_tooling::command_admission::PermissionOutcome<'grant>,
         crate::tool_admission::PermissionRequestFailedError,
     > {
-        let settled = self.inner.decide_nested(call, change, existence, authority).await?;
+        let prompt = change.prepared().and_then(|_| self.file_prompt());
+        let settled = self
+            .inner
+            .decide_nested_asking(call, change, existence, authority, prompt)
+            .await?;
+        if change.prepared().is_some() {
+            return Ok(settled);
+        }
         self.ask(settled, &self.judgement.judging_by(existence), call).await
     }
 }
 
 impl ChildCallPermission<'_> {
+    fn request_id(&self) -> u64 {
+        let id = self.next_request.get();
+        self.next_request.set(id.saturating_add(1));
+        id
+    }
+
+    fn file_prompt(&self) -> Option<(&dyn Prompter, u64)> {
+        self.prompter.map(|prompter| (prompter, self.request_id()))
+    }
+
     /// Puts a refusal a person could answer to the parent's surface, and
     /// returns what they said.
     async fn ask<'grant>(
@@ -345,8 +374,7 @@ impl ChildCallPermission<'_> {
         crate::tool_admission::PermissionRequestFailedError,
     > {
         let arguments = serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
-        let id = self.next_request.get();
-        self.next_request.set(id.saturating_add(1));
+        let id = self.request_id();
         trogonai_harness_tooling::permission_prompt::permission_outcome_asking(
             settled,
             judgement,

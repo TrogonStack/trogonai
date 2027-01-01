@@ -350,6 +350,9 @@ impl crate::Runtime {
                 .cloned()
                 .ok_or("terminal has no parent session")?
         };
+        self.policies
+            .sync_session(&self.workspace_root, Some((id.clone(), true)))
+            .await;
         match authority_reads::open(id.as_str().to_owned()).await {
             Ok(reader) => {
                 drop(reader);

@@ -138,11 +138,16 @@ impl HostedCall {
         let Ok(mut corrections) = self.before_reply.lock() else {
             return self.refuse();
         };
-        if self.history.is_empty() && corrections.is_empty() && queued.is_empty() && latest.is_empty() {
-            return CallMessages::Keep;
-        }
         let (system, conversation) =
             assembled.split_at(assembled.partition_point(|m| matches!(m, Message::System { .. })));
+        if self.history.is_empty() && corrections.is_empty() && queued.is_empty() && latest.is_empty() {
+            if let Some(turn) = &self.turn
+                && turn.record.stage_live(conversation).is_none()
+            {
+                return self.refuse();
+            }
+            return CallMessages::Keep;
+        }
         let mut messages = Vec::with_capacity(assembled.len() + self.history.len());
         messages.extend_from_slice(system);
 
@@ -169,6 +174,11 @@ impl HostedCall {
         }
         if let Some(current) = corrections.get(&replies) {
             messages.extend(current.iter().map(Message::user));
+        }
+        if let Some(turn) = &self.turn
+            && turn.record.stage_live(&messages[system.len()..]).is_none()
+        {
+            return self.refuse();
         }
         let policy = self.turn.as_ref().and_then(|turn| turn.requests.policy.as_deref());
         if let Some(context) = &self.context {
@@ -274,17 +284,15 @@ impl ModelCallHook for HostedCall {
             if let Some(state) = &turn.tool_state {
                 state.begin_batch(&report.reply.tool_calls, &turn.exclusive_tools);
             }
-            let (injected_len, omitted_count) = match &self.context {
-                Some(context) => {
-                    let Some(layout) = context.last_layout() else {
-                        self.refuse();
-                        return None;
-                    };
-                    layout
-                }
-                None => (self.history.len(), 0),
+            let Some(omitted_count) = self
+                .context
+                .as_ref()
+                .map_or(Some(0), context::ContextFit::omitted_count)
+            else {
+                self.refuse();
+                return None;
             };
-            let Some(received) = turn.record.answered(report, &self.history, injected_len, omitted_count) else {
+            let Some(received) = turn.record.answered(report, &self.history, omitted_count) else {
                 self.refuse();
                 return None;
             };

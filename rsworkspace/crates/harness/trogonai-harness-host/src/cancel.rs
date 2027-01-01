@@ -2,13 +2,30 @@
 
 use std::future::poll_fn;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::task::{Poll, Waker};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
+
+use futures_util::task::AtomicWaker;
 
 #[derive(Debug, Default)]
 struct CancelState {
     flag: Arc<AtomicBool>,
-    waiters: Mutex<Vec<Waker>>,
+    waiters: Mutex<Vec<Arc<AtomicWaker>>>,
+}
+
+struct Registration<'a> {
+    state: &'a CancelState,
+    waker: Arc<AtomicWaker>,
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        self.state
+            .waiters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|waiter| !Arc::ptr_eq(waiter, &self.waker));
+    }
 }
 
 /// A cancellation request shared by every clone and able to wake async work.
@@ -47,12 +64,7 @@ impl CancelToken {
     /// Asks whatever holds the other end to stop.
     pub fn cancel(&self) {
         self.0.flag.store(true, Ordering::Release);
-        let waiters = self
-            .0
-            .waiters
-            .lock()
-            .map(|mut waiters| std::mem::take(&mut *waiters))
-            .unwrap_or_default();
+        let waiters = std::mem::take(&mut *self.0.waiters.lock().unwrap_or_else(PoisonError::into_inner));
         for waiter in waiters {
             waiter.wake();
         }
@@ -67,20 +79,22 @@ impl CancelToken {
     /// Waits until cancellation is requested through this token or one of its
     /// clones.
     pub async fn cancelled(&self) {
+        let registration = {
+            let mut waiters = self.0.waiters.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.is_cancelled() {
+                return;
+            }
+            let waker = Arc::new(AtomicWaker::new());
+            waiters.push(Arc::clone(&waker));
+            Registration { state: &self.0, waker }
+        };
         poll_fn(|context| {
+            registration.waker.register(context.waker());
             if self.is_cancelled() {
-                return Poll::Ready(());
+                Poll::Ready(())
+            } else {
+                Poll::Pending
             }
-            let Ok(mut waiters) = self.0.waiters.lock() else {
-                return Poll::Ready(());
-            };
-            if self.is_cancelled() {
-                return Poll::Ready(());
-            }
-            if !waiters.iter().any(|waiter| waiter.will_wake(context.waker())) {
-                waiters.push(context.waker().clone());
-            }
-            Poll::Pending
         })
         .await;
     }

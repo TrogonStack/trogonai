@@ -69,6 +69,24 @@ impl Turn {
         protocol: &str,
         policy: Option<Arc<dyn HostedPolicy>>,
     ) -> Self {
+        Self::with_lookup(
+            window,
+            options,
+            script,
+            protocol,
+            policy,
+            json!({"name":"lookup","description":"Lookup","inputSchema":{"type":"object"}}),
+        )
+    }
+
+    fn with_lookup(
+        window: Option<usize>,
+        options: Value,
+        script: ScriptedTransport,
+        protocol: &str,
+        policy: Option<Arc<dyn HostedPolicy>>,
+        lookup: Value,
+    ) -> Self {
         let mut metadata = json!({"max_output_tokens":256,"supports_tool_use":true});
         if let Some(window) = window {
             metadata["context_window"] = json!(window);
@@ -107,7 +125,7 @@ impl Turn {
             "initialize",
             json!({"protocolVersion":1,"clientCapabilities":{"_meta":{"libtrogonai":{
                 "instructions":"Keep these instructions.",
-                "tools":[{"name":"lookup","description":"Lookup","inputSchema":{"type":"object"}}],
+                "tools":[lookup],
                 "hosted":options
             }}}}),
         );
@@ -1449,4 +1467,35 @@ fn composed_turn_admits_only_granted_tools_and_refuses_name_collisions() {
             Err(ActiveToolsError::Manifest(_))
         ));
     }
+}
+
+#[test]
+fn folding_duplicate_history_reads_preserves_the_live_prompt_in_export() {
+    let mut settings = options();
+    settings["history"][3]["toolCalls"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"copy","name":"lookup","input":{}}));
+    settings["history"].as_array_mut().unwrap().insert(
+        5,
+        json!({"role":"tool","toolCallId":"copy","name":"lookup","text":"Located"}),
+    );
+    let mut turn = Turn::with_lookup(
+        Some(32768),
+        settings,
+        ScriptedTransport::new().answering(success()),
+        "openai-chat-completions",
+        None,
+        json!({"name":"lookup","description":"Lookup","inputSchema":{"type":"object"},
+            "executionPolicy":{"effect":"read_only","replay":"never","concurrency":{"boundedRead":2}}}),
+    );
+    turn.approve(1);
+    let reply = turn.last();
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    let body = turn.body(0);
+    assert!(body["messages"].to_string().contains("copies are left out"), "{body}");
+    let history = &reply["result"]["_meta"]["libtrogonai"]["hosted"]["history"];
+    assert_eq!(history[5]["toolCallId"], "copy", "{history}");
+    assert_eq!(history[7]["text"], "Current question", "{history}");
+    assert_eq!(history[8]["text"], "Done.");
 }

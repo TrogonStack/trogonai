@@ -10,7 +10,7 @@
 use std::cell::OnceCell;
 
 use trogonai_harness_contracts::PermissionMode;
-use trogonai_harness_contracts::mutation::{MutationInput, PolicyEvaluatedFileTargets};
+use trogonai_harness_contracts::mutation::{FileApprovalIntent, MutationInput, PolicyEvaluatedFileTargets};
 use trogonai_harness_host::DirectoryTree;
 use trogonai_harness_permissions::classification::ReviewTurnContext;
 use trogonai_harness_permissions::grant::SessionGrants;
@@ -18,12 +18,16 @@ use trogonai_harness_types::ToolCall;
 
 use crate::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
 use crate::exact_approval::exact_file_mutation_grants;
-use crate::mutation::{MutationPrepareError, SemanticError};
-use crate::mutation_admission::{FileMutationAdmission, FileMutationRequest, admit_file_mutation};
+use crate::mutation::{
+    AuthorizedChange, FileExecutionAuthorization, MutationBinding, MutationPrepareError, SemanticError,
+};
+use crate::mutation_admission::{
+    FileMutationAdmission, FileMutationPreflight, FileMutationRequest, admit_file_mutation,
+};
 use crate::mutation_call::PreparedFileMutationCall;
 use crate::mutation_change::MutationChange;
-use crate::mutation_outcome::prepared_file_mutation_outcome;
-use crate::mutation_prepare::approved_change;
+use crate::mutation_outcome::{FileMutationVerdict, prepared_file_mutation_outcome};
+use crate::mutation_prepare::{approved_change, prepared_mutation};
 use crate::resolved_admission::ResolvedAdmission;
 
 /// Where the file a change is judged against is read to.
@@ -79,6 +83,9 @@ pub enum PreparedMutationError {
     /// The permission transport could not settle the retained change.
     #[error(transparent)]
     Prompt(#[from] crate::mutation_prompt::MutationPromptError),
+    /// The prompt cannot honestly describe the scope of the grant.
+    #[error(transparent)]
+    Grant(#[from] trogonai_harness_permissions::FileGrantOfferError),
     /// The filesystem could not answer.
     #[error(transparent)]
     Host(#[from] trogonai_harness_host::FsError),
@@ -161,6 +168,17 @@ pub async fn prepared_file_mutation_permission_asking<'c>(
             }
         }
     };
+    let preflight = match (preflight, held.0.get(), answered) {
+        (FileMutationPreflight::Allowed(authorization), Some(change), Some(_)) if authorization.change().is_none() => {
+            let binding = MutationBinding::new(call.id.as_str(), &call.arguments_json);
+            let targets = authorization.policy_targets().clone();
+            match prepared_mutation(change, binding, authorization.input(), targets) {
+                Ok(prepared) => FileMutationPreflight::Allowed(authorization.with_prepared(prepared)),
+                Err(refusal) => return Ok(refused(&refusal)),
+            }
+        }
+        (preflight, _, _) => preflight,
+    };
     let outcome = match prompt {
         None => prepared_file_mutation_outcome(preflight, &reread, call, review_turn).await,
         Some((prompter, id)) => {
@@ -172,6 +190,57 @@ pub async fn prepared_file_mutation_permission_asking<'c>(
         Some(answer) => stamped(outcome, answer.human_approval),
         None => outcome,
     })
+}
+
+/// Asks about an admitted mutation without granting a different write or rereading a staged change.
+///
+/// # Errors
+/// Returns a preparation or prompting failure without granting the call.
+pub async fn escalate_file_mutation<'c>(
+    admission: &ResolvedAdmission<'_>,
+    call: &ToolCall,
+    mut authorization: FileExecutionAuthorization<'c>,
+    held: &'c HeldChange,
+    prompter: &dyn trogonai_harness_permissions::Prompter,
+    request_id: u64,
+) -> Result<PermissionOutcome<'c>, PreparedMutationError> {
+    let noop = match authorization.change() {
+        Some(AuthorizedChange::Retained(retained)) => retained.0.before_hash() == Some(retained.0.after_hash()),
+        Some(AuthorizedChange::Prepared(prepared)) => prepared.is_noop(),
+        None => {
+            let tree = admission
+                .judgement
+                .context
+                .host
+                .directories()
+                .ok_or(PreparedMutationError::NoDirectories)?;
+            let targets = authorization.policy_targets();
+            let change = match held.of(tree, authorization.input(), targets).await {
+                Ok(change) => change,
+                Err(MutationPrepareError::Refused(refusal)) => return Ok(refused(&refusal)),
+                Err(MutationPrepareError::Host(error)) => return Err(error.into()),
+            };
+            let binding = MutationBinding::new(call.id.as_str(), &call.arguments_json);
+            let prepared = match prepared_mutation(change, binding, authorization.input(), targets.clone()) {
+                Ok(prepared) => prepared,
+                Err(refusal) => return Ok(refused(&refusal)),
+            };
+            let noop = prepared.is_noop();
+            authorization = authorization.with_prepared(prepared);
+            noop
+        }
+    };
+    let offer = trogonai_harness_permissions::structured_file_grant_offer(
+        Some(admission.judgement.command.workspace_root.as_path()),
+        authorization.policy_targets(),
+    )?;
+    let intent = if noop {
+        FileApprovalIntent::EqualityDisclosure
+    } else {
+        FileApprovalIntent::Mutation
+    };
+    let prompt = FileMutationVerdict::Prompt(authorization.with_approval_intent(intent).with_grant_offer(offer));
+    Ok(crate::mutation_prompt::file_mutation_outcome_asking(prompt, Some(prompter), call, request_id).await?)
 }
 
 /// What the model is told about a change that cannot describe itself.

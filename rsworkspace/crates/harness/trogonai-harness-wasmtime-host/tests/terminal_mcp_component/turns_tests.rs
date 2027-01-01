@@ -206,6 +206,273 @@ async fn terminal_runs_a_language_script_without_an_mcp_broker() -> anyhow::Resu
     terminal_turn(Journey::Language).await
 }
 
+#[derive(Default)]
+struct TerminalReports(Mutex<Vec<serde_json::Value>>);
+
+#[async_trait]
+impl trogonai_harness_host::LineSocket for TerminalReports {
+    async fn exchange(
+        &self,
+        path: &std::path::Path,
+        line: &str,
+        _: Duration,
+    ) -> Result<(), trogonai_harness_host::LineSocketError> {
+        assert_eq!(path, std::path::Path::new("/status.sock"));
+        let report: serde_json::Value = serde_json::from_str(line).expect("status hook JSON");
+        if report.get("event").is_some() {
+            self.0.lock().expect("reports").push(report);
+        }
+        Ok(())
+    }
+}
+
+const QUESTIONS: [&str; 2] = ["Which color?", "Which shape?"];
+
+struct TwoQuestions(Arc<Mutex<Vec<ProviderRequest>>>);
+
+#[async_trait]
+impl HostProviderBackend for TwoQuestions {
+    async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
+        Ok(vec![ModelId::new("rust/test1").expect("model")])
+    }
+
+    async fn stream_admitted(
+        &self,
+        request: ProviderRequest,
+        admission: &dyn ProviderAdmission,
+    ) -> Result<EventStream, ProviderError> {
+        admission
+            .admit()
+            .map_err(|error| ProviderError::Unauthorized(error.to_string()))?;
+        let mut requests = self.0.lock().expect("provider requests");
+        let step = requests.len();
+        requests.push(request);
+        let question = QUESTIONS.get(step).expect("the plugin must veto the third request");
+        let arguments =
+            serde_json::json!({"questions":[{"question":question,"options":[{"label":"First"},{"label":"Second"}]}]});
+        let reply = ProviderCompletion {
+            tool_calls: vec![ToolCall::local(
+                ToolCallId::new(format!("question-{step}")).expect("call"),
+                ToolName::new("ask_user_question").expect("tool"),
+                arguments.to_string(),
+            )],
+            finish_reason: Some(FinishReason::ToolCalls),
+            ..Default::default()
+        };
+        Ok(Box::pin(stream::iter([Ok(StreamEvent::Finished(Box::new(reply)))])))
+    }
+}
+
+enum TerminalPolicy {
+    ModelCall,
+    ModelVeto,
+    Contract,
+    Lifecycle(Arc<TerminalReports>),
+}
+
+impl TerminalPolicy {
+    async fn install(&self, state: HostState, workspace: &ImageWorkspace) -> anyhow::Result<HostState> {
+        use trogonai_harness_host::{CancelToken, model_call_plugin::fixture};
+        use trogonai_harness_host_native::contract_checker::ContractCheckerComponent;
+        use trogonai_harness_host_native::model_call_component::ModelCallComponent;
+        use trogonai_harness_tooling::herdr::Endpoint;
+        use trogonai_harness_types::contract::TaskContract;
+        use trogonai_harness_wasmtime_host::component_roles::hook::{HookComponent, MultiplexerGrant};
+        use trogonai_harness_wasmtime_host::{HostLifecycleHooks, engine};
+
+        match self {
+            Self::ModelCall | Self::ModelVeto => {
+                Ok(state.with_model_call_component(ModelCallComponent::from_bytes(fixture::component())?))
+            }
+            Self::Contract => {
+                let checker =
+                    ContractCheckerComponent::from_file(&required_component("trogonai-contract-checker.wasm"))?;
+                let mut state = state.with_contract_checker_component(checker);
+                let protected = workspace.0.join("proof.txt");
+                std::fs::write(&protected, "baseline")?;
+                let contract = TaskContract::from_json(
+                    r#"{
+                    "id": "proof", "goal": "Keep proof intact", "max_attempts": 1,
+                    "checks": [{"id": "unit", "run": ["must-not-run"]}], "protect": ["proof.txt"]
+                }"#,
+                )?;
+                state.bind_host_contract(contract).await?;
+                std::fs::write(protected, "changed")?;
+                Ok(state)
+            }
+            Self::Lifecycle(reports) => {
+                let endpoint = Endpoint::new(None, Some("/status.sock"), Some("w1:p1")).expect("test pane");
+                let grant = MultiplexerGrant::new(endpoint, reports.clone());
+                let hook = HookComponent::load(
+                    &engine()?,
+                    support::required_test_component("trogonai-reference-hook-status.wasm"),
+                    Default::default(),
+                    CancelToken::new(),
+                    Some(grant),
+                )
+                .await?;
+                Ok(state.with_lifecycle_hooks(HostLifecycleHooks::new(vec![hook])?))
+            }
+        }
+    }
+}
+
+async fn tool_free_turn(policy: TerminalPolicy) -> anyhow::Result<(CommitReceipt, Vec<ProviderRequest>)> {
+    let path = required_component("trogonai-term.wasm");
+    let workspace = ImageWorkspace::create()?;
+    let home = ImageWorkspace::create()?;
+    let root = workspace.0.to_string_lossy().into_owned();
+    let scope = StoreScope::isolated(trogonai_harness_session::layout::WorkspaceRoot::new(&root).expect("root"));
+    let keys = Keys::default();
+    let screen = Screen::default();
+    let wasi = WasiCtx::builder()
+        .env("HOME", "/home/trogonai")
+        .env("TERM", "xterm-256color")
+        .stdin(keys.clone())
+        .stdout(screen.clone())
+        .stderr(screen.clone())
+        .build();
+    let capabilities = NativeCapabilityOptions::default()
+        .with_workspace_info(WorkspaceInfo {
+            root: root.clone(),
+            cwd: root,
+            home: "/home/trogonai".into(),
+            git_available: false,
+            ephemeral: false,
+            permission: CommandPermission::Prompt,
+        })
+        .with_terminal(Arc::new(ScriptedTerminal { keys: keys.clone() }));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider: Arc<dyn HostProviderBackend> = if matches!(policy, TerminalPolicy::ModelVeto) {
+        Arc::new(TwoQuestions(requests.clone()))
+    } else {
+        Arc::new(ImageAnswering {
+            gate: None,
+            answer_prefix: "terminal answer",
+            requests: requests.clone(),
+        })
+    };
+    // ObservedSessions leaves child authority unavailable so only the selected policy can require the agent.
+    let backend = native_image_disk::backend(&home.0, &workspace.0).await?;
+    let (sessions, mut commits) = ObservedSessions::new(backend, &[0]);
+    let signal = commits.pop().expect("first turn");
+    let state = HostState::native_with_wasi(HostStores::in_memory().with_sessions(sessions), capabilities, wasi)
+        .with_store_scope(scope)
+        .with_provider_service(support::host_provider_service(provider));
+    let state = policy.install(state, &workspace).await?;
+    let run = run_terminal_with_state(&path, state, Some(br#"{"model":"rust/test1"}"#.to_vec()));
+    let person = async {
+        screen.wait_for(|text| text.contains('┃')).await?;
+        keys.press(b"hello\r");
+        if matches!(policy, TerminalPolicy::ModelVeto) {
+            for question in QUESTIONS {
+                screen.wait_for(|text| text.contains(question)).await?;
+                keys.press(b"2");
+            }
+        }
+        let receipt = committed(signal, tokio::time::Instant::now() + support::HANG_GUARD).await?;
+        if matches!(policy, TerminalPolicy::Lifecycle(_)) {
+            keys.press(b"/new\r");
+            screen.wait_for(|text| text.contains("started a fresh session")).await?;
+            keys.press(b"/resume\r");
+            screen
+                .wait_for(|text| text.contains("resumed the last session"))
+                .await?;
+        }
+        keys.press(&[0x04]);
+        Ok::<_, anyhow::Error>(receipt)
+    };
+    let (_, receipt) = tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, person) })
+        .await
+        .map_err(|_| anyhow::anyhow!("terminal timed out: {:?}", screen.text()))??;
+    let requests = std::mem::take(&mut *requests.lock().expect("provider requests"));
+    assert_eq!(
+        requests.len(),
+        if matches!(policy, TerminalPolicy::ModelVeto) {
+            2
+        } else {
+            1
+        }
+    );
+    Ok((receipt, requests))
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires the built terminal")]
+#[tokio::test]
+async fn tool_free_terminal_applies_the_host_model_call_policy() -> anyhow::Result<()> {
+    let (_, requests) = tool_free_turn(TerminalPolicy::ModelCall).await?;
+    assert_eq!(
+        requests[0]
+            .messages
+            .iter()
+            .filter_map(Message::content)
+            .filter(|text| *text == "[model-call-plugin] plugin note")
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires the built terminal")]
+#[tokio::test]
+async fn tool_free_terminal_stops_before_the_model_call_vetoed_by_the_host() -> anyhow::Result<()> {
+    let (receipt, requests) = tool_free_turn(TerminalPolicy::ModelVeto).await?;
+    assert!(requests[1].messages.iter().any(|message| matches!(message,
+        Message::ToolResult { status: ToolStatus::Success, content, .. } if content.contains("Second")
+    )));
+    let text = receipt.turn.assistant_text().expect("the veto records the step limit");
+    assert!(text.contains("step limit reached"), "{text}");
+    Ok(())
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires the built terminal and contract checker"
+)]
+#[tokio::test]
+async fn tool_free_terminal_records_the_unmet_host_contract() -> anyhow::Result<()> {
+    let (receipt, _) = tool_free_turn(TerminalPolicy::Contract).await?;
+    let text = receipt.turn.assistant_text().expect("recorded response");
+    assert!(
+        text.contains("files it protects changed") && text.contains("proof.txt"),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires the built terminal and status hook"
+)]
+#[tokio::test]
+async fn tool_free_terminal_reports_session_switches_and_the_turn_owner() -> anyhow::Result<()> {
+    use serde_json::json;
+
+    let reports = Arc::new(TerminalReports::default());
+    let (receipt, _) = tool_free_turn(TerminalPolicy::Lifecycle(reports.clone())).await?;
+    let events = reports.0.lock().expect("reports");
+    assert_eq!(events.len(), 8, "{events:?}");
+    let fresh = events[4]["session"].as_str().expect("fresh session");
+    assert_ne!(fresh, receipt.id);
+    let start =
+        |id: &str, resumable: bool| json!({"event":"session-start", "session":id, "turn":null, "resumable":resumable});
+    let end = |id: &str| json!({"event":"session-end", "session":id, "turn":null, "resumable":null});
+    assert_eq!(
+        *events,
+        [
+            start(&receipt.id, false),
+            start(&receipt.id, true),
+            json!({"event":"turn-start", "session":receipt.id, "turn":1, "resumable":null}),
+            end(&receipt.id),
+            start(fresh, false),
+            end(fresh),
+            start(&receipt.id, true),
+            end(&receipt.id),
+        ]
+    );
+    Ok(())
+}
+
 const CHILD_APPROVAL_CONTENT: &str = "TERMINAL_APPROVED_CHILD_READ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]

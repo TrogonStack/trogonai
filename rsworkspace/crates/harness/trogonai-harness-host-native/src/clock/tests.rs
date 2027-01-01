@@ -26,6 +26,14 @@ fn a_timer_asked_for_no_time_at_all_still_returns() {
 }
 
 #[test]
+fn a_deadline_beyond_the_native_clock_range_can_still_be_dropped() {
+    let mut wait = BlockingTimer.sleep(Duration::MAX);
+    assert!(wait.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+    drop(wait);
+    futures_executor::block_on(BlockingTimer.sleep(Duration::ZERO));
+}
+
+#[test]
 fn a_timer_waits_at_least_as_long_as_it_was_asked_to() {
     let clock = SystemClock::new();
     let before = clock.elapsed();

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::future::{Either, select};
 use trogonai_harness_agent::model_call_plugin::ModelCallPlugin;
 use trogonai_harness_contracts::hook as native_hook;
 use trogonai_harness_host::Tracer;
@@ -512,12 +513,15 @@ impl trogonai_harness_host::ContractChecker for HostContractChecker {
         &self,
         contract: &TaskContract,
         baseline: &Baseline,
-        _cancel: &CancelToken,
+        cancel: &CancelToken,
     ) -> Result<ContractVerdict, CheckerError> {
-        host_contracts::evaluate(contract_out(contract), baseline_in(baseline.clone()))
-            .await
-            .map_err(checker_error)
-            .and_then(verdict)
+        let cancelled = cancel.cancelled();
+        let evaluation = host_contracts::evaluate(contract_out(contract), baseline_in(baseline.clone()));
+        futures_util::pin_mut!(cancelled, evaluation);
+        match select(cancelled, evaluation).await {
+            Either::Left(_) => Err(CheckerError::Cancelled),
+            Either::Right((result, _)) => result.map_err(checker_error).and_then(verdict),
+        }
     }
 }
 
@@ -529,6 +533,23 @@ pub async fn bound_contract() -> Result<Option<(TaskContract, Arc<dyn trogonai_h
     };
     let contract = contract_in(terms).map_err(|error| error.to_string())?;
     Ok(Some((contract, Arc::new(HostContractChecker))))
+}
+
+#[test]
+fn a_cancelled_turn_never_dispatches_the_host_contract_check() {
+    use trogonai_harness_host::ContractChecker;
+
+    let contract = TaskContract::from_json(
+        r#"{"id":"check","goal":"Check the workspace","max_attempts":1,
+            "checks":[{"id":"check","run":["check"],"timeout_secs":1}]}"#,
+    )
+    .unwrap();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    assert_eq!(
+        futures_executor::block_on(HostContractChecker.evaluate(&contract, &Baseline::default(), &cancel)),
+        Err(CheckerError::Cancelled)
+    );
 }
 
 #[test]

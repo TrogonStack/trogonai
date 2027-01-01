@@ -13,17 +13,22 @@ use crate::prompt::subagent_test_support::{
     bound_shared_turn_state_over, message_tool_call, request_message_tool_call,
 };
 use futures_executor::block_on;
+use std::sync::atomic::{AtomicBool, Ordering};
 use trogonai_harness_agent::parallel_execution::{ParallelGroupRunner, run_parallel_read_only_calls};
+use trogonai_harness_contracts::PermissionAction;
 use trogonai_harness_gateway::model_catalog::CatalogEntry;
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_host::memory::RequestGate;
-use trogonai_harness_host::memory::{GatedTransport, ScriptedReply, ScriptedTransport};
+use trogonai_harness_host::memory::{GatedTransport, MemoryFileSystem, ScriptedReply, ScriptedTransport, memory_host};
+use trogonai_harness_permissions::approval_policy::{ApprovalContext, ApprovalDecisionPolicy, ApprovalPolicyDecision};
 use trogonai_harness_permissions::grant::SessionGrants;
+use trogonai_harness_permissions::rule::{PermissionRule, PermissionRuleSet};
 use trogonai_harness_subagent::child_limit::ChildLimit;
 use trogonai_harness_subagent::model_contract::{MessageInput, RequestInput, validate_request};
 use trogonai_harness_subagent::outcome::OutcomeReport;
 use trogonai_harness_subagent::tool_host::managed::ManagedExecutionResult;
 use trogonai_harness_telemetry::{CapturingTelemetrySink, SpanContext, TelemetryRecord};
+use trogonai_harness_tools::FileInfoTool;
 use trogonai_harness_types::ToolCallId;
 use trogonai_harness_types::{ModelId, ProviderId};
 
@@ -38,16 +43,54 @@ impl crate::subagent_backend::SubagentBackendFactory for ForwardingFactory {
     }
 }
 
+#[derive(Default)]
+struct ChildReview {
+    saw_file_info: AtomicBool,
+}
+
+impl ApprovalDecisionPolicy for ChildReview {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.tool_name.as_str() == "file_info" {
+            self.saw_file_info.store(true, Ordering::Relaxed);
+        }
+        ApprovalPolicyDecision::Accept
+    }
+}
+
+const CHILD_FILE_INFO: &str = concat!(
+    "data: {\"type\":\"tool-call\",\"toolCallId\":\"child-read\",\"toolName\":\"file_info\",\"input\":{\"path\":\"/work/project/a\"}}\n\n",
+    "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"tool-calls\"}}\n\n",
+    "data: [DONE]\n\n",
+);
+
 #[test]
 fn injected_family_dispatches_real_child_without_connection_store() {
-    let script = Arc::new(ScriptedTransport::new().answering(ScriptedReply::new(200).body(CHILD_DONE_TURN.as_bytes())));
+    let script = Arc::new(
+        ScriptedTransport::new()
+            .answering(ScriptedReply::new(200).body(CHILD_FILE_INFO.as_bytes()))
+            .answering(ScriptedReply::new(200).body(CHILD_DONE_TURN.as_bytes())),
+    );
     let mut handles = crate::prompt::subagent_test_support::prompt_handles_with_subagent_store_over(
         script.clone(),
         Collected::default(),
     );
     handles.workspace_root = Some(trogonai_harness_workspace::root::WorkspaceRoot::new("/work/project").unwrap());
     let provider = Arc::clone(&handles.subagent_provider);
-    Rc::get_mut(&mut handles.host).unwrap().entropy = Arc::new(trogonai_harness_host::memory::SequentialEntropy::new());
+    let files = MemoryFileSystem::new()
+        .with_directory("/work/project")
+        .with_file("/work/project/a", "hello");
+    let host = Rc::get_mut(&mut handles.host).unwrap();
+    host.entropy = Arc::new(trogonai_harness_host::memory::SequentialEntropy::new());
+    host.files = Arc::new(files.clone());
+    host.platform = memory_host(files);
+    let review = Arc::new(ChildReview::default());
+    let cfg = Rc::get_mut(&mut handles.cfg).unwrap();
+    cfg.approval_policy = Some(review.clone());
+    cfg.composed_tools_only = true;
+    cfg.composed_subagents = true;
+    cfg.tool_registry.register(Arc::new(FileInfoTool::new())).unwrap();
+    handles.session.settings_mut().permission_rules =
+        PermissionRuleSet::new(vec![PermissionRule::new("file_info", "*", PermissionAction::Allow)]);
     {
         let mut connection = handles.connection.borrow_mut();
         let store = connection.subagent_store.take().unwrap();
@@ -85,7 +128,11 @@ fn injected_family_dispatches_real_child_without_connection_store() {
         None,
         None,
     ));
-    assert_eq!(script.sent().len(), 1, "{results:?}");
+    assert_eq!(script.sent().len(), 2, "{results:?}");
+    assert!(
+        review.saw_file_info.load(Ordering::Relaxed),
+        "the child must consult the host approval policy"
+    );
     script.assert_consumed();
 }
 

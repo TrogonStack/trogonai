@@ -56,6 +56,10 @@ impl AdmittedChildDispatch for crate::prompt::tool_machine::ToolMachineParts {
 }
 
 impl<Transport> ChildDispatchFactory for AcpContext<Transport> {
+    fn approval_policy(&self) -> Option<&dyn trogonai_harness_permissions::approval_policy::ApprovalDecisionPolicy> {
+        self.handles().cfg.approval_policy.as_deref()
+    }
+
     fn for_call(
         &self,
         request: &trogonai_harness_agent::tool_contracts::ToolExecutionRequest<'_>,

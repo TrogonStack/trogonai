@@ -31,7 +31,6 @@ struct FitState {
     active: Vec<ExchangeRange>,
     summary: Option<Message>,
     overflow_pending: bool,
-    last_injected_len: usize,
     last_omitted_count: usize,
 }
 
@@ -307,16 +306,14 @@ impl ContextFit {
                 active,
                 summary: None,
                 overflow_pending: false,
-                last_injected_len: history.len(),
                 last_omitted_count: 0,
             }),
             recovery: Mutex::default(),
         })
     }
 
-    pub(super) fn last_layout(&self) -> Option<(usize, usize)> {
-        let state = self.state.lock().ok()?;
-        Some((state.last_injected_len, state.last_omitted_count))
+    pub(super) fn omitted_count(&self) -> Option<usize> {
+        Some(self.state.lock().ok()?.last_omitted_count)
     }
 
     pub(super) fn fit(
@@ -451,7 +448,6 @@ impl ContextFit {
         fitted.extend_from_slice(trailing);
 
         let omitted_count = self.removable.saturating_sub(active_messages);
-        state.last_injected_len = fitted.len();
         state.last_omitted_count = omitted_count;
         Some(fitted)
     }
