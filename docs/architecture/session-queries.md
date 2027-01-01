@@ -234,8 +234,8 @@ How a row's title and excerpt are resolved, and what their absence means, is
 
 ## Status
 
-Shipped: the twelve protos above, lint-clean, formatted, building, and generating
-Rust bindings reachable at `trogonai_proto::session::sessions::queries_v1alpha1`.
+Shipped: the twelve protos above, lint-clean, formatted, and building. No Rust
+bindings are generated for them yet.
 
 Not shipped: query handlers, the projections they read, the transport binding,
 and the numeric JSON-RPC error-code reservation.

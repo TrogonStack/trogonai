@@ -62,7 +62,7 @@ trogonai-harness-wasmtime-host = { workspace = true }
 trogonai-identity-proto = { workspace = true }
 trogonai-model-access-proto = { workspace = true }
 trogonai-policy-proto = { workspace = true, optional = true }
-trogonai-proto = { workspace = true, features = ["session-contracts"] }
+trogonai-session-contracts-proto = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 webpki-roots = { workspace = true }

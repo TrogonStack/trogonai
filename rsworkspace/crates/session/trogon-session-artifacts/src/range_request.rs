@@ -1,6 +1,6 @@
 use std::num::NonZeroU64;
 
-use trogonai_proto::session_contracts::trogonai::session::sessions::artifacts::v1alpha1::ReadArtifactRangeRequest;
+use trogonai_session_contracts_proto::trogonai::session::sessions::artifacts::v1alpha1::ReadArtifactRangeRequest;
 
 use crate::{RangeError, Verification};
 

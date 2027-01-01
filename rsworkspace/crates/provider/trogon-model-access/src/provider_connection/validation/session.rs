@@ -41,7 +41,7 @@ use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
 use trogon_session_plan::{ManagedReadyPlanIdentity, wire::plan::ResolvedModelRoute};
 use trogon_session_store::{ReadyPlanAuthority, SessionFactCodec, SessionKey, SessionRuntime, wire};
-use trogonai_proto::session_contracts::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
+use trogonai_session_contracts_proto::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
 
 use self::constants::{ATTESTATION_TIMEOUT, MAX_ATTESTATION_BYTES};
 use super::super::{

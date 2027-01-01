@@ -104,8 +104,7 @@ arrives after it stopped mattering.
 ## Status
 
 Shipped: the preview types and the documented precedence, lint-clean, formatted,
-building, and generating Rust bindings reachable at
-`trogonai_proto::session::sessions::queries_v1alpha1`.
+and building. No Rust bindings are generated for them yet.
 
 Not shipped: the projection that derives titles and previews, and the truncation
 bound it applies.

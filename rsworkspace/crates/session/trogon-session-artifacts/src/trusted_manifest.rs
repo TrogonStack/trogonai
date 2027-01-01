@@ -1,5 +1,5 @@
-use trogonai_proto::session_contracts::trogonai::session::sessions::artifacts::v1alpha1::GetChunkManifestResponse;
-use trogonai_proto::session_contracts::trogonai::session::sessions::v1alpha1::StoredArtifact;
+use trogonai_session_contracts_proto::trogonai::session::sessions::artifacts::v1alpha1::GetChunkManifestResponse;
+use trogonai_session_contracts_proto::trogonai::session::sessions::v1alpha1::StoredArtifact;
 
 use crate::constants::SHA256;
 use crate::{ChunkManifest, ChunkManifestError};

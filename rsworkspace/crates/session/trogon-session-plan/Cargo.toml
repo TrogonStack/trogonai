@@ -22,7 +22,7 @@ trogon-session-store = { path = "../trogon-session-store" }
 trogon-decider-runtime = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
-trogonai-proto = { workspace = true, features = ["session-contracts"] }
+trogonai-session-contracts-proto = { workspace = true }
 
 [dev-dependencies]
 trogon-std = { workspace = true }

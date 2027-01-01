@@ -9,8 +9,8 @@ use buffa_descriptor::generated::{
     },
 };
 use quote::quote;
-use trogonai_proto::domain_codegen::options::{self, message_options::Model};
-use trogonai_proto::domain_codegen::validate;
+use trogonai_domain_options_proto::options::{self, message_options::Model};
+use trogonai_domain_options_proto::validate;
 
 use super::generate;
 
