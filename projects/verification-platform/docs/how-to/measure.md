@@ -36,3 +36,48 @@ Pin each fixture's revision, tool versions and expected inventory before trials.
 1. Compare selected results against the full reference inventory and deliberately altered fixtures. Reject an optimization that misses a required change, accepts stale evidence, weakens a witness or bypasses a local restriction.
 
 No performance improvement is claimed yet. Set performance targets after the [baseline work](../../_TODO.md#baseline-and-authoring) identifies the dominant delay.
+
+## Record a baseline
+
+Use a clean checkout with [Scheduler extraction tools](../../../scheduler-proof/SETUP.md),
+Docker, and [local Hydro prerequisites](../../../hydro-verification/README.md).
+Run the following commands from the repository root. Choose a new output
+path for each capture. The runner creates private files and refuses to
+overwrite them.
+
+```sh
+mise exec -- python3 -B projects/verification-platform/baseline.py init \
+  --output .trogonai/verification/manifest.json
+mise exec -- python3 -B projects/verification-platform/baseline.py run \
+  --manifest .trogonai/verification/manifest.json \
+  --output .trogonai/verification/samples.json --cache mixed --repeats 2
+```
+
+The manifest fixes the commit, host platform, Python version, prerequisites,
+commands, controls and exclusions. The runner rejects duplicate fields,
+changes to the manifest and dirty checkouts. Each process has a 30-minute
+deadline and an 8 MiB output limit. A failed or unexecuted workload leaves a
+row and makes the command exit unsuccessfully. The runner keeps a digest
+of successful process output and checks its inventory before reporting success.
+
+Choose `--cache cold` only for a fresh workload cache and `--cache warm`
+only for a previously populated one. Use `mixed` when the state varies or
+is unknown. This labels the first pass. Later passes use `repeat` because a
+failed first attempt might leave incomplete caches. Keep separate capture
+files for independently prepared conditions. No command clears shared caches.
+
+### Interpret elapsed nanoseconds
+
+Discovery resolves the catalog and producer inputs. Reporting validates the
+output and constructs the observation. The final JSON write is outside the
+timing window. Add the elapsed fields within a row for the measured total.
+
+| Workload | Timing boundary | Required observation |
+| --- | --- | --- |
+| Journal TLC | Combined launcher, pinned jar setup, container startup and exploration | Guarded passes and RefreshGuard violates AtMostOnce, each with a positive state count |
+| Store Lean | Solver includes pinned Lean startup and checking the hand translation | Every store law has an axiom-free report |
+| Scheduler source | Build covers Rust extraction, solver covers projection and proof including mutations, overhead covers remaining launcher and receipt work | Fresh extraction, complete theorem inventory and all mutation witnesses |
+| Hydro | Build compiles the locked decisions test without running it. Combined covers the owner launcher, incremental build checks, generated code and exploration | Complete named scenarios and exact exhaustive counts |
+
+Combined times cannot establish solver-only performance. A capture carries
+no release authority. Hydro stays local, including its build step.
