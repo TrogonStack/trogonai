@@ -2,12 +2,20 @@
 mod terminal_parity_policy;
 
 use super::*;
+use serde_json::json;
 use std::sync::atomic::AtomicUsize;
 use trogonai_harness_host::Severity;
+use trogonai_harness_host::{CancelToken, model_call_plugin::fixture};
+use trogonai_harness_host_native::contract_checker::ContractCheckerComponent;
 use trogonai_harness_host_native::language_services::LspComponent;
+use trogonai_harness_host_native::model_call_component::ModelCallComponent;
 use trogonai_harness_lsp::{LspConfig, ServerSpec};
 use trogonai_harness_permissions::PromptAnswer;
+use trogonai_harness_tooling::herdr::Endpoint;
+use trogonai_harness_types::contract::TaskContract;
+use trogonai_harness_wasmtime_host::component_roles::hook::{HookComponent, MultiplexerGrant};
 use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::workspace::{CommandPermission, WorkspaceInfo};
+use trogonai_harness_wasmtime_host::{HostLifecycleHooks, engine};
 
 const PARENT_REPLY: &str = "parent finished";
 const CHILD_REPLY: &str = "child answered";
@@ -272,14 +280,6 @@ enum TerminalPolicy {
 
 impl TerminalPolicy {
     async fn install(&self, state: HostState, workspace: &ImageWorkspace) -> anyhow::Result<HostState> {
-        use trogonai_harness_host::{CancelToken, model_call_plugin::fixture};
-        use trogonai_harness_host_native::contract_checker::ContractCheckerComponent;
-        use trogonai_harness_host_native::model_call_component::ModelCallComponent;
-        use trogonai_harness_tooling::herdr::Endpoint;
-        use trogonai_harness_types::contract::TaskContract;
-        use trogonai_harness_wasmtime_host::component_roles::hook::{HookComponent, MultiplexerGrant};
-        use trogonai_harness_wasmtime_host::{HostLifecycleHooks, engine};
-
         match self {
             Self::ModelCall | Self::ModelVeto => {
                 Ok(state.with_model_call_component(ModelCallComponent::from_bytes(fixture::component())?))
@@ -446,8 +446,6 @@ async fn tool_free_terminal_records_the_unmet_host_contract() -> anyhow::Result<
 )]
 #[tokio::test]
 async fn tool_free_terminal_reports_session_switches_and_the_turn_owner() -> anyhow::Result<()> {
-    use serde_json::json;
-
     let reports = Arc::new(TerminalReports::default());
     let (receipt, _) = tool_free_turn(TerminalPolicy::Lifecycle(reports.clone())).await?;
     let events = reports.0.lock().expect("reports");

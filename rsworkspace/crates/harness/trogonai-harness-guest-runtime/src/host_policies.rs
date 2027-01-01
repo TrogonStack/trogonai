@@ -7,6 +7,8 @@ use async_trait::async_trait;
 use futures_util::future::{Either, select};
 use trogonai_harness_agent::model_call_plugin::ModelCallPlugin;
 use trogonai_harness_contracts::hook as native_hook;
+#[cfg(test)]
+use trogonai_harness_host::ContractChecker;
 use trogonai_harness_host::Tracer;
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::contract_checker::CheckerError;
@@ -537,8 +539,6 @@ pub async fn bound_contract() -> Result<Option<(TaskContract, Arc<dyn trogonai_h
 
 #[test]
 fn a_cancelled_turn_never_dispatches_the_host_contract_check() {
-    use trogonai_harness_host::ContractChecker;
-
     let contract = TaskContract::from_json(
         r#"{"id":"check","goal":"Check the workspace","max_attempts":1,
             "checks":[{"id":"check","run":["check"],"timeout_secs":1}]}"#,
