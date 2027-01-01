@@ -43,9 +43,11 @@ impl Field {
 /// What a lookup of one owned sandbox found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Observation {
+    Open,
     OwnedNativePresent {
-        network_block_all: Field,
-        network_allow_list: Field,
+        block_all: Field,
+        allow_cidrs: Field,
+        allow_domains: Field,
     },
     ReconciliationRequired,
     RequestFailed,
@@ -54,7 +56,6 @@ pub enum Observation {
     BodyTooLarge,
     JsonMalformed,
     IdentityMismatch,
-    OrganizationMismatch,
     LeaseLabelMismatch,
 }
 
@@ -62,38 +63,57 @@ pub enum Observation {
 pub struct Owner<'a> {
     pub sandbox_id: &'a str,
     pub lease_id: &'a str,
-    pub organization_id: &'a str,
 }
 
-/// Reads one sandbox response, accepting it only when its id, organization and lease label all match `owner`.
-pub fn parse_owned(status: u16, body: &[u8], owner: &Owner<'_>) -> Observation {
+fn read(status: u16, body: &[u8]) -> Result<Value, Observation> {
     match status {
         200 => {}
-        404 => return Observation::NativeAbsent,
-        _ => return Observation::UnexpectedHttpStatus,
+        404 => return Err(Observation::NativeAbsent),
+        _ => return Err(Observation::UnexpectedHttpStatus),
     }
     if body.len() > MAX_BODY_BYTES {
-        return Observation::BodyTooLarge;
+        return Err(Observation::BodyTooLarge);
     }
-    let Ok(record) = serde_json::from_slice::<Value>(body) else {
-        return Observation::JsonMalformed;
-    };
+    serde_json::from_slice(body).map_err(|_| Observation::JsonMalformed)
+}
+
+/// The harness verifies the organization of the project key before it runs the lane.
+pub fn verify_owned(status: u16, body: &[u8], owner: &Owner<'_>) -> Result<(), Observation> {
+    let record = read(status, body)?;
     if record.get("id").and_then(Value::as_str) != Some(owner.sandbox_id) {
-        return Observation::IdentityMismatch;
+        return Err(Observation::IdentityMismatch);
     }
-    if record.get("organizationId").and_then(Value::as_str) != Some(owner.organization_id) {
-        return Observation::OrganizationMismatch;
+    if record.pointer("/labels/trogon.lease_id").and_then(Value::as_str) != Some(owner.lease_id) {
+        return Err(Observation::LeaseLabelMismatch);
     }
-    let label = record
-        .get("labels")
-        .and_then(|labels| labels.get("trogon.lease_id"))
-        .and_then(Value::as_str);
-    if label != Some(owner.lease_id) {
-        return Observation::LeaseLabelMismatch;
+    Ok(())
+}
+
+pub fn parse_policy(status: u16, body: &[u8]) -> Observation {
+    let policy = match read(status, body) {
+        Ok(policy) => policy,
+        Err(error) => return error,
+    };
+    let Some(revision) = policy.get("desired_revision").and_then(Value::as_i64) else {
+        return Observation::ReconciliationRequired;
+    };
+    let Some(applied) = policy.get("applied") else {
+        return Observation::ReconciliationRequired;
+    };
+    if !policy["error"].is_null() || (!applied.is_null() && policy["applied_revision"].as_i64() != Some(revision)) {
+        return Observation::ReconciliationRequired;
+    }
+    if applied.is_null() {
+        return if policy["desired"].is_null() {
+            Observation::Open
+        } else {
+            Observation::ReconciliationRequired
+        };
     }
     Observation::OwnedNativePresent {
-        network_block_all: Field::of(record.get("networkBlockAll")),
-        network_allow_list: Field::of(record.get("networkAllowList")),
+        block_all: Field::of(applied.get("block_all")),
+        allow_cidrs: Field::of(applied.get("allow_cidrs")),
+        allow_domains: Field::of(applied.get("allow_domains")),
     }
 }
 
@@ -111,16 +131,18 @@ impl Report {
     pub fn complete(&self) -> bool {
         let control = matches!(
             self.allow_all_control,
-            Observation::OwnedNativePresent {
-                network_block_all: Field::Missing | Field::Null | Field::BooleanFalse,
-                ..
-            }
+            Observation::Open
+                | Observation::OwnedNativePresent {
+                    block_all: Field::BooleanFalse,
+                    ..
+                }
         );
         let restricted = matches!(
             self.deny_all_restricted,
             Observation::OwnedNativePresent {
-                network_block_all: Field::BooleanTrue,
-                ..
+                block_all: Field::BooleanTrue,
+                allow_cidrs: Field::ArrayEmpty,
+                allow_domains: Field::Missing | Field::Null | Field::ArrayEmpty,
             }
         );
         control && restricted && self.unexpected_grant_count == 0

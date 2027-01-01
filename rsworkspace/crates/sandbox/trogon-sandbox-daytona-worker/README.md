@@ -1,6 +1,6 @@
 # Sandbox Daytona worker
 
-`trogon-sandbox-daytona-worker` is a sandbox worker for Daytona. It leases one
+`trogon-sandbox-daytona-worker` is a sandbox worker for Daytona v2. It leases one
 Daytona sandbox per lease, answers lease operations over NATS, and deletes what it
 created when a lease ends. The `trogon-sandbox-daytona-worker` binary runs it.
 
@@ -40,12 +40,12 @@ created when a lease ends. The `trogon-sandbox-daytona-worker` binary runs it.
 
 ## Behavior
 
-- A lease starts from a named Daytona snapshot, the worker's default unless the
+- A lease starts from a named Daytona image, the worker's default unless the
   lease names an image. A lease with a git workspace is cloned into `/workspace`;
   an empty workspace creates that folder. Remote mounts, privileged execution and
-  explicit vCPU or disk sizes are refused, because a snapshot fixes its own size.
+  explicit vCPU or disk sizes are refused.
   Tags are stored as `trogon.tag.{key}` labels next to `trogon.lease_id`, and the
-  native handle is `{api_base_url}/sandbox/{id}`.
+  native handle is `{api_base_url}/sandboxes/{id}`.
 - A command runs in a Daytona session inside a capture script, so each stream
   keeps its head and tail when a cap is reached. A deadline stops the command with
   `timeout`, and a receipt tells a deadline apart from the command's own exit.
@@ -57,13 +57,12 @@ created when a lease ends. The `trogon-sandbox-daytona-worker` binary runs it.
   worker is given a supervisor binary and its SHA-256, it checks the pin and the
   binary format, installs it in the sandbox and runs detached commands through it.
   Without it, a kill is denied.
-- The native options are `auto_stop_interval`, `auto_archive_interval`,
-  `auto_delete_interval`, `public`, `class` (`small`, `medium` or `large`) and
-  `gpu` (1 to 8). Any other key is refused.
+- The worker accepts `auto_stop_interval` and `public: false`. It refuses v0
+  archive and delete intervals, public previews, classes and GPUs.
 - Pause and disk-level suspend stop the sandbox, and resume and wake start it
   again. A stopped sandbox keeps its files but not its processes. A running
-  checkpoint with a native name takes a Daytona snapshot; without one it is not
-  offered. Exporting a snapshot as an OCI artifact is not offered.
+  checkpoint with a native name captures the disk as a Daytona image.
+  OCI export is unsupported.
 - Cancel removes the lease's native snapshots that were not kept before it deletes
   the sandbox. Purge also removes the kept ones. A snapshot is treated as gone only
   when Daytona answers that it does not exist.
@@ -96,7 +95,10 @@ Uploads to S3 go through `trogon-sandbox-volumes`. Tracing and metrics come from
 
 The binary reads its settings from flags or environment variables. The API key is
 read from `DAYTONA_API_KEY`, the organization from `DAYTONA_ORGANIZATION_ID` and
-the endpoint from `DAYTONA_BASE_URL`. `--regions` (`SANDBOX_DAYTONA_REGIONS`)
+the endpoint from `DAYTONA_BASE_URL` (default `https://api.daytona.com`).
+Set `SANDBOX_DAYTONA_GUEST_ARCHITECTURE` to `amd64` or `arm64` to advertise
+that Linux guest and request it as `cpu_arch` on every create. Leave the setting
+unset to omit both. `--regions` (`SANDBOX_DAYTONA_REGIONS`)
 lists the regions the heartbeat advertises.
 `--snapshot-poll-interval-secs` (`SANDBOX_DAYTONA_SNAPSHOT_POLL_INTERVAL_SECS`,
 default 2) and `--snapshot-timeout-secs` (`SANDBOX_DAYTONA_SNAPSHOT_TIMEOUT_SECS`,
@@ -114,5 +116,6 @@ against a real Daytona account. They are skipped by default and run with
 `cargo test -p trogon-sandbox-daytona-worker --test hosted_contract -- --ignored`.
 They read `DAYTONA_API_KEY`, `DAYTONA_ORGANIZATION_ID`, `SANDBOX_DAYTONA_SNAPSHOT`
 and `SANDBOX_CONFORMANCE_NATS_URL`, and optionally `DAYTONA_BASE_URL` and
-`SANDBOX_CONFORMANCE_WORKER_ID`. The snapshot timeout lane needs a JetStream of
-its own.
+`SANDBOX_CONFORMANCE_WORKER_ID`. The hosted contract checks `uname -m` on the
+original guest and its restore when the worker advertises an architecture.
+The snapshot timeout lane needs a JetStream of its own.

@@ -31,7 +31,7 @@ pub enum DaytonaApiError {
     Transport(String),
 }
 
-/// Daytona error bodies are `{"statusCode": 404, "message": "...", ...}`.
+/// The message in a Daytona error envelope.
 #[derive(Deserialize)]
 struct ErrorBody {
     message: Option<String>,

@@ -2,61 +2,64 @@
 
 use reqwest::Method;
 
-use crate::daytona_api_sessions_wire::{CreateSessionWire, SessionInputWire};
+use crate::daytona_api_sessions_wire::SessionInputWire;
 use crate::safe_id::safe_id;
-use crate::session_command::SessionCommand;
+use crate::session_command::{ProcessStdin, SessionCommand};
 use crate::session_command_reply::SessionCommandReply;
 use crate::{DaytonaApi, DaytonaApiError};
 
 impl DaytonaApi {
-    pub(crate) async fn create_session(&self, id: &str, session_id: &str) -> Result<(), DaytonaApiError> {
-        safe_id(session_id, "session id")?;
-        let call = self.toolbox(Method::POST, id, "process/session").await?;
-        Self::send(call.json(&CreateSessionWire { session_id }))
-            .await
-            .map(|_| ())
+    pub(crate) async fn create_session(&self, id: &str) -> Result<String, DaytonaApiError> {
+        let call = self.toolbox(Method::POST, id, "processes").await?;
+        let bytes = Self::send(call.json(&SessionCommand::Session)).await?;
+        let reply: SessionCommandReply = Self::parse(&bytes)?;
+        safe_id(&reply.id, "session process id")?;
+        Ok(reply.id)
     }
 
-    /// Starts `command` in the session and returns the id the toolbox gave it, when it gave one.
     pub(crate) async fn start_session_command(
         &self,
         id: &str,
         session_id: &str,
-        command: &SessionCommand,
-    ) -> Result<Option<String>, DaytonaApiError> {
+        command: &str,
+        stdin: ProcessStdin,
+    ) -> Result<String, DaytonaApiError> {
         safe_id(session_id, "session id")?;
-        let call = self
-            .toolbox(Method::POST, id, &format!("process/session/{session_id}/exec"))
-            .await?;
-        let bytes = Self::send(call.json(command)).await?;
-        Ok(Self::parse::<SessionCommandReply>(&bytes)?.cmd_id)
+        let call = self.toolbox(Method::POST, id, "processes").await?;
+        let bytes = Self::send(call.json(&SessionCommand::Exec {
+            session_id,
+            shell_command: command,
+            stdin,
+        }))
+        .await?;
+        let reply: SessionCommandReply = Self::parse(&bytes)?;
+        safe_id(&reply.id, "command id")?;
+        Ok(reply.id)
     }
 
-    /// Sends one line of input to a running session command.
+    /// Each control frame and each base64 stdin chunk occupies exactly one line.
     pub(crate) async fn send_session_input(
         &self,
         id: &str,
-        session_id: &str,
         command_id: &str,
         data: &str,
     ) -> Result<(), DaytonaApiError> {
-        safe_id(session_id, "session id")?;
         safe_id(command_id, "command id")?;
         let call = self
-            .toolbox(
-                Method::POST,
-                id,
-                &format!("process/session/{session_id}/command/{command_id}/input"),
-            )
+            .toolbox(Method::POST, id, &format!("processes/{command_id}/stdin"))
             .await?;
-        Self::send(call.json(&SessionInputWire { data })).await.map(|_| ())
+        Self::send(call.json(&SessionInputWire {
+            data: format!("{data}\n"),
+        }))
+        .await
+        .map(|_| ())
     }
 
     /// Deletes the session; one that is already gone is not an error.
     pub(crate) async fn delete_session(&self, id: &str, session_id: &str) -> Result<(), DaytonaApiError> {
         safe_id(session_id, "session id")?;
         let call = self
-            .toolbox(Method::DELETE, id, &format!("process/session/{session_id}"))
+            .toolbox(Method::DELETE, id, &format!("processes/{session_id}"))
             .await?;
         match Self::send(call).await {
             Ok(_) | Err(DaytonaApiError::NotFound(_)) => Ok(()),

@@ -30,9 +30,6 @@ pub const SANDBOX: &str = "host-1";
 /// The directory commands start in; the host has no workspace directory.
 pub const CWD: &str = "/tmp";
 
-/// The identifier of every command a session starts.
-pub const COMMAND_ID: &str = "actual-command";
-
 /// One request the guest received.
 #[derive(Clone, Debug)]
 pub struct Seen {
@@ -173,35 +170,34 @@ impl Guest {
             .collect()
     }
 
-    /// The command lines of every toolbox `process/execute` call.
+    /// The shell command lines run outside a session.
     pub fn executed(&self) -> Vec<String> {
-        self.calls("POST", "/process/execute")
+        self.calls("POST", "/processes")
             .iter()
-            .filter_map(|seen| seen.json()["command"].as_str().map(str::to_owned))
+            .filter(|seen| seen.json()["sessionId"].is_null())
+            .filter_map(|seen| seen.json()["shellCommand"].as_str().map(str::to_owned))
             .collect()
     }
 
     /// The command lines every session was asked to run.
     pub fn session_commands(&self) -> Vec<String> {
-        self.seen()
+        self.calls("POST", "/processes")
             .iter()
-            .filter(|seen| {
-                seen.method == "POST" && seen.path.ends_with("/exec") && seen.path.contains("/process/session/")
-            })
-            .filter_map(|seen| seen.json()["command"].as_str().map(str::to_owned))
+            .filter(|seen| seen.json()["sessionId"].is_string())
+            .filter_map(|seen| seen.json()["shellCommand"].as_str().map(str::to_owned))
             .collect()
     }
 
     pub fn session_deletes(&self) -> usize {
         self.seen()
             .iter()
-            .filter(|seen| seen.method == "DELETE" && seen.path.contains("/process/session/"))
+            .filter(|seen| seen.method == "DELETE" && seen.path.contains("/processes/"))
             .count()
     }
 
     /// The input lines sent to sessions.
     pub fn inputs(&self) -> Vec<String> {
-        self.calls("POST", "/input")
+        self.calls("POST", "/stdin")
             .iter()
             .filter_map(|seen| seen.json()["data"].as_str().map(str::to_owned))
             .collect()
@@ -377,11 +373,30 @@ fn json_reply(status: u16, value: Value) -> (u16, Vec<u8>) {
 async fn answer(request: &Seen, state: &tokio::sync::Mutex<State>, base: &str) -> (u16, Vec<u8>) {
     let path = request.path.as_str();
     let mut state = state.lock().await;
-    if request.method == "GET" && path.ends_with("/toolbox-proxy-url") {
-        return json_reply(200, json!({"url": format!("{base}/box")}));
+    if request.method == "GET" && path == format!("/sandboxes/{SANDBOX}") {
+        return json_reply(
+            200,
+            json!({"id": SANDBOX, "status":"running", "toolbox_proxy_url":format!("{base}/box")}),
+        );
     }
-    if request.method == "POST" && path.ends_with("/process/execute") {
-        let line = request.json()["command"].as_str().unwrap_or_default().to_owned();
+    if request.method == "POST" && path == format!("/sandboxes/{SANDBOX}/access-token") {
+        return json_reply(
+            201,
+            json!({
+                "access_token":"guest-fixture", "token_type":"Bearer", "expires_at":"2099-01-01T00:00:00Z",
+                "operations":["toolbox"], "ports":[],
+            }),
+        );
+    }
+    let starts_process = request.method == "POST" && path.ends_with("/processes");
+    if starts_process && request.json()["kind"] == "session" {
+        return json_reply(
+            201,
+            json!({"id": format!("proc-{}", uuid::Uuid::new_v4().simple()), "state":"running"}),
+        );
+    }
+    if starts_process && request.json()["sessionId"].is_null() {
+        let line = request.json()["shellCommand"].as_str().unwrap_or_default().to_owned();
         let output = Command::new("/bin/sh")
             .arg("-c")
             .arg(line)
@@ -394,24 +409,30 @@ async fn answer(request: &Seen, state: &tokio::sync::Mutex<State>, base: &str) -
                 let mut result = output.stdout;
                 result.extend(output.stderr);
                 json_reply(
-                    200,
-                    json!({"exitCode": output.status.code().unwrap_or(-1), "result": String::from_utf8_lossy(&result)}),
+                    201,
+                    json!({
+                        "id":"foreground", "state":"terminal", "exitCode": output.status.code().unwrap_or(-1),
+                        "logs":{"eof":true, "nextCursor":"1", "truncatedHead":false,
+                                "frames":[{"channel":"stdout", "data":String::from_utf8_lossy(&result)}]},
+                    }),
                 )
             }
             Err(error) => (500, error.to_string().into_bytes()),
         };
     }
-    if request.method == "POST" && path.ends_with("/process/session") {
-        return json_reply(200, json!({}));
-    }
-    if request.method == "POST" && path.contains("/process/session/") && path.ends_with("/exec") {
-        let session = path.trim_end_matches("/exec").to_owned();
-        let line = request.json()["command"].as_str().unwrap_or_default().to_owned();
+    if starts_process {
+        let session = request.json()["sessionId"].as_str().unwrap_or_default().to_owned();
+        let line = request.json()["shellCommand"].as_str().unwrap_or_default().to_owned();
+        let stdin = if request.json()["stdin"] == "open" {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
         let spawned = Command::new("/bin/sh")
             .arg("-c")
             .arg(line)
             .env("PATH", &state.path)
-            .stdin(Stdio::piped())
+            .stdin(stdin)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0)
@@ -422,39 +443,39 @@ async fn answer(request: &Seen, state: &tokio::sync::Mutex<State>, base: &str) -
                 if let Some(stdin) = child.stdin.take() {
                     state.inputs.insert(session.clone(), stdin);
                 }
-                state.children.insert(session, child);
-                json_reply(200, json!({"cmdId": COMMAND_ID}))
+                state.children.insert(session.clone(), child);
+                json_reply(201, json!({"id": format!("cmd-{session}"), "state":"running"}))
             }
             Err(error) => (500, error.to_string().into_bytes()),
         };
     }
-    if request.method == "POST" && path.ends_with(&format!("/command/{COMMAND_ID}/input")) {
+    if request.method == "POST" && path.ends_with("/stdin") {
         if let Some(status) = state.input_fault {
             return (status, b"input refused".to_vec());
         }
-        let session = path.split("/command/").next().unwrap_or_default().to_owned();
+        let Some((_, session)) = path.trim_end_matches("/stdin").split_once("/processes/cmd-") else {
+            return (404, b"unknown process".to_vec());
+        };
         let data = request.json()["data"].as_str().unwrap_or_default().to_owned();
-        let Some(input) = state.inputs.get_mut(&session) else {
+        let Some(input) = state.inputs.get_mut(session) else {
             return (404, b"session not found".to_vec());
         };
-        let line = if data.ends_with('\n') {
-            data
-        } else {
-            format!("{data}\n")
-        };
-        return match input.write_all(line.as_bytes()).await {
+        return match input.write_all(data.as_bytes()).await {
             Ok(()) => json_reply(200, json!({})),
             Err(_) => (503, b"input write failed".to_vec()),
         };
     }
-    if request.method == "DELETE" && path.contains("/process/session/") {
-        state.inputs.remove(path);
+    if request.method == "DELETE" && path.contains("/processes/") {
+        state.inputs.remove(path.rsplit('/').next().unwrap_or_default());
         return json_reply(200, json!({}));
     }
     if request.method == "POST" && path.ends_with("/files/bulk-upload") {
         return match parse_upload(&request.body) {
-            Some((target, content)) => match std::fs::write(&target, content) {
-                Ok(()) => json_reply(200, json!({})),
+            Some((target, content)) => match std::fs::write(&target, &content) {
+                Ok(()) => json_reply(
+                    200,
+                    json!({"files": [{"path":target, "bytes":content.len()}],"errors":[]}),
+                ),
                 Err(error) => (500, error.to_string().into_bytes()),
             },
             None => (400, b"malformed upload".to_vec()),

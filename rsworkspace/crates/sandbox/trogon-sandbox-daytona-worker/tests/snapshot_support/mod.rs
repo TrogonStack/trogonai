@@ -19,42 +19,36 @@ use crate::nats_support::Nats;
 use crate::support::{self, Boxed, Fake, SANDBOX, lease_id, request};
 
 pub const LEASE: &str = "lease-1";
-pub const ORGANIZATION: &str = "org-1";
-pub const SNAPSHOT_ID: &str = "snap-1";
+pub const SNAPSHOT_ID: &str = "img_1";
 pub const NAME: &str = "trogon-abc";
 pub const WORKER: &str = "worker-1";
 pub const ATTEMPT: &str = "attempt-a";
 
-/// What Daytona returns for `SANDBOX`, owned by `ORGANIZATION`.
-pub fn sandbox() -> Value {
-    json!({"id": SANDBOX, "state": "started", "target": "us", "organizationId": ORGANIZATION})
-}
-
-/// What Daytona returns for a snapshot of `SANDBOX`.
-pub fn snapshot(name: &str, state: &str) -> Value {
-    snapshot_of(name, state, SANDBOX, ORGANIZATION)
-}
-
-pub fn snapshot_of(name: &str, state: &str, source: &str, organization: &str) -> Value {
+/// The v2 image created by a native filesystem capture.
+pub fn snapshot(name: &str, status: &str) -> Value {
     json!({
-        "id": SNAPSHOT_ID, "name": name, "state": state, "general": false, "size": 2.5,
-        "sourceSandboxId": source, "organizationId": organization,
+        "id": SNAPSHOT_ID, "name": name, "status": status, "platform": false, "bytes": 42,
+        "origin": "capture", "anonymous": false,
     })
 }
 
 pub fn snapshot_route(name: &str) -> String {
-    format!("/snapshots/{name}")
+    format!("/images/{name}")
 }
 
 pub fn capture_route() -> String {
-    format!("/sandbox/{SANDBOX}/snapshot")
+    format!("/sandboxes/{SANDBOX}/images")
 }
 
-/// A fake that also knows the sandbox's owner and accepts a capture.
 pub async fn fake() -> Result<Fake, Boxed> {
     let fake = Fake::with_sandbox().await?;
-    fake.json("GET", &format!("/sandbox/{SANDBOX}"), 200, sandbox());
-    fake.json("POST", &capture_route(), 200, sandbox());
+    fake.json(
+        "POST",
+        &capture_route(),
+        202,
+        json!({"id": SNAPSHOT_ID, "status": "pending"}),
+    );
+    fake.json("GET", "/images/search", 200, json!({"images":[snapshot(NAME,"ready")]}));
     Ok(fake)
 }
 
@@ -89,7 +83,7 @@ impl Served {
         let nats = Nats::start().await;
         let client = nats.client().await;
         let js = jetstream::new(client.clone());
-        let mut provider = DaytonaWorkerProvider::new(fake.api()?, "base:1", Arc::new(fake.exec()?))
+        let mut provider = DaytonaWorkerProvider::new(fake.api()?, "base-1", Arc::new(fake.exec()?))
             .with_wait(Wait {
                 timeout: Duration::from_secs(20),
                 interval: Duration::from_millis(10),
@@ -182,7 +176,7 @@ impl Served {
     pub fn restarted_provider(&self) -> Result<DaytonaWorkerProvider, Boxed> {
         let js = jetstream::new(self.client.clone());
         Ok(
-            DaytonaWorkerProvider::new(self.fake.api()?, "base:1", Arc::new(self.fake.exec()?))
+            DaytonaWorkerProvider::new(self.fake.api()?, "base-1", Arc::new(self.fake.exec()?))
                 .with_snapshot_custody(SnapshotCustody::new(js, &self.fake.api()?)),
         )
     }

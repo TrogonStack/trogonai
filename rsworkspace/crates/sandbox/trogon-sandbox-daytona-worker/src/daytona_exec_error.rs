@@ -15,8 +15,6 @@ pub enum DaytonaExecError {
     TimeoutUnavailable,
     #[error("command {stream} could not be read")]
     StreamUnreadable { stream: &'static str },
-    #[error("Daytona returned no command id")]
-    NoCommandId,
     #[error("ordinary command signals require a configured verified runtime")]
     SignalNeedsRuntime,
     #[error("command outcome is unknown: the ordinary command runtime did not confirm its state")]

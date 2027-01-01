@@ -33,7 +33,6 @@ pub(crate) struct OrdinaryExecution {
     pub(crate) nonce: String,
     pub(crate) prefix: String,
     pub(crate) sandbox_id: String,
-    pub(crate) session_id: String,
     pub(crate) command_id: String,
     pub(crate) user: Option<String>,
     pub(crate) installed: InstalledRuntime,
@@ -47,7 +46,6 @@ impl OrdinaryExecution {
         execution_id: String,
         prefix: String,
         sandbox_id: String,
-        session_id: String,
         command_id: String,
         user: Option<String>,
         installed: InstalledRuntime,
@@ -57,7 +55,6 @@ impl OrdinaryExecution {
             execution_id,
             prefix,
             sandbox_id,
-            session_id,
             command_id,
             user,
             installed,
@@ -144,7 +141,7 @@ impl OrdinaryExecution {
         if frame.len() > MAX_FRAME_BYTES {
             return Err(DaytonaExecError::OrdinaryUnconfirmed);
         }
-        api.send_session_input(&self.sandbox_id, &self.session_id, &self.command_id, &frame)
+        api.send_session_input(&self.sandbox_id, &self.command_id, &frame)
             .await?;
         let deadline = Instant::now() + CONTROL_TIMEOUT;
         loop {

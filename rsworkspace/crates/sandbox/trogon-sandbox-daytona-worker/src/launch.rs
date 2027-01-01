@@ -28,6 +28,9 @@ pub async fn launch(
     let js = jetstream::new(nats.clone());
     let config = DaytonaConfig::new(args.api_url.clone(), args.api_key.clone(), args.organization_id.clone());
     let api = DaytonaApi::new(config, Duration::from_secs(args.http_timeout_secs))?;
+    if let Some(organization) = &args.organization_id {
+        api.verify_organization(organization).await?;
+    }
     let mut exec = DaytonaExec::new(api.clone());
     if let (Some(path), Some(pin)) = (&args.command_supervisor, &args.command_supervisor_sha256) {
         exec = exec.with_runtime(OrdinaryCommandRuntime::load(path, pin)?);

@@ -1,88 +1,64 @@
-use super::capture_flow::confirmed_organization;
+use super::capture::Capture;
 use super::constants::MAX_ATTEMPTS;
 use super::custody_error::SnapshotCustodyError;
 use super::record::CustodyRecord;
 use super::store::SnapshotCustody;
 use super::stored::Stored;
-use crate::{DaytonaApi, DaytonaOrganizationId};
+use crate::DaytonaApi;
 
 impl SnapshotCustody {
-    /// Closes `source` to new captures, then deletes every capture that was not published. Returns the API scoped to
-    /// the source's account, ready to delete the source itself.
-    ///
-    /// A capture Daytona accepted but never named is bound by its exact name first; one whose acceptance was never
-    /// seen stays quarantined and the cleanup fails rather than guess.
+    /// A lost create acknowledgement stays quarantined. An accepted image must be seen before a 404 can settle it.
     pub(crate) async fn cleanup(&self, api: &DaytonaApi, source: &str) -> Result<DaytonaApi, SnapshotCustodyError> {
         let mut stored = self.close(api, source).await?;
-        let api = self.verified_api(api, &stored.record).await?;
         for (name, capture) in stored.record.captures.clone() {
-            if capture.kept || capture.deleted {
-                continue;
-            }
-            let id = match capture.id {
-                Some(id) => id,
-                None => {
-                    if !(capture.pre_create_absent && capture.create_acknowledged) {
-                        return Err(SnapshotCustodyError::Quarantined);
-                    }
-                    let snapshot = api
-                        .find_snapshot(&name)
-                        .await?
-                        .ok_or(SnapshotCustodyError::NotYetVisible)?;
-                    Self::validate_snapshot(&stored.record, &name, &snapshot, None)?;
-                    self.observe(source, &name, &snapshot, false).await?;
-                    stored = self.load(source).await?.ok_or(SnapshotCustodyError::Missing)?;
-                    let bound = stored.record.captures.get(&name).is_some_and(|capture| {
-                        capture.id.as_deref() == Some(snapshot.id.as_str()) && !capture.kept && !capture.deleted
-                    });
-                    if !stored.record.closed || !bound {
-                        return Err(SnapshotCustodyError::LateBindingChanged);
-                    }
-                    snapshot.id
-                }
+            let id = match &capture {
+                Capture::Intent => return Err(SnapshotCustodyError::Quarantined),
+                Capture::Kept { .. } | Capture::Deleted { .. } => continue,
+                Capture::Accepted { id } | Capture::Observed { id } => id,
             };
-            if let Some(snapshot) = api.find_snapshot(&id).await? {
-                Self::validate_snapshot(&stored.record, &name, &snapshot, Some(&id))?;
-                api.delete_snapshot(&id).await?;
-                if api.find_snapshot(&id).await?.is_some() {
+            if let Some(image) = api.image_by_id(id).await? {
+                if image.id != *id || image.name != name || !image.is_capture() {
+                    return Err(SnapshotCustodyError::OwnershipChanged);
+                }
+                if matches!(capture, Capture::Accepted { .. }) {
+                    if !api.captured_from(&image, source).await? {
+                        return Err(SnapshotCustodyError::OwnershipChanged);
+                    }
+                    self.observe(source, &name, &image, false).await?;
+                    stored = self.load(source).await?.ok_or(SnapshotCustodyError::Missing)?;
+                    if !matches!(stored.record.captures.get(&name), Some(Capture::Observed { id: held }) if held == id)
+                    {
+                        return Err(SnapshotCustodyError::OwnershipChanged);
+                    }
+                }
+                api.delete_snapshot(id).await?;
+                if api.image_by_id(id).await?.is_some() {
                     return Err(SnapshotCustodyError::DeletionUnconfirmed);
                 }
+            } else if matches!(capture, Capture::Accepted { .. }) {
+                return Err(SnapshotCustodyError::NotYetVisible);
             }
-            if let Some(capture) = stored.record.captures.get_mut(&name) {
-                capture.deleted = true;
-            }
+            stored.record.captures.insert(name, Capture::Deleted { id: id.clone() });
             stored = self.save(stored).await?;
         }
-        Ok(api)
+        Ok(api.clone())
     }
 
-    /// The API to use when cleaning up a source that may already be gone: scoped to the retained account and checked
-    /// against it when captures are at stake.
     pub(crate) async fn source_cleanup_api(
         &self,
         api: &DaytonaApi,
         source: &str,
     ) -> Result<DaytonaApi, SnapshotCustodyError> {
-        let Some(stored) = self.load(source).await? else {
-            return Ok(api.clone());
-        };
-        match stored.record.organization.as_deref() {
-            Some(organization) if !organization.is_empty() => {
-                let scoped = api.for_organization(&DaytonaOrganizationId::new(organization)?)?;
-                if !stored.record.captures.is_empty() {
-                    Self::verify_account(&scoped, &stored.record).await?;
-                }
-                Ok(scoped)
-            }
-            _ => Ok(api.clone()),
-        }
+        let stored = self.load(source).await?.ok_or(SnapshotCustodyError::Missing)?;
+        Self::verify_project(api, &stored.record).await?;
+        Ok(api.clone())
     }
 
-    /// Persists the close fence for `source`, creating the record when none exists.
     async fn close(&self, api: &DaytonaApi, source: &str) -> Result<Stored, SnapshotCustodyError> {
         for _ in 0..MAX_ATTEMPTS {
             match self.load(source).await? {
                 Some(mut stored) => {
+                    Self::verify_project(api, &stored.record).await?;
                     if stored.record.closed {
                         return Ok(stored);
                     }
@@ -92,11 +68,12 @@ impl SnapshotCustody {
                     }
                 }
                 None => {
-                    let organization = match api.find_sandbox(source).await? {
-                        Some(sandbox) => Some(confirmed_organization(&sandbox, source)?),
+                    let project = match api.find_sandbox(source).await? {
+                        Some(sandbox) if sandbox.id == source => Some(api.current_project().await?),
+                        Some(_) => return Err(SnapshotCustodyError::SourceUnconfirmed),
                         None => None,
                     };
-                    let record = CustodyRecord::new(&self.origin, source, organization, true);
+                    let record = CustodyRecord::new(&self.origin, source, project, true);
                     if let Ok(stored) = self.create(record).await {
                         return Ok(stored);
                     }
@@ -106,40 +83,12 @@ impl SnapshotCustody {
         Err(SnapshotCustodyError::FenceLost)
     }
 
-    async fn verified_api(&self, api: &DaytonaApi, record: &CustodyRecord) -> Result<DaytonaApi, SnapshotCustodyError> {
-        let Some(organization) = record.organization.as_deref().filter(|id| !id.is_empty()) else {
-            return Ok(api.clone());
-        };
-        let scoped = api.for_organization(&DaytonaOrganizationId::new(organization)?)?;
-        if !record.captures.is_empty() {
-            Self::verify_account(&scoped, record).await?;
-        }
-        Ok(scoped)
-    }
-
-    /// Proves the credentials still see the retained account: through the source if it exists, else through a retained
-    /// snapshot, else through the organization itself.
-    async fn verify_account(api: &DaytonaApi, record: &CustodyRecord) -> Result<(), SnapshotCustodyError> {
-        if let Some(sandbox) = api.find_sandbox(&record.source).await? {
-            if sandbox.id == record.source && sandbox.organization_id == record.organization {
-                return Ok(());
-            }
+    async fn verify_project(api: &DaytonaApi, record: &CustodyRecord) -> Result<(), SnapshotCustodyError> {
+        if let Some(project) = &record.project
+            && api.current_project().await? != *project
+        {
             return Err(SnapshotCustodyError::SourceMismatch);
         }
-        for (name, capture) in &record.captures {
-            if capture.deleted {
-                continue;
-            }
-            if let Some(id) = capture.id.as_deref()
-                && let Some(snapshot) = api.find_snapshot(id).await?
-            {
-                Self::validate_snapshot(record, name, &snapshot, Some(id))?;
-                return Ok(());
-            }
-        }
-        let organization = record.organization.as_deref().unwrap_or_default();
-        api.verify_organization(&DaytonaOrganizationId::new(organization)?)
-            .await?;
         Ok(())
     }
 }

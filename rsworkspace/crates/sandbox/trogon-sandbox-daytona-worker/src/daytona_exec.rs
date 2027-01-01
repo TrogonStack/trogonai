@@ -1,9 +1,8 @@
 //! Per-lease commands over the Daytona toolbox.
 //!
 //! Each `handle_*` method takes the wire request and returns the wire response, so the NATS handlers stay thin. The
-//! toolbox answers a command call with an exit code and one merged stream, so every command sends its stdout and
-//! stderr to files in the sandbox and the worker reads them back. A foreground command is one call. A detached
-//! command runs in a session of its own, writes its exit status last, and is polled by reading the files.
+//! worker captures binary stdout and stderr in guest files, independent of toolbox log retention and text decoding.
+//! A detached command runs in a session of its own, writes its exit status last, and is polled by reading the files.
 
 mod ordinary;
 
@@ -25,7 +24,7 @@ use crate::execution::{Execution, evict_completed};
 use crate::ordinary_signal_outcome::OrdinarySignalOutcome;
 use crate::run_command_violation::run_command_violation;
 use crate::scripts::{capture_output, closed_stdin, interactive_stdin, render_request, with_deadline};
-use crate::session_command::SessionCommand;
+use crate::session_command::ProcessStdin;
 use crate::side_files::SideFiles;
 use crate::signal_number::signal_number;
 use crate::stdin_state::StdinState;
@@ -195,13 +194,20 @@ impl DaytonaExec {
         deadline: CommandDeadline,
     ) -> Result<String, DaytonaExecError> {
         let execution_id = uuid::Uuid::new_v4().simple().to_string();
-        let session_id = format!("trogon-{execution_id}");
+        let session_id = self.api.create_session(&sandbox.id).await?;
         let files = SideFiles::new(&execution_id);
         let interactive = stdin == StdinMode::Interactive;
         if let Some(runtime) = self.runtime.clone() {
-            let ordinary = self
+            let ordinary = match self
                 .start_ordinary(&runtime, sandbox, request, &execution_id, &session_id, stdin, deadline)
-                .await?;
+                .await
+            {
+                Ok(ordinary) => ordinary,
+                Err(error) => {
+                    let _ = self.api.delete_session(&sandbox.id, &session_id).await;
+                    return Err(error);
+                }
+            };
             let execution = Execution {
                 lease_id: request.lease_id.as_str().to_owned(),
                 sandbox_id: sandbox.id.clone(),
@@ -238,25 +244,17 @@ impl DaytonaExec {
             capture_output(&line, &files.out, &files.err),
             crate::shell::quote(&files.exit)
         );
-        self.api.create_session(&sandbox.id, &session_id).await?;
-        let started = self
+        let input = if interactive {
+            ProcessStdin::Open
+        } else {
+            ProcessStdin::Closed
+        };
+        let command_id = match self
             .api
-            .start_session_command(
-                &sandbox.id,
-                &session_id,
-                &SessionCommand {
-                    command: line,
-                    run_async: true,
-                    suppress_input_echo: interactive.then_some(true),
-                },
-            )
-            .await;
-        let command_id = match started {
-            Ok(Some(command_id)) => command_id,
-            Ok(None) => {
-                let _ = self.api.delete_session(&sandbox.id, &session_id).await;
-                return Err(DaytonaExecError::NoCommandId);
-            }
+            .start_session_command(&sandbox.id, &session_id, &line, input)
+            .await
+        {
+            Ok(command_id) => command_id,
             Err(error) => {
                 let _ = self.api.delete_session(&sandbox.id, &session_id).await;
                 return Err(error.into());

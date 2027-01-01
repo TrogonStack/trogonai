@@ -13,9 +13,9 @@ fn parse(extra: &[&str]) -> Result<WorkerArgs, clap::Error> {
 #[test]
 fn defaults_apply_when_only_the_key_is_given() -> Result<(), clap::Error> {
     let args = parse(&[])?;
-    assert_eq!(args.api_url.as_str(), DEFAULT_API_URL);
+    assert_eq!(args.api_url.as_str(), "https://api.daytona.com/");
     assert!(args.organization_id.is_none());
-    assert_eq!(args.snapshot, "sandbox-agent:dev");
+    assert_eq!(args.snapshot, "sandbox-agent");
     assert_eq!(args.max_concurrent_leases, 4);
     assert_eq!(args.http_timeout_secs, 300);
     assert_eq!(args.start_timeout_secs, 300);
@@ -83,6 +83,7 @@ fn the_guest_architecture_is_unset_by_default_and_must_be_known() -> Result<(), 
 #[test]
 fn bad_values_are_refused() {
     for extra in [
+        ["--snapshot", "agent:latest"],
         ["--http-timeout-secs", "0"],
         ["--start-timeout-secs", "0"],
         ["--snapshot-poll-interval-secs", "0"],

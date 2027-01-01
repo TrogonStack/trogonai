@@ -41,7 +41,15 @@ async fn a_detached_command_starts_polls_and_is_cleaned_up() -> TestResult {
     for path in guest.deleted_files() {
         assert!(!std::path::Path::new(&path).exists(), "{path}");
     }
-    assert_eq!(guest.calls("POST", "/process/session").len(), 1);
+    let processes = guest.calls("POST", "/processes");
+    assert_eq!(processes.len(), 2);
+    assert_eq!(processes[0].json()["kind"], "session");
+    assert_eq!(processes[1].json()["kind"], "exec");
+    let command = processes[1].json();
+    let session_id = command["sessionId"].as_str().ok_or("missing session id")?;
+    assert!(session_id.starts_with("proc-"));
+    assert_eq!(guest.calls("DELETE", &format!("/processes/{session_id}")).len(), 1);
+    assert_eq!(processes[1].json()["stdin"], "closed");
     Ok(())
 }
 

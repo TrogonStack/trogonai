@@ -1,8 +1,5 @@
-//! Translation of the wire [`NetworkPolicy`] into Daytona's `networkBlockAll` and `networkAllowList`.
-//!
-//! Daytona restricts egress by CIDR block only, and at most ten of them. Anything it cannot carry is refused with
-//! [`LeaseError::InvalidNetworkPolicy`] instead of approximated. A host rule is accepted only when it names an IP
-//! literal, which becomes a single-address block. A policy that allows nothing blocks all egress.
+//! Translate provider-independent egress rules into the v2 network policy.
+//! This conversion does not bypass the worker’s admission guard on restricted egress.
 
 use std::net::IpAddr;
 
@@ -15,17 +12,10 @@ fn invalid(reason: impl Into<String>) -> LeaseError {
     LeaseError::InvalidNetworkPolicy { reason: reason.into() }
 }
 
-fn single_address(address: IpAddr) -> String {
-    match address {
-        IpAddr::V4(_) => format!("{address}/32"),
-        IpAddr::V6(_) => format!("{address}/128"),
-    }
-}
-
 fn blocked() -> DaytonaNetwork {
     DaytonaNetwork {
         block_all: Some(true),
-        allow_list: None,
+        allow_cidrs: Vec::new(),
     }
 }
 
@@ -76,7 +66,14 @@ pub fn translate_network_policy(policy: Option<&NetworkPolicy>) -> Result<Dayton
         if range.port().is_some() {
             return Err(invalid(format!("Daytona cannot restrict by port: {range}")));
         }
-        entries.push(range.cidr().as_str().to_owned());
+        let cidr = range.cidr();
+        let IpAddr::V4(address) = cidr.address() else {
+            return Err(invalid("Daytona only accepts IPv4 ranges"));
+        };
+        if address.to_bits().trailing_zeros() < 32 - u32::from(cidr.prefix_len()) {
+            return Err(invalid("Daytona requires network-aligned CIDR ranges"));
+        }
+        entries.push(cidr.canonical());
     }
     for rule in rules {
         if !matches!(rule.action, DomainRuleAction::PassThrough) {
@@ -92,28 +89,22 @@ pub fn translate_network_policy(policy: Option<&NetworkPolicy>) -> Result<Dayton
             PatternTarget::Exact(host) => host.as_ip(),
             PatternTarget::Any | PatternTarget::Subdomains(_) => None,
         };
-        let Some(address) = address else {
-            return Err(invalid(format!(
-                "Daytona restricts egress by IP address, so {} is not expressible",
-                rule.domain
-            )));
+        let Some(IpAddr::V4(address)) = address.map(|address| address.to_canonical()) else {
+            return Err(invalid("Daytona CIDR rules require an IPv4 address"));
         };
-        entries.push(single_address(address));
+        entries.push(format!("{address}/32"));
     }
     entries.sort();
     entries.dedup();
-    if entries.is_empty() {
-        return Ok(blocked());
-    }
     if entries.len() > MAX_ALLOW_ENTRIES {
         return Err(invalid(format!(
-            "Daytona accepts at most {MAX_ALLOW_ENTRIES} allowed CIDR blocks, and the policy needs {}",
+            "the Daytona worker accepts at most {MAX_ALLOW_ENTRIES} allowed CIDR blocks, and the policy needs {}",
             entries.len()
         )));
     }
     Ok(DaytonaNetwork {
-        block_all: None,
-        allow_list: Some(entries.join(",")),
+        block_all: Some(true),
+        allow_cidrs: entries,
     })
 }
 

@@ -27,11 +27,11 @@ fn granted_sandbox(reply: &Value) -> Result<&str, Boxed> {
 }
 
 fn deletes(fake: &Fake) -> usize {
-    fake.count("DELETE", &format!("/sandbox/{SANDBOX}"))
+    fake.count("DELETE", &format!("/sandboxes/{SANDBOX}"))
 }
 
 fn creates(fake: &Fake) -> usize {
-    fake.count("POST", "/sandbox")
+    fake.count("POST", "/sandboxes")
 }
 
 async fn events(subscription: &mut async_nats::Subscriber, count: usize) -> Result<Vec<LifecycleEvent>, Boxed> {
@@ -81,9 +81,14 @@ fn every_verb() -> Vec<(&'static str, Value)> {
 }
 
 fn script_toolbox(fake: &Fake) {
-    let get = format!("/sandbox/{SANDBOX}");
+    let get = format!("/sandboxes/{SANDBOX}");
     fake.executes(&[(0, String::new())]);
-    fake.json("POST", &format!("/box/{SANDBOX}/files/bulk-upload"), 200, json!({}));
+    fake.json(
+        "POST",
+        &format!("/box/{SANDBOX}/files/bulk-upload"),
+        200,
+        json!({"files":[{"path":"/tmp/a","bytes":2}],"errors":[]}),
+    );
     let download = |text: &[u8]| Reply::Complete(200, text.to_vec());
     fake.script(
         "GET",
@@ -96,9 +101,9 @@ fn script_toolbox(fake: &Fake) {
         ],
     );
     fake.json(
-        "GET",
-        &format!("{get}/port-preview/8080"),
-        200,
+        "POST",
+        &format!("{get}/ports/8080/preview-url"),
+        201,
         json!({"url": "https://8080-abc.proxy.example", "token": "tok"}),
     );
     fake.json("POST", &format!("{get}/stop"), 200, json!({}));
@@ -149,7 +154,7 @@ async fn a_redispatch_after_a_failed_cancel_is_refused_while_the_sandbox_is_held
     running.dispatch(LEASE).await?;
     running
         .fake
-        .json("DELETE", &format!("/sandbox/{SANDBOX}"), 500, json!({}));
+        .json("DELETE", &format!("/sandboxes/{SANDBOX}"), 500, json!({}));
 
     running.cancel_lease(LEASE).await?;
     let fake = &running.fake;
@@ -171,11 +176,11 @@ async fn a_cancel_that_arrives_during_a_launch_waits_for_it_and_releases_the_san
     let mut running = Running::start().await?;
     running.fake.script(
         "POST",
-        "/sandbox",
+        "/sandboxes",
         vec![Reply::Delayed(
             Duration::from_millis(800),
             200,
-            record("started").to_string().into_bytes(),
+            record("running").to_string().into_bytes(),
         )],
     );
     let fake = &running.fake;
@@ -195,7 +200,7 @@ async fn a_failed_release_leaves_the_lease_held() -> TestResult {
     running.dispatch(LEASE).await?;
     running
         .fake
-        .json("DELETE", &format!("/sandbox/{SANDBOX}"), 500, json!({}));
+        .json("DELETE", &format!("/sandboxes/{SANDBOX}"), 500, json!({}));
     running.cancel_lease(LEASE).await?;
     let fake = &running.fake;
     until(|| deletes(fake) >= 1).await?;
@@ -224,7 +229,7 @@ async fn an_undecodable_dispatch_is_rejected() -> TestResult {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_launch_failure_is_reported_in_the_reply() -> TestResult {
     let mut running = Running::start().await?;
-    running.fake.json("POST", "/sandbox", 500, json!({"message": "down"}));
+    running.fake.json("POST", "/sandboxes", 500, json!({"message": "down"}));
     let reply = running.dispatch(LEASE).await?;
     assert!(reply["provider_error"].is_string(), "{reply}");
     assert_eq!(running.provider.active_lease_count().await, 0);
@@ -296,7 +301,7 @@ async fn a_launch_publishes_its_lifecycle_evidence() -> TestResult {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_launch_publishes_a_failure_event() -> TestResult {
     let mut running = Running::start().await?;
-    running.fake.json("POST", "/sandbox", 500, json!({"message": "down"}));
+    running.fake.json("POST", "/sandboxes", 500, json!({"message": "down"}));
     let mut subscription = running
         .client
         .subscribe(lifecycle_subject(&LeaseId::new(LEASE)))
@@ -335,7 +340,7 @@ async fn every_verb_replies_when_the_lease_is_held() -> TestResult {
     let mut running = Running::start().await?;
     running.dispatch(LEASE).await?;
     script_toolbox(&running.fake);
-    let get = format!("/sandbox/{SANDBOX}");
+    let get = format!("/sandboxes/{SANDBOX}");
     let expected = [
         ("run_command", "completed"),
         ("poll_command", "not_found"),
@@ -362,12 +367,12 @@ async fn every_verb_replies_when_the_lease_is_held() -> TestResult {
             "pause" | "suspend" => running.fake.script(
                 "GET",
                 &get,
-                vec![Reply::json(200, record("started")), Reply::json(200, record("stopped"))],
+                vec![Reply::json(200, record("running")), Reply::json(200, record("stopped"))],
             ),
             "resume" | "wake" => running.fake.script(
                 "GET",
                 &get,
-                vec![Reply::json(200, record("stopped")), Reply::json(200, record("started"))],
+                vec![Reply::json(200, record("stopped")), Reply::json(200, record("running"))],
             ),
             _ => {}
         }
@@ -400,10 +405,12 @@ async fn a_suspend_or_wake_the_platform_refuses_is_denied() -> TestResult {
     let disk = json!({"generation": 1, "level": "disk"});
     running
         .fake
-        .json("POST", &format!("/sandbox/{SANDBOX}/stop"), 500, json!({}));
+        .json("POST", &format!("/sandboxes/{SANDBOX}/stop"), 500, json!({}));
     let suspended = running.verb("suspend", LEASE, disk.clone()).await?;
     assert_eq!(suspended["outcome"], "denied", "{suspended}");
-    running.fake.json("GET", &format!("/sandbox/{SANDBOX}"), 500, json!({}));
+    running
+        .fake
+        .json("GET", &format!("/sandboxes/{SANDBOX}"), 500, json!({}));
     let woken = running.verb("wake", LEASE, disk).await?;
     assert_eq!(woken["outcome"], "denied", "{woken}");
     running.stop().await
@@ -429,9 +436,12 @@ async fn checkpoint_running_is_unsupported() -> TestResult {
 async fn a_large_write_travels_in_chunks() -> TestResult {
     let mut running = Running::start().await?;
     running.dispatch(LEASE).await?;
-    running
-        .fake
-        .json("POST", &format!("/box/{SANDBOX}/files/bulk-upload"), 200, json!({}));
+    running.fake.json(
+        "POST",
+        &format!("/box/{SANDBOX}/files/bulk-upload"),
+        200,
+        json!({"files":[{"path":"/tmp/big","bytes":2_000_000}],"errors":[]}),
+    );
     let files = json!({"files": [{"path": "/tmp/big", "content": vec![7u8; 2_000_000]}]});
     let reply = running.verb("write_files", LEASE, files).await?;
     assert_eq!(reply["outcome"], "written", "{reply}");
@@ -560,7 +570,7 @@ async fn a_failed_cancel_is_not_retried_until_another_cancel_arrives() -> TestRe
     running.dispatch(LEASE).await?;
     running.fake.script(
         "DELETE",
-        &format!("/sandbox/{SANDBOX}"),
+        &format!("/sandboxes/{SANDBOX}"),
         vec![Reply::json(500, json!({})), Reply::json(200, json!({}))],
     );
     running.cancel_lease(LEASE).await?;

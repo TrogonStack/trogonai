@@ -62,7 +62,7 @@ async fn a_targeted_dispatch_is_served_on_the_worker_subject_once_per_attempt() 
     assert_eq!(granted, again);
     assert_eq!(granted["attempt_id"], ATTEMPT, "{granted}");
     assert_eq!(granted["worker_id"], running.worker_id.as_str(), "{granted}");
-    assert_eq!(running.fake.count("POST", "/sandbox"), 1);
+    assert_eq!(running.fake.count("POST", "/sandboxes"), 1);
     running.stop().await
 }
 
@@ -81,7 +81,7 @@ async fn an_unsigned_targeted_cleanup_is_refused_and_deletes_nothing() -> TestRe
         refused["message"], "targeted cleanup requires exact verified assignment authority",
         "{refused}"
     );
-    assert_eq!(running.fake.count("DELETE", &format!("/sandbox/{SANDBOX}")), 0);
+    assert_eq!(running.fake.count("DELETE", &format!("/sandboxes/{SANDBOX}")), 0);
     assert_eq!(running.provider.active_lease_count().await, 1);
     running.stop().await
 }
@@ -110,6 +110,6 @@ async fn a_worker_without_a_ledger_does_not_answer_on_the_worker_subjects() -> T
         )
         .await?;
     let fake = &running.fake;
-    until(|| fake.count("POST", "/sandbox") == 0).await?;
+    until(|| fake.count("POST", "/sandboxes") == 0).await?;
     running.stop().await
 }

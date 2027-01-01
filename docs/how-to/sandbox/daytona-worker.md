@@ -3,23 +3,36 @@
 `trogon-sandbox-daytona-worker` subscribes to `sandbox.provider.daytona.lease`
 and to the per-lease verbs under `sandbox.provider.daytona.*`, including
 `sandbox.provider.daytona.cancel.>`. It provisions each lease as a Daytona
-sandbox through the Daytona HTTP API.
+sandbox through the Daytona v2 HTTP API.
 
 Broker clients request this provider with `daytona` in `provider_pref`.
 `daytona-io` is accepted as an alias.
+
+## Upgrade from Daytona v0
+
+Drain v0 leases and finish pending cleanup with the v0 worker before upgrading.
+The platforms have separate sandbox IDs. Keep the old worker and its ledger
+available until it has released all its resources.
+
+Use a project API key for the v2 project containing your images. Check that
+your [migrated snapshots](https://www.daytona.com/docs/migrate-from-v0) are
+available as named images, update the default image if needed, and remove any
+v0 `DAYTONA_BASE_URL` override. Use the same project for the lifetime of a
+dispatch ledger.
 
 ## Configure the worker
 
 | Variable / flag | Purpose |
 |-----------------|---------|
-| `DAYTONA_API_KEY` / `--api-key` | Daytona API key. Required. Hidden from `--help` and logs. |
-| `DAYTONA_BASE_URL` / `--api-url` | API base URL. Default `https://app.daytona.io/api`. |
-| `DAYTONA_ORGANIZATION_ID` / `--organization-id` | Organization the key acts for. Unset uses the key's own. |
+| `DAYTONA_API_KEY` / `--api-key` | Daytona v2 project API key. Required. Hidden from `--help` and logs. |
+| `DAYTONA_BASE_URL` / `--api-url` | API base URL. Default `https://api.daytona.com`. |
+| `DAYTONA_ORGANIZATION_ID` / `--organization-id` | Optional organization ID. Startup fails if the project key belongs to another organization. |
 | `SANDBOX_NATS_URL` / `--nats-url` | NATS connection URL. Default `nats://127.0.0.1:4222`. |
 | `SANDBOX_DISPATCH_FENCE_FILE` / `--dispatch-fence-file` | Journal that keeps dispatch fencing across worker restarts. Unset keeps it in memory. See [Sign worker dispatches](./sign-worker-dispatches.md). |
-| `SANDBOX_DAYTONA_SNAPSHOT` / `--snapshot` | Snapshot a sandbox starts from when a lease names no image. Default `sandbox-agent:dev`. |
-| `SANDBOX_DAYTONA_GUEST_ARCHITECTURE` / `--guest-architecture` | Architecture of every snapshot and region this worker uses, `arm64` or `amd64`, advertised as its guest platform so leases that name it are placed here. Unset advertises none. Chart value `guestArchitecture`. The Daytona API this worker calls has no architecture field, so the worker cannot check or enforce it: set it only when no lease can start a snapshot of another architecture. |
-| `SANDBOX_DAYTONA_HTTP_TIMEOUT_SECS` / `--http-timeout-secs` | Timeout for every Daytona request, in seconds. Default 300, minimum 1. A foreground command holds one request open, so this also bounds how long a command can run. Use a detached command for longer work. |
+| `SANDBOX_DAYTONA_SNAPSHOT` / `--snapshot` | Daytona image to boot when a lease names no image. Default `sandbox-agent`. |
+| `SANDBOX_DAYTONA_GUEST_ARCHITECTURE` / `--guest-architecture` | Set `arm64` or `amd64` to advertise a Linux guest platform and send that value as `cpu_arch` on every `POST /sandboxes`, even when a lease omits a guest preference. Leave unset to advertise no guest platform and let Daytona choose the architecture. Chart value `guestArchitecture`. |
+| `SANDBOX_DAYTONA_REGIONS` / `--regions` | Comma-separated Daytona region IDs to advertise. Empty advertises no region choice. |
+| `SANDBOX_DAYTONA_HTTP_TIMEOUT_SECS` / `--http-timeout-secs` | Timeout for Daytona requests in seconds. Default 300, minimum 1. A foreground command can extend the wait to its own timeout plus 10 seconds. |
 | `SANDBOX_DAYTONA_START_TIMEOUT_SECS` / `--start-timeout-secs` | Seconds a sandbox may take to start or stop before the lease fails. Default 300, range 1 to 3600. |
 | `SANDBOX_DAYTONA_COMMAND_SUPERVISOR` / `--command-supervisor` | Worker-host path to the static Linux command supervisor that ordinary detached commands run through. Give it together with its SHA-256 pin. See [Control detached commands](#control-detached-commands). |
 | `SANDBOX_DAYTONA_COMMAND_SUPERVISOR_SHA256` / `--command-supervisor-sha256` | Lowercase hex SHA-256 of that exact artifact. Each flag requires the other, and a missing or invalid artifact or a pin that does not match refuses worker startup. |
@@ -60,28 +73,25 @@ its own file.
 
 ## Choose an image
 
-A lease image must name a Daytona snapshot. The image reference names the
-snapshot, so `my-snapshot` launches the snapshot called `my-snapshot`. A
-reference that is not a snapshot in the organization fails with Daytona's
-`Snapshot ... not found` error. An empty repository uses
-`SANDBOX_DAYTONA_SNAPSHOT`.
-
-A native snapshot receipt from this provider restores by its snapshot name. A
-native receipt from another provider, and any other image kind, is refused.
-
-The snapshot fixes the sandbox's vCPUs, memory and disk. A lease that sets
-`vcpu_millis` or `disk_mib` is refused with `invalid_spec`.
+A registry image reference names an image in the Daytona project. Use the
+name or `img_` ID of a Linux image compatible with the configured architecture
+and region. Omit registry hosts, tags, digests and pull credentials. An empty
+repository uses `SANDBOX_DAYTONA_SNAPSHOT`. A native Daytona receipt restores
+the captured filesystem as an image. The worker refuses other providers'
+receipts and per-lease `vcpu_millis` or `disk_mib` overrides. When specifying
+`CapabilityRequirements.image_kind`, use `provider_image`.
 
 ## How a lease maps to Daytona
 
 | Wire field | Daytona |
 |------------|---------|
-| `spec.image` | Snapshot name, see above |
+| `spec.image` | `image` |
 | `spec.env` | `env` |
 | `tags` | Labels |
-| `req.region` | `target` |
-| `spec.network_policy` | `networkBlockAll` and `networkAllowList`, see [Network policy](#network-policy) |
-| `spec.idle_timeout_seconds` | `autoStopInterval`, rounded up to whole minutes |
+| `req.region` | `region_id` |
+| `spec.network_policy` | Omit or allow all. The worker refuses restricted egress before allocation because it cannot verify enforcement. |
+| `spec.idle_timeout_seconds` | `lifecycle_policy.idle_expiry_seconds` with the stop action, minimum 60 seconds |
+| `ttl_seconds` | `lifecycle_policy.timeout_seconds` with the stop action |
 | `spec.workspace` | An empty workspace creates `/workspace`. A clone workspace runs a git clone of the pinned commit into `/workspace`. |
 
 The clone URL must use `https`, must not carry credentials, and must have no
@@ -89,45 +99,24 @@ query or fragment. Pass credentials as the clone auth. A host mount or an S3
 volume workspace is refused, and so is any mount, because Daytona cannot bind
 a worker host path into the sandbox.
 
-The worker accepts `auto_stop_interval`, `auto_archive_interval`,
-`auto_delete_interval` and `public` under `native.daytona`. Unknown keys and
-invalid values are refused before create. The interval values are in minutes,
-at most 525600, and override the defaults described below.
+## Lifecycle and native options
 
-## Network policy
+Use a bounded lease. Daytona enforces its own timeout, so the broker refuses
+extensions after creation. The worker creates persistent sandboxes so pause
+can stop the guest and resume can start it again. Files survive a stop.
+Processes end. A repeated pause or resume has no effect.
 
-Daytona restricts egress by CIDR block only, and at most ten blocks. The worker
-refuses anything it cannot carry with `InvalidNetworkPolicy` instead of
-approximating it.
-
-- Unset or allow all leaves Daytona's default, which is unrestricted egress.
-- Deny all, or a policy that allows nothing, sets `networkBlockAll`.
-- A user defined policy becomes an allow list. A host rule is accepted only
-  when it names an IP literal, which becomes a single address block.
-- Denied domains, request rules and a policy that refuses opaque tunnels are
-  refused. A user defined policy refuses opaque tunnels unless it sets
-  `"opaque_tunnels": "allow"`, so one sent to this worker has to say so.
-
-The profile declares best-effort egress enforcement. Verify enforcement on your
-own account before relying on it for isolation. Changing the policy of a running
-lease is refused, because the worker applies network settings at create time
-only.
-
-## Idle limit, pause and resume
-
-- **Auto-stop.** Unless overridden under `native.daytona`,
-  `spec.idle_timeout_seconds` becomes `autoStopInterval`, rounded up to whole
-  minutes. With no idle limit the worker sends `0`, which turns off Daytona's
-  own default, so only the broker's TTL ends the lease. The archive and delete
-  intervals stay at Daytona's defaults unless overridden.
-- **Pause and resume.** Pause stops the Daytona sandbox and resume starts it
-  again, waiting for the new state each time. Files survive and running
-  processes do not. A repeated request is a no-op.
+Under `native.daytona`, set `auto_stop_interval` in minutes from 0 to 525600
+to override the idle timeout. Zero disables idle expiry. Port previews are
+private. The worker accepts `public: false` and refuses `public: true`,
+`auto_archive_interval`, `auto_delete_interval`, `class` and `gpu` before
+creating a sandbox.
 
 ## Snapshots
 
-The profile declares no snapshot support. A checkpoint or snapshot export
-request gets a typed unsupported reply, because Daytona owns its snapshots.
+Give a running checkpoint a native name to capture the disk as a Daytona
+image. Restore it with the native receipt. The worker cannot export that
+image as an OCI artifact.
 
 ## Commands
 
@@ -139,9 +128,9 @@ request gets a typed unsupported reply, because Daytona owns its snapshots.
   The capture directory is removed when the command is collected.
 - `run_as_user` wraps the command in `sudo -n -u <user> env`, so the user needs
   passwordless sudo, as Daytona's default user has.
-- Live output streaming, interactive stdin, terminals, named processes, sandbox
-  users and groups, and command cancellation are not declared in the profile.
-  Each returns a typed unsupported or denied outcome.
+- Interactive commands use toolbox processes. Terminals use the Daytona SSH
+  gateway. Live output streaming, named processes, sandbox users and groups,
+  and command cancellation are unsupported.
 - Ports are previewable, including after create (`supports_port_preview` and
   `supports_expose_after_create`).
 
@@ -156,7 +145,7 @@ request for such a command is denied.
    worker runs on another operating system.
 2. Compute its SHA-256 as 64 lowercase hex digits and start the worker with the
    artifact path and the digest.
-3. Use a snapshot that runs Linux with Node.js 22.7 or newer. Before releasing
+3. Use an image that runs Linux with Node.js 22.7 or newer. Before releasing
    a detached command, the worker probes the guest platform and architecture,
    uploads the supervisor, and refuses the command when the guest does not
    qualify.

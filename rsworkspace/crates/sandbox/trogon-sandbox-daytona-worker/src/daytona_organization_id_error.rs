@@ -3,6 +3,6 @@
 pub enum DaytonaOrganizationIdError {
     #[error("a Daytona organization id must not be empty")]
     Empty,
-    #[error("the Daytona organization id cannot be sent in an HTTP header")]
-    NotAHeader,
+    #[error("invalid Daytona organization id")]
+    Invalid,
 }

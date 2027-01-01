@@ -5,12 +5,12 @@ use crate::{DaytonaApi, DaytonaApiError, DaytonaProviderError, SandboxState, Wai
 /// Whether asking Daytona to move a sandbox in `state` to `target` is the next step.
 fn needs_request(state: SandboxState, target: SandboxState) -> bool {
     match target {
-        SandboxState::Started => matches!(state, SandboxState::Stopped | SandboxState::Archived),
-        _ => state == SandboxState::Started,
+        SandboxState::Running => matches!(state, SandboxState::Stopped | SandboxState::Paused),
+        _ => state == SandboxState::Running,
     }
 }
 
-/// Moves a sandbox to `target` (started or stopped) and waits until Daytona reports it there. A sandbox already in
+/// Moves a sandbox to `target` (running or stopped) and waits until Daytona reports it there. A sandbox already in
 /// the state is left alone, so the call is idempotent.
 pub(crate) async fn settle(
     api: &DaytonaApi,
@@ -35,7 +35,7 @@ pub(crate) async fn settle(
         if !requested && needs_request(state, target) {
             requested = true;
             let sent = match target {
-                SandboxState::Started => api.start_sandbox(id).await,
+                SandboxState::Running => api.start_sandbox(id).await,
                 _ => api.stop_sandbox(id).await,
             };
             match sent {

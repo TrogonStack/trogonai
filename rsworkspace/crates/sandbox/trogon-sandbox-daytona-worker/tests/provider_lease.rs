@@ -18,7 +18,7 @@ fn provider_error(error: &ProviderError) -> Option<&DaytonaProviderError> {
 }
 
 fn create_body(fake: &Fake) -> Result<serde_json::Value, Boxed> {
-    Ok(fake.calls("POST", "/sandbox").first().ok_or("no create call")?.json())
+    Ok(fake.calls("POST", "/sandboxes").first().ok_or("no create call")?.json())
 }
 
 #[tokio::test]
@@ -32,11 +32,20 @@ async fn an_empty_workspace_lease_creates_waits_and_makes_the_workspace() -> Tes
     assert_eq!(provider.active_lease_count().await, 1);
     let body = create_body(&fake)?;
     assert!(
-        body["snapshot"]
+        body["image"]
             .as_str()
             .is_some_and(|name| name.contains("sandbox-agent"))
     );
-    assert_eq!(body["autoStopInterval"], 0);
+    assert_eq!(body["persistent"], true);
+    assert_eq!(
+        body["lifecycle_policy"],
+        json!({
+            "timeout_seconds": 600,
+            "on_timeout": "stop",
+            "idle_expiry_seconds": -1,
+            "wake_on_request": false,
+        })
+    );
     let folder = fake.calls("POST", &format!("/box/{SANDBOX}/files/folder"));
     assert_eq!(
         folder.first().ok_or("no folder call")?.query,
@@ -52,29 +61,30 @@ async fn an_empty_workspace_lease_creates_waits_and_makes_the_workspace() -> Tes
 async fn the_request_shapes_the_create_body() -> TestResult {
     let fake = Fake::with_sandbox().await?;
     let request = request_with(|wire| {
-        wire["spec"]["image"]["reference"] = json!({"registry": "", "repository": "agent", "tag": "dev"});
+        wire["spec"]["image"]["reference"] = json!({"registry": "", "repository": "agent-dev"});
         wire["spec"]["env"] = json!({"A": "1"});
         wire["spec"]["idle_timeout_seconds"] = json!(90);
         wire["tags"] = json!({"team": "x"});
         wire["region"] = json!("eu");
-        wire["native"] = json!({"daytona": {"public": true, "auto_archive_interval": 30, "auto_stop_interval": 7, "class": "large", "gpu": 2}});
+        wire["ttl_seconds"] = json!(900);
+        wire["native"] = json!({"daytona": {"public": false, "auto_stop_interval": 7}});
     })?;
     fake.provider()?.lease(&request, &lease_id("l1")).await?;
     let body = create_body(&fake)?;
-    assert!(body["snapshot"].as_str().is_some_and(|name| name.contains("agent")));
+    assert!(body["image"].as_str().is_some_and(|name| name.contains("agent")));
     assert_eq!(body["env"], json!({"A": "1"}));
     assert_eq!(body["labels"], json!({"trogon.tag.team": "x", "trogon.lease_id": "l1"}));
-    assert_eq!(body["class"], "large");
-    assert_eq!(body["gpu"], 2);
-    assert_eq!(body["target"], "eu");
-    assert_eq!(body["public"], true);
-    assert_eq!(body["autoStopInterval"], 7);
-    assert_eq!(body["autoArchiveInterval"], 30);
-    assert!(body.get("networkBlockAll").is_none());
+    assert_eq!(body["region_id"], "eu");
+    assert_eq!(body["lifecycle_policy"]["timeout_seconds"], 900);
+    assert_eq!(body["lifecycle_policy"]["idle_expiry_seconds"], 420);
+    assert_eq!(body["lifecycle_policy"]["on_idle_timeout"], "stop");
+    for removed in ["snapshot", "target", "public", "autoStopInterval", "network_policy"] {
+        assert!(body.get(removed).is_none());
+    }
     let idle = request_with(|wire| wire["spec"]["idle_timeout_seconds"] = json!(90))?;
     let second = Fake::with_sandbox().await?;
     second.provider()?.lease(&idle, &lease_id("l2")).await?;
-    assert_eq!(create_body(&second)?["autoStopInterval"], 2);
+    assert_eq!(create_body(&second)?["lifecycle_policy"]["idle_expiry_seconds"], 90);
     Ok(())
 }
 
@@ -84,10 +94,10 @@ async fn a_native_snapshot_names_the_base() -> TestResult {
     let provider = fake.provider()?;
     let restore = request_with(|wire| {
         wire["spec"]["image"] =
-            json!({"kind": "native_snapshot", "reference": {"provider": "daytona", "id": "snap_1"}});
+            json!({"kind": "native_snapshot", "reference": {"provider": "daytona", "id": "trogon-abc"}});
     })?;
     provider.lease(&restore, &lease_id("l1")).await?;
-    assert_eq!(create_body(&fake)?["snapshot"], "snap_1");
+    assert_eq!(create_body(&fake)?["image"], "trogon-abc");
     let foreign = request_with(|wire| {
         wire["spec"]["image"] = json!({"kind": "native_snapshot", "reference": {"provider": "vercel", "id": "x"}});
     })?;
@@ -100,7 +110,7 @@ async fn a_native_snapshot_names_the_base() -> TestResult {
         provider_error(&refused),
         Some(DaytonaProviderError::Lease(LeaseError::InvalidSpec { .. }))
     ));
-    assert_eq!(fake.count("POST", "/sandbox"), 1);
+    assert_eq!(fake.count("POST", "/sandboxes"), 1);
     Ok(())
 }
 
@@ -134,6 +144,25 @@ async fn a_clone_workspace_clones_at_the_commit_with_credentials() -> TestResult
 }
 
 #[tokio::test]
+async fn every_create_uses_the_configured_architecture_even_without_a_guest_request() -> TestResult {
+    for (architecture, expected) in [
+        (Some(GuestArchitecture::Amd64), Some(json!("amd64"))),
+        (Some(GuestArchitecture::Arm64), Some(json!("arm64"))),
+        (None, None),
+    ] {
+        let fake = Fake::with_sandbox().await?;
+        let provider = fake
+            .provider()?
+            .with_guest(architecture.map(GuestRuntime::native_linux));
+        provider.lease(&request()?, &lease_id("implicit")).await?;
+        let body = create_body(&fake)?;
+        assert_eq!(body.get("cpu_arch"), expected.as_ref());
+        assert!(body.get("cpuArch").is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_configured_worker_serves_only_its_own_guest_platform() -> TestResult {
     let fake = Fake::with_sandbox().await?;
     let provider = fake
@@ -148,8 +177,9 @@ async fn a_configured_worker_serves_only_its_own_guest_platform() -> TestResult 
         .err()
         .ok_or("accepted")?;
     assert!(matches!(refused, ProviderError::GuestUnsupported(_)));
-    assert!(fake.calls("POST", "/sandbox").is_empty());
+    assert!(fake.calls("POST", "/sandboxes").is_empty());
     within(provider.lease(&guest("arm64")?, &lease_id("g"))).await??;
+    assert_eq!(create_body(&fake)?["cpu_arch"], "arm64");
     Ok(())
 }
 
@@ -158,9 +188,19 @@ async fn refusals_happen_before_any_create_call() -> TestResult {
     let fake = Fake::with_sandbox().await?;
     let provider = fake.provider()?;
 
-    let unknown = request_with(|wire| wire["native"] = json!({"daytona": {"typo": 1}}))?;
-    let refused = provider.lease(&unknown, &lease_id("a")).await.err().ok_or("accepted")?;
-    assert!(matches!(refused, ProviderError::NativeOptions(_)));
+    for options in [
+        json!({"typo": 1}),
+        json!({"cpu_arch": "amd64"}),
+        json!({"public": true}),
+        json!({"auto_archive_interval": 60}),
+        json!({"auto_delete_interval": 30}),
+        json!({"gpu": 2}),
+        json!({"class": "large"}),
+    ] {
+        let unknown = request_with(|wire| wire["native"] = json!({"daytona": options}))?;
+        let refused = provider.lease(&unknown, &lease_id("a")).await.err().ok_or("accepted")?;
+        assert!(matches!(refused, ProviderError::NativeOptions(_)));
+    }
 
     let privileged = request_with(|wire| wire["spec"]["privileged"] = json!(true))?;
     let refused = provider
@@ -210,7 +250,19 @@ async fn refusals_happen_before_any_create_call() -> TestResult {
             "artifact_type": "sandbox_rootfs_v1"
         });
     })?;
-    for (name, invalid) in [("s", size), ("d", disk), ("c", insecure), ("t", snapshot_tag)] {
+    let unbounded = request_with(|wire| {
+        wire["spec"]["no_ttl"] = json!(true);
+        wire["spec"]["idle_timeout_seconds"] = json!(90);
+    })?;
+    let zero = request_with(|wire| wire["ttl_seconds"] = json!(0))?;
+    for (name, invalid) in [
+        ("s", size),
+        ("d", disk),
+        ("c", insecure),
+        ("t", snapshot_tag),
+        ("u", unbounded),
+        ("z", zero),
+    ] {
         let refused = provider
             .lease(&invalid, &lease_id(name))
             .await
@@ -226,7 +278,7 @@ async fn refusals_happen_before_any_create_call() -> TestResult {
 #[tokio::test]
 async fn a_vendor_failure_surfaces_and_registers_nothing() -> TestResult {
     let fake = Fake::with_sandbox().await?;
-    fake.json("POST", "/sandbox", 429, json!({"message": "slow down"}));
+    fake.json("POST", "/sandboxes", 429, json!({"message": "slow down"}));
     let provider = fake.provider()?;
     let refused = provider
         .lease(&request()?, &lease_id("l1"))
@@ -244,14 +296,14 @@ async fn a_vendor_failure_surfaces_and_registers_nothing() -> TestResult {
 #[tokio::test]
 async fn a_sandbox_that_starts_late_is_started_first() -> TestResult {
     let fake = Fake::with_sandbox().await?;
-    let get = format!("/sandbox/{SANDBOX}");
+    let get = format!("/sandboxes/{SANDBOX}");
     fake.script(
         "GET",
         &get,
         vec![
             Reply::json(200, record("stopped")),
-            Reply::json(200, record("starting")),
-            Reply::json(200, record("started")),
+            Reply::json(200, record("booting")),
+            Reply::json(200, fake.running_sandbox()),
         ],
     );
     fake.json(
@@ -270,9 +322,9 @@ async fn a_sandbox_that_fails_to_start_is_deleted_and_not_held() -> TestResult {
     let fake = Fake::with_sandbox().await?;
     fake.json(
         "GET",
-        &format!("/sandbox/{SANDBOX}"),
+        &format!("/sandboxes/{SANDBOX}"),
         200,
-        json!({"id": SANDBOX, "state": "error", "errorReason": "no capacity"}),
+        json!({"id": SANDBOX, "status": "failed", "error": "no capacity"}),
     );
     let provider = fake.provider()?;
     let refused = provider
@@ -283,11 +335,11 @@ async fn a_sandbox_that_fails_to_start_is_deleted_and_not_held() -> TestResult {
     assert!(matches!(
         provider_error(&refused),
         Some(DaytonaProviderError::SandboxFailed {
-            state: SandboxState::Error,
+            state: SandboxState::Failed,
             ..
         })
     ));
-    assert_eq!(fake.count("DELETE", &format!("/sandbox/{SANDBOX}")), 1);
+    assert_eq!(fake.count("DELETE", &format!("/sandboxes/{SANDBOX}")), 1);
     assert_eq!(provider.active_lease_count().await, 0);
     Ok(())
 }
@@ -295,7 +347,7 @@ async fn a_sandbox_that_fails_to_start_is_deleted_and_not_held() -> TestResult {
 #[tokio::test]
 async fn a_sandbox_that_never_starts_times_out_and_is_deleted() -> TestResult {
     let fake = Fake::with_sandbox().await?;
-    fake.json("GET", &format!("/sandbox/{SANDBOX}"), 200, record("starting"));
+    fake.json("GET", &format!("/sandboxes/{SANDBOX}"), 200, record("booting"));
     let provider = fake.provider_waiting(Duration::from_millis(150))?;
     let refused = provider
         .lease(&request()?, &lease_id("l1"))
@@ -305,11 +357,11 @@ async fn a_sandbox_that_never_starts_times_out_and_is_deleted() -> TestResult {
     assert!(matches!(
         provider_error(&refused),
         Some(DaytonaProviderError::SettleTimedOut {
-            state: SandboxState::Starting,
+            state: SandboxState::Booting,
             ..
         })
     ));
-    assert_eq!(fake.count("DELETE", &format!("/sandbox/{SANDBOX}")), 1);
+    assert_eq!(fake.count("DELETE", &format!("/sandboxes/{SANDBOX}")), 1);
     Ok(())
 }
 
@@ -319,7 +371,7 @@ async fn a_failed_workspace_setup_deletes_the_sandbox() -> TestResult {
     fake.json("POST", &format!("/box/{SANDBOX}/files/folder"), 500, json!({}));
     let provider = fake.provider()?;
     assert!(provider.lease(&request()?, &lease_id("l1")).await.is_err());
-    assert_eq!(fake.count("DELETE", &format!("/sandbox/{SANDBOX}")), 1);
+    assert_eq!(fake.count("DELETE", &format!("/sandboxes/{SANDBOX}")), 1);
     assert_eq!(provider.active_lease_count().await, 0);
     Ok(())
 }
@@ -327,7 +379,7 @@ async fn a_failed_workspace_setup_deletes_the_sandbox() -> TestResult {
 #[tokio::test]
 async fn an_id_the_protocol_refuses_is_a_backend_failure() -> TestResult {
     let fake = Fake::with_sandbox().await?;
-    fake.json("POST", "/sandbox", 200, json!({"id": "", "state": "started"}));
+    fake.json("POST", "/sandboxes", 200, json!({"id": "", "status": "running"}));
     let provider = fake.provider()?;
     let refused = provider
         .lease(&request()?, &lease_id("l1"))
@@ -356,7 +408,7 @@ async fn a_second_lease_for_a_held_id_is_refused() -> TestResult {
         provider_error(&refused),
         Some(DaytonaProviderError::AlreadyHeld)
     ));
-    assert_eq!(fake.count("POST", "/sandbox"), 1);
+    assert_eq!(fake.count("POST", "/sandboxes"), 1);
     Ok(())
 }
 
@@ -367,7 +419,7 @@ async fn concurrent_leases_for_one_id_share_a_gate_and_only_one_creates() -> Tes
     let (one, two, id) = (request()?, request()?, lease_id("same"));
     let (first, second) = tokio::join!(provider.lease(&one, &id), provider.lease(&two, &id));
     assert!(first.is_ok() != second.is_ok());
-    assert_eq!(fake.count("POST", "/sandbox"), 1);
+    assert_eq!(fake.count("POST", "/sandboxes"), 1);
     assert_eq!(provider.active_lease_count().await, 1);
     Ok(())
 }
@@ -411,7 +463,7 @@ async fn the_native_handle_names_the_sandbox_and_its_region() -> TestResult {
 #[tokio::test]
 async fn the_request_region_stands_in_when_daytona_names_none() -> TestResult {
     let fake = Fake::with_sandbox().await?;
-    fake.json("POST", "/sandbox", 200, json!({"id": SANDBOX, "state": "started"}));
+    fake.json("POST", "/sandboxes", 200, json!({"id": SANDBOX, "status": "running"}));
     let provider = fake.provider()?;
     let regional = request_with(|wire| wire["region"] = json!("sfo"))?;
     provider.lease(&regional, &lease_id("l1")).await?;
@@ -431,6 +483,6 @@ async fn the_native_handle_points_at_the_sandbox_page() -> TestResult {
         return Err("no handle".into());
     };
     let url = handle.url.ok_or("no url")?;
-    assert!(url.ends_with(&format!("/sandbox/{SANDBOX}")), "{url}");
+    assert!(url.ends_with(&format!("/sandboxes/{SANDBOX}")), "{url}");
     Ok(())
 }

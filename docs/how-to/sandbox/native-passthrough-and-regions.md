@@ -38,6 +38,7 @@ Workers declare regions in their capability profile:
 
 | Worker | Regions |
 |--------|---------|
+| Daytona | `SANDBOX_DAYTONA_REGIONS`, comma separated |
 | Fly | The one configured region |
 | Modal | `TROGON_SANDBOX_MODAL_REGIONS`, comma separated |
 | E2B | `SANDBOX_E2B_REGIONS`, comma separated |
@@ -45,7 +46,7 @@ Workers declare regions in their capability profile:
 | Other workers | None |
 
 A worker sends the region it receives to its provider. The Daytona worker sends
-it as the Daytona `target`.
+it as the Daytona v2 `region_id`.
 
 ## Pass vendor options
 
@@ -78,9 +79,7 @@ Three checks apply, in this order:
 | Provider | Key | Type and range |
 |----------|-----|----------------|
 | `daytona` | `auto_stop_interval` | minutes, 0 to 525600 |
-| `daytona` | `auto_archive_interval` | minutes, 0 to 525600 |
-| `daytona` | `auto_delete_interval` | minutes, 0 to 525600 |
-| `daytona` | `public` | boolean |
+| `daytona` | `public` | `false` only, previews are private |
 | `local_docker` | `pids_limit` | 1 to 1048576 |
 | `local_docker` | `shm_size_mib` | 1 to 65536 |
 | `e2b` | `auto_pause` | see [Run the E2B worker](./e2b-worker.md) |

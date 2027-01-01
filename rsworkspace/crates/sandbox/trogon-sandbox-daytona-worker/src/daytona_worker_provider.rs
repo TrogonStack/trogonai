@@ -57,7 +57,7 @@ impl DaytonaWorkerProvider {
         }
     }
 
-    /// The guest platform of the snapshots this worker starts. Without it every lease that names a guest is refused.
+    /// The guest platform this worker requests at creation. Without it every lease that names a guest is refused.
     #[must_use]
     pub fn with_guest(mut self, guest: Option<GuestRuntime>) -> Self {
         self.guest = guest;
@@ -164,7 +164,7 @@ impl DaytonaWorkerProvider {
                 provider: ProviderKind::Daytona,
                 vendor_id: lease.id.clone(),
                 url: Some(format!(
-                    "{}/sandbox/{}",
+                    "{}/sandboxes/{}",
                     self.api.config().endpoint().as_str().trim_end_matches('/'),
                     lease.id
                 )),
@@ -200,7 +200,7 @@ impl DaytonaWorkerProvider {
         let target = if pause {
             SandboxState::Stopped
         } else {
-            SandboxState::Started
+            SandboxState::Running
         };
         match settle(&self.api, &id, target, self.wait).await {
             Ok(()) => SandboxFreezeResponse::Done,

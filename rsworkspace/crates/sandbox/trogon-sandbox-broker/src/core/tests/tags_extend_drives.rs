@@ -161,24 +161,26 @@ async fn extend_lease_timeout_succeeds_and_persists_new_deadline() -> TestResult
 }
 
 #[tokio::test]
-async fn extend_lease_timeout_refuses_docker_sandboxes_native_ttl() -> TestResult {
-    let tenant = TenantId::new("test-tenant")?;
-    let lease_id = LeaseId::new("lease-under-test");
-    let core = make_core(mock_provider_response()?)?;
-    let mut record = running_source_record(&tenant, &lease_id)?;
-    record.provider = ProviderKind::DockerSandboxes;
-    core.active_leases.put(&record).await?;
+async fn extend_lease_timeout_refuses_a_native_deadline_the_broker_cannot_change() -> TestResult {
+    for provider in [ProviderKind::DockerSandboxes, ProviderKind::Daytona] {
+        let tenant = TenantId::new("test-tenant")?;
+        let lease_id = LeaseId::new("lease-under-test");
+        let core = make_core(mock_provider_response()?)?;
+        let mut record = running_source_record(&tenant, &lease_id)?;
+        record.provider = provider;
+        core.active_leases.put(&record).await?;
 
-    let response = core
-        .handle_extend_lease_timeout(make_extend_lease_timeout_request(&lease_id, 60))
-        .await;
+        let response = core
+            .handle_extend_lease_timeout(make_extend_lease_timeout_request(&lease_id, 60))
+            .await;
 
-    assert!(matches!(
-        response,
-        ExtendLeaseTimeoutResponse::Denied(LeaseError::InvalidSpec { .. })
-    ));
-    let stored = core.active_leases.get(&lease_id).await?.ok_or("lease record")?;
-    assert_eq!(stored.deadline, record.deadline);
+        assert!(matches!(
+            response,
+            ExtendLeaseTimeoutResponse::Denied(LeaseError::InvalidSpec { .. })
+        ));
+        let stored = core.active_leases.get(&lease_id).await?.ok_or("lease record")?;
+        assert_eq!(stored.deadline, record.deadline);
+    }
     Ok(())
 }
 

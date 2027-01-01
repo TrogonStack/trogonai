@@ -9,10 +9,9 @@ use trogon_sandbox_contract::{
 
 /// What this worker can honestly do on Daytona.
 ///
-/// Declared true only where the worker implements the feature against the Daytona API. A sandbox starts from a named
-/// snapshot that fixes its own size, so no resource range is offered. Pause and resume are declared with stop and
-/// start semantics: a stopped sandbox keeps its files but not its processes. Native snapshots are offered; OCI export
-/// is not. Daytona egress is not verified, so no egress policy is advertised and the worker refuses restricted ones.
+/// The worker leaves sizing to Daytona and advertises no resource range. Pause and resume use stop and start,
+/// preserving files and ending processes. Native checkpoints capture an image. OCI export is unsupported.
+/// The worker refuses restricted egress because it cannot verify enforcement.
 pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
     let off = CapabilitySupport::Unsupported;
     let on = CapabilitySupport::Supported;
@@ -106,7 +105,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
         placement: PlacementCapability {
             regions: Vec::new(),
             supports_native_passthrough: on,
-            ..PlacementCapability::container_only()
+            ..PlacementCapability::provider_image_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),

@@ -46,7 +46,8 @@ async fn a_running_worker_heartbeats_and_stops_when_told_to() -> TestResult {
         .await?;
     trogon_nats::test_support::confirm_subscribed(&client).await?;
     let url = format!("nats://{}", nats.address());
-    let args = args(
+    let fake = support::Fake::with_sandbox().await?;
+    let mut args = args(
         &url,
         &[
             "--max-concurrent-leases",
@@ -54,11 +55,12 @@ async fn a_running_worker_heartbeats_and_stops_when_told_to() -> TestResult {
             "--organization-id",
             "org-1",
             "--snapshot",
-            "base:2",
+            "base-2",
             "--start-timeout-secs",
             "30",
         ],
     )?;
+    args.api_url = fake.endpoint()?;
     let (stop, stopped) = oneshot::channel::<()>();
     let worker = tokio::spawn(async move {
         launch(&args, async {
@@ -109,5 +111,21 @@ async fn a_supervisor_that_does_not_match_its_pin_stops_the_launch() -> TestResu
     )?;
     let result = tokio::time::timeout(Duration::from_secs(30), launch(&args, std::future::pending())).await?;
     assert!(matches!(result, Err(DaytonaWorkerError::Runtime(_))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_project_key_for_another_organization_cannot_start_the_worker() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let fake = support::Fake::with_sandbox().await?;
+    let mut args = args(
+        &format!("nats://{}", nats.address()),
+        &["--organization-id", "other-org"],
+    )?;
+    args.api_url = fake.endpoint()?;
+    let outcome = support::within(launch(&args, std::future::ready(()))).await?;
+    assert!(matches!(outcome, Err(DaytonaWorkerError::Api(_))));
+    assert_eq!(fake.count("GET", "/api-keys/current"), 1);
+    assert_eq!(fake.count("POST", "/sandboxes"), 0);
     Ok(())
 }

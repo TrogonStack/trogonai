@@ -56,7 +56,6 @@ pub struct Native {
     http: reqwest::Client,
     base: String,
     auth: HeaderValue,
-    organization: HeaderValue,
     pub organization_id: String,
 }
 
@@ -68,8 +67,6 @@ impl Native {
             DaytonaEndpoint::parse(&optional("DAYTONA_BASE_URL").unwrap_or_else(|| DEFAULT_API_URL.to_owned()))?;
         let mut auth = HeaderValue::from_str(&format!("Bearer {key}"))?;
         auth.set_sensitive(true);
-        let mut organization = HeaderValue::from_str(&organization_id)?;
-        organization.set_sensitive(true);
         Ok(Self {
             http: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -77,16 +74,14 @@ impl Native {
                 .build()?,
             base: endpoint.as_str().trim_end_matches('/').to_owned(),
             auth,
-            organization,
             organization_id,
         })
     }
 
     fn request(&self, method: reqwest::Method, id: &str) -> reqwest::RequestBuilder {
         self.http
-            .request(method, format!("{}/sandbox/{id}", self.base))
+            .request(method, format!("{}/sandboxes/{id}", self.base))
             .header(AUTHORIZATION, self.auth.clone())
-            .header("X-Daytona-Organization-ID", self.organization.clone())
     }
 
     /// The status and body of the sandbox record.
@@ -94,6 +89,10 @@ impl Native {
         let response = self.request(reqwest::Method::GET, id).send().await?;
         let status = response.status().as_u16();
         Ok((status, response.bytes().await?.to_vec()))
+    }
+
+    pub async fn network_policy(&self, id: &str) -> Result<(u16, Vec<u8>), Boxed> {
+        self.record(&format!("{id}/network-policy")).await
     }
 
     pub async fn absent(&self, id: &str) -> Result<bool, Boxed> {
@@ -165,6 +164,8 @@ impl Harness {
         let native = Native::from_env()?;
         let snapshot = var("SANDBOX_DAYTONA_SNAPSHOT")?;
         let api = daytona_api(&native)?;
+        api.verify_organization(&DaytonaOrganizationId::new(&native.organization_id)?)
+            .await?;
         let found = api.find_snapshot(&snapshot).await?;
         if !found.is_some_and(|record| matches!(record.state, trogon_sandbox_daytona_worker::SnapshotState::Active)) {
             return Err("the configured snapshot is not active".into());

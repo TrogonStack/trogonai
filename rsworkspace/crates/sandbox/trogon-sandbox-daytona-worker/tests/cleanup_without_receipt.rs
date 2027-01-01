@@ -25,10 +25,10 @@ struct Rig {
 }
 
 impl Rig {
-    /// A worker whose sandbox is made but goes to `error` before it starts, so the dispatch fails after the create.
+    /// A worker whose sandbox is made but goes to `failed` before it starts, so the dispatch fails after the create.
     async fn failing_prepare() -> Result<Self, Boxed> {
         let fake = Fake::with_sandbox().await?;
-        fake.json("GET", &sandbox_route(), 200, record("error"));
+        fake.json("GET", &sandbox_route(), 200, record("failed"));
         let directory = tempfile::tempdir()?;
         let provider = fake.provider()?;
         provider.configure_dispatch_ledger(open_ledger(&directory.path().join("ledger.sqlite3"), WORKER)?)?;
@@ -62,13 +62,13 @@ impl Rig {
     fn lists(&self, pages: Vec<Value>) {
         self.fake.script(
             "GET",
-            "/sandbox",
+            "/sandboxes/search",
             pages.into_iter().map(|page| Reply::json(200, page)).collect(),
         );
     }
 
     fn lists_made(&self) -> usize {
-        self.fake.count("GET", "/sandbox")
+        self.fake.count("GET", "/sandboxes/search")
     }
 
     fn deletes(&self) -> usize {
@@ -84,13 +84,13 @@ fn owner_labels() -> Value {
 /// One list page holding `SANDBOX` with `labels`.
 fn page_with(labels: Value) -> Value {
     json!({
-        "items": [{"id": SANDBOX, "state": "error", "desiredState": "started", "labels": labels}],
-        "nextCursor": null,
+        "sandboxes": [{"id": SANDBOX, "status": "failed", "labels": labels}],
+        "next_cursor": null,
     })
 }
 
 fn empty_page() -> Value {
-    json!({"items": [], "nextCursor": null})
+    json!({"sandboxes": [], "next_cursor": null})
 }
 
 fn cleaned(response: &ProviderCleanupResponse) -> bool {
@@ -132,7 +132,7 @@ async fn a_dispatch_refused_before_any_create_is_cleaned_once_the_list_is_empty(
     let response = rig.cleanup().await?;
 
     assert!(cleaned(&response), "{response:?}");
-    assert_eq!(rig.fake.count("POST", "/sandbox"), 0);
+    assert_eq!(rig.fake.count("POST", "/sandboxes"), 0);
     assert_eq!(rig.deletes(), 0);
     assert_eq!(rig.lists_made(), 1);
     Ok(())
@@ -176,12 +176,12 @@ async fn a_cleanup_fails_while_the_list_still_shows_the_sandbox_after_its_delete
 }
 
 #[tokio::test]
-async fn a_sandbox_whose_deletion_daytona_accepted_counts_as_gone() -> TestResult {
+async fn a_sandbox_whose_deletion_daytona_finished_counts_as_gone() -> TestResult {
     let rig = Rig::failing_prepare().await?;
     rig.dispatch_fails().await?;
     rig.lists(vec![json!({
-        "items": [{"id": SANDBOX, "state": "destroying", "desiredState": "destroyed", "labels": owner_labels()}],
-        "nextCursor": null,
+        "sandboxes": [{"id": SANDBOX, "status": "deleted", "labels": owner_labels()}],
+        "next_cursor": null,
     })]);
 
     let response = rig.cleanup().await?;
@@ -215,18 +215,19 @@ async fn the_sandbox_carries_and_the_list_filters_by_the_lease_and_attempt_label
 
     rig.cleanup().await?;
 
-    let created = rig.fake.calls("POST", "/sandbox");
+    let created = rig.fake.calls("POST", "/sandboxes");
     let labels = &created.first().ok_or("no create")?.json()["labels"];
     assert_eq!(labels["trogon.lease_id"], LEASE);
     assert_eq!(labels["trogon.attempt_id"], ATTEMPT);
-    let listed = rig.fake.calls("GET", "/sandbox");
+    let listed = rig.fake.calls("GET", "/sandboxes/search");
     let query: BTreeMap<String, String> =
         url::form_urlencoded::parse(listed.first().ok_or("no list")?.query.as_bytes())
             .into_owned()
             .collect();
     let filter: Value = serde_json::from_str(query.get("labels").ok_or("no labels filter")?)?;
     assert_eq!(filter, owner_labels());
-    assert_eq!(query.get("includeErroredDeleted").map(String::as_str), Some("true"));
+    assert_eq!(query.len(), 2);
+    assert_eq!(query.get("limit").map(String::as_str), Some("200"));
     Ok(())
 }
 
@@ -234,12 +235,12 @@ async fn the_sandbox_carries_and_the_list_filters_by_the_lease_and_attempt_label
 async fn the_list_follows_every_page() -> TestResult {
     let rig = Rig::failing_prepare().await?;
     rig.dispatch_fails().await?;
-    rig.lists(vec![json!({"items": [], "nextCursor": "page-2"}), empty_page()]);
+    rig.lists(vec![json!({"sandboxes": [], "next_cursor": "page-2"}), empty_page()]);
 
     let response = rig.cleanup().await?;
 
     assert!(cleaned(&response), "{response:?}");
-    let listed = rig.fake.calls("GET", "/sandbox");
+    let listed = rig.fake.calls("GET", "/sandboxes/search");
     assert_eq!(listed.len(), 2);
     assert!(listed[1].query.contains("cursor=page-2"), "{}", listed[1].query);
     Ok(())
@@ -263,15 +264,15 @@ async fn a_labelled_leftover_goes_while_the_lease_holds_another_sandbox() -> Tes
         .await;
     assert!(failed.is_err(), "{failed:?}");
     let leftover = json!({
-        "items": [{"id": "sbx-old", "state": "error", "desiredState": "started", "labels": owner_labels()}],
-        "nextCursor": null,
+        "sandboxes": [{"id": "sbx-old", "status": "failed", "labels": owner_labels()}],
+        "next_cursor": null,
     });
     fake.script(
         "GET",
-        "/sandbox",
+        "/sandboxes/search",
         vec![Reply::json(200, leftover), Reply::json(200, empty_page())],
     );
-    fake.json("DELETE", "/sandbox/sbx-old", 200, json!({}));
+    fake.json("DELETE", "/sandboxes/sbx-old", 200, json!({}));
 
     let retired = Arc::new(AtomicUsize::new(0));
     let counted = retired.clone();
@@ -284,7 +285,7 @@ async fn a_labelled_leftover_goes_while_the_lease_holds_another_sandbox() -> Tes
         .await?;
 
     assert!(cleaned(&response), "{response:?}");
-    assert_eq!(fake.count("DELETE", "/sandbox/sbx-old"), 1);
+    assert_eq!(fake.count("DELETE", "/sandboxes/sbx-old"), 1);
     assert_eq!(fake.count("DELETE", &sandbox_route()), 0, "the held sandbox stays");
     assert_eq!(provider.active_lease_count().await, 1);
     assert_eq!(
@@ -303,13 +304,13 @@ async fn a_labelled_cleanup_of_a_lease_holding_nothing_retires_it_once() -> Test
     rig.dispatch_fails().await?;
     let deletes_before = rig.deletes();
     let twice = json!({
-        "items": [
-            {"id": SANDBOX, "state": "error", "desiredState": "started", "labels": owner_labels()},
-            {"id": "sbx-second", "state": "error", "desiredState": "started", "labels": owner_labels()},
+        "sandboxes": [
+            {"id": SANDBOX, "status": "failed", "labels": owner_labels()},
+            {"id": "sbx-second", "status": "failed", "labels": owner_labels()},
         ],
-        "nextCursor": null,
+        "next_cursor": null,
     });
-    rig.fake.json("DELETE", "/sandbox/sbx-second", 200, json!({}));
+    rig.fake.json("DELETE", "/sandboxes/sbx-second", 200, json!({}));
     rig.lists(vec![twice, empty_page()]);
     let retired = Arc::new(AtomicUsize::new(0));
     let counted = retired.clone();
@@ -318,7 +319,7 @@ async fn a_labelled_cleanup_of_a_lease_holding_nothing_retires_it_once() -> Test
         &targeted_cleanup(LEASE, WORKER, ATTEMPT)?,
         None,
         |_| async move {
-            let deleted = fake.count("DELETE", &sandbox_route()) + fake.count("DELETE", "/sandbox/sbx-second");
+            let deleted = fake.count("DELETE", &sandbox_route()) + fake.count("DELETE", "/sandboxes/sbx-second");
             assert_eq!(deleted, deletes_before, "retired before any delete");
             counted.fetch_add(1, Ordering::SeqCst);
         },
@@ -327,7 +328,7 @@ async fn a_labelled_cleanup_of_a_lease_holding_nothing_retires_it_once() -> Test
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(rig.deletes(), deletes_before + 1);
-    assert_eq!(rig.fake.count("DELETE", "/sandbox/sbx-second"), 1);
+    assert_eq!(rig.fake.count("DELETE", "/sandboxes/sbx-second"), 1);
     assert_eq!(retired.load(Ordering::SeqCst), 1);
     Ok(())
 }

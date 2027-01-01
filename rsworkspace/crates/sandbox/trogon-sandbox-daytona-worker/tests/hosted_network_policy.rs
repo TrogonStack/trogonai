@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hosted_support::{Harness, LANE_BOUND, TestResult, finish};
-use network_policy_observation::{Observation, Owner, Report, parse_owned};
+use network_policy_observation::{Observation, Owner, Report, parse_policy, verify_owned};
 use trogon_sandbox_conformance::{GrantLedger, SuiteFailureError, checks_for_target};
 use trogon_sandbox_contract::NetworkPolicy;
 use trogon_sandbox_daytona_worker::{NewSandbox, translate_network_policy};
@@ -25,11 +25,11 @@ const POLL: Duration = Duration::from_millis(500);
 fn deny_all_translates_to_a_block_and_allow_all_to_nothing() -> TestResult {
     let blocked = translate_network_policy(Some(&NetworkPolicy::DenyAll))?;
     assert_eq!(blocked.block_all, Some(true));
-    assert_eq!(blocked.allow_list, None);
+    assert!(blocked.allow_cidrs.is_empty());
 
     let open = translate_network_policy(Some(&NetworkPolicy::AllowAll))?;
     assert_ne!(open.block_all, Some(true));
-    assert_eq!(open.allow_list, None);
+    assert!(open.allow_cidrs.is_empty());
     Ok(())
 }
 
@@ -37,14 +37,25 @@ fn deny_all_translates_to_a_block_and_allow_all_to_nothing() -> TestResult {
 fn a_create_request_carries_only_the_settings_it_was_given() -> TestResult {
     let mut request = NewSandbox::new("base");
     let bare = serde_json::to_value(&request)?;
-    assert!(bare.get("networkBlockAll").is_none());
-    assert!(bare.get("networkAllowList").is_none());
+    assert!(bare.get("network_policy").is_none());
 
-    request.network_block_all = Some(true);
+    request.network_policy = translate_network_policy(Some(&NetworkPolicy::DenyAll))?;
     let blocked = serde_json::to_value(&request)?;
-    assert_eq!(blocked.get("networkBlockAll"), Some(&serde_json::Value::Bool(true)));
-    assert!(blocked.get("networkAllowList").is_none());
+    assert_eq!(blocked["network_policy"], serde_json::json!({"block_all": true}));
     Ok(())
+}
+
+async fn observe_policy(harness: &Harness, owner: &Owner<'_>) -> Observation {
+    let Ok((status, record)) = harness.native.record(owner.sandbox_id).await else {
+        return Observation::RequestFailed;
+    };
+    if let Err(error) = verify_owned(status, &record, owner) {
+        return error;
+    }
+    match harness.native.network_policy(owner.sandbox_id).await {
+        Ok((status, policy)) => parse_policy(status, &policy),
+        Err(_) => Observation::RequestFailed,
+    }
 }
 
 async fn observe_leases(harness: &Harness, ledger: &GrantLedger, done: &AtomicBool) -> Report {
@@ -57,12 +68,8 @@ async fn observe_leases(harness: &Harness, ledger: &GrantLedger, done: &AtomicBo
             let owner = Owner {
                 sandbox_id: grant.native.sandbox_id.as_str(),
                 lease_id: grant.lease_id.as_str(),
-                organization_id: &harness.native.organization_id,
             };
-            let seen = match harness.native.record(owner.sandbox_id).await {
-                Ok((status, body)) => parse_owned(status, &body, &owner),
-                Err(_) => Observation::RequestFailed,
-            };
+            let seen = observe_policy(harness, &owner).await;
             observed.push(seen);
         }
         if observed.len() >= 2 || done.load(Ordering::SeqCst) {

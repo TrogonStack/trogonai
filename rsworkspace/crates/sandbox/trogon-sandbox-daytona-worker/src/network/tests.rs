@@ -39,14 +39,18 @@ fn deny_all_and_a_policy_that_allows_nothing_block_everything() -> TestResult {
 #[test]
 fn ranges_and_ip_hosts_become_one_sorted_allow_list() -> TestResult {
     let policy = policy(|wire| {
-        wire["rules"] = json!([{"domain": "10.0.0.1"}, {"domain": "[::1]"}, {"domain": "10.0.0.1"}]);
+        wire["rules"] = json!([{"domain": "10.0.0.1"}, {"domain": "10.0.0.1"}]);
         wire["allow_ranges"] = json!(["192.168.0.0/16", "10.0.0.0/8"]);
     })?;
     assert_eq!(
         translate_network_policy(Some(&policy))?,
         DaytonaNetwork {
-            block_all: None,
-            allow_list: Some("10.0.0.0/8,10.0.0.1/32,192.168.0.0/16,::1/128".to_owned()),
+            block_all: Some(true),
+            allow_cidrs: vec![
+                "10.0.0.0/8".to_owned(),
+                "10.0.0.1/32".to_owned(),
+                "192.168.0.0/16".to_owned()
+            ],
         }
     );
     Ok(())
@@ -54,12 +58,12 @@ fn ranges_and_ip_hosts_become_one_sorted_allow_list() -> TestResult {
 
 #[test]
 fn a_single_address_allow_range_becomes_a_one_address_block() -> TestResult {
-    let policy = policy(|wire| wire["allow_ranges"] = json!(["10.0.0.6", "fc00::1"]))?;
+    let policy = policy(|wire| wire["allow_ranges"] = json!(["10.0.0.6", "::ffff:10.0.0.6"]))?;
     assert_eq!(
         translate_network_policy(Some(&policy))?,
         DaytonaNetwork {
-            block_all: None,
-            allow_list: Some("10.0.0.6/32,fc00::1/128".to_owned()),
+            block_all: Some(true),
+            allow_cidrs: vec!["10.0.0.6/32".to_owned()],
         }
     );
     Ok(())
@@ -68,6 +72,9 @@ fn a_single_address_allow_range_becomes_a_one_address_block() -> TestResult {
 #[test]
 fn what_daytona_cannot_express_is_refused() -> TestResult {
     let cases = [
+        json!({"rules": [{"domain": "[::1]"}]}),
+        json!({"allow_ranges": ["fc00::1"]}),
+        json!({"allow_ranges": ["10.0.0.5/24"]}),
         json!({"rules": [{"domain": "10.0.0.1:8443"}]}),
         json!({"rules": [{"domain": "example.com"}]}),
         json!({"rules": [{"domain": "*.example.com"}]}),

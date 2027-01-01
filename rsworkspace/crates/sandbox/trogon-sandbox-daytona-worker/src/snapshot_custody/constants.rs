@@ -9,6 +9,3 @@ pub(super) const MAX_CAPTURES: usize = 128;
 
 /// How often a record update is retried after losing a race with another writer.
 pub(super) const MAX_ATTEMPTS: usize = 8;
-
-/// The longest snapshot name the worker accepts.
-pub(super) const MAX_NAME_LEN: usize = 256;

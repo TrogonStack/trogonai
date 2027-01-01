@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::capture::Capture;
-use super::constants::{MAX_CAPTURES, MAX_NAME_LEN};
+use super::constants::MAX_CAPTURES;
 use super::custody_error::SnapshotCustodyError;
+use crate::daytona_api_snapshots::DaytonaProject;
 
 /// Who owns the snapshots taken from one source sandbox, and whether the source may still take more.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -14,42 +15,43 @@ pub(super) struct CustodyRecord {
     /// A digest of the Daytona API the source lives on.
     origin: String,
     pub(super) source: String,
-    /// The organization the source belongs to, or `None` for a fence written before the source could be read.
-    pub(super) organization: Option<String>,
+    /// The project the source belongs to, or `None` for a fence written before the source could be read.
+    pub(super) project: Option<DaytonaProject>,
     /// Set when the source is being cleaned up: no capture may start, and every unkept one is deleted.
     pub(super) closed: bool,
     pub(super) captures: BTreeMap<String, Capture>,
 }
 
 impl CustodyRecord {
-    pub(super) fn new(origin: &str, source: &str, organization: Option<String>, closed: bool) -> Self {
+    pub(super) fn new(origin: &str, source: &str, project: Option<DaytonaProject>, closed: bool) -> Self {
         Self {
-            version: 1,
+            version: 2,
             origin: origin.to_owned(),
             source: source.to_owned(),
-            organization,
+            project,
             closed,
             captures: BTreeMap::new(),
         }
     }
 
     pub(super) fn validate(&self, origin: &str, source: &str) -> Result<(), SnapshotCustodyError> {
-        let organization_known = self.organization.as_deref().is_some_and(|id| !id.is_empty());
+        let project_known = self
+            .project
+            .as_ref()
+            .is_some_and(|project| !project.id.is_empty() && !project.organization.is_empty());
         let fence_only = self.closed && self.captures.is_empty();
-        if self.version != 1
+        if self.version != 2
             || self.origin != origin
             || self.source != source
             || self.source.is_empty()
-            || !(organization_known || fence_only)
+            || !(project_known || (self.project.is_none() && fence_only))
             || self.captures.len() > MAX_CAPTURES
         {
             return Err(SnapshotCustodyError::InvalidIdentity);
         }
         for (name, capture) in &self.captures {
             validate_name(name)?;
-            let bound = capture.id.as_deref().is_some_and(|id| !id.is_empty());
-            let id_empty = capture.id.as_deref().is_some_and(str::is_empty);
-            if id_empty || (capture.kept || capture.deleted) && !bound || capture.kept && capture.deleted {
+            if capture.id().is_some_and(str::is_empty) {
                 return Err(SnapshotCustodyError::InvalidState);
             }
         }
@@ -57,16 +59,8 @@ impl CustodyRecord {
     }
 }
 
-/// A snapshot name is a short path step.
 pub(super) fn validate_name(name: &str) -> Result<(), SnapshotCustodyError> {
-    let valid = !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-        && name != "."
-        && name != "..";
-    if valid {
+    if crate::base::valid_image_name(name) {
         Ok(())
     } else {
         Err(SnapshotCustodyError::InvalidName)

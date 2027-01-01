@@ -117,17 +117,29 @@ impl Fake {
     /// `/box`, and accepts the workspace folder.
     pub async fn with_sandbox() -> Result<Self, Boxed> {
         let fake = Self::start().await?;
-        fake.json("POST", "/sandbox", 200, record("started"));
-        fake.json("GET", &format!("/sandbox/{SANDBOX}"), 200, record("started"));
         fake.json(
             "GET",
-            &format!("/sandbox/{SANDBOX}/toolbox-proxy-url"),
+            "/api-keys/current",
             200,
-            json!({"url": format!("{}/box", fake.url)}),
+            json!({"project_id":"prj-1","context":{"org_id":"org-1"}}),
+        );
+        fake.json("POST", "/sandboxes", 202, record("pending"));
+        fake.json("GET", &sandbox_route(), 200, fake.running_sandbox());
+        fake.json(
+            "POST",
+            &format!("{}/access-token", sandbox_route()),
+            201,
+            toolbox_token(),
         );
         fake.json("POST", &format!("/box/{SANDBOX}/files/folder"), 200, json!({}));
-        fake.json("DELETE", &format!("/sandbox/{SANDBOX}"), 200, json!({}));
+        fake.json("DELETE", &format!("/sandboxes/{SANDBOX}"), 200, json!({}));
         Ok(fake)
+    }
+
+    pub fn running_sandbox(&self) -> Value {
+        let mut sandbox = record("running");
+        sandbox["toolbox_proxy_url"] = json!(format!("{}/box", self.url));
+        sandbox
     }
 
     /// Answers `method route` with `replies` in order, repeating the last one. Replaces an earlier answer.
@@ -150,14 +162,14 @@ impl Fake {
         self.script(method, route, vec![Reply::Complete(status, body.to_vec())]);
     }
 
-    /// Answers every toolbox `process/execute` call with the exit code and text, in order.
+    /// Answers every toolbox `processes` call with the exit code and text, in order.
     pub fn executes(&self, replies: &[(i32, String)]) {
         self.script(
             "POST",
-            &format!("/box/{SANDBOX}/process/execute"),
+            &format!("/box/{SANDBOX}/processes"),
             replies
                 .iter()
-                .map(|(code, result)| Reply::json(200, json!({"exitCode": code, "result": result})))
+                .map(|(code, result)| Reply::json(201, terminal_reply(*code, result)))
                 .collect(),
         );
     }
@@ -206,7 +218,7 @@ impl Fake {
     /// A provider that gives up waiting for a sandbox state after `timeout`.
     pub fn provider_waiting(&self, timeout: Duration) -> Result<DaytonaWorkerProvider, Boxed> {
         Ok(
-            DaytonaWorkerProvider::new(self.api()?, "base:1", Arc::new(self.exec()?)).with_wait(Wait {
+            DaytonaWorkerProvider::new(self.api()?, "base-1", Arc::new(self.exec()?)).with_wait(Wait {
                 timeout,
                 interval: Duration::from_millis(10),
             }),
@@ -227,17 +239,34 @@ pub fn key() -> String {
     format!("key-{}", uuid::Uuid::new_v4().simple())
 }
 
+pub fn toolbox_token() -> Value {
+    json!({
+        "access_token": key(), "token_type": "Bearer", "operations": ["toolbox"],
+        "ports": [], "expires_at": "2099-01-01T00:00:00Z",
+    })
+}
+
+pub fn terminal_reply(code: i32, result: &str) -> Value {
+    json!({
+        "id": "p1", "state": "terminal", "exitCode": code,
+        "logs": {
+            "eof": true, "frames": [{"channel": "stdout", "data": result}],
+            "truncatedHead": false, "nextCursor": "1",
+        }
+    })
+}
+
 /// What Daytona returns for `SANDBOX` in `state`.
 pub fn record(state: &str) -> Value {
-    json!({"id": SANDBOX, "state": state, "target": "us"})
+    json!({"id": SANDBOX, "status": state, "region_id": "us"})
 }
 
 /// The record of `SANDBOX` in `state`, labelled as the sandbox of `lease`'s attempt `attempt`.
 pub fn labelled_record(state: &str, lease: &str, attempt: &str) -> Value {
     json!({
         "id": SANDBOX,
-        "state": state,
-        "target": "us",
+        "status": state,
+        "region_id": "us",
         "labels": {"trogon.lease_id": lease, "trogon.attempt_id": attempt},
     })
 }
@@ -260,7 +289,7 @@ pub fn lease_id(value: &str) -> LeaseId {
 
 /// The fake's route for the sandbox `SANDBOX`.
 pub fn sandbox_route() -> String {
-    format!("/sandbox/{SANDBOX}")
+    format!("/sandboxes/{SANDBOX}")
 }
 
 /// The dispatch ledger at `path`, kept for the worker `worker`, opened as the worker opens it: a ready attempt stays
@@ -394,7 +423,7 @@ async fn serve(mut socket: tokio::net::TcpStream, rules: Rules, log: Log) {
                 rule.hits += 1;
                 reply.unwrap_or(Reply::Complete(500, Vec::new()))
             })
-            .unwrap_or_else(|| Reply::json(404, json!({"statusCode": 404, "message": "unmatched"})));
+            .unwrap_or_else(|| Reply::json(404, json!({"code": "NOT_FOUND", "message": "unmatched"})));
         locked(&log).push(request);
         reply
     };

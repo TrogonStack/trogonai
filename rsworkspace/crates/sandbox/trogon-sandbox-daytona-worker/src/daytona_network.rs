@@ -1,8 +1,16 @@
-/// The two network settings Daytona takes at sandbox create time.
-#[derive(Debug, Clone, Default, Eq, PartialEq)]
+use serde::Serialize;
+
+/// Outbound rules for a v2 sandbox.
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize)]
 pub struct DaytonaNetwork {
-    /// Block all egress.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub block_all: Option<bool>,
-    /// Comma separated CIDR blocks egress is limited to.
-    pub allow_list: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allow_cidrs: Vec<String>,
+}
+
+impl DaytonaNetwork {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.block_all.is_none() && self.allow_cidrs.is_empty()
+    }
 }

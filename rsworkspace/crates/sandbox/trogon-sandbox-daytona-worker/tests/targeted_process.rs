@@ -87,18 +87,6 @@ impl Worker {
     }
 }
 
-/// The fake as the binary sees it: snapshot custody confirms the account owning a sandbox before deleting it.
-async fn fake() -> Result<Fake, Boxed> {
-    let fake = Fake::with_sandbox().await?;
-    fake.json(
-        "GET",
-        &sandbox_route(),
-        200,
-        json!({"id": SANDBOX, "state": "started", "target": "us", "organizationId": "org-1"}),
-    );
-    Ok(fake)
-}
-
 /// The worker binary against `fake`, keeping its dispatch ledger at `ledger`.
 fn worker_command(nats: &JetStreamTestServer, fake: &Fake, ledger: &std::path::Path) -> Command {
     let mut command = Command::new(BINARY);
@@ -109,6 +97,7 @@ fn worker_command(nats: &JetStreamTestServer, fake: &Fake, ledger: &std::path::P
         .env("RUST_LOG", "off")
         .env("SANDBOX_NATS_URL", format!("nats://{}", nats.address()))
         .env("DAYTONA_BASE_URL", &fake.url)
+        .env("SANDBOX_DAYTONA_GUEST_ARCHITECTURE", "arm64")
         .env("SANDBOX_DAYTONA_DISPATCH_LEDGER_FILE", ledger)
         .args(["--metrics-addr", "127.0.0.1:0"])
         .stdin(Stdio::null())
@@ -156,14 +145,16 @@ async fn start(nats: &JetStreamTestServer, fake: &Fake) -> Result<Worker, Boxed>
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_signed_targeted_lease_is_dispatched_once_and_cleaned_up_only_when_exactly_signed() -> TestResult {
     let nats = JetStreamTestServer::start().await;
-    let fake = fake().await?;
+    let fake = Fake::with_sandbox().await?;
     let worker = start(&nats, &fake).await?;
 
     let granted = worker.dispatch().await?;
     let again = worker.dispatch().await?;
     assert_eq!(granted, again);
     assert_eq!(granted["attempt_id"], ATTEMPT, "{granted}");
-    assert_eq!(fake.count("POST", "/sandbox"), 1);
+    let creates = fake.calls("POST", "/sandboxes");
+    assert_eq!(creates.len(), 1);
+    assert_eq!(creates[0].json()["cpu_arch"], "arm64");
 
     // The dispatch fence refuses a request signed for an attempt that is not the live one before the cleanup handler
     // sees it; the handler's own exact-scope check stands behind it.
@@ -205,18 +196,32 @@ fn open_terminal(id: &str) -> Result<Vec<u8>, Boxed> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_signed_targeted_cleanup_ends_the_lease_terminals() -> TestResult {
     let nats = JetStreamTestServer::start().await;
-    let fake = fake().await?;
+    let fake = Fake::with_sandbox().await?;
     let gateway = GatewayServer::start().await?;
-    gateway.accept_token("tok-1");
+    gateway.accept_token(&format!("{SANDBOX}#tok-1"));
     fake.json(
-        "POST",
-        &format!("{}/ssh-access", sandbox_route()),
+        "GET",
+        &sandbox_route(),
         200,
         json!({
-            "token": "tok-1",
-            "sshCommand": format!("ssh -p {} tok-1@127.0.0.1", gateway.addr.port()),
-            "expiresAt": "2099-01-01T00:00:00Z",
+            "id": SANDBOX, "status": "running", "region_id": "us",
+            "toolbox_proxy_url": format!("{}/box", fake.url),
+            "ssh_gateway_host": "127.0.0.1", "ssh_gateway_port": gateway.addr.port(),
         }),
+    );
+    fake.script(
+        "POST",
+        &format!("{}/access-token", sandbox_route()),
+        vec![
+            support::Reply::json(201, support::toolbox_token()),
+            support::Reply::json(
+                201,
+                json!({
+                    "access_token": "tok-1", "token_type": "Bearer", "operations": ["ssh"], "ports": [],
+                    "expires_at": "2099-01-01T00:00:00Z",
+                }),
+            ),
+        ],
     );
     let worker = start(&nats, &fake).await?;
     worker.dispatch().await?;
@@ -254,7 +259,7 @@ async fn a_signed_targeted_cleanup_ends_the_lease_terminals() -> TestResult {
 async fn a_ledger_without_required_signatures_stays_on_legacy_dispatch() -> TestResult {
     let nats = JetStreamTestServer::start().await;
     let client = nats.client().await;
-    let fake = fake().await?;
+    let fake = Fake::with_sandbox().await?;
     let ledger = tempfile::tempdir()?;
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Daytona))

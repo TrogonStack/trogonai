@@ -26,7 +26,7 @@ pub struct DaytonaApi {
     config: DaytonaConfig,
     http: reqwest::Client,
     timeout: Duration,
-    proxies: Arc<Mutex<HashMap<String, String>>>,
+    proxies: Arc<Mutex<HashMap<String, ProxyUrl>>>,
 }
 
 impl DaytonaApi {
@@ -55,22 +55,12 @@ impl DaytonaApi {
         self.timeout
     }
 
-    /// A request to `url` carrying the credentials and the organization scope.
-    pub(crate) fn builder(&self, method: Method, url: String) -> RequestBuilder {
-        let request = self
-            .http
-            .request(method, url)
-            .header(reqwest::header::AUTHORIZATION, self.config.api_key().header())
-            .header(reqwest::header::ACCEPT, "application/json");
-        match self.config.organization() {
-            Some(organization) => request.header("X-Daytona-Organization-ID", organization.header()),
-            None => request,
-        }
-    }
-
     pub(crate) fn control(&self, method: Method, path: &str) -> RequestBuilder {
         let base = self.config.endpoint().as_str().trim_end_matches('/');
-        self.builder(method, format!("{base}{path}"))
+        self.http
+            .request(method, format!("{base}{path}"))
+            .header(reqwest::header::AUTHORIZATION, self.config.api_key().header())
+            .header(reqwest::header::ACCEPT, "application/json")
     }
 
     /// Turns a non-2xx response into the matching [`DaytonaApiError`].
@@ -99,26 +89,26 @@ impl DaytonaApi {
     }
 
     pub async fn create_sandbox(&self, new: &NewSandbox) -> Result<SandboxRecord, DaytonaApiError> {
-        let bytes = Self::send(self.control(Method::POST, "/sandbox").json(new)).await?;
+        let bytes = Self::send(self.control(Method::POST, "/sandboxes").json(new)).await?;
         Self::parse(&bytes)
     }
 
     pub async fn get_sandbox(&self, id: &str) -> Result<SandboxRecord, DaytonaApiError> {
         safe_id(id, "sandbox id")?;
-        let bytes = Self::send(self.control(Method::GET, &format!("/sandbox/{id}"))).await?;
+        let bytes = Self::send(self.control(Method::GET, &format!("/sandboxes/{id}"))).await?;
         Self::parse(&bytes)
     }
 
     pub async fn start_sandbox(&self, id: &str) -> Result<(), DaytonaApiError> {
         safe_id(id, "sandbox id")?;
-        Self::send(self.control(Method::POST, &format!("/sandbox/{id}/start")))
+        Self::send(self.control(Method::POST, &format!("/sandboxes/{id}/start")))
             .await
             .map(|_| ())
     }
 
     pub async fn stop_sandbox(&self, id: &str) -> Result<(), DaytonaApiError> {
         safe_id(id, "sandbox id")?;
-        Self::send(self.control(Method::POST, &format!("/sandbox/{id}/stop")))
+        Self::send(self.control(Method::POST, &format!("/sandboxes/{id}/stop")))
             .await
             .map(|_| ())
     }
@@ -126,43 +116,63 @@ impl DaytonaApi {
     /// `Ok(false)` when the sandbox is already gone.
     pub async fn delete_sandbox(&self, id: &str) -> Result<bool, DaytonaApiError> {
         safe_id(id, "sandbox id")?;
-        let sent = Self::send(
-            self.control(Method::DELETE, &format!("/sandbox/{id}"))
-                .query(&[("force", "true")]),
-        )
-        .await;
+        let response = self
+            .control(Method::DELETE, &format!("/sandboxes/{id}"))
+            .send()
+            .await
+            .map_err(DaytonaApiError::transport)?;
         self.proxies
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(id);
-        match sent {
+        match Self::check(response).await {
+            Ok(response) if response.status() == reqwest::StatusCode::ACCEPTED => {
+                self.wait_for_deletion(id).await?;
+                Ok(true)
+            }
             Ok(_) => Ok(true),
             Err(DaytonaApiError::NotFound(_)) => Ok(false),
             Err(error) => Err(error),
         }
     }
 
+    async fn wait_for_deletion(&self, id: &str) -> Result<(), DaytonaApiError> {
+        let wait = async {
+            while let Some(record) = self.find_sandbox(id).await? {
+                if record.state == Some(crate::SandboxState::Deleted) {
+                    break;
+                }
+                tokio::time::sleep(crate::constants::STATE_POLL_INTERVAL).await;
+            }
+            Ok(())
+        };
+        tokio::time::timeout(self.timeout(), wait)
+            .await
+            .map_err(|_| DaytonaApiError::Transport("Daytona did not confirm sandbox deletion in time".to_owned()))?
+    }
+
     /// The public URL and token for `port` of a sandbox.
     pub async fn port_preview(&self, id: &str, port: u16) -> Result<PortPreview, DaytonaApiError> {
         safe_id(id, "sandbox id")?;
-        let bytes = Self::send(self.control(Method::GET, &format!("/sandbox/{id}/port-preview/{port}"))).await?;
+        let bytes =
+            Self::send(self.control(Method::POST, &format!("/sandboxes/{id}/ports/{port}/preview-url"))).await?;
         Self::parse(&bytes)
     }
 
-    /// The toolbox proxy of a sandbox, remembered per sandbox.
-    pub(crate) async fn proxy_for(&self, id: &str) -> Result<String, DaytonaApiError> {
+    /// Keep the scoped token and URL together until refresh or sandbox deletion.
+    async fn proxy_for(&self, id: &str) -> Result<ProxyUrl, DaytonaApiError> {
         safe_id(id, "sandbox id")?;
         let known = self
             .proxies
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(id)
+            .filter(|proxy| proxy.usable())
             .cloned();
         if let Some(proxy) = known {
             return Ok(proxy);
         }
-        let bytes = Self::send(self.control(Method::GET, &format!("/sandbox/{id}/toolbox-proxy-url"))).await?;
-        let proxy = Self::parse::<ProxyUrl>(&bytes)?.url.trim_end_matches('/').to_owned();
+        let proxy = ProxyUrl::discover(self, id).await?;
         let mut proxies = self.proxies.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if proxies.len() >= PROXY_CACHE_LIMIT {
             proxies.clear();
@@ -178,20 +188,22 @@ impl DaytonaApi {
         rest: &str,
     ) -> Result<RequestBuilder, DaytonaApiError> {
         let proxy = self.proxy_for(id).await?;
-        Ok(self.builder(method, format!("{proxy}/{id}/{rest}")))
+        Ok(self
+            .http
+            .request(method, format!("{}/{rest}", proxy.url))
+            .header(reqwest::header::AUTHORIZATION, proxy.authorization)
+            .header(reqwest::header::ACCEPT, "application/json"))
     }
 
-    /// Runs a command in the sandbox and waits for it. The call may outlast the client timeout by the command's own.
+    /// The timeout bounds the whole process, including every wait and log page.
     pub async fn execute(&self, id: &str, request: &ExecuteRequest) -> Result<ExecuteReply, DaytonaApiError> {
-        let mut call = self.toolbox(Method::POST, id, "process/execute").await?.json(request);
-        if let Some(seconds) = request.timeout {
-            call = call.timeout(
-                self.timeout()
-                    .max(Duration::from_secs(seconds) + TOOLBOX_DEADLINE_SLACK),
-            );
-        }
-        let bytes = Self::send(call).await?;
-        Self::parse(&bytes)
+        let deadline = request.timeout.map_or(self.timeout(), |seconds| {
+            self.timeout()
+                .max(Duration::from_secs(seconds).saturating_add(TOOLBOX_DEADLINE_SLACK))
+        });
+        tokio::time::timeout(deadline, self.run_process(id, request, deadline))
+            .await
+            .map_err(|_| DaytonaApiError::Transport("toolbox execution timed out".to_owned()))?
     }
 
     /// The content of a file; a missing file is [`DaytonaApiError::NotFound`].
@@ -203,15 +215,15 @@ impl DaytonaApi {
     pub async fn upload(&self, id: &str, path: &str, content: &[u8]) -> Result<(), DaytonaApiError> {
         let (boundary, body) = file_part(path, content);
         let call = self.toolbox(Method::POST, id, "files/bulk-upload").await?;
-        Self::send(
+        let reply = Self::send(
             call.header(
                 reqwest::header::CONTENT_TYPE,
                 format!("multipart/form-data; boundary={boundary}"),
             )
             .body(body),
         )
-        .await
-        .map(|_| ())
+        .await?;
+        crate::multipart::confirm_upload(&reply, path, content.len())
     }
 
     /// Removes a file; a file that is already gone is not an error.
