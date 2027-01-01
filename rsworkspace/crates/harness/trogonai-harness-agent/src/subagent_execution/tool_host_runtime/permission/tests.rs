@@ -134,27 +134,35 @@ impl Prompter for Parent<'_> {
         match self.answers.get(index).copied() {
             Some(answer) => {
                 if let Some(host) = self.precommit {
-                    let result = DurableRegistry::new(self.scheduler, host)
-                        .commit_response(
-                            &trogonai_harness_subagent::communication::ApprovalResponse {
-                                request_id: approval.id.clone(),
-                                child_id: approval.child_id.clone(),
-                                decision: answer,
-                                timestamp_ms: UnixMillis::new(3),
-                            },
-                            approval.identity_fingerprint,
-                        )
-                        .await;
+                    let registry = DurableRegistry::new(self.scheduler, host);
+                    let response = trogonai_harness_subagent::communication::ApprovalResponse {
+                        request_id: approval.id.clone(),
+                        child_id: approval.child_id.clone(),
+                        decision: answer,
+                        timestamp_ms: UnixMillis::new(3),
+                    };
+                    registry
+                        .prepare_application_response(&response, approval.identity_fingerprint)
+                        .await
+                        .expect("the client must be able to forward this answer");
                     if index == 0 && answer == PromptAnswer::Always && approval.subject.file().is_some() {
                         let root = self.scheduler.read_ledger(&session("root")).await.unwrap();
                         assert!(root.authority_grants().grants().is_empty());
                         assert_eq!(root.authority_generation(), 0);
-                        assert_eq!(result, Err(DurableError::InvalidRequest));
+                        assert_eq!(
+                            registry.commit_response(&response, approval.identity_fingerprint).await,
+                            Err(DurableError::InvalidRequest)
+                        );
                         assert!(approval.subject.requires_grant_review());
                         let child = self.scheduler.read_ledger(&session("child")).await.unwrap();
                         assert_eq!(child.approvals()[index].status(), ApprovalStatus::Pending);
                     } else {
-                        result.unwrap();
+                        assert_eq!(
+                            registry
+                                .prepare_application_response(&response, approval.identity_fingerprint)
+                                .await,
+                            Err(DurableError::RequestResolved)
+                        );
                     }
                 }
                 Ok(PromptResponse::new(answer, None))
@@ -431,6 +439,11 @@ fn accepted_child_grant_commits_once_after_host_review() {
     reviewed_child_write(&[PromptAnswer::Always], true, ApprovalPolicyDecision::Accept);
 }
 
+#[test]
+fn revalidated_child_grant_commits_once_after_host_review() {
+    reviewed_child_write(&[PromptAnswer::Always], true, ApprovalPolicyDecision::Revalidate);
+}
+
 fn escalated_child_write(answers: &[PromptAnswer]) {
     reviewed_child_write(answers, false, ApprovalPolicyDecision::Escalate);
 }
@@ -545,7 +558,7 @@ fn reviewed_child_write(answers: &[PromptAnswer], precommit: bool, decision: App
             let replay = permission.decide(&write, &change, None, None, None).await.unwrap();
             assert_eq!(
                 replay.execution_authority().is_some(),
-                decision == ApprovalPolicyDecision::Accept && answers.last() == Some(&PromptAnswer::Always),
+                decision != ApprovalPolicyDecision::Escalate && answers.last() == Some(&PromptAnswer::Always),
                 "only an accepted persistent grant may authorize the next write"
             );
             assert_eq!(parent.calls.get(), prompts);

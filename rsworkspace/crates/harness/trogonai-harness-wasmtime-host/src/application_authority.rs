@@ -318,9 +318,9 @@ impl ApplicationClient {
             })
             .collect())
     }
-    /// Apply the person's answer before delivering it to the guest waiter.
-    /// If the subject requires grant review, send Always directly to the waiting
-    /// host instead. Only that host can commit the grant after its policy check.
+    /// After this call succeeds, the caller must send the same choice in the session's permission reply.
+    /// For Always on a review-required offer, success leaves the grant pending until the
+    /// worker checks host policy. Other answers commit before the reply.
     pub async fn answer_approval(&self, offer: &PendingApproval, answer: PromptAnswer) -> Result<(), SessionError> {
         self.policy.session_access()?;
         if offer.scope != self.scope || offer.issued.elapsed() >= CALL_LIFETIME {
@@ -411,10 +411,9 @@ impl HostState {
             .collect())
     }
 
-    /// Commit the client's exact reviewed answer with the canonical locked scheduler.
-    /// Call this before forwarding the response to the guest's permission waiter.
-    /// For Always on a subject that requires grant review, forward the answer
-    /// directly to the waiting host so it can check policy before committing.
+    /// Validate the answer before forwarding it to the guest's permission waiter.
+    /// As with [`ApplicationClient::answer_approval`], the caller must deliver the same
+    /// choice after success. A guarded Always commits only after host review.
     pub async fn answer_application_approval(
         &self,
         offer: &PendingApproval,

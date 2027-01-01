@@ -381,6 +381,12 @@ impl std::fmt::Debug for DurableRegistry<'_> {
     }
 }
 
+enum AnswerRoute {
+    Direct,
+    Application,
+    ReviewedWorker,
+}
+
 impl<'call> DurableRegistry<'call> {
     /// Writes approvals into the records under `sessions`.
     #[must_use]
@@ -492,14 +498,31 @@ impl<'call> DurableRegistry<'call> {
         response: &ApprovalResponse,
         identity_fingerprint: IdentityFingerprint,
     ) -> Result<(), DurableError> {
-        self.commit_answer(response, identity_fingerprint, None).await
+        self.commit_answer(response, identity_fingerprint, AnswerRoute::Direct)
+            .await
+    }
+
+    /// Validate the client's answer before it forwards the same choice to the waiting worker.
+    /// A guarded Always stays pending until the worker checks the host policy. All other
+    /// answers commit before delivery.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::commit_response`] and refuses settled offers.
+    pub async fn prepare_application_response(
+        &self,
+        response: &ApprovalResponse,
+        identity_fingerprint: IdentityFingerprint,
+    ) -> Result<(), DurableError> {
+        self.commit_answer(response, identity_fingerprint, AnswerRoute::Application)
+            .await
     }
 
     async fn commit_answer(
         &self,
         response: &ApprovalResponse,
         identity_fingerprint: IdentityFingerprint,
-        worker: Option<WorkerResponse<'_>>,
+        route: AnswerRoute,
     ) -> Result<(), DurableError> {
         let prospective_parent = self
             .load_approval_routing(&response.child_id, &response.request_id)
@@ -553,15 +576,19 @@ impl<'call> DurableRegistry<'call> {
         if !work_valid || child_settled || !attachment_valid {
             return Err(DurableError::RequestResolved);
         }
-        if proposed.is_none() && !replay {
+        if proposed.is_none() && (!replay || matches!(route, AnswerRoute::Application)) {
             return Err(DurableError::RequestResolved);
         }
         if matches!(proposed, Some(ApprovalDecision::Reject(_))) {
             return Err(DurableError::RequestResolved);
         }
         if proposed == Some(ApprovalDecision::AcceptAlways) {
-            if stored.subject.requires_grant_review() && worker.is_none() {
-                return Err(DurableError::InvalidRequest);
+            if stored.subject.requires_grant_review() {
+                match route {
+                    AnswerRoute::Application => return Ok(()),
+                    AnswerRoute::Direct => return Err(DurableError::InvalidRequest),
+                    AnswerRoute::ReviewedWorker => {}
+                }
             }
             let mut root_ledger = load_or_init(chain.communication(&root_id)?, &root_id).await?;
             root_ledger.apply_always_grants(&grants)?;
@@ -705,7 +732,7 @@ impl ApprovalPersistence for DurableRegistry<'_> {
 
     async fn commit_worker_response(&self, checked: WorkerResponse<'_>) -> Result<(), PersistenceError> {
         Ok(self
-            .commit_answer(checked.response, checked.identity, Some(checked))
+            .commit_answer(checked.response, checked.identity, AnswerRoute::ReviewedWorker)
             .await?)
     }
 
