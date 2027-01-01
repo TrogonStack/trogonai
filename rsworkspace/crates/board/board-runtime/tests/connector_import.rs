@@ -34,10 +34,10 @@ use board_runtime::{
     test_support::Server,
 };
 
-use trogonai_proto::board::threads::v1::{
+use trogonai_board_threads_proto::threads::v1::{
     __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
 };
-use trogonai_proto::files::types_v1alpha1::{
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::{
     __buffa::oneof::provider_file_ref::Kind, DeclaredFile, ProviderFileRef, ProviderLocation, SlackFileRef,
 };
 
@@ -747,7 +747,7 @@ async fn generic_changes_hold_another_owners_claim_and_respect_revision_and_lock
             None,
             ThreadAction::Collaborate(ConversationAction {
                 action: Some(ConversationActionCase::Lock(Box::new(
-                    trogonai_proto::board::threads::v1::ConversationLock { reason: None },
+                    trogonai_board_threads_proto::threads::v1::ConversationLock { reason: None },
                 ))),
             }),
         )

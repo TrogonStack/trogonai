@@ -1,7 +1,7 @@
 use async_nats::jetstream::kv::Operation;
 use buffa::Message as _;
 use trogon_nats::jetstream::JetStreamKvEntry;
-use trogonai_proto::gateway::webhooks::v1;
+use trogonai_gateway_proto::webhooks::v1;
 
 use crate::{
     ConfigurationRevision, EndpointId, EndpointLookup, EndpointRegistration, RegisteredEndpoint, RegistryError,

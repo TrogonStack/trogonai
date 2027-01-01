@@ -329,9 +329,8 @@ rather than in the schema; see
 
 Shipped: the six protos above and the `SessionView` rollup, lint-clean,
 formatted, building, and generating Rust bindings reachable at
-`trogonai_proto::session_contracts::trogonai::session::sessions::artifacts::v1alpha1`
-under the `session-contracts` feature. `mise run proto:generate-session`
-regenerates them and `--check` verifies the checked-in output.
+`trogonai_session_contracts_proto::trogonai::session::sessions::artifacts::v1alpha1`.
+`mise run proto:generate-session` regenerates them and `--check` verifies the checked-in output.
 
 The `trogon-session-artifacts` crate holds the pure core of the read side:
 `ChunkManifest` hashes an artifact in fixed-size chunks and produces the

@@ -195,7 +195,7 @@ impl Store {
                     .is_some_and(|metadata| metadata.key == input.key));
         let own_copy = match &caller.access.principal {
             board_domain::board::Principal::Workload(owner) => {
-                let owner = trogonai_proto::board::v1::PrincipalId {
+                let owner = trogonai_board_proto::v1::PrincipalId {
                     value: owner.as_str().to_owned(),
                 };
                 state
@@ -447,9 +447,11 @@ impl Store {
                 action: ThreadAction::ImportConnectorChange {
                     channel: located.channel.clone(),
                     action: Box::new(action),
-                    from: input.from.map(|_| trogonai_proto::board::threads::v1::ConnectorKey {
-                        value: key.as_str().to_owned(),
-                    }),
+                    from: input
+                        .from
+                        .map(|_| trogonai_board_threads_proto::threads::v1::ConnectorKey {
+                            value: key.as_str().to_owned(),
+                        }),
                     author: input.display.clone(),
                     mentioned,
                     source_context: input.source_context.clone(),

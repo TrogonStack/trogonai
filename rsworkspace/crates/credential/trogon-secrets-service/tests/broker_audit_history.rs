@@ -1,9 +1,9 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::sync::Arc;
-use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
-use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
+use trogonai_connections_proto::grants::v1alpha1::WorkloadHolder;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 
 use buffa::MessageField;
 use trogon_connection_audit::{
@@ -13,22 +13,24 @@ use trogon_secrets_service::broker::admission::{
     AdmissionError, ConnectionAuditHistory, ConnectionGrantRecord, ConnectionGrantStateSource, CorrelationProof,
     IdentityProbeAuditHistory, IdentityProbeAuditQuery, InvocationAuditSource, InvocationQuery, ProtectedAuditReader,
 };
-use trogonai_proto::connections::audit::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, GrantedUse, connection_audit_fact,
 };
-use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
-use trogonai_proto::connections::grants::v1alpha1::{
-    ConnectionGrantLifecycle, ConnectionGrantTerms, connection_grant_terms,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionGrantId, ConnectionGrantRef,
     ConnectionId, ConnectionRef, ConnectionUseMode, ConnectorId, ConnectorReleaseId, ConnectorReleaseRef, Digest,
     InvocationId, PrincipalId, ProjectResourceParent, ProxyBindingId,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_connections_proto::grants::state::v1alpha1::ConnectionGrant;
+use trogonai_connections_proto::grants::v1alpha1::{
+    ConnectionGrantLifecycle, ConnectionGrantTerms, connection_grant_terms,
+};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{
+    PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject,
+};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 fn node(value: &str) -> NodeId {
     NodeId {
@@ -62,11 +64,13 @@ fn connection_ref() -> ConnectionRef {
                 value: "release-1".to_owned(),
             }),
             definition_digest: MessageField::some(digest(2)),
-            resource_parent: MessageField::some(trogonai_proto::connections::types::v1alpha1::ConnectorReleaseParent {
-                connector_id: MessageField::some(ConnectorId {
-                    value: "linear".to_owned(),
-                }),
-            }),
+            resource_parent: MessageField::some(
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent {
+                    connector_id: MessageField::some(ConnectorId {
+                        value: "linear".to_owned(),
+                    }),
+                },
+            ),
         }),
         resource_parent: MessageField::some(project("custody")),
     }

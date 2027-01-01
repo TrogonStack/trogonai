@@ -5,7 +5,7 @@ use anyhow::Result;
 use std::collections::BTreeSet;
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
-use trogonai_proto::issues::v1;
+use trogonai_board_issues_proto::v1;
 
 #[derive(Default)]
 struct Lifecycle {

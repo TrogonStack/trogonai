@@ -3,7 +3,7 @@ use std::{str::FromStr, time::Duration};
 use crate::constants::RESERVED_SCHEDULE_HEADERS;
 use crate::subject::DottedNatsToken;
 use chrono::{DateTime, Utc};
-use trogonai_proto::convert::PROTOBUF_DURATION_MAX;
+use trogonai_base_proto::convert::PROTOBUF_DURATION_MAX;
 
 use super::{
     MessageContent, MessageEnvelope, MessageHeader, MessageHeaders, MessageHeadersError, ScheduleEventDelivery,
@@ -114,8 +114,8 @@ impl Schedule {
 pub struct CatchupWindow(Duration);
 
 impl CatchupWindow {
-    pub fn new(duration: Duration) -> Result<Self, trogonai_proto::convert::DurationConversionError> {
-        trogonai_proto::convert::duration_from_std(duration)?;
+    pub fn new(duration: Duration) -> Result<Self, trogonai_base_proto::convert::DurationConversionError> {
+        trogonai_base_proto::convert::duration_from_std(duration)?;
         Ok(Self(duration))
     }
 

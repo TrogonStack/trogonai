@@ -31,7 +31,7 @@ use trogon_std::env::SystemEnv;
 use url::Url;
 
 use self::{
-    authentication::{Authenticator, bearer_contract, restrict_proxy_peers},
+    authentication::{ApiTokens, Authenticator, bearer_contract, restrict_proxy_peers},
     relay::Relay,
 };
 use crate::server;
@@ -42,6 +42,8 @@ use trogon_provider_gateway::operator::validate_nats_security;
 pub(crate) enum ConsoleError {
     #[error("invalid Console origin or tenant")]
     Configuration,
+    #[error("--api-audience must differ from --client-id, or browser ID tokens would pass as API tokens")]
+    ApiAudience,
     #[error("Console requires authenticated TLS to NATS")]
     Connection,
     #[error("Console OIDC initialization failed")]
@@ -202,10 +204,14 @@ async fn private_response(request: Request, next: Next) -> Response {
     response
 }
 
-fn router(mut app: Console, relay: Relay) -> Router {
+fn router(mut app: Console, api_tokens: Option<ApiTokens>, relay: Relay) -> Router {
+    let sessions = app.sessions.clone();
     let providers = ProviderConsole {
         origin: app.origin.clone(),
-        auth: Authenticator::Direct(app.sessions.clone()),
+        auth: match &api_tokens {
+            Some(tokens) => Authenticator::DirectWithTokens(sessions, tokens.clone()),
+            None => Authenticator::Direct(sessions),
+        },
         oauth: app.oauth.take(),
     };
     let config = app.sessions.authentication().clone();
@@ -216,6 +222,10 @@ fn router(mut app: Console, relay: Relay) -> Router {
         .route("/auth/session", post(session))
         .route("/internal/board-credential", post(board_credential))
         .with_state(Arc::new(app));
+    let routes = match api_tokens {
+        Some(tokens) => tokens.guard_session_routes(routes),
+        None => routes,
+    };
     provider_router(routes, config, providers, relay)
 }
 
@@ -230,7 +240,7 @@ fn proxy_router(
         Authenticator::External(proxy) => Router::new()
             .route("/auth/session", get(external_session))
             .with_state(proxy.clone()),
-        Authenticator::JwtOnly(_) | Authenticator::Direct(_) => Router::new(),
+        Authenticator::JwtOnly(_) | Authenticator::Direct(_) | Authenticator::DirectWithTokens(..) => Router::new(),
     };
     let providers = ProviderConsole { origin, auth, oauth };
     provider_router(routes, config, providers, relay)
@@ -322,24 +332,32 @@ async fn initialize(
             .map(Some),
         None => Ok(None),
     };
-    if let (Some(BrowserAuth::DirectOidc(config)), None) = (auth.browser(), auth.bearer()) {
+    // Sign-in rules read the ID token. An API token would pass without them, so the two cannot be combined.
+    if claim_policy != ClaimPolicy::default() && (auth.as_direct_oidc().is_none() || auth.bearer().is_some()) {
+        return Err(ConsoleError::Configuration);
+    }
+    if let Some(BrowserAuth::DirectOidc(config)) = auth.browser() {
         let sessions = ConsoleIdentity::discover_with_config(config, origin, &relay.tenant, claim_policy, None)
             .await
             .map_err(|error| match error {
                 OidcError::Configuration => ConsoleError::Configuration,
                 _ => ConsoleError::Discovery,
             })?;
-        return Ok(router(
-            Console {
-                origin: public,
-                oauth: load_oauth().await?,
-                sessions,
-            },
-            relay,
-        ));
-    }
-    if claim_policy != ClaimPolicy::default() {
-        return Err(ConsoleError::Configuration);
+        let app = Console {
+            origin: public,
+            oauth: load_oauth().await?,
+            sessions,
+        };
+        let api_tokens = match auth.bearer() {
+            Some(_) => {
+                let verifier = TrustedProxy::discover(&bearer_contract(&auth, origin)?, relay.tenant.as_str())
+                    .await
+                    .map_err(|_| ConsoleError::Discovery)?;
+                Some(ApiTokens::new(auth, verifier))
+            }
+            None => None,
+        };
+        return Ok(router(app, api_tokens, relay));
     }
     let dashboard = bearer_contract(&auth, origin)?;
     let proxy = TrustedProxy::discover(&dashboard, relay.tenant.as_str())

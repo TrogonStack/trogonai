@@ -28,7 +28,7 @@ use trogon_credential_domain::{
 use trogon_secret_store::{
     MockOpenBaoSecretStore, OpenBaoSecretStore, OpenBaoTransport, SecretStoreError, SecretStoreGet,
 };
-use trogonai_proto::gateway::credentials::CredentialEventCase;
+use trogonai_gateway_proto::credentials::CredentialEventCase;
 
 const OPENBAO_IMAGE: &str = "openbao/openbao";
 const OPENBAO_IMAGE_TAG: &str = "2.5.5";

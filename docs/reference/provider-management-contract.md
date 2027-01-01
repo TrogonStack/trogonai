@@ -253,7 +253,7 @@ unsigned counters are checked separately from Protovalidate violations.
 Run the Rust SDK contract tests with:
 
 ```sh
-cargo test -p trogonai-proto --features model-access --test provider_management
+cargo test -p trogonai-model-access-proto --test provider_management
 ```
 
 The Rust tests verify shared fixture bytes and digests, exact-byte artifact relay

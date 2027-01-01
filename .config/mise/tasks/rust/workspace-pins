@@ -21,7 +21,7 @@ ALLOWED = {
     ("crates/platform/trogon-webhooks/Cargo.toml", "base64"): "uses the base64 0.22 API; the workspace is on 0.23",
     ("crates/peers/trogon-peer/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
     ("crates/peers/trogon-peer-service/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
-    ("crates/platform/trogonai-proto/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
+    ("crates/platform/trogonai-base-proto/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
     ("crates/scheduler/trogon-scheduler-domain/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
     ("crates/scheduler/trogon-scheduler-domain/Cargo.toml", "uuid"): "turns default features off; the workspace entry turns them on",
 }

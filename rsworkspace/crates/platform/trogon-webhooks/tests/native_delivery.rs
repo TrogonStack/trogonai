@@ -17,7 +17,7 @@ use trogon_std::{NonZeroDuration, SecretString};
 use trogon_webhooks::{
     AuthenticationError, NatsEndpointRegistry, RegisteredEndpoint, SecretWebhookVerifier, WebhookSecretLookup, router,
 };
-use trogonai_proto::gateway::webhooks::v1;
+use trogonai_gateway_proto::webhooks::v1;
 
 #[derive(Clone)]
 struct SenderSecret(SecretString);

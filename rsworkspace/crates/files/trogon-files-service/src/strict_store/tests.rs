@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{Event, EventEncode, EventId, EventType, Headers, StreamEvent};
-use trogonai_proto::files::imports::v1alpha1;
+use trogonai_files_proto::imports::v1alpha1;
 use uuid::Uuid;
 
 use super::*;

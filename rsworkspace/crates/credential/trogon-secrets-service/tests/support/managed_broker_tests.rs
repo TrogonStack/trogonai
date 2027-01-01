@@ -2,7 +2,7 @@ use async_nats::{HeaderMap, RequestErrorKind};
 use buffa::Message as _;
 use grpc_nats_micro::{ContentType, constants::HEADER_CONTENT_TYPE, status_codec::decode_reply};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialResponse, CredentialReply, ReplaceRejectedAccess, acquire_credential_response, credential_reply,
 };
 

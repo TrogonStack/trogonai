@@ -6,8 +6,8 @@ use grpc_nats_micro::{
 use nkeys::XKey;
 use trogon_nats::RequestClient;
 use trogon_std::time::EpochClock;
-use trogonai_proto::secrets::exchange::v1alpha1::ResolveForReleaseResponse;
-use trogonai_proto::secrets::exchange::v1alpha1::resolve_for_release_response::Result as Outcome;
+use trogonai_secrets_exchange_proto::v1alpha1::ResolveForReleaseResponse;
+use trogonai_secrets_exchange_proto::v1alpha1::resolve_for_release_response::Result as Outcome;
 
 use super::constants::{METHOD_NAME, SERVICE_NAME, SUBJECT_DOMAIN};
 use super::{

@@ -1,0 +1,34 @@
+[package]
+name = "trogon-decider-codec"
+version = "0.1.0"
+edition = "2024"
+description = "Event and snapshot codec contracts for Trogon event-sourced workflows"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[features]
+# The identity and type name a host stores beside a payload. WASM guests encode
+# payloads without them, so they stay free of uuid and serde.
+persistence = ["dep:serde", "dep:uuid"]
+# Helpers for codecs of generated buffa messages.
+protobuf = ["dep:buffa"]
+
+[lints.rust]
+missing_docs = "warn"
+warnings = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = "deny"
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"
+
+[dependencies]
+buffa = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+thiserror = { workspace = true }
+uuid = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

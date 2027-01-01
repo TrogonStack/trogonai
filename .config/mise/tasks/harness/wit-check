@@ -180,7 +180,7 @@ encode_first_party() {
 }
 
 encode_and_validate wit "trogonstack:trogonai@0.1.0"
-require_worlds wit core terminal embed durable-embed durable-bound-embed hosted-acp skills-embed artifact-services
+require_worlds wit core terminal embed durable-embed durable-bound-embed hosted-acp hosted-policy-plugin skills-embed artifact-services
 printed="$("$wasm_tools_bin" component wit wit)"
 printed_authority="$printed"
 require_world_import "$printed" durable-bound-embed trogonstack:trogonai-provider/host-provider-binding@0.1.0
@@ -203,6 +203,7 @@ done
 # The hosted turn reaches its model through the pinned route alone.
 require_world_import "$printed" hosted-acp hosted-model
 require_world_import "$printed" hosted-acp hosted-hooks
+require_world_import "$printed" hosted-acp hosted-policy
 for ambient in wasi:http/client@0.3.0 wasi:cli/environment@0.3.0 host-tools host-mutations workspace \
   config-store session-store trogonstack:trogonai-provider/host-provider@0.1.0; do
   forbid_world_import "$printed" hosted-acp "$ambient"

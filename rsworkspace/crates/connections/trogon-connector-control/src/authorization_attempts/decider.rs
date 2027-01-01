@@ -1,5 +1,5 @@
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
 use types::CleanupObligationKind as Kind;
 use v1::AuthorizationFailureReason as Reason;
 
@@ -10,9 +10,9 @@ use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as v1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AuthorizationAttemptEvolveError {
@@ -427,7 +427,7 @@ fn validate_callback(callback: &v1::CallbackBinding) -> Result<(), Authorization
 }
 
 fn validate_capsule(
-    capsule: &trogonai_proto::secrets::v1alpha1::SecretRef,
+    capsule: &trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
 ) -> Result<(), AuthorizationAttemptEvolveError> {
     if capsule.id.len() != 43 {
         return Err(invalid("capsule reference is invalid"));
@@ -510,7 +510,7 @@ fn validate_genesis(
     target: &v1::AuthorizationTarget,
     request: &v1::AuthorizationRequest,
     callback: &v1::CallbackBinding,
-    capsule: &trogonai_proto::secrets::v1alpha1::SecretRef,
+    capsule: &trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
     expires_at: &buffa_types::google::protobuf::Timestamp,
     parent: &types::ProjectResourceParent,
 ) -> Result<(), AuthorizationAttemptEvolveError> {
@@ -1399,7 +1399,7 @@ pub fn authorization_status(
     attempt: &state_v1::AuthorizationAttempt,
     stream_revision: u64,
     observed_at: buffa_types::google::protobuf::Timestamp,
-) -> Option<trogonai_proto::connections::control::v1alpha1::AuthorizationStatus> {
+) -> Option<trogonai_connections_proto::control::v1alpha1::AuthorizationStatus> {
     let parent = attempt.resource_parent.as_option()?.clone();
     let target = attempt.target.as_option()?;
     let attempt_id = attempt.attempt_id.as_option()?.clone();
@@ -1435,7 +1435,7 @@ pub fn authorization_status(
             attempt_id: attempt_id.into(),
         }
         .into(),
-        connection: resources_v1::ConnectionResourceName {
+        connection: types::ConnectionResourceName {
             resource_parent: parent.clone().into(),
             connection_id: connection_id.into(),
         }

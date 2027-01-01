@@ -15,8 +15,8 @@ use trogon_decider_runtime::{
 use trogon_project_membership_domain::{
     EstablishProjectMembership, GrantProjectRole, PrincipalId, ProjectId, ProjectRole, RevokeProjectRole,
 };
-use trogonai_proto::project_memberships::ProjectMembershipRequestCase;
-use trogonai_proto::project_memberships::service_v1alpha1 as proto;
+use trogonai_project_memberships_proto::ProjectMembershipRequestCase;
+use trogonai_project_memberships_proto::service_v1alpha1 as proto;
 
 use crate::authorization::{MembershipAuthorizer, MembershipCommand};
 use crate::constants::CONFLICT_RETRIES;

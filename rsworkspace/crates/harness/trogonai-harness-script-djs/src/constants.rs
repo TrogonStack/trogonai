@@ -57,8 +57,8 @@ const text = (value, what) => {
   if (typeof value !== "string") throw new TypeError(what + " must be a string");
   return value;
 };
-const line = (value) => {
-  if (!isInteger(value) || value < 1) throw new TypeError("lsp line must be a whole number of 1 or more");
+const coordinate = (value, name) => {
+  if (!isInteger(value) || value < 1) throw new TypeError("lsp " + name + " must be a whole number of 1 or more");
   return value;
 };
 const at = (operation) => async (path, lineNumber, symbol, options) => {
@@ -67,11 +67,16 @@ const at = (operation) => async (path, lineNumber, symbol, options) => {
   const args = {
     operation,
     path: text(path, "lsp path"),
-    line: line(lineNumber),
-    symbol: text(symbol, "lsp symbol"),
+    line: coordinate(lineNumber, "line"),
     format: "json",
   };
-  if (o.occurrence !== undefined) args.occurrence = o.occurrence;
+  if (typeof symbol === "number") {
+    if (o.occurrence !== undefined) throw new TypeError("lsp occurrence requires a symbol name");
+    args.column = coordinate(symbol, "column");
+  } else {
+    args.symbol = text(symbol, "lsp symbol");
+    if (o.occurrence !== undefined) args.occurrence = o.occurrence;
+  }
   return call("lsp", args);
 };
 // A wrong method names the ones there are; a bare "not a function" would be

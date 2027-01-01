@@ -10,7 +10,7 @@ import "google/rpc/code.proto";
 import "google/rpc/status.proto";
 import "trogon/nats/micro/v1alpha1/options.proto";
 
-// EchoService demonstrates multiple routes for the same RPC (ADR 0016).
+// EchoService demonstrates multiple routes for the same RPC (ADR#0016).
 service EchoService {
   option (trogon.nats.micro.v1alpha1.service) = {
     version: "1.0.0"

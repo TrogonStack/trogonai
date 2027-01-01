@@ -24,7 +24,7 @@ use trogon_nats::NatsConfig;
 use trogon_secrets_client::{ReleaseClient, ReleaseClientConfig, RuntimeService, TenantAccount};
 use trogon_std::env::SystemEnv;
 use trogon_std::time::SystemClock;
-use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
+use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use crate::cli::ProviderConnectionOperation;
 use crate::constants::{MAX_CONTROL_RECORD_BYTES, MAX_REGISTRATION_BYTES, NATS_TIMEOUT, VALIDATOR_TIMEOUT};

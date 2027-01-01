@@ -307,7 +307,7 @@ where
     async fn admit(
         &self,
         caller: &StageCaller,
-        attempt_ref: &trogonai_proto::connections::types::v1alpha1::AuthorizationAttemptRef,
+        attempt_ref: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
     ) -> Result<AttemptStageFacts, StageError> {
         self.callers
             .admit_service(caller.tenant().clone(), caller.service().clone())
@@ -318,7 +318,7 @@ where
 
     async fn activation(
         &self,
-        protection: &trogonai_proto::connections::types::v1alpha1::StagePromotionProtection,
+        protection: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
     ) -> Result<Option<CommittedActivation>, StageError> {
         self.inner.activation(protection).await
     }
@@ -355,8 +355,8 @@ where
     async fn admit_connections(
         &self,
         caller: &AccountIdentityCaller,
-        attempt: &trogonai_proto::secrets::exchange::v1alpha1::AttemptRef,
-        correlation_id: &trogonai_proto::connections::types::v1alpha1::AuditCorrelationId,
+        attempt: &trogonai_secrets_exchange_proto::v1alpha1::AttemptRef,
+        correlation_id: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
     ) -> Result<AuthorizedAttempt, AuthorityError> {
         self.callers
             .admit_service(caller.tenant().clone(), caller.service().clone())
@@ -368,8 +368,8 @@ where
     async fn admit_probe(
         &self,
         caller: &AccountIdentityCaller,
-        attempt: &trogonai_proto::secrets::exchange::v1alpha1::AttemptRef,
-        correlation_id: &trogonai_proto::connections::types::v1alpha1::AuditCorrelationId,
+        attempt: &trogonai_secrets_exchange_proto::v1alpha1::AttemptRef,
+        correlation_id: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
     ) -> Result<AuthorizedProbeWorker, AuthorityError> {
         self.inner.admit_probe(caller, attempt, correlation_id).await
     }

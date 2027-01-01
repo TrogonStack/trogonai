@@ -1,0 +1,35 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// When a task is due. Instants and the zone come from the caller.
+message Trigger {
+  oneof kind {
+    Interval interval = 1;
+    FixedTime fixed_time = 2;
+    Once once = 3;
+  }
+
+  message Interval {
+    // At least 60 seconds.
+    google.protobuf.Duration every = 1 [features.field_presence = LEGACY_REQUIRED];
+    // Fixes the phase of the cadence.
+    google.protobuf.Timestamp starts_at = 2 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  message FixedTime {
+    uint32 hour = 1 [features.field_presence = LEGACY_REQUIRED];
+    uint32 minute = 2 [features.field_presence = LEGACY_REQUIRED];
+    // 0 is Sunday. Empty means every day.
+    repeated uint32 weekdays = 3;
+    // IANA time zone name.
+    string time_zone = 4 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  message Once {
+    google.protobuf.Timestamp run_at = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+}

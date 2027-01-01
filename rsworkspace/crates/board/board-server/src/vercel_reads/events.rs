@@ -30,7 +30,7 @@ use connectrpc::{ConnectError, ErrorCode};
 use http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use trogonai_proto::board::threads::{
+use trogonai_board_threads_proto::threads::{
     ConnectorDeliveryActionCase, ConversationActionCase, TaskEventCase, ThreadChangeCase, v1,
 };
 

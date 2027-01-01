@@ -1,7 +1,7 @@
 use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt};
-use trogonai_proto::session_contracts::trogonai::session::sessions::artifacts::v1alpha1::GetChunkManifestResponse;
-use trogonai_proto::session_contracts::trogonai::session::sessions::v1alpha1::{ContentChunks, Digest};
+use trogonai_session_contracts_proto::trogonai::session::sessions::artifacts::v1alpha1::GetChunkManifestResponse;
+use trogonai_session_contracts_proto::trogonai::session::sessions::v1alpha1::{ContentChunks, Digest};
 
 use crate::constants::{READ_BUFFER_BYTES, SHA256};
 use crate::{ChunkSize, ChunkSizeError};

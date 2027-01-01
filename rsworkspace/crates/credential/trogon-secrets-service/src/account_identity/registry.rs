@@ -9,11 +9,11 @@ use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptRef, ProviderAccount, ProviderAccountClaimId, ProviderAccountFingerprint,
 };
-use trogonai_proto::secrets::exchange::v1alpha1::{AccountIdentityReceipt, AttemptRef};
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_exchange_proto::v1alpha1::{AccountIdentityReceipt, AttemptRef};
 
 use super::framing::{IdentityFrameError, claim_id};
 use super::keys::{AdmittedKeyRing, KeyError};

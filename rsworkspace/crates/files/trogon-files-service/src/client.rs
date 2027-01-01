@@ -12,9 +12,9 @@ use trogon_decider_nats_server::status::find_detail;
 use trogon_decider_runtime::{CommandId, StreamPosition};
 use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogon_files_domain::domain::{FileImportId, RequesterRef};
-use trogonai_proto::decider::v1;
-use trogonai_proto::files::imports::v1alpha1;
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::trogonai::decider::v1;
+use trogonai_files_proto::imports::v1alpha1;
 
 use buffa::{Message, MessageField, MessageName};
 use buffa_types::google::protobuf::Any;

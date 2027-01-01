@@ -6,7 +6,7 @@
 //! their own authorities.
 
 use trogon_connector_control::provider_account_claims::ProviderAccountClaimStore;
-use trogonai_proto::connections::account_claims::state::v1alpha1::ProviderAccountClaim;
+use trogonai_connections_proto::account_claims::state::v1alpha1::ProviderAccountClaim;
 
 use super::facts::{AccountClaimObservation, AccountClaimQuery, AdmissionError};
 use super::ports::AccountClaimSource;

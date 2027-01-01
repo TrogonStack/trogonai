@@ -1,7 +1,7 @@
 use super::*;
 use crate::connection_status::{self, PREFIX, STREAM};
-use trogonai_proto::model_access::provider_connections::v1alpha1::ProviderConnectionLifecycle as Lifecycle;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_model_access_proto::provider_connections::v1alpha1::ProviderConnectionLifecycle as Lifecycle;
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     GetConnectionStatusRequest as Query, GetConnectionStatusResponse as View,
 };
 

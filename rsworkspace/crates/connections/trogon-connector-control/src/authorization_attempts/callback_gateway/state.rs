@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
 
 use super::super::callback::{CallbackStateVerifier, VerifiedCallbackState};
 use crate::consent_redirect::{ConsentStateAudience, ConsentStateClaims, ConsentStateSigner};

@@ -3,7 +3,7 @@ use std::time::Duration;
 use buffa::{Message, MessageField};
 use bytes::Bytes;
 use sha2::{Digest, Sha256};
-use trogonai_proto::rex::v1::{
+use trogonai_rex_proto::v1::{
     AdapterStarted, AdapterStateReset, BlockCreated, BlockSummary, ChildExited, EventEnvelope, HostSnapshot,
     ProgramStatusChanged, ProgramStatusKey, ProgramStatusRecord, ProgramStatusRemoved, SessionCreated,
     SessionResyncRequired, SessionSnapshot, SessionView, SessionViewChanged, WindowActiveChanged, WindowClosed,

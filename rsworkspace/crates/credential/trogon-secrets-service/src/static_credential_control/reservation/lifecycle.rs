@@ -5,8 +5,8 @@ use trogon_decider_runtime::{
     Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType, Evolve,
     WritePrecondition,
 };
-use trogonai_proto::connections::control::v1alpha1::{ControlRequestPhase, ControlRequestRecord};
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_connections_proto::control::v1alpha1::{ControlRequestPhase, ControlRequestRecord};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
 
 use super::ReservationState;
 

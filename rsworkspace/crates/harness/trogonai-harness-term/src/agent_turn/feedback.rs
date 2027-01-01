@@ -120,7 +120,7 @@ fn side_call_record(call: &TracedNetworkCall) -> SemanticNotice {
 }
 
 /// Where one agent turn is shown.
-pub(super) struct TurnFeedback<'a> {
+pub(crate) struct TurnFeedback<'a> {
     rendering: &'a RefCell<Rendering>,
     clock: &'a dyn Clock,
     cancel: CancelToken,

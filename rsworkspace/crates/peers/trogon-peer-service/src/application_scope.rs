@@ -14,7 +14,7 @@ use trogon_decider_runtime::{
     StreamAppend, StreamRead,
 };
 use trogon_peer::{AttachmentRef, MessageError, PeerId, PeerState, TrustedPeerOwner, guard_live_attachment};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
 where
     S: StreamRead<PeerId> + StreamAppend<PeerId> + ScopedPeerStore,

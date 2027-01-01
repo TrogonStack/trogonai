@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{CommandExecution, Headers};
-use trogonai_proto::board::tasks::v1::{self, __buffa::oneof::task_claim_event::Event};
+use trogonai_board_coordination_proto::tasks::v1::{self, __buffa::oneof::task_claim_event::Event};
 
 use super::{ClaimNext, Claimant, TaskQueue, clock_ms};
 use crate::{Family, board_id, thread_revision::is_revision_conflict};

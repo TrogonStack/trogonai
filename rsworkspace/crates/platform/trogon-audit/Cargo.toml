@@ -38,7 +38,10 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-std = { workspace = true, features = ["uuid"] }
-trogonai-proto = { workspace = true, features = ["audit"] }
+trogonai-base-proto = { workspace = true }
+trogonai-identity-proto = { workspace = true }
+trogonai-platform-audit-proto = { workspace = true }
+trogonai-session-references-proto = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]

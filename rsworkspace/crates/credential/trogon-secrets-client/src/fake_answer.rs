@@ -6,7 +6,7 @@ use grpc_nats_micro::ServiceFault;
 use nkeys::XKey;
 use trogon_credential_domain::CredentialVersion;
 use trogon_std::SecretString;
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_secrets_exchange_proto::v1alpha1::{
     ResolveFailure, ResolveFailureCategory as Category, ResolveForReleaseRequest, ResolveForReleaseResponse,
     SealedAccess, VersionedStaticAccess,
 };

@@ -1,17 +1,17 @@
 use std::time::{Duration, SystemTime};
 
 use buffa::MessageField;
-use trogonai_proto::connections::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
-use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, connection_audit_fact};
-use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
-use trogonai_proto::connections::grants::v1alpha1::ConnectionGrantLifecycle;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_audit_proto::audit::v1alpha1::{ConnectionAuditFact, connection_audit_fact};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionId, ConnectionUseMode, PrincipalId, ProviderAccount, ProviderAccountClaimId, ProviderAccountFingerprint,
 };
-use trogonai_proto::policy::connection_permissions::state::v1alpha1::InitializedConnectionPermission;
-use trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionPermissionParent;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressPermissionPolicy;
-use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressPermissionPolicy;
+use trogonai_connections_proto::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
+use trogonai_connections_proto::grants::state::v1alpha1::ConnectionGrant;
+use trogonai_connections_proto::grants::v1alpha1::ConnectionGrantLifecycle;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef;
+use trogonai_policy_proto::connection_permissions::state::v1alpha1::InitializedConnectionPermission;
+use trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionPermissionParent;
 
 use super::tests::{
     CORRELATION, INVOCATION, PROJECT, caller, connection_ref, context, destination, fixture, grant_ref, node,
@@ -23,10 +23,10 @@ fn invocation_query() -> InvocationQuery {
     InvocationQuery {
         tenant_id: node("tenant-node"),
         grant_ref: grant_ref(),
-        invocation_id: trogonai_proto::connections::types::v1alpha1::InvocationId {
+        invocation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId {
             value: INVOCATION.to_owned(),
         },
-        correlation_id: trogonai_proto::connections::types::v1alpha1::AuditCorrelationId {
+        correlation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId {
             value: CORRELATION.to_owned(),
         },
     }
@@ -127,9 +127,11 @@ async fn an_audit_fact_from_another_scope_is_refused() {
     );
 
     let mut audited = audited_invocation();
-    audited.fact.invocation_id = MessageField::some(trogonai_proto::connections::types::v1alpha1::InvocationId {
-        value: "other-invocation".to_owned(),
-    });
+    audited.fact.invocation_id = MessageField::some(
+        trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId {
+            value: "other-invocation".to_owned(),
+        },
+    );
     assert!(
         ConnectionAuditEvidence::new(AuditSource(audited))
             .acknowledgement(invocation_query())
@@ -139,12 +141,16 @@ async fn an_audit_fact_from_another_scope_is_refused() {
 
     let mut audited = audited_invocation();
     if let Some(connection_audit_fact::Authorization::Granted(granted)) = audited.fact.authorization.as_mut() {
-        granted.grant_ref = MessageField::some(trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef {
-            grant_id: MessageField::some(trogonai_proto::connections::types::v1alpha1::ConnectionGrantId {
-                value: "other-grant".to_owned(),
-            }),
-            resource_parent: MessageField::some(project(PROJECT)),
-        });
+        granted.grant_ref = MessageField::some(
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef {
+                grant_id: MessageField::some(
+                    trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId {
+                        value: "other-grant".to_owned(),
+                    },
+                ),
+                resource_parent: MessageField::some(project(PROJECT)),
+            },
+        );
     }
     assert!(
         ConnectionAuditEvidence::new(AuditSource(audited))
@@ -190,7 +196,7 @@ struct GrantSource(ConnectionGrantRecord);
 impl ConnectionGrantStateSource for GrantSource {
     async fn grant_state(
         &self,
-        _reference: &trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef,
+        _reference: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
     ) -> Result<ConnectionGrantRecord, AdmissionError> {
         Ok(self.0.clone())
     }
@@ -380,7 +386,7 @@ async fn an_egress_evaluation_for_another_session_or_connection_is_refused() {
     };
 
     let mut record = egress_record();
-    record.scope.holder = EgressHolder::Session(trogonai_proto::session::sessions::v1alpha1::SessionId {
+    record.scope.holder = EgressHolder::Session(trogonai_session_references_proto::sessions::v1alpha1::SessionId {
         value: "other-session".to_owned(),
     });
     assert!(
@@ -592,9 +598,9 @@ async fn a_permit_policy_admits_when_any_permit_matches() {
 
     let mut other = facts.state.lock().unwrap().permit.policy.permitted[0].clone();
     other.target = MessageField::some(
-        trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionTarget {
+        trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionTarget {
             target: Some(
-                trogonai_proto::policy::connection_permissions::v1alpha1::connection_target::Target::ConnectionId(
+                trogonai_policy_proto::connection_permissions::v1alpha1::connection_target::Target::ConnectionId(
                     Box::new(ConnectionId {
                         value: "other-connection".to_owned(),
                     }),
@@ -677,9 +683,10 @@ async fn egress_scope_changes_are_stale_after_admission() {
     let admitted = admission.admit(&context, &request).await.unwrap();
 
     facts.update(|state| {
-        state.egress.scope.holder = EgressHolder::Session(trogonai_proto::session::sessions::v1alpha1::SessionId {
-            value: "other-session".to_owned(),
-        })
+        state.egress.scope.holder =
+            EgressHolder::Session(trogonai_session_references_proto::sessions::v1alpha1::SessionId {
+                value: "other-session".to_owned(),
+            })
     });
     assert!(
         admission

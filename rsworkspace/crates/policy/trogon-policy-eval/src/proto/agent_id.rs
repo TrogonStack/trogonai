@@ -1,4 +1,4 @@
-use trogonai_proto::agents::agents::v1alpha1 as proto;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1 as proto;
 
 use super::ProtoConversionError;
 use crate::agent_id::AgentId;

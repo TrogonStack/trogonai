@@ -8,15 +8,15 @@ use async_nats::jetstream::kv;
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::connections::state::v1alpha1::Connection;
-use trogonai_proto::connections::connections::v1alpha1 as connections_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
+use trogonai_connections_proto::connections::v1alpha1 as connections_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use super::decider::{AttemptTransition, AuthorizationAttemptState, BeginAuthorization, authorization_status};
 use super::store::AttemptStore;
@@ -566,7 +566,7 @@ pub struct StartConnectPrerequisites {
 pub struct ReadyStartConnect {
     pub reserve_connection: connections_v1::ReserveConnection,
     pub begin: BeginAuthorization,
-    pub connection: resources_v1::ConnectionResourceName,
+    pub connection: types::ConnectionResourceName,
     pub attempt: resources_v1::AuthorizationAttemptResourceName,
 }
 
@@ -726,7 +726,7 @@ impl StartConnectPrerequisites {
 
     pub fn with_capsule(
         self,
-        capsule_ref: trogonai_proto::secrets::v1alpha1::SecretRef,
+        capsule_ref: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
     ) -> Result<ReadyStartConnect, ConsentError> {
         if capsule_ref.id.len() != 43 {
             return Err(ConsentError::Custody("invalid capsule reference".to_owned()));
@@ -740,7 +740,7 @@ impl StartConnectPrerequisites {
             expires_at: self.expires_at.into(),
             resource_parent: self.parent.clone().into(),
         });
-        let connection = resources_v1::ConnectionResourceName {
+        let connection = types::ConnectionResourceName {
             resource_parent: self.parent.clone().into(),
             connection_id: self.connection_id.into(),
         };
@@ -1368,7 +1368,7 @@ where
             .into(),
             action: action.control_action().into(),
             phase: control_v1::ControlRequestPhase::Committed.into(),
-            connection: resources_v1::ConnectionResourceName {
+            connection: types::ConnectionResourceName {
                 resource_parent: parent.clone().into(),
                 connection_id: connection_id.clone().into(),
             }
@@ -1626,7 +1626,7 @@ where
             .into(),
             action: control_v1::ControlAction::CancelConnect.into(),
             phase: control_v1::ControlRequestPhase::Committed.into(),
-            connection: resources_v1::ConnectionResourceName {
+            connection: types::ConnectionResourceName {
                 resource_parent: parent.clone().into(),
                 connection_id: connection_id.into(),
             }

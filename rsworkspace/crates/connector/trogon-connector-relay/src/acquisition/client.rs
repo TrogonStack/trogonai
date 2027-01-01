@@ -3,9 +3,9 @@ use std::time::SystemTime;
 
 use grpc_nats_micro::ContentType;
 use trogon_nats::RequestClient;
-use trogonai_proto::connections::types::v1alpha1::ProjectResourceParent;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquireCredentialResponse, AcquisitionFailure, AcquisitionId, AcquisitionRef,
     AcquisitionStatus, GetCredentialAcquisitionRequest, GetCredentialAcquisitionResponse, acquire_credential_response,
     connector_credential_use, get_credential_acquisition_response,

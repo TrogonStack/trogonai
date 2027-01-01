@@ -188,6 +188,21 @@ impl From<SkillLocationError> for PrepareInputError {
     }
 }
 
+/// The input schema of a `skill` tool that reads a catalog its host supplied.
+#[must_use]
+pub fn host_skill_input_schema() -> serde_json::Value {
+    ObjectSchema::explicitly_open(
+        vec![
+            ("name", Property::string("From the available skills list.")),
+            ("location", Property::string("As advertised.")),
+            ("resource", Property::string("Relative resource; defaults to SKILL.md.")),
+            ("offset", Property::integer("Byte offset from next_offset.")),
+        ],
+        vec!["name"],
+    )
+    .to_value()
+}
+
 impl SkillTool {
     /// Builds the tool around the directory a managed install writes to and the
     /// roots the product wants searched.

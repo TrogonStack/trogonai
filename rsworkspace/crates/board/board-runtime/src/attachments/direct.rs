@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::{fs::File, io::AsyncSeekExt};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
-use trogonai_proto::board::uploads::v1;
+use trogonai_board_threads_proto::uploads::v1;
 
 use super::{
     Attachment, AttachmentError, StoredAttachment, attachment_info, attachment_name, generate_id, media_type,

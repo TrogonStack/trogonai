@@ -34,7 +34,7 @@ def main():
     if not input_paths or len(input_paths) != len(set(input_paths)):
         raise SystemExit("Session generation requires distinct explicit protobuf input paths")
     descriptor_paths = [argument for path in input_paths for argument in ("--path", path)]
-    output_name = "rsworkspace/crates/platform/trogonai-proto/src/session_gen"
+    output_name = "rsworkspace/crates/session/trogonai-session-contracts-proto/src/gen"
     if template.count("directory: proto\n") != 1 or template.count(f"out: {output_name}\n") != 2:
         raise SystemExit("Session generation template changed")
     template = template.replace("directory: proto\n", f"directory: {json.dumps(str(root / 'proto'))}\n")

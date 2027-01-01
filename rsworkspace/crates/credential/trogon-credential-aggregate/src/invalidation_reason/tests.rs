@@ -3,7 +3,7 @@ use trogon_credential_domain::{
     CredentialMetadata, CredentialOwnerId, CredentialRef, CredentialScope, CredentialStatus, CredentialVersion,
     SourceKind,
 };
-use trogonai_proto::gateway::credentials::CredentialEventCase;
+use trogonai_gateway_proto::credentials::CredentialEventCase;
 
 use super::*;
 use crate::proto::{

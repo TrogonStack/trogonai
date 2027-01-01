@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 
 /// Resolves the authenticated tenant account token to its hierarchy node.
 ///

@@ -11,16 +11,16 @@ use trogon_key_management::test_support::InMemoryKeyManagement;
 use trogon_key_management::{KeyPurpose, KeyRef, TenantId};
 use trogon_secret_store::TokenSetId;
 use trogon_std::SecretString;
-use trogonai_proto::connections::catalog::v1alpha1::ScopeOmission;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId,
     CredentialResourceParent, GrantedAuthority, ProjectResourceParent, ProviderResourceRef, ProviderScope,
     ScopeEvidence, access_expiry, credential_resource_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialPurpose, StageTokenBundle, TokenBundle};
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connections_proto::catalog::v1alpha1::ScopeOmission;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialPurpose, StageTokenBundle, TokenBundle};
 use zeroize::Zeroizing;
 
 use super::*;

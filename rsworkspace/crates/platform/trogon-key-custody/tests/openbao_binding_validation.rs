@@ -18,7 +18,7 @@ use trogon_key_management::{KeyCapability, KeyPurpose, KeyRef, KeyState, TenantI
 use trogon_key_management_openbao::{ClientIdentity, MountError, no_redirect_client};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_nats::test_support::{published_port, start_tied};
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 

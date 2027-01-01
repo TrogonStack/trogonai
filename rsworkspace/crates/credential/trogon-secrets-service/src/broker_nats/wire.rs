@@ -1,6 +1,6 @@
 use buffa::{Message, MessageName};
 use trogon_proto_preflight::{WireLimits, WireMessageDescriptor, WireSchemaPool, preflight};
-use trogonai_proto::secrets::broker::v1alpha1::{AcquireCredentialRequest, GetCredentialAcquisitionRequest};
+use trogonai_credential_broker_proto::v1alpha1::{AcquireCredentialRequest, GetCredentialAcquisitionRequest};
 
 use super::BrokerNatsError;
 

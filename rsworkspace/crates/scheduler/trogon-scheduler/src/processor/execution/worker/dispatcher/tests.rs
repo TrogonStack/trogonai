@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use buffa::MessageField;
 use tokio::sync::Notify;
 use trogon_decider_runtime::{StreamEvent, StreamPosition};
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_scheduler_proto::v1;
 
 use super::super::testkit::{
     InMemoryExecution, InMemoryKv, MemoryEventStore, malformed_stream_event, recorded_at, stream_event,

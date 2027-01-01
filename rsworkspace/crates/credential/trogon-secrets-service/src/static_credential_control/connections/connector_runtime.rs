@@ -5,15 +5,15 @@ use sha2::{Digest as _, Sha256};
 use trogon_connector_control::connections::{ReserveConnection, UpdateConnection};
 use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::catalog::v1alpha1::{ConnectorDefinition, ConnectorReleaseStanding};
-use trogonai_proto::connections::connections::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ConnectionId, ConnectionOwner, ConnectorReleaseRef, ProjectResourceParent, connection_owner,
+};
+use trogonai_connections_proto::catalog::v1alpha1::{ConnectorDefinition, ConnectorReleaseStanding};
+use trogonai_connections_proto::connections::v1alpha1::{
     ActivateConnection, CommittedConfiguration, ConnectionConfiguration, ConnectionLifecycle,
     ReplaceCredentialBindings, authentication,
 };
-use trogonai_proto::connections::types::v1alpha1::{
-    ConnectionId, ConnectionOwner, ConnectorReleaseRef, ProjectResourceParent, connection_owner,
-};
-use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
+use trogonai_credential_broker_proto::v1alpha1::StaticCredentialKind;
 
 use super::*;
 use crate::static_credential_control::{StaticReleaseReader, resolve_static_profile};
@@ -179,12 +179,12 @@ impl StaticConnectionReserver for ConnectorRuntimeStaticConnections {
             .ok_or(StaticConnectionPortError::Integrity)?;
         let owner = ConnectionOwner {
             owner: Some(connection_owner::Owner::Project(Box::new(
-                trogonai_proto::connections::types::v1alpha1::ProjectOwner {
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectOwner {
                     project_id: project_id.into(),
                 },
             ))),
         };
-        let command = ReserveConnection(trogonai_proto::connections::connections::v1alpha1::ReserveConnection {
+        let command = ReserveConnection(trogonai_connections_proto::connections::v1alpha1::ReserveConnection {
             connection_id: MessageField::some(request.connection_id),
             owner: MessageField::some(owner),
             connector_release_ref: MessageField::some(request.connector_release),
@@ -270,7 +270,7 @@ fn verify_committed_configuration(committed: &CommittedConfiguration) -> Result<
 }
 
 fn verify_digest(
-    digest: &trogonai_proto::connections::types::v1alpha1::Digest,
+    digest: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
     bytes: &[u8],
 ) -> Result<(), StaticConnectionPortError> {
     if digest.algorithm != "sha256" || digest.value.len() != 32 {

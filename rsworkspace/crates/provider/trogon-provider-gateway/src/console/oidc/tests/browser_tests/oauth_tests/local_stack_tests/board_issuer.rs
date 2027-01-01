@@ -102,20 +102,28 @@ impl BoardIssuer {
 
     /// Each sign-in is its own session at the issuer, so a person who signs in twice holds two session ids.
     fn id_token(&self, grant: &Grant) -> String {
-        let now = UNIX_EPOCH.elapsed().unwrap().as_secs();
-        let mut header = Header::new(Algorithm::RS256);
-        header.kid = Some(KEY_ID.to_owned());
-        let claims = json!({
-            "iss": self.issuer,
+        self.sign(json!({
             "sub": grant.subject,
             "aud": self.client.id,
             "azp": self.client.id,
             "nonce": grant.nonce,
             "sid": uuid::Uuid::new_v4().to_string(),
             "preferred_username": grant.subject,
-            "iat": now,
-            "exp": now + LIFETIME,
-        });
+        }))
+    }
+
+    /// What a client that calls an API holds for a person: no browser, nonce or session at the issuer behind it.
+    pub(super) fn access_token(&self, audience: &str, subject: &str) -> String {
+        self.sign(json!({ "sub": subject, "aud": audience }))
+    }
+
+    fn sign(&self, mut claims: Value) -> String {
+        let now = UNIX_EPOCH.elapsed().unwrap().as_secs();
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some(KEY_ID.to_owned());
+        claims["iss"] = json!(self.issuer);
+        claims["iat"] = json!(now);
+        claims["exp"] = json!(now + LIFETIME);
         encode(&header, &claims, &self.signing).unwrap()
     }
 }

@@ -12,7 +12,7 @@ use board_runtime::{Store, access::Caller};
 use std::time::Duration;
 use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot};
 use trogon_decider_runtime::{EventData, EventDecode};
-use trogonai_proto::tenants::{state_v1, v1};
+use trogonai_board_coordination_proto::tenants::{state_v1, v1};
 const PROBLEM_ID: &str = "def_00000000000000000000000001";
 const IMPACT_ID: &str = "def_00000000000000000000000002";
 const P1_ID: &str = "opt_00000000000000000000000003";

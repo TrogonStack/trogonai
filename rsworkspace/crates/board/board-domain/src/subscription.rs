@@ -8,7 +8,7 @@ use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
 };
-use trogonai_proto::board::subscriptions::{
+use trogonai_board_coordination_proto::subscriptions::{
     SubscriptionEventCase, SubscriptionStateSnapshotPayloadError, state_v1, v1,
 };
 

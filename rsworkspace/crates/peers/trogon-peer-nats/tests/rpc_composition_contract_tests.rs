@@ -12,8 +12,8 @@ use trogon_peer_service::test_support::{
     StoreFixture, TestResult,
 };
 use trogon_peer_service::{PeerService, WorkLimit};
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 macro_rules! invalid {
     ($backend:expr, $request:ty, $value:expr, $owner:expr) => {

@@ -1,0 +1,16 @@
+[package]
+name = "trogonai-identity-proto"
+version = "0.1.0"
+edition = "2024"
+description = "Generated protobuf identifiers and references that several TrogonAI domains share"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+serde = { workspace = true }
+trogonai-base-proto = { workspace = true }

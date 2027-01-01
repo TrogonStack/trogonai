@@ -9,8 +9,8 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::{AdvancedMockNatsClient, MockNatsClient};
 use trogon_std::log_capture::{CapturedEvents, LevelFilter};
-use trogonai_proto::secrets::exchange::v1alpha1::resolve_for_release_response::Result as Outcome;
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_secrets_exchange_proto::v1alpha1::resolve_for_release_response::Result as Outcome;
+use trogonai_secrets_exchange_proto::v1alpha1::{
     ResolveFailure, ResolveFailureCategory, ResolveForReleaseResponse, SealedAccess,
 };
 

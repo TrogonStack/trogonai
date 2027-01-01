@@ -2,7 +2,7 @@ use buffa::Enumeration as _;
 use trogon_decider_runtime::PrincipalId;
 use trogon_peer::CallerId;
 use trogon_peer_service::PeerApplicationError;
-use trogonai_proto::google::rpc::Code;
+use trogonai_base_proto::google::rpc::Code;
 
 #[test]
 fn principal_construction_failures_remain_sanitized_internal_faults() -> Result<(), Box<dyn std::error::Error>> {

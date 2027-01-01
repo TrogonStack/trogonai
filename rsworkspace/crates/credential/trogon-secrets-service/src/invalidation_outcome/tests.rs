@@ -6,7 +6,7 @@ use trogon_credential_aggregate::{InvalidationReason, credential_event_subject};
 use trogon_credential_domain::{CredentialIdentity, CredentialKind, CredentialOwnerId, CredentialScope, SourceKind};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{EventEncode, EventType, StreamPosition};
-use trogonai_proto::gateway::credentials::{CredentialEventCase, v1};
+use trogonai_gateway_proto::credentials::{CredentialEventCase, v1};
 
 use super::InvalidationOutcome;
 use crate::fixtures::credential_events::{

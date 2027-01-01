@@ -19,16 +19,16 @@ use std::convert::Infallible;
 
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
-use trogonai_proto::connections::provider_apps::v1alpha1 as apps_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::provider_apps::state::v1alpha1::ProviderApp;
+use trogonai_connections_proto::provider_apps::v1alpha1 as apps_v1;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use crate::admin::AdminStore;
 use crate::authorization_attempts::{CallbackExchangeRoutes, ConsentRedirect};

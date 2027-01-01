@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use buffa::Message as _;
 use nkeys::XKey;
-use trogonai_proto::secrets::exchange::v1alpha1::{AccountIdentityProbe, SealedAccess};
+use trogonai_secrets_exchange_proto::v1alpha1::{AccountIdentityProbe, SealedAccess};
 use zeroize::Zeroizing;
 
 use trogon_connector_control::authorization_attempts::IdentityError;

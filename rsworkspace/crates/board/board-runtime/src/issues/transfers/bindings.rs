@@ -1,6 +1,6 @@
 use super::driver::Effects;
 use std::convert::Infallible;
-use trogonai_proto::issues::v1::TransferStep;
+use trogonai_board_issues_proto::v1::TransferStep;
 
 use anyhow::Result;
 use buffa::Message;
@@ -8,7 +8,7 @@ use trogon_decider::{
     Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity, Headers};
-use trogonai_proto::issues::v1;
+use trogonai_board_issues_proto::v1;
 
 use crate::{Family, Store};
 

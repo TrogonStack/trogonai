@@ -4,7 +4,7 @@ use trogon_credential_domain::{
     CredentialIdentityVersion, CredentialKey, CredentialKind, CredentialMetadata, CredentialOwnerId, CredentialRef,
     CredentialScope, CredentialStatus, CredentialVersion, SourceIntegrationId, SourceKind,
 };
-use trogonai_proto::gateway::credentials::{CredentialEventCase, state_v1, v1};
+use trogonai_gateway_proto::credentials::{CredentialEventCase, state_v1, v1};
 
 use crate::{CredentialFieldInvalidError, CredentialFieldPath, CredentialProtoDecodeError, UnspecifiedEnumKind};
 

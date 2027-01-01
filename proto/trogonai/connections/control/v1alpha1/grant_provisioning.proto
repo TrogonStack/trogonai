@@ -6,7 +6,7 @@ import "buf/validate/validate.proto";
 import "google/protobuf/empty.proto";
 import "trogonai/connections/control/v1alpha1/status.proto";
 import "trogonai/connections/control/v1alpha1/types.proto";
-import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/connections/types/v1alpha1/connection_resource_name.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
 import "trogonai/connections/types/v1alpha1/owner.proto";
 import "trogonai/connections/types/v1alpha1/reference.proto";
@@ -53,7 +53,7 @@ message NewGrantConnection {
 // immutable configuration. Require the same owner, provider subject and
 // account claim. A change of source, actor or requester needs a new binding.
 message RequalifyGrantConnection {
-  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionResourceName connection = 1 [features.field_presence = LEGACY_REQUIRED];
   uint64 expected_authorization_generation = 2 [
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).uint64.gt = 0

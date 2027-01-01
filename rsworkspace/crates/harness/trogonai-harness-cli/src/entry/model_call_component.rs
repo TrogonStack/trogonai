@@ -2,7 +2,9 @@
 //! `acp` or `ask` launch runs.
 //!
 //! Only the process environment of the launcher selects it. The plugin is
-//! shown the outline of each request and none of its text.
+//! shown the outline of each request and none of its text. A native `ask`
+//! or `acp` child turn receives the same plugin with excerpts withheld and
+//! no parent hook. Hosted ACP stays excluded.
 
 mod constants;
 #[cfg(test)]

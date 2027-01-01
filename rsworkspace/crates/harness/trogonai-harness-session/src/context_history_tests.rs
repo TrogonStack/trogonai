@@ -1,7 +1,16 @@
-use trogonai_harness_types::execution::{ExecutionMemory, ToolExecutionStep, UserTurn};
-use trogonai_harness_types::history::{AssistantHistoryTurn, CompactedSummaryHistoryTurn, HistoryTurn};
+use trogonai_harness_types::chat::ToolCall;
+use trogonai_harness_types::context_note::{
+    CapturedRuntimeContext, ContextNote, ContextNoteKind, PersistedContextNote,
+};
+use trogonai_harness_types::execution::{ExecutionMemory, PersistedSteering, ToolExecutionStep, UserTurn};
+use trogonai_harness_types::history::{
+    AssistantHistoryTurn, CompactedSummaryHistoryTurn, HistoryTurn, InterruptedHistoryTurn,
+};
+use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToolStatus};
+use trogonai_harness_types::{ToolCallId, ToolName};
 
 use super::*;
+use crate::durable_turn::{durable_turn_json, parse_durable_turn};
 
 fn answered(user: &str, assistant: &str) -> HistoryTurn {
     HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(UserTurn::new(user), assistant)))
@@ -103,9 +112,6 @@ fn a_previous_summary_is_not_counted_as_a_raw_turn_in_the_keep_recent_cut() {
 }
 
 fn noted_execution() -> ExecutionMemory {
-    use trogonai_harness_types::context_note::{
-        CapturedRuntimeContext, ContextNote, ContextNoteKind, PersistedContextNote,
-    };
     ExecutionMemory {
         initial_runtime_context: Some(CapturedRuntimeContext {
             fixed: vec!["opening".into()],
@@ -133,7 +139,6 @@ fn noted_execution() -> ExecutionMemory {
 
 #[test]
 fn history_window_slices_both_turn_kinds_at_the_completed_step() {
-    use trogonai_harness_types::history::InterruptedHistoryTurn;
     let interrupted = InterruptedHistoryTurn::cancelled(UserTurn::new("question"));
     for mut turn in [
         answered("question", "answer"),
@@ -168,8 +173,6 @@ fn history_window_slices_both_turn_kinds_at_the_completed_step() {
 
 #[test]
 fn history_window_keeps_answer_status_with_the_reply_and_opening_notes_before_steering() {
-    use trogonai_harness_types::context_note::ContextNoteKind;
-    use trogonai_harness_types::execution::PersistedSteering;
     let mut turn = answered("question", "answer");
     let mut execution = noted_execution();
     let mut status = execution.context_notes[2].clone();
@@ -236,10 +239,6 @@ fn history_window_replacement_proves_the_retained_suffix_against_the_previous_pr
 
 #[test]
 fn history_window_cut_cannot_reopen_an_interrupted_call_that_was_already_answered() {
-    use trogonai_harness_types::history::InterruptedHistoryTurn;
-    use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToolStatus};
-    use trogonai_harness_types::{ToolCallId, ToolName, chat::ToolCall};
-
     let call = ToolCall::local(
         ToolCallId::new("answered").expect("call"),
         ToolName::new("old_tool").expect("tool"),
@@ -281,7 +280,6 @@ fn history_window_cut_cannot_reopen_an_interrupted_call_that_was_already_answere
 
 #[test]
 fn history_window_repeated_compaction_accepts_only_an_unchanged_serialized_archive() {
-    use crate::durable_turn::{durable_turn_json, parse_durable_turn};
     let mut previous = DurableHistory::new(vec![answered("input", "answer")]);
     previous
         .compact(CompactedSummaryHistoryTurn::new("first", 1, 1), None, None)

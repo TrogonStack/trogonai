@@ -5,8 +5,8 @@ use trogon_sealing::{
     AadLayout, DataKey, DataKeyRef, EventType, Generation, NatsMessageId, OpenError, Opener, SealedEnvelope,
     SealingContext, StoredSubject, StreamName,
 };
-use trogonai_proto::key_custody::v1alpha1::KeyRef;
-use trogonai_proto::sealing::v1::{
+use trogonai_key_custody_proto::key_custody::v1alpha1::KeyRef;
+use trogonai_key_custody_proto::sealing::v1::{
     AadDescriptor, AadLayout as WireAadLayout, DataKeyRef as WireDataKeyRef, DataKeySeriesId, DekWrap, SealedContent,
     SealingAlgorithm as WireSealingAlgorithm, WrappingAlgorithm as WireWrappingAlgorithm,
 };

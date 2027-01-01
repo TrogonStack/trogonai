@@ -3,7 +3,7 @@ use buffa::{EnumValue, MessageField};
 use buffa_types::google::protobuf::Timestamp;
 use trogon_audit::{ActivationRecorder, AuditSink, CredentialActivationFacts};
 use trogon_workload_identity::{ActivationAudit, ActivationAuditError, ActivationFact, WorkloadRole};
-use trogonai_proto::platform::workload_identity::v1alpha1::{
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
     CredentialActivation, RegistrationBinding, WorkloadRole as WireRole,
 };
 

@@ -1,4 +1,4 @@
-use trogonai_proto::files::types_v1alpha1 as types;
+use trogonai_files_proto::types_v1alpha1 as types;
 
 use super::text::{TextFieldError, bounded_text};
 use crate::constants::{FILE_NAME_MAX_LEN, MEDIA_TYPE_MAX_LEN};

@@ -7,7 +7,7 @@ use std::str::FromStr as _;
 use async_nats::{HeaderMap, HeaderValue};
 use bytes::Bytes;
 use thiserror::Error;
-use trogonai_proto::google::rpc::Status;
+use trogonai_base_proto::google::rpc::Status;
 
 use crate::constants::{HEADER_CONTENT_TYPE, HEADER_ERROR, HEADER_ERROR_CODE};
 use crate::content_type::{ContentType, DecodeError, EncodeError};

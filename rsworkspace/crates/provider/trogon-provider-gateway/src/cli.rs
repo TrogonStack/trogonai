@@ -3,7 +3,7 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use trogon_decider_runtime::CommandId;
-use trogon_oidc::{AuthConfig, ClaimMatcher, ClaimPolicy, TokenHeader};
+use trogon_oidc::{AuthConfig, ClaimMatcher, ClaimPolicy, JwtConfig, TokenHeader};
 use trogon_provider_gateway::console_identity::direct_oidc_config_with_policy;
 
 use crate::console::ConsoleError;
@@ -48,6 +48,13 @@ pub(crate) struct ConsoleAuthArgs {
         required_if_eq("auth_mode", "jwt-only")
     )]
     proxy_audience: Option<String>,
+    /// Also accept API bearer tokens issued for this audience, beside the browser sign-in of direct-oidc.
+    #[arg(
+        long,
+        requires = "client_id",
+        conflicts_with_all = ["proxy_audience", "claim_matchers", "require_verified_email"]
+    )]
+    api_audience: Option<String>,
 }
 
 impl ConsoleAuthArgs {
@@ -79,6 +86,15 @@ impl ConsoleAuthArgs {
             }
             _ => Err(ConsoleError::Configuration),
         }?;
+        let Some(audience) = self.api_audience else {
+            return Ok((auth, claim_policy));
+        };
+        if self.client_id.as_ref() == Some(&audience) {
+            return Err(ConsoleError::ApiAudience);
+        }
+        let auth = JwtConfig::try_new(issuer, [audience])
+            .and_then(|bearer| auth.with_bearer(bearer))
+            .map_err(|_| ConsoleError::Configuration)?;
         Ok((auth, claim_policy))
     }
 }

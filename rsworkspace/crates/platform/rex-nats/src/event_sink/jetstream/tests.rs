@@ -4,7 +4,7 @@ use async_nats::header::NATS_MESSAGE_ID;
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_nats::jetstream::mocks::MockJetStreamPublisher;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::rex::v1::{BlockCreated, EventEnvelope, SessionCreated};
+use trogonai_rex_proto::v1::{BlockCreated, EventEnvelope, SessionCreated};
 
 use super::*;
 use crate::event_sink::EventSinkError;

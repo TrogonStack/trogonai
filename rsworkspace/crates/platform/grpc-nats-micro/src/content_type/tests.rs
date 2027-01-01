@@ -1,4 +1,4 @@
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
 
 use super::{ContentType, NegotiationError};
 use crate::constants::{CONTENT_TYPE_JSON, CONTENT_TYPE_PROTOBUF};

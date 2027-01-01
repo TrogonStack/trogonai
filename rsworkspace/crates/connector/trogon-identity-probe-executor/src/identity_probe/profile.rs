@@ -2,10 +2,12 @@ use std::sync::LazyLock;
 
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
-use trogonai_proto::connections::catalog::v1alpha1::ConnectorReleaseStanding;
-use trogonai_proto::connections::types::v1alpha1::{ConnectorReleaseRef, Issuer, ProviderSubjectKind};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ConnectorReleaseRef, Issuer, ProviderSubjectKind,
+};
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
+use trogonai_connections_proto::catalog::v1alpha1::ConnectorReleaseStanding;
 
 use trogon_connector_control::authorization_attempts::IdentityError;
 

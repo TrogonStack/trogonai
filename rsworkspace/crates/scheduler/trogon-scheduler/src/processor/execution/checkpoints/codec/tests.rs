@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use std::error::Error;
-use trogonai_proto::scheduler::schedules::checkpoints_v1;
+use trogonai_scheduler_proto::checkpoints_v1;
 
 use super::*;
 use crate::commands::domain::{Delivery, MessageContent, Schedule, ScheduleHeaders, ScheduleMessage};

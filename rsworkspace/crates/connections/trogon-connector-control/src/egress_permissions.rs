@@ -12,7 +12,7 @@ use trogon_policy_eval::egress_history::{
     ChangeEgressHistory, EgressPermissionDispatchError, EgressPermissionEvent, EgressPermissionState,
     InitializeEgressHistory,
 };
-use trogonai_proto::policy::subjects::v1alpha1::PolicySubject;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject;
 
 mod constants;
 

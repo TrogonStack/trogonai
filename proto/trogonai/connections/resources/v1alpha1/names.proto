@@ -27,12 +27,6 @@ message ProviderAppResourceName {
   trogonai.connections.types.v1alpha1.ProviderAppId provider_app_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
-// projects/{project}/connections/{connection}
-message ConnectionResourceName {
-  trogonai.connections.types.v1alpha1.ProjectResourceParent resource_parent = 1 [features.field_presence = LEGACY_REQUIRED];
-  trogonai.connections.types.v1alpha1.ConnectionId connection_id = 2 [features.field_presence = LEGACY_REQUIRED];
-}
-
 // projects/{project}/authorization-attempts/{attempt}. The target Connection
 // is an association inside this same custody parent, not a naming ancestor.
 message AuthorizationAttemptResourceName {

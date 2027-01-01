@@ -11,7 +11,7 @@ use buffa_descriptor::generated::descriptor::{
     field_descriptor_proto::{Label, Type},
 };
 use quote::{format_ident, quote};
-use trogonai_proto::domain_codegen::validate;
+use trogonai_domain_options_proto::validate;
 
 use crate::context::{Output, snake};
 

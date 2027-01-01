@@ -1,6 +1,6 @@
 use serde::Serialize;
 use serde_json::Value;
-use trogonai_proto::rex::v1::KeyStroke;
+use trogonai_rex_proto::v1::KeyStroke;
 
 use super::keys::block_event_request;
 use super::{RexClient, RexClientError, RexControlClient, RexMethod, RexReply, RexRequest, params};

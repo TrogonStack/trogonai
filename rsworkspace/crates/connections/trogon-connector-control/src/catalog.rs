@@ -9,9 +9,9 @@ use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
-use trogonai_proto::connections::catalog::state::v1alpha1::{self as state_v1, ConnectorRelease};
-use trogonai_proto::connections::catalog::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::catalog::state::v1alpha1::{self as state_v1, ConnectorRelease};
+use trogonai_connections_proto::catalog::v1alpha1 as v1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConnectorReleaseEvolveError {

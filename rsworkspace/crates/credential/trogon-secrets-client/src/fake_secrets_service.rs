@@ -6,7 +6,7 @@ use async_nats::{HeaderMap, Message, Subject};
 use bytes::Bytes;
 use nkeys::XKey;
 use trogon_nats::RequestClient;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
 
 use super::fake_answer::FakeAnswer;
 use super::fake_release_handler::FakeReleaseHandler;

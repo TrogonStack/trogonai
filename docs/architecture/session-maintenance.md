@@ -236,10 +236,10 @@ binding is JSON-RPC over NATS
 Shipped: the eight protos above, plus `recover_session.proto`,
 `session_recovered.proto`, the `SessionRecovered` arm on `SessionEvent`,
 `RecoveryOrigin` on `State`, and `RecoveryProvenanceView` on the query contract.
-Lint-clean, formatted, building, and generating Rust bindings reachable at
-`trogonai_proto::session::sessions::maintenance_v1alpha1`. The event validator
-covers `SessionRecovered`, including the cross-field rule that a complete
-recovery cannot report omissions and a partial one cannot report none.
+Lint-clean, formatted, and building. No Rust bindings are generated for them
+yet. The event validator covers `SessionRecovered`, including the cross-field
+rule that a complete recovery cannot report omissions and a partial one cannot
+report none.
 
 Not shipped: the transformations themselves, intent storage, the reconciler, the
 salvage reader, and the target-id derivation function.

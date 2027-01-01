@@ -9,7 +9,7 @@
 
 use sha2::{Digest, Sha256};
 use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
-use trogonai_proto::board::tasks::{
+use trogonai_board_coordination_proto::tasks::{
     state_v1::TaskPlanStateSnapshot,
     v1::{__buffa::oneof::task_plan_event::Event, TaskPlanEvent, TaskPlanRecorded},
 };

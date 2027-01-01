@@ -18,8 +18,8 @@ use trogon_secrets_service::{
 };
 use trogon_std::SecretString;
 use trogon_std::time::{EpochClock, SystemClock};
-use trogonai_proto::agents::agents::v1alpha1::Digest;
-use trogonai_proto::model_access::provider_connections::v1alpha1::{
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest;
+use trogonai_model_access_proto::provider_connections::v1alpha1::{
     self, AuthorizationScheme as Scheme, ProviderProtocol as Protocol,
 };
 

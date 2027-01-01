@@ -19,7 +19,7 @@ SOURCE_TYPES = {
                            "events": "alloc::vec::Vec<" + RUNTIME + "event::stream_event::StreamEvent>"},
     "StreamEvent": {"stream_id": STRING, "event": EVENT, "stream_position": POSITION,
                     "recorded_at": "chrono::datetime::DateTime<chrono::offset::utc::Utc,chrono::offset::utc::Utc>"},
-    "Event": {"id": RUNTIME + "event::event_id::EventId", "type": STRING,
+    "Event": {"id": "trogon_decider_codec::event_id::EventId", "type": STRING,
               "content": "alloc::vec::Vec<u8>", "headers": RUNTIME + "headers::header_map::Headers"},
     "AppendStreamResponse": {"stream_position": POSITION},
 }
@@ -233,11 +233,11 @@ class Inspector:
         if full.startswith(INSPECT + "::"):
             return self.evaluate(function, args)
         self.contracts.add(full)
-        if full in {"trogon_decider_runtime::event::event_id::eq", "alloc::string::eq",
+        if full in {"trogon_decider_codec::event_id::eq", "alloc::string::eq",
                     "alloc::vec::partial_eq::eq", "trogon_decider_runtime::headers::header_map::eq"}:
             if len(args) != 2 or args[0].ty != args[1].ty:
                 raise ValueError("Unsupported envelope field equality")
-            expected = {"trogon_decider_runtime::event::event_id::eq": "Nat",
+            expected = {"trogon_decider_codec::event_id::eq": "Nat",
                         "alloc::string::eq": "String", "alloc::vec::partial_eq::eq": "Payload",
                         "trogon_decider_runtime::headers::header_map::eq": "HeaderEntries"}[full]
             if args[0].ty != expected:

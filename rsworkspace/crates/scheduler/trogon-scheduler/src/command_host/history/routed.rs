@@ -11,7 +11,7 @@ use trogon_decider_runtime::{
 use trogon_decider_wasm_runtime::{
     WasmCommandError, WasmCommandExecution, WasmDeciderEngine, WasmDeciderModule, WasmEngineConfig,
 };
-use trogonai_proto::scheduler::schedules::{
+use trogonai_scheduler_proto::{
     CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, REMOVE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL,
 };
 

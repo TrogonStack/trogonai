@@ -1,6 +1,6 @@
 //! The reviewed provider, protocol and authorization scheme combinations.
 
-use trogonai_proto::model_access::provider_connections::v1alpha1;
+use trogonai_model_access_proto::provider_connections::v1alpha1;
 
 /// Whether the configuration names one reviewed provider and protocol that accept the scheme.
 pub fn configuration_supports_scheme(

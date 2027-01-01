@@ -15,10 +15,12 @@ plugin="$(
   cargo build --locked -p protoc-gen-trogon-domain --message-format=json-render-diagnostics |
     yq -p=json -er 'select(.reason == "compiler-artifact" and .target.name == "protoc-gen-trogon-domain" and .executable != null) | .executable' -
 )"
-DOMAIN_PLUGIN="$plugin" yq '.plugins[0].local = strenv(DOMAIN_PLUGIN)' \
-  .config/buf/buf.domain.gen.yaml > "$work/buf.domain.gen.yaml"
-buf generate --template "$work/buf.domain.gen.yaml" --output "$work"
-for file in "$work"/rsworkspace/crates/*/*/src/commands/{domain,proto_wire}/generated.rs; do
+for template in buf.domain.gen.yaml buf.domain-ids.gen.yaml; do
+  DOMAIN_PLUGIN="$plugin" yq '.plugins[0].local = strenv(DOMAIN_PLUGIN)' \
+    ".config/buf/$template" > "$work/$template"
+  buf generate --template "$work/$template" --output "$work"
+done
+for file in "$work"/rsworkspace/crates/*/*/src/{commands/{domain,proto_wire},domain/ids}/generated.rs; do
   rustfmt --edition 2024 --config-path rsworkspace/rustfmt.toml "$file"
   dest="${file#"$work"/}"
   if [[ ${1:-} == --check ]]; then

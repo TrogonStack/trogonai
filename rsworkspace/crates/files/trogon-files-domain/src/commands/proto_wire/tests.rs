@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use buffa::MessageField;
-use trogonai_proto::convert::{duration_from_std, timestamp_from_datetime};
+use trogonai_base_proto::convert::{duration_from_std, timestamp_from_datetime};
 
 use super::*;
 use crate::commands::domain::{AbandonmentCause, DeliveryBudgetError, FetchFailureReason};

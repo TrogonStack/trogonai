@@ -67,7 +67,7 @@ impl TokenEndpoint {
     ///
     /// [`EgressError`] when the pinned endpoint is not plain HTTPS.
     pub fn from_declared(
-        endpoints: &trogonai_proto::connections::catalog::v1alpha1::OAuthEndpoints,
+        endpoints: &trogonai_connections_proto::catalog::v1alpha1::OAuthEndpoints,
     ) -> Result<Self, EgressError> {
         Self::parse(&endpoints.exchange_url)
     }

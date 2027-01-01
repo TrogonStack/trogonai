@@ -1,8 +1,8 @@
 use async_nats::HeaderMap;
 use buffa::Enumeration as _;
 use bytes::Bytes;
-use trogonai_proto::google::rpc::{Code, Status};
-use trogonai_proto::grpc_nats_micro::v1::SayResponse;
+use trogonai_base_proto::google::rpc::{Code, Status};
+use trogonai_base_proto::trogonai::grpc_nats_micro::v1::SayResponse;
 
 use super::{Outcome, ReplyError, decode_reply, encode_reply};
 use crate::constants::{HEADER_CONTENT_TYPE, HEADER_ERROR, HEADER_ERROR_CODE};

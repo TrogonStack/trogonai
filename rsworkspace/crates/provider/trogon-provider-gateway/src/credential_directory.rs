@@ -10,8 +10,8 @@ use trogon_credential_domain::CredentialOwnerId;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_model_access::provider_connection::custody_inventory::ProviderCustodyInventory;
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     CredentialOption, ListEligibleCredentialsRequest, ListEligibleCredentialsResponse,
 };
 

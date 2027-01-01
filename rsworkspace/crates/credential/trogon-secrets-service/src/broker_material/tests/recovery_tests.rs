@@ -1,10 +1,10 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, CredentialOperationId, GrantedAuthority, ProviderScope, ScopeEvidence, access_expiry::Evidence,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::TokenBundle;
+use trogonai_secrets_credentials_proto::v1alpha1::TokenBundle;
 
 use super::*;
 

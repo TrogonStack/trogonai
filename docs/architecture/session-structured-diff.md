@@ -91,8 +91,8 @@ is the media-type mechanism the artifact contract already uses.
 
 ## Status
 
-Shipped: `structured_diff.proto`, lint-clean, formatted, building, and generating
-Rust bindings reachable at `trogonai_proto::session::sessions::diff_v1alpha1`.
+Shipped: `structured_diff.proto`, lint-clean, formatted, and building. No Rust
+bindings are generated for it yet.
 
 Not shipped: the differ that produces it and the media type string it is
 published under.

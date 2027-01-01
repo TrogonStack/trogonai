@@ -3,8 +3,8 @@ use std::convert::Infallible;
 use buffa::MessageName;
 use trogon_decider_nats::{CheckpointSequence, ProjectionApply, ProjectionCheckpointStore};
 use trogon_decider_runtime::{Event, StreamEvent};
-use trogonai_proto::evaluation::bindings::EvaluationBindingEventCase;
-use trogonai_proto::evaluation::bindings::v1alpha1::{
+use trogonai_evaluation_proto::bindings::EvaluationBindingEventCase;
+use trogonai_evaluation_proto::bindings::v1alpha1::{
     EvaluationBindingEvent, EvaluationResultRecorded, RubricBound, RubricUnbound,
 };
 

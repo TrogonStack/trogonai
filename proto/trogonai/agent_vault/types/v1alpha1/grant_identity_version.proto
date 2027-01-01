@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+import "trogon/uuid/v1/options.proto";
+
+// The rule a grant id was derived by (ADR#0529748013). A new rule is a new value, and
+// ids already recorded keep the rule they were derived under. protoc-gen-trogon-domain
+// generates the derivation, and it hashes the value's name into the namespace, so
+// renaming a value changes every id.
+enum GrantIdentityVersion {
+  option (trogon.uuid.v1.enum).namespace = {uuid: "74726f67-6f6e-6169-2d61-67656e747631"};
+
+  GRANT_IDENTITY_VERSION_UNSPECIFIED = 0;
+  // agent_id is the only input that may hold a slash, so it comes last.
+  GRANT_IDENTITY_VERSION_V1 = 1 [(trogon.uuid.v1.enum_value).format = {template: "{item_id}/{use_kind}/{agent_id}"}];
+}

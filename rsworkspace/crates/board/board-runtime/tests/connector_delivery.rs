@@ -706,7 +706,7 @@ async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_a
             .await?
             .connector_delivery
             .failures(
-                &trogonai_proto::board::v1::PrincipalId {
+                &trogonai_board_proto::v1::PrincipalId {
                     value: owner.as_str().to_owned(),
                 },
                 &root,
@@ -736,7 +736,7 @@ async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_a
             .await?
             .connector_delivery
             .failures(
-                &trogonai_proto::board::v1::PrincipalId {
+                &trogonai_board_proto::v1::PrincipalId {
                     value: owner.as_str().to_owned(),
                 },
                 &root,
@@ -780,7 +780,7 @@ async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_a
             .await?
             .connector_delivery
             .failures(
-                &trogonai_proto::board::v1::PrincipalId {
+                &trogonai_board_proto::v1::PrincipalId {
                     value: owner.as_str().to_owned(),
                 },
                 &root,
@@ -825,7 +825,7 @@ async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_a
             .await?
             .connector_delivery
             .failures(
-                &trogonai_proto::board::v1::PrincipalId {
+                &trogonai_board_proto::v1::PrincipalId {
                     value: owner.as_str().to_owned(),
                 },
                 &another,

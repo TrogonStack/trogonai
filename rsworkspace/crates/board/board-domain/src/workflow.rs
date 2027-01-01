@@ -4,7 +4,7 @@ use crate::issue_status::StatusStepDescriptor;
 use crate::workflow_step::{WorkflowBaseStatus, WorkflowStepId, WorkflowStepIdError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use trogonai_proto::issues::v1 as proto;
+use trogonai_board_issues_proto::v1 as proto;
 
 pub fn github_automation_reference_id(rule_id: &str, transition: &str) -> String {
     format!("{GITHUB_AUTOMATION_REFERENCE_PREFIX}{rule_id}:{transition}")

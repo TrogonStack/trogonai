@@ -4,13 +4,13 @@ use buffa::Message as _;
 use chrono::DateTime;
 use trogon_decider_nats::{CheckpointSequence, ProjectionApply, ProjectionCheckpointStore};
 use trogon_decider_runtime::{Event, EventId, Headers, StreamEvent, StreamPosition};
-use trogonai_proto::evaluation::bindings::FindingTargetCase;
-use trogonai_proto::evaluation::bindings::v1alpha1::{
+use trogonai_evaluation_proto::bindings::FindingTargetCase;
+use trogonai_evaluation_proto::bindings::v1alpha1::{
     EvaluationBinding, EvaluationBindingId, EvaluationResultId, EvaluationResultRecorded, Finding, FindingTarget,
     RubricBound, RubricUnbound,
 };
-use trogonai_proto::evaluation::rubrics::v1alpha1::{RubricId, RubricVersionRef};
-use trogonai_proto::session::sessions::v1alpha1::{SessionId, SessionPositionRef};
+use trogonai_evaluation_proto::rubrics::v1alpha1::{RubricId, RubricVersionRef};
+use trogonai_session_references_proto::sessions::v1alpha1::{SessionId, SessionPositionRef};
 use uuid::Uuid;
 
 use super::{RebuildFromZero, RecurrenceApply};

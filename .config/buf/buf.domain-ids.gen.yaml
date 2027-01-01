@@ -1,0 +1,10 @@
+version: v2
+inputs:
+  - directory: proto
+    paths:
+      - proto/trogonai/agent_vault
+plugins:
+  - local: rsworkspace/target/debug/protoc-gen-trogon-domain
+    strategy: all
+    opt: ids
+    out: rsworkspace/crates/agent-vault/trogon-agent-vault-domain/src/domain/ids
