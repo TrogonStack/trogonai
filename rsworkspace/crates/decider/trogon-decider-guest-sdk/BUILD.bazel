@@ -10,5 +10,6 @@ workspace_crate(
         "//rsworkspace/crates/decider/trogon-decider-sim:__pkg__",
         "//rsworkspace/wasm-components/trogon-act-chain-decider:__pkg__",
         "//rsworkspace/wasm-components/trogon-schedules-decider:__pkg__",
+        "//rsworkspace/wasm-components/trogon-workflow-decider:__pkg__",
     ],
 )
