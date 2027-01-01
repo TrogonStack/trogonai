@@ -93,18 +93,25 @@ fn lookup() -> Value {
 
 fn json_session(client: &mut AcpClient) -> String {
     let mut init = initialize(&["lookup"], 2);
-    init["clientCapabilities"]["_meta"]["libtrogonai"]["hosted"]["jsonResponses"] = json!(true);
+    let options = &mut init["clientCapabilities"]["_meta"]["libtrogonai"]["hosted"];
+    options["jsonResponses"] = json!(true);
+    options["callUsage"] = json!(true);
     session(client, init)
 }
 
 #[test]
 fn json_responses_send_one_tool_and_replay_its_result_without_storage() {
     let (command, _home, server) = fixture(vec![
-        json!({"id":"resp_first","status":"completed","store":false,"output":[
+        json!({"id":"resp_first","status":"completed","store":false,
+            "usage":{"input_tokens":24,"output_tokens":6,"total_tokens":30},
+            "output":[
             {"type":"message","id":"msg_lead","role":"assistant","content":[{"type":"output_text","text":"Checking now."}]},
             lookup()
         ]}),
-        json!({"id":"resp_answer","status":"completed","output":[
+        json!({"id":"resp_answer","status":"completed",
+            "usage":{"input_tokens":53,"output_tokens":8,"total_tokens":61,
+                "input_tokens_details":{"cached_tokens":17},"output_tokens_details":{"reasoning_tokens":2}},
+            "output":[
             {"type":"message","id":"msg_answer","role":"assistant","content":[{"type":"output_text","text":"The result is ready."}]}
         ]}),
     ]);
@@ -123,6 +130,17 @@ fn json_responses_send_one_tool_and_replay_its_result_without_storage() {
     });
     assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
     assert_eq!(dispatched, 1);
+    let calls = response["result"]["_meta"]["libtrogonai"]["hosted"]["calls"]
+        .as_array()
+        .expect("one receipt per response");
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["usage"]["input_tokens"], 24);
+    assert!(calls[0]["usage"]["cache_read_tokens"].is_null());
+    assert!(calls[0]["usage"]["reasoning_tokens"].is_null());
+    assert_eq!(calls[1]["usage"]["input_tokens"], 53);
+    assert_eq!(calls[1]["usage"]["cache_read_tokens"], 17);
+    assert_eq!(calls[1]["usage"]["output_tokens"], 8);
+    assert_eq!(calls[1]["usage"]["reasoning_tokens"], 2);
     let requests = server.join().expect("served two calls");
     assert_eq!(requests[1]["input"].to_string().matches("Checking now.").count(), 1);
     for request in &requests {
@@ -234,6 +252,8 @@ fn hosted_recovery_distinguishes_context_and_quota_from_ordinary_http_refusals()
         (1, 400, "invalid_value", "PROVIDER_INVALID_REQUEST"),
         (2, 429, "insufficient_quota", "PROVIDER_QUOTA_EXHAUSTED"),
         (1, 429, "rate_limit_exceeded", "PROVIDER_RATE_LIMITED"),
+        (1, 408, "request_timeout", "PROVIDER_TIMEOUT"),
+        (2, 504, "gateway_timeout", "PROVIDER_TIMEOUT"),
     ] {
         let reply =
             json!({"error":{"code":code,"message":"private detail context_length_exceeded insufficient_quota"}});
