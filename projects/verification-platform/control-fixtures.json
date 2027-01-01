@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "producer_revision": "391152af507f308fbdb254bebe3abfe56773a330",
+  "producer_revision": "3147d21848ee1d18afdbc2ff869989a7d7785271",
   "fixtures": [
     {
       "kind": "success",
