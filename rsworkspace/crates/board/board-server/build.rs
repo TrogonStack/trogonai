@@ -2,9 +2,9 @@
 mod descriptor;
 
 use anyhow::{Context, ensure};
+use buffa::Message;
+use buffa_descriptor::generated::descriptor::{FileDescriptorProto, FileDescriptorSet};
 use heck::ToSnakeCase;
-use prost::Message;
-use prost_types::FileDescriptorSet;
 use serde_json::Value;
 use std::{
     fs,
@@ -16,7 +16,7 @@ fn main() -> anyhow::Result<()> {
     writeln!(io::stdout().lock(), "cargo:rerun-if-changed={openapi}")?;
     let out = descriptor::output_directory()?;
     let descriptor = descriptor::board_descriptor()?;
-    let set = FileDescriptorSet::decode(fs::read(descriptor)?.as_slice())?;
+    let set = FileDescriptorSet::decode_from_slice(&fs::read(descriptor)?)?;
     let spec: Value = serde_yaml_ng::from_str(&fs::read_to_string(openapi)?)?;
     let paths = spec["paths"].as_object().context("OpenAPI paths must be an object")?;
     let mut operations = Vec::new();
@@ -29,26 +29,41 @@ fn main() -> anyhow::Result<()> {
     let mut routes = Vec::new();
     let mut arms = Vec::new();
     let mut handlers = Vec::new();
-    let service = set
+    let file = set
         .file
         .iter()
-        .flat_map(|f| &f.service)
-        .find(|s| s.name() == "BoardService")
+        .find(|file| file.name.as_deref() == Some(descriptor::CONTRACT))
+        .context("Board contract missing from descriptor set")?;
+    let service = file
+        .service
+        .iter()
+        .find(|s| s.name.as_deref() == Some("BoardService"))
         .context("BoardService descriptor was not generated")?;
+    // Keep custom options intact, without embedding all imported descriptors.
+    let micro = FileDescriptorProto {
+        package: file.package.clone(),
+        service: vec![service.clone()],
+        ..Default::default()
+    };
+    fs::write(out.join("board-service.binpb"), micro.encode_to_vec())?;
     for method in &service.method {
-        let name = method.name();
+        let name = method.name.as_deref().context("missing Board method name")?;
         let input = method
-            .input_type()
+            .input_type
+            .as_deref()
+            .context("missing Board request type")?
             .rsplit('.')
             .next()
             .context("invalid Board request type")?;
         let call = name.to_snake_case();
         let response = method
-            .output_type()
+            .output_type
+            .as_deref()
+            .context("missing Board response type")?
             .rsplit('.')
             .next()
             .context("invalid Board response type")?;
-        let response = if method.server_streaming() {
+        let response = if method.server_streaming.unwrap_or_default() {
             format!("ServiceStream<api::{response}>")
         } else {
             format!("api::{response}")
@@ -56,15 +71,17 @@ fn main() -> anyhow::Result<()> {
         let board_field = set
             .file
             .iter()
-            .filter(|file| file.package() == "trogonai.board.v1alpha1")
+            .filter(|file| file.package.as_deref() == Some("trogonai.board.v1alpha1"))
             .flat_map(|file| &file.message_type)
-            .find(|message| message.name() == input)
+            .find(|message| message.name.as_deref() == Some(input))
             .context("Board request descriptor missing")?
             .field
             .iter()
-            .find(|field| field.name() == "board_id");
+            .find(|field| field.name.as_deref() == Some("board_id"));
         let receiver = match board_field {
-            Some(field) if field.proto3_optional() => "self.for_board(input.board_id.unwrap_or_default()).await?",
+            Some(field) if field.proto3_optional.unwrap_or_default() => {
+                "self.for_board(input.board_id.unwrap_or_default()).await?"
+            }
             Some(_) => "self.for_board(input.board_id).await?",
             None => "self",
         };
@@ -119,7 +136,7 @@ fn main() -> anyhow::Result<()> {
                 ),
             ));
         }
-        let encode = if method.server_streaming() {
+        let encode = if method.server_streaming.unwrap_or_default() {
             "stream_result(response.body, format)"
         } else {
             "unary_result(response.body, format)"

@@ -247,7 +247,8 @@ impl ServiceBinding {
         })
     }
 
-    pub(crate) fn policy(&self) -> &ServiceOptions {
+    /// Content negotiation policy for dispatchers using [`crate::answer`].
+    pub fn policy(&self) -> &ServiceOptions {
         &self.policy
     }
 

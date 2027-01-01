@@ -254,13 +254,15 @@ pub(crate) async fn rest(
     }
 }
 
-use async_nats::service::{Request as NatsRequest, ServiceExt};
+mod micro_binding;
+
+use async_nats::service::Request as NatsRequest;
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
-use trogonai_base_proto::{google::rpc::Status, trogon::nats::micro::v1alpha1::ServiceOptions};
+use trogonai_base_proto::google::rpc::Status;
 
 struct MicroCall<'a> {
     gateway: &'a Gateway,
-    method: &'static str,
+    method: &'a str,
     request: &'a NatsRequest,
 }
 
@@ -372,25 +374,18 @@ fn mark_stream_end(method: &str, headers: &mut async_nats::HeaderMap) {
 
 impl Gateway {
     pub async fn micro(&self, client: &async_nats::Client) -> anyhow::Result<async_nats::service::Service> {
-        let service = client
-            .service_builder()
-            .description("Board coordination API")
-            .start("BoardService", env!("CARGO_PKG_VERSION"))
-            .await
-            .map_err(anyhow::Error::from_boxed)?;
-        let group = service.group("trogonai.board.v1alpha1");
-        let mut endpoints = Vec::new();
-        let methods: std::collections::BTreeSet<_> = ROUTES.iter().map(|route| route.method).collect();
-        for method in methods {
-            let endpoint = group.endpoint(method).await.map_err(anyhow::Error::from_boxed)?;
-            endpoints.push((method, endpoint));
-        }
-        for (method, endpoint) in endpoints {
+        let binding = micro_binding::board_service()?;
+        let (service, methods) = grpc_nats_micro::register(client, &binding).await?;
+        let policy = Arc::new(binding.policy().clone());
+        for subscriptions in methods {
             let gateway = self.clone();
+            let policy = policy.clone();
             tokio::spawn(async move {
-                endpoint
+                let method = subscriptions.name.as_str();
+                futures_util::stream::select_all(subscriptions.endpoints)
                     .for_each_concurrent(32, |request| {
                         let gateway = &gateway;
+                        let policy = &policy;
                         async move {
                             if !request
                                 .message
@@ -408,7 +403,7 @@ impl Gateway {
                             match grpc_nats_micro::answer(
                                 request.message.headers.as_ref(),
                                 &request.message.payload,
-                                &ServiceOptions::default(),
+                                policy,
                                 &handler,
                             )
                             .await

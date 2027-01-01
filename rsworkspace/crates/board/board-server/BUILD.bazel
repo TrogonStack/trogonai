@@ -18,9 +18,9 @@ cargo_build_script(
     edition = "2024",
     deps = [
         "@crates//:anyhow",
+        "@crates//:buffa",
+        "@crates//:buffa-descriptor",
         "@crates//:heck",
-        "@crates//:prost",
-        "@crates//:prost-types",
         "@crates//:serde_json",
         "@crates//:serde_yaml_ng",
     ],
