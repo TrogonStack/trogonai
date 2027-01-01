@@ -3,10 +3,10 @@
 `workspace_crate()` calls `decider_component()` for every crate whose library is
 a cdylib with `[package.metadata.component]`, so each component gets:
 
-- `:component`, the component `cargo component build --release` produces, made
+- `:component`, the component `mise run artifacts:wasm-components` produces, made
   from the crate's `<name>_wasm` core module with `wasm-tools component new`.
-  Tests that list it in `data` find it where Cargo would leave it,
-  `rsworkspace/target/wasm32-unknown-unknown/release/<crate>.wasm`, relative to
+  Tests that list it in `data` find it where the mise task writes it,
+  `rsworkspace/target/components/decider/<crate>.wasm`, relative to
   the runfiles root.
 - `:component_test`, which fails when the component declares an import or does
   not validate.
@@ -58,7 +58,7 @@ def _decider_component_impl(ctx):
     return [DefaultInfo(
         files = depset([component]),
         runfiles = ctx.runfiles(symlinks = {
-            "rsworkspace/target/wasm32-unknown-unknown/release/" + filename: component,
+            "rsworkspace/target/components/decider/" + filename: component,
         }),
     )]
 

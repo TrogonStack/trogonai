@@ -8,7 +8,7 @@ use std::{
     num::{NonZeroU32, NonZeroU64},
     time::Duration,
 };
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::EventIdentity;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +31,18 @@ pub struct ScheduleSpec {
 }
 
 impl ScheduleSpec {
+    fn due_at(&self, delivered: u64) -> Option<u64> {
+        if delivered == 0 {
+            return Some(self.first_at_ms);
+        }
+        let elapsed = self.every_ms?.get().checked_mul(delivered)?;
+        let next = self.first_at_ms.checked_add(elapsed)?;
+        (next < 1 << 48
+            && self.until_ms.is_none_or(|end| next <= end)
+            && self.times.is_none_or(|times| delivered < u64::from(times.get())))
+        .then_some(next)
+    }
+
     pub fn validate(&self) -> Result<(), ScheduleError> {
         if self.first_at_ms >= 1 << 48
             || self.until_ms.is_some_and(|end| end < self.first_at_ms)
@@ -137,6 +149,8 @@ impl EventIdentity for ScheduleEvent {}
 pub enum ScheduleError {
     #[error("invalid schedule timing")]
     InvalidTiming,
+    #[error("schedule id does not match its stream")]
+    IdMismatch,
     #[error("schedule already exists")]
     Exists,
     #[error("schedule not found")]
@@ -148,11 +162,79 @@ pub enum ScheduleError {
 }
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScheduleState(pub Option<ScheduleView>);
+#[serde(try_from = "Option<ScheduleView>")]
+pub struct ScheduleState(Option<ScheduleView>);
+
+impl ScheduleState {
+    pub fn view(&self) -> Option<&ScheduleView> {
+        self.0.as_ref()
+    }
+
+    pub fn into_view(self) -> Option<ScheduleView> {
+        self.0
+    }
+
+    fn check(&self, event: &ScheduleEvent) -> Result<(), ScheduleError> {
+        match (self.view().map(|view| &view.status), event) {
+            (None, ScheduleEvent::Created { .. }) => Ok(()),
+            (None, _) => Err(ScheduleError::Missing),
+            (_, ScheduleEvent::Created { .. }) => Err(ScheduleError::Exists),
+            (Some(ScheduleStatus::Pending { due_at_ms }), ScheduleEvent::Started { due_at_ms: requested })
+            | (
+                Some(ScheduleStatus::Delivering { due_at_ms }),
+                ScheduleEvent::Delivered {
+                    due_at_ms: requested, ..
+                },
+            ) if due_at_ms == requested => Ok(()),
+            (Some(ScheduleStatus::Pending { .. }), ScheduleEvent::Canceled | ScheduleEvent::VercelCanceled(_)) => {
+                Ok(())
+            }
+            (Some(ScheduleStatus::Delivering { .. }), ScheduleEvent::VercelCanceled(cancellation))
+                if cancellation.reason == ScheduleCancellationReason::ThreadDeleted =>
+            {
+                Ok(())
+            }
+            (Some(ScheduleStatus::Delivering { .. }), ScheduleEvent::Canceled | ScheduleEvent::VercelCanceled(_)) => {
+                Err(ScheduleError::InFlight)
+            }
+            (
+                Some(ScheduleStatus::Delivering { .. } | ScheduleStatus::Pending { .. }),
+                ScheduleEvent::AccessRevoked,
+            ) => Ok(()),
+            _ => Err(ScheduleError::Inactive),
+        }
+    }
+}
+
+impl TryFrom<Option<ScheduleView>> for ScheduleState {
+    type Error = ScheduleError;
+
+    fn try_from(value: Option<ScheduleView>) -> Result<Self, Self::Error> {
+        let Some(view) = value else {
+            return Ok(Self::default());
+        };
+        view.spec.validate()?;
+        if view.delivered > 0 && view.spec.due_at(view.delivered - 1).is_none() {
+            return Err(ScheduleError::InvalidTiming);
+        }
+        let next = view.spec.due_at(view.delivered);
+        let valid = match view.status {
+            ScheduleStatus::Pending { due_at_ms } | ScheduleStatus::Delivering { due_at_ms } => next == Some(due_at_ms),
+            ScheduleStatus::Finished => next.is_none(),
+            ScheduleStatus::Canceled | ScheduleStatus::AccessRevoked => next.is_some(),
+        };
+        if !valid {
+            return Err(ScheduleError::InvalidTiming);
+        }
+        Ok(Self(Some(view)))
+    }
+}
 
 impl Evolve<ScheduleEvent> for ScheduleState {
     type Error = ScheduleError;
-    fn evolve(mut self, event: &ScheduleEvent) -> Result<Self, ScheduleError> {
+    fn evolve(self, event: &ScheduleEvent) -> Result<Self, ScheduleError> {
+        self.check(event)?;
+        let mut state = self;
         if let ScheduleEvent::Created {
             id,
             channel,
@@ -161,9 +243,6 @@ impl Evolve<ScheduleEvent> for ScheduleState {
             vercel,
         } = event
         {
-            if self.0.is_some() {
-                return Err(ScheduleError::Exists);
-            }
             spec.validate()?;
             return Ok(Self(Some(ScheduleView {
                 id: id.clone(),
@@ -179,66 +258,71 @@ impl Evolve<ScheduleEvent> for ScheduleState {
                 spec: (**spec).clone(),
             })));
         }
-        let view = self.0.as_mut().ok_or(ScheduleError::Missing)?;
-        view.status = match (&view.status, event) {
-            (ScheduleStatus::Pending { due_at_ms }, ScheduleEvent::Started { due_at_ms: requested })
-                if due_at_ms == requested =>
-            {
-                ScheduleStatus::Delivering { due_at_ms: *due_at_ms }
-            }
-            (
-                ScheduleStatus::Delivering { due_at_ms },
-                ScheduleEvent::Delivered {
-                    due_at_ms: requested,
-                    message_id,
-                },
-            ) if due_at_ms == requested => {
+        let view = state.0.as_mut().ok_or(ScheduleError::Missing)?;
+        view.status = match event {
+            ScheduleEvent::Started { due_at_ms } => ScheduleStatus::Delivering { due_at_ms: *due_at_ms },
+            ScheduleEvent::Delivered { message_id, .. } => {
                 view.delivered = view.delivered.checked_add(1).ok_or(ScheduleError::InvalidTiming)?;
                 view.last_message.clone_from(message_id);
-                let next = view
-                    .spec
-                    .every_ms
-                    .and_then(|interval| due_at_ms.checked_add(interval.get()))
-                    .filter(|next| {
-                        *next < 1 << 48
-                            && view.spec.until_ms.is_none_or(|end| *next <= end)
-                            && view
-                                .spec
-                                .times
-                                .is_none_or(|times| view.delivered < u64::from(times.get()))
-                    });
-                next.map_or(ScheduleStatus::Finished, |due_at_ms| ScheduleStatus::Pending {
-                    due_at_ms,
-                })
+                view.spec
+                    .due_at(view.delivered)
+                    .map_or(ScheduleStatus::Finished, |due_at_ms| ScheduleStatus::Pending {
+                        due_at_ms,
+                    })
             }
-            (ScheduleStatus::Pending { .. }, ScheduleEvent::Canceled) => ScheduleStatus::Canceled,
-            (ScheduleStatus::Pending { .. }, ScheduleEvent::VercelCanceled(cancellation)) => {
+            ScheduleEvent::Canceled => ScheduleStatus::Canceled,
+            ScheduleEvent::VercelCanceled(cancellation) => {
                 view.cancellation = Some(cancellation.clone());
                 ScheduleStatus::Canceled
             }
-            (ScheduleStatus::Delivering { .. }, ScheduleEvent::VercelCanceled(cancellation))
-                if cancellation.reason == ScheduleCancellationReason::ThreadDeleted =>
-            {
-                view.cancellation = Some(cancellation.clone());
-                ScheduleStatus::Canceled
-            }
-            (ScheduleStatus::Delivering { .. }, ScheduleEvent::Canceled | ScheduleEvent::VercelCanceled(_)) => {
-                return Err(ScheduleError::InFlight);
-            }
-            (ScheduleStatus::Delivering { .. } | ScheduleStatus::Pending { .. }, ScheduleEvent::AccessRevoked) => {
-                ScheduleStatus::AccessRevoked
-            }
-            _ => return Err(ScheduleError::Inactive),
+            ScheduleEvent::AccessRevoked => ScheduleStatus::AccessRevoked,
+            ScheduleEvent::Created { .. } => return Err(ScheduleError::Exists),
         };
-        Ok(self)
+        Ok(state)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardScheduleTerminalReason {
+    Finished,
+    Canceled,
+    AccessRevoked,
+}
+
+impl Terminal for ScheduleState {
+    type Reason = BoardScheduleTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        match state.0.as_ref()?.status {
+            ScheduleStatus::Finished => Some(BoardScheduleTerminalReason::Finished),
+            ScheduleStatus::Canceled => Some(BoardScheduleTerminalReason::Canceled),
+            ScheduleStatus::AccessRevoked => Some(BoardScheduleTerminalReason::AccessRevoked),
+            ScheduleStatus::Pending { .. } | ScheduleStatus::Delivering { .. } => None,
+        }
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct ScheduleCommand {
-    pub id: String,
-    pub event: ScheduleEvent,
+    id: String,
+    event: ScheduleEvent,
 }
+
+impl ScheduleCommand {
+    pub fn new(id: String, event: ScheduleEvent) -> Result<Self, ScheduleError> {
+        if let ScheduleEvent::Created {
+            id: created_id, spec, ..
+        } = &event
+        {
+            if *created_id != id {
+                return Err(ScheduleError::IdMismatch);
+            }
+            spec.validate()?;
+        }
+        Ok(Self { id, event })
+    }
+}
+
 impl Decider for ScheduleCommand {
     type StreamId = str;
     type Event = ScheduleEvent;
@@ -248,8 +332,8 @@ impl Decider for ScheduleCommand {
     fn stream_id(&self) -> &str {
         &self.id
     }
-    fn decide(state: &Self::State, cmd: &Self) -> Result<Decision<Self>, ScheduleError> {
-        state.clone().evolve(&cmd.event)?;
+    fn decide(state: Active<Self::State>, cmd: &Self) -> Result<Decision<Self>, ScheduleError> {
+        state.check(&cmd.event)?;
         Ok(Decision::event(cmd.event.clone()))
     }
 }

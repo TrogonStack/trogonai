@@ -13,13 +13,13 @@ use trogon_decider_nats_server::{
 use trogon_decider_runtime::CommandPrincipal;
 use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
 use trogonai_t3code_tasks_proto::GetTaskRequestTask;
-use trogonai_t3code_tasks_proto::projections_v1alpha1::TaskProjection;
 use trogonai_t3code_tasks_proto::queries_v1alpha1::{
     GetTaskRequest, GetTaskResponse, ListTasksRequest, ListTasksResponse, TaskSummary, TaskView,
 };
 
 use crate::commands::TaskRefusalError;
 use crate::commands::domain::{TaskId, TaskKey, TaskStreamId};
+use crate::commands::state::TaskStateView;
 use crate::constants::{ERROR_DOMAIN, GET_TASK, LIST_TASKS, PREFIX, QUERY_CONCURRENCY, QUERY_SERVICE, QUEUE_GROUP};
 use crate::projection::{Tasks, row_state};
 use crate::reply_subject::safe_reply;
@@ -162,9 +162,14 @@ impl Handler {
             None => return QueryReply::invalid_request(&std::io::Error::other("no task is named")),
         };
         let key = TaskStreamId::new(principal.clone(), task);
-        match self.tasks.refresh(&key).await {
-            Ok(row) if row_state(&row).is_present() => QueryReply::response(&GetTaskResponse {
-                task: MessageField::some(view(&key, &row)),
+        let row = match self.tasks.refresh(&key).await {
+            Ok(row) => row,
+            Err(error) => return unavailable(error),
+        };
+        let revision = row.revision;
+        match row_state(row) {
+            Ok(state) if state.is_present() => QueryReply::response(&GetTaskResponse {
+                task: MessageField::some(view(&key, &state, revision)),
             }),
             // Another owner's task, a removed one and a missing one answer the same.
             Ok(_) => refusal(
@@ -182,15 +187,17 @@ impl Handler {
         }
         match self.tasks.list(principal).await {
             Ok(rows) => QueryReply::response(&ListTasksResponse {
-                tasks: rows.iter().map(|(key, row)| summary(key, row)).collect(),
+                tasks: rows
+                    .into_iter()
+                    .map(|(key, state, revision)| summary(view(&key, &state, revision)))
+                    .collect(),
             }),
             Err(error) => unavailable(error),
         }
     }
 }
 
-fn view(key: &TaskStreamId, row: &TaskProjection) -> TaskView {
-    let state = row_state(row);
+fn view(key: &TaskStreamId, state: &TaskStateView, revision: u64) -> TaskView {
     TaskView {
         identity: state.identity.clone(),
         definition: state.definition.clone(),
@@ -200,12 +207,11 @@ fn view(key: &TaskStreamId, row: &TaskProjection) -> TaskView {
         active_run: state.active_run.clone(),
         last_run: state.last_run.clone(),
         run_count: state.run_count(),
-        revision: row.revision,
+        revision,
     }
 }
 
-fn summary(key: &TaskStreamId, row: &TaskProjection) -> TaskSummary {
-    let task = view(key, row);
+fn summary(task: TaskView) -> TaskSummary {
     let definition = task.definition.as_option().cloned().unwrap_or_default();
     TaskSummary {
         identity: task.identity,

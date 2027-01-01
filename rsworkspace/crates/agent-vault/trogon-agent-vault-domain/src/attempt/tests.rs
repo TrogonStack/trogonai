@@ -1,4 +1,5 @@
-use trogon_decider::{Evolve, TestCase};
+use trogon_decider::Evolve;
+use trogon_decider_testing::TestCase;
 use trogonai_agent_vault_proto::v1alpha1;
 
 use super::*;
@@ -15,14 +16,15 @@ fn request(
     kind: ItemKind,
     events: Vec<v1alpha1::VaultItemEvent>,
 ) -> RequestVaultItemUse {
-    RequestVaultItemUse {
-        attempt_id: attempt_id.clone(),
-        evidence: use_evidence(id, kind, events),
-        session_id: session(),
-        charge: (kind == ItemKind::PaymentCard).then(|| usd(1250)),
-        origin: None,
-        submit: false,
-    }
+    RequestVaultItemUse::new(
+        attempt_id.clone(),
+        use_evidence(id, kind, events),
+        session(),
+        (kind == ItemKind::PaymentCard).then(|| usd(1250)),
+        None,
+        false,
+    )
+    .unwrap()
 }
 
 fn origin(raw: &str) -> Origin {
@@ -120,34 +122,39 @@ fn a_card_charge_carries_its_amount_on_the_event() {
 fn a_card_charge_without_an_amount_is_refused() {
     let a = attempt(1);
     let card = item(3);
-    let mut command = request(&a, &card, ItemKind::PaymentCard, active_card(&card));
-    command.charge = None;
-    TestCase::<RequestVaultItemUse>::new()
-        .given_no_history()
-        .when(command)
-        .then_error(RequestVaultItemUseError::ChargeRequired);
+    let evidence = use_evidence(&card, ItemKind::PaymentCard, active_card(&card));
+    assert_eq!(
+        RequestVaultItemUse::new(a, evidence, session(), None, None, false),
+        Err(RequestVaultItemUseError::ChargeRequired)
+    );
 }
 
 #[test]
 fn another_use_with_an_amount_is_refused() {
-    let a = attempt(1);
     let login = item(1);
-    let mut command = request(&a, &login, ItemKind::Login, active_login(&login));
-    command.charge = Some(usd(100));
-    TestCase::<RequestVaultItemUse>::new()
-        .given_no_history()
-        .when(command)
-        .then_error(RequestVaultItemUseError::ChargeNotApplicable {
-            use_kind: "login_sign_in",
-        });
+    let evidence = use_evidence(&login, ItemKind::Login, active_login(&login));
+    assert_eq!(
+        RequestVaultItemUse::new(attempt(1), evidence, session(), Some(usd(100)), None, false),
+        Err(RequestVaultItemUseError::ChargeNotApplicable {
+            use_kind: "login_sign_in"
+        })
+    );
 }
 
 #[test]
 fn a_contact_fill_carries_the_origin_on_the_event() {
     let a = attempt(1);
     let contact = item(4);
-    let mut command = request(&a, &contact, ItemKind::Contact, active_contact(&contact));
-    command.origin = Some(origin("https://Shop.Example.com:443"));
+    let evidence = use_evidence(&contact, ItemKind::Contact, active_contact(&contact));
+    let command = RequestVaultItemUse::new(
+        a.clone(),
+        evidence,
+        session(),
+        None,
+        Some(origin("https://Shop.Example.com:443")),
+        false,
+    )
+    .unwrap();
     TestCase::<RequestVaultItemUse>::new()
         .given_no_history()
         .when(command)
@@ -161,20 +168,28 @@ fn a_contact_fill_carries_the_origin_on_the_event() {
 
 #[test]
 fn a_contact_fill_without_an_origin_is_refused() {
-    let a = attempt(1);
     let contact = item(4);
-    TestCase::<RequestVaultItemUse>::new()
-        .given_no_history()
-        .when(request(&a, &contact, ItemKind::Contact, active_contact(&contact)))
-        .then_error(RequestVaultItemUseError::OriginRequired);
+    let evidence = use_evidence(&contact, ItemKind::Contact, active_contact(&contact));
+    assert_eq!(
+        RequestVaultItemUse::new(attempt(1), evidence, session(), None, None, false),
+        Err(RequestVaultItemUseError::OriginRequired)
+    );
 }
 
 #[test]
 fn a_login_may_repeat_its_own_origin() {
     let a = attempt(1);
     let login = item(1);
-    let mut command = request(&a, &login, ItemKind::Login, active_login(&login));
-    command.origin = Some(origin("https://login.example.com"));
+    let evidence = use_evidence(&login, ItemKind::Login, active_login(&login));
+    let command = RequestVaultItemUse::new(
+        a.clone(),
+        evidence,
+        session(),
+        None,
+        Some(origin("https://login.example.com")),
+        false,
+    )
+    .unwrap();
     TestCase::<RequestVaultItemUse>::new()
         .given_no_history()
         .when(command)
@@ -188,48 +203,53 @@ fn a_login_may_repeat_its_own_origin() {
 
 #[test]
 fn a_login_use_naming_another_origin_is_refused() {
-    let a = attempt(1);
     let login = item(1);
     for other in [
         "https://evil.example.com",
         "https://login.example.com:8443",
         "http://localhost:3000",
     ] {
-        let mut command = request(&a, &login, ItemKind::Login, active_login(&login));
-        command.origin = Some(origin(other));
-        TestCase::<RequestVaultItemUse>::new()
-            .given_no_history()
-            .when(command)
-            .then_error(RequestVaultItemUseError::OriginMismatch { origin: origin(other) });
+        let evidence = use_evidence(&login, ItemKind::Login, active_login(&login));
+        assert_eq!(
+            RequestVaultItemUse::new(attempt(1), evidence, session(), None, Some(origin(other)), false),
+            Err(RequestVaultItemUseError::OriginMismatch { origin: origin(other) })
+        );
     }
 }
 
 #[test]
 fn a_use_that_fills_no_page_refuses_an_origin() {
-    let a = attempt(1);
     let env = item(2);
-    let mut command = request(
-        &a,
-        &env,
-        ItemKind::EnvironmentSecret,
-        active_env(&env, "OPENAI_API_KEY"),
+    let evidence = use_evidence(&env, ItemKind::EnvironmentSecret, active_env(&env, "OPENAI_API_KEY"));
+    assert_eq!(
+        RequestVaultItemUse::new(
+            attempt(1),
+            evidence,
+            session(),
+            None,
+            Some(origin("https://shop.example.com")),
+            false
+        ),
+        Err(RequestVaultItemUseError::OriginNotApplicable {
+            use_kind: "environment_bind"
+        })
     );
-    command.origin = Some(origin("https://shop.example.com"));
-    TestCase::<RequestVaultItemUse>::new()
-        .given_no_history()
-        .when(command)
-        .then_error(RequestVaultItemUseError::OriginNotApplicable {
-            use_kind: "environment_bind",
-        });
 }
 
 #[test]
 fn a_contact_fill_that_asks_to_submit_records_it_on_the_event() {
     let a = attempt(1);
     let contact = item(4);
-    let mut command = request(&a, &contact, ItemKind::Contact, active_contact(&contact));
-    command.origin = Some(origin("https://shop.example.com"));
-    command.submit = true;
+    let evidence = use_evidence(&contact, ItemKind::Contact, active_contact(&contact));
+    let command = RequestVaultItemUse::new(
+        a.clone(),
+        evidence,
+        session(),
+        None,
+        Some(origin("https://shop.example.com")),
+        true,
+    )
+    .unwrap();
     TestCase::<RequestVaultItemUse>::new()
         .given_no_history()
         .when(command)
@@ -240,8 +260,16 @@ fn a_contact_fill_that_asks_to_submit_records_it_on_the_event() {
 fn a_contact_fill_does_not_submit_unless_the_request_says_so() {
     let a = attempt(1);
     let contact = item(4);
-    let mut command = request(&a, &contact, ItemKind::Contact, active_contact(&contact));
-    command.origin = Some(origin("https://shop.example.com"));
+    let evidence = use_evidence(&contact, ItemKind::Contact, active_contact(&contact));
+    let command = RequestVaultItemUse::new(
+        a.clone(),
+        evidence,
+        session(),
+        None,
+        Some(origin("https://shop.example.com")),
+        false,
+    )
+    .unwrap();
     TestCase::<RequestVaultItemUse>::new()
         .given_no_history()
         .when(command)
@@ -255,30 +283,23 @@ fn a_contact_fill_does_not_submit_unless_the_request_says_so() {
 
 #[test]
 fn a_use_that_fills_no_contact_form_refuses_to_submit() {
-    let a = attempt(1);
     let login = item(1);
-    let mut command = request(&a, &login, ItemKind::Login, active_login(&login));
-    command.submit = true;
-    TestCase::<RequestVaultItemUse>::new()
-        .given_no_history()
-        .when(command)
-        .then_error(RequestVaultItemUseError::SubmitNotApplicable {
-            use_kind: "login_sign_in",
-        });
     let env = item(2);
-    let mut command = request(
-        &a,
-        &env,
-        ItemKind::EnvironmentSecret,
-        active_env(&env, "OPENAI_API_KEY"),
-    );
-    command.submit = true;
-    TestCase::<RequestVaultItemUse>::new()
-        .given_no_history()
-        .when(command)
-        .then_error(RequestVaultItemUseError::SubmitNotApplicable {
-            use_kind: "environment_bind",
-        });
+    for (evidence, use_kind) in [
+        (
+            use_evidence(&login, ItemKind::Login, active_login(&login)),
+            "login_sign_in",
+        ),
+        (
+            use_evidence(&env, ItemKind::EnvironmentSecret, active_env(&env, "OPENAI_API_KEY")),
+            "environment_bind",
+        ),
+    ] {
+        assert_eq!(
+            RequestVaultItemUse::new(attempt(1), evidence, session(), None, None, true),
+            Err(RequestVaultItemUseError::SubmitNotApplicable { use_kind })
+        );
+    }
 }
 
 #[test]
@@ -410,17 +431,11 @@ fn sign_in_succeeds_or_fails() {
     let id = item(1);
     TestCase::<CompleteLoginSignIn>::new()
         .given([started(&a, &id, UseKind::LoginSignIn)])
-        .when(CompleteLoginSignIn {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Succeeded(website()),
-        })
+        .when(CompleteLoginSignIn::new(a.clone(), UseOutcome::Succeeded(website())).unwrap())
         .then([signed_in(&a, &id)]);
     TestCase::<CompleteLoginSignIn>::new()
         .given([started(&a, &id, UseKind::LoginSignIn)])
-        .when(CompleteLoginSignIn {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Failed(UseFailureReason::CredentialsRejected),
-        })
+        .when(CompleteLoginSignIn::new(a.clone(), UseOutcome::Failed(UseFailureReason::CredentialsRejected)).unwrap())
         .then([sign_in_failed(&a, &id, UseFailureReason::CredentialsRejected)]);
 }
 
@@ -430,20 +445,23 @@ fn environment_secret_binds_or_fails() {
     let id = item(2);
     TestCase::<CompleteEnvironmentSecretBind>::new()
         .given([started(&a, &id, UseKind::EnvironmentBind)])
-        .when(CompleteEnvironmentSecretBind {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Succeeded(EnvironmentBinding {
-                variable_name: VariableName::parse("OPENAI_API_KEY").unwrap(),
-                lease_id: LeaseId::parse("lease-1").unwrap(),
-            }),
-        })
+        .when(
+            CompleteEnvironmentSecretBind::new(
+                a.clone(),
+                UseOutcome::Succeeded(EnvironmentBinding {
+                    variable_name: VariableName::parse("OPENAI_API_KEY").unwrap(),
+                    lease_id: LeaseId::parse("lease-1").unwrap(),
+                }),
+            )
+            .unwrap(),
+        )
         .then([bound(&a, &id)]);
     TestCase::<CompleteEnvironmentSecretBind>::new()
         .given([started(&a, &id, UseKind::EnvironmentBind)])
-        .when(CompleteEnvironmentSecretBind {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Failed(UseFailureReason::LeaseUnavailable),
-        })
+        .when(
+            CompleteEnvironmentSecretBind::new(a.clone(), UseOutcome::Failed(UseFailureReason::LeaseUnavailable))
+                .unwrap(),
+        )
         .then([bind_failed(&a, &id, UseFailureReason::LeaseUnavailable)]);
 }
 
@@ -453,17 +471,11 @@ fn contact_is_filled_or_fails() {
     let id = item(4);
     TestCase::<CompleteContactFill>::new()
         .given([started(&a, &id, UseKind::ContactFill)])
-        .when(CompleteContactFill {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Succeeded(()),
-        })
+        .when(CompleteContactFill::new(a.clone(), UseOutcome::Succeeded(())).unwrap())
         .then([filled(&a, &id)]);
     TestCase::<CompleteContactFill>::new()
         .given([started(&a, &id, UseKind::ContactFill)])
-        .when(CompleteContactFill {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Failed(UseFailureReason::FillIncomplete),
-        })
+        .when(CompleteContactFill::new(a.clone(), UseOutcome::Failed(UseFailureReason::FillIncomplete)).unwrap())
         .then([fill_failed(&a, &id, UseFailureReason::FillIncomplete)]);
 }
 
@@ -473,20 +485,20 @@ fn card_is_charged_or_declined() {
     let id = item(3);
     TestCase::<CompletePaymentCardCharge>::new()
         .given([started(&a, &id, UseKind::CardCharge)])
-        .when(CompletePaymentCardCharge {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Succeeded(CardCharge {
-                charge_ref: ProcessorChargeRef::parse("charge-1").unwrap(),
-                amount: usd(2500),
-            }),
-        })
+        .when(
+            CompletePaymentCardCharge::new(
+                a.clone(),
+                UseOutcome::Succeeded(CardCharge {
+                    charge_ref: ProcessorChargeRef::parse("charge-1").unwrap(),
+                    amount: usd(2500),
+                }),
+            )
+            .unwrap(),
+        )
         .then([charged(&a, &id)]);
     TestCase::<CompletePaymentCardCharge>::new()
         .given([started(&a, &id, UseKind::CardCharge)])
-        .when(CompletePaymentCardCharge {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Failed(UseFailureReason::CardDeclined),
-        })
+        .when(CompletePaymentCardCharge::new(a.clone(), UseOutcome::Failed(UseFailureReason::CardDeclined)).unwrap())
         .then([charge_failed(&a, &id, UseFailureReason::CardDeclined)]);
 }
 
@@ -497,28 +509,20 @@ fn a_processor_may_report_that_the_world_moved_on() {
     for reason in [UseFailureReason::ItemUnavailable, UseFailureReason::GrantRevoked] {
         TestCase::<CompleteLoginSignIn>::new()
             .given([started(&a, &id, UseKind::LoginSignIn)])
-            .when(CompleteLoginSignIn {
-                attempt_id: a.clone(),
-                outcome: UseOutcome::Failed(reason),
-            })
+            .when(CompleteLoginSignIn::new(a.clone(), UseOutcome::Failed(reason)).unwrap())
             .then([sign_in_failed(&a, &id, reason)]);
     }
 }
 
 #[test]
 fn reject_a_reason_that_does_not_fit_the_use() {
-    let a = attempt(1);
-    let id = item(1);
-    TestCase::<CompleteLoginSignIn>::new()
-        .given([started(&a, &id, UseKind::LoginSignIn)])
-        .when(CompleteLoginSignIn {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Failed(UseFailureReason::CardDeclined),
-        })
-        .then_error(CompleteUseError::ReasonNotApplicable {
+    assert_eq!(
+        CompleteLoginSignIn::new(attempt(1), UseOutcome::Failed(UseFailureReason::CardDeclined)),
+        Err(CompleteUseError::ReasonNotApplicable {
             reason: "card_declined",
             use_kind: "login_sign_in",
-        });
+        })
+    );
 }
 
 #[test]
@@ -527,27 +531,15 @@ fn reject_a_second_outcome() {
     let id = item(1);
     TestCase::<CompleteLoginSignIn>::new()
         .given([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)])
-        .when(CompleteLoginSignIn {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Failed(UseFailureReason::SiteUnreachable),
-        })
-        .then_error(CompleteUseError::AlreadyCompleted {
-            attempt_id: a.clone(),
-            status: "succeeded",
-        });
+        .when(CompleteLoginSignIn::new(a.clone(), UseOutcome::Failed(UseFailureReason::SiteUnreachable)).unwrap())
+        .then_terminal(VaultUseAttemptTerminalReason::Succeeded);
     TestCase::<CompleteLoginSignIn>::new()
         .given([
             started(&a, &id, UseKind::LoginSignIn),
             sign_in_failed(&a, &id, UseFailureReason::SiteUnreachable),
         ])
-        .when(CompleteLoginSignIn {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Succeeded(website()),
-        })
-        .then_error(CompleteUseError::AlreadyCompleted {
-            attempt_id: a.clone(),
-            status: "failed",
-        });
+        .when(CompleteLoginSignIn::new(a.clone(), UseOutcome::Succeeded(website())).unwrap())
+        .then_terminal(VaultUseAttemptTerminalReason::Failed);
 }
 
 #[test]
@@ -555,10 +547,7 @@ fn reject_an_outcome_for_an_attempt_never_started() {
     let a = attempt(1);
     TestCase::<CompleteLoginSignIn>::new()
         .given_no_history()
-        .when(CompleteLoginSignIn {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Succeeded(website()),
-        })
+        .when(CompleteLoginSignIn::new(a.clone(), UseOutcome::Succeeded(website())).unwrap())
         .then_error(CompleteUseError::NotFound { attempt_id: a.clone() });
 }
 
@@ -568,10 +557,7 @@ fn reject_an_outcome_of_the_wrong_kind() {
     let id = item(1);
     TestCase::<CompleteContactFill>::new()
         .given([started(&a, &id, UseKind::LoginSignIn)])
-        .when(CompleteContactFill {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Succeeded(()),
-        })
+        .when(CompleteContactFill::new(a.clone(), UseOutcome::Succeeded(())).unwrap())
         .then_error(CompleteUseError::WrongUseKind {
             attempt_id: a.clone(),
             expected: "contact_fill",
@@ -585,6 +571,7 @@ fn attempt_state_tracks_status() {
     let id = item(1);
     let started_state: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn)]);
     assert_eq!(started_state.status(), Some(AttemptStatus::Started));
+    assert!(trogon_decider_testing::terminal_reason(&started_state).is_none());
     assert_eq!(started_state.attempt_id(), Some(a.clone()));
     assert_eq!(started_state.item_id(), Some(id.clone()));
     assert_eq!(started_state.agent_id(), Some(agent()));
@@ -593,13 +580,35 @@ fn attempt_state_tracks_status() {
     assert_eq!(started_state.grant_id(), Some(grant(&id, UseKind::LoginSignIn)));
     let done: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)]);
     assert_eq!(done.status(), Some(AttemptStatus::Succeeded));
+    assert_eq!(
+        trogon_decider_testing::terminal_reason(&done),
+        Some(VaultUseAttemptTerminalReason::Succeeded)
+    );
     let failed: AttemptState = fold([
         started(&a, &id, UseKind::LoginSignIn),
         sign_in_failed(&a, &id, UseFailureReason::SiteUnreachable),
     ]);
     assert_eq!(failed.status(), Some(AttemptStatus::Failed));
+    assert_eq!(
+        trogon_decider_testing::terminal_reason(&failed),
+        Some(VaultUseAttemptTerminalReason::Failed)
+    );
     assert!(event_attempt_id(&signed_in(&a, &id)).is_some());
     assert!(event_attempt_id(&v1alpha1::VaultUseAttemptEvent::default()).is_none());
+}
+
+#[test]
+fn an_attempt_keeps_the_grant_id_recorded_at_start() {
+    let recorded = crate::domain::GrantId::parse("grt_70c0acd6-8c74-52f7-865b-da0cb9a70027").unwrap();
+    let mut event = started(&attempt(1), &item(1), UseKind::LoginSignIn);
+    let Some(trogonai_agent_vault_proto::VaultUseAttemptEventCase::VaultUseAttemptStarted(started)) = &mut event.event
+    else {
+        panic!("expected VaultUseAttemptStarted");
+    };
+    started.grant_id = recorded.to_proto().into();
+    let state = AttemptState::default().evolve(&event).unwrap();
+    assert_eq!(state.grant_id(), Some(recorded));
+    assert_eq!(AttemptState::try_from(state.as_ref().clone()), Ok(state));
 }
 
 #[test]
@@ -673,14 +682,6 @@ fn attempt_reason_codes_are_stable() {
     assert_eq!(
         CompleteUseError::NotFound { attempt_id: a.clone() }.reason_code(),
         "ATTEMPT_NOT_FOUND"
-    );
-    assert_eq!(
-        CompleteUseError::AlreadyCompleted {
-            attempt_id: a.clone(),
-            status: "x"
-        }
-        .reason_code(),
-        "ATTEMPT_ALREADY_COMPLETED"
     );
     assert_eq!(
         CompleteUseError::WrongUseKind {
@@ -788,10 +789,7 @@ fn reject_claiming_an_attempt_that_has_an_outcome_or_no_stream() {
     TestCase::<ClaimVaultUseAttempt>::new()
         .given([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)])
         .when(claim(&a, "worker-a", 0))
-        .then_error(ClaimVaultUseAttemptError::AlreadyCompleted {
-            attempt_id: a.clone(),
-            status: "succeeded",
-        });
+        .then_terminal(VaultUseAttemptTerminalReason::Succeeded);
     TestCase::<ClaimVaultUseAttempt>::new()
         .given_no_history()
         .when(claim(&a, "worker-a", 0))
@@ -813,10 +811,7 @@ fn a_claimed_attempt_still_completes_once() {
             started(&a, &id, UseKind::LoginSignIn),
             dispatched(&a, &id, "worker-a", 1),
         ])
-        .when(CompleteLoginSignIn {
-            attempt_id: a.clone(),
-            outcome: UseOutcome::Succeeded(website()),
-        })
+        .when(CompleteLoginSignIn::new(a.clone(), UseOutcome::Succeeded(website())).unwrap())
         .then([signed_in(&a, &id)]);
 }
 
@@ -843,4 +838,49 @@ fn evolve_refuses_a_claim_out_of_order_or_after_an_outcome() {
         done.evolve(&dispatched(&a, &id, "worker-a", 1)).unwrap_err(),
         EvolveError::AlreadyCompleted
     );
+}
+
+#[test]
+fn restoration_rejects_missing_status_instead_of_readmitting_a_completed_attempt() {
+    let a = attempt(1);
+    let id = item(1);
+    let completed: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)]);
+    let mut snapshot = completed.as_ref().clone();
+    assert_eq!(AttemptState::try_from(snapshot.clone()), Ok(completed));
+    snapshot.status = None;
+    assert_eq!(
+        AttemptState::try_from(snapshot),
+        Err(crate::StateInvariantError("status"))
+    );
+}
+
+#[test]
+fn replay_rejects_a_dispatch_for_another_item() {
+    let a = attempt(1);
+    let state: AttemptState = fold([started(&a, &item(1), UseKind::LoginSignIn)]);
+    assert_eq!(
+        state.evolve(&dispatched(&a, &item(2), "worker", 1)),
+        Err(EvolveError::InvalidState(crate::StateInvariantError("item_id")))
+    );
+}
+
+#[test]
+fn exhausted_claims_cannot_wrap_to_zero() {
+    let a = attempt(1);
+    let id = item(1);
+    let state: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), dispatched(&a, &id, "worker", 1)]);
+    let mut snapshot = state.as_ref().clone();
+    snapshot.claim_number = Some(u32::MAX);
+    let restored = AttemptState::try_from(snapshot).unwrap();
+    assert_eq!(
+        restored.clone().evolve(&dispatched(&a, &id, "worker", 0)),
+        Err(EvolveError::ClaimOutOfOrder {
+            current: u32::MAX,
+            got: 0
+        })
+    );
+    TestCase::<ClaimVaultUseAttempt>::new()
+        .given_state(restored)
+        .when(claim(&a, "worker", u32::MAX))
+        .then_error(ClaimVaultUseAttemptError::ClaimsExhausted { attempt_id: a });
 }

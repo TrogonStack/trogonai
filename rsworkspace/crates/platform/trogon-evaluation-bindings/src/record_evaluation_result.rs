@@ -1,8 +1,8 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_evaluation_proto::bindings::v1alpha1 as v1;
 
 use crate::constants::MAX_FINDINGS;
-use crate::error::{CommandInvalidError, EvaluationBindingDecideError};
+use crate::error::{CommandInvalidError, EvaluationBindingDecideError, RecordEvaluationResultInputError};
 use crate::facts::{FindingEvidence, WithheldVocabularyScreen};
 use crate::state::{BindingStatus, EvaluationBindingState};
 use crate::surface::finding_inside_surface;
@@ -12,14 +12,15 @@ use crate::surface::finding_inside_surface;
 /// `evidence` is the proven input the findings are judged against; see [`FindingEvidence`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordEvaluationResult {
-    binding_id: String,
     result: v1::RecordEvaluationResult,
-    evidence: FindingEvidence,
 }
 
 impl RecordEvaluationResult {
-    pub fn new(command: v1::RecordEvaluationResult, evidence: FindingEvidence) -> Result<Self, CommandInvalidError> {
-        let invalid = |field| CommandInvalidError { field };
+    pub fn new(
+        command: v1::RecordEvaluationResult,
+        evidence: &FindingEvidence,
+    ) -> Result<Self, RecordEvaluationResultInputError> {
+        let invalid = |field| RecordEvaluationResultInputError::Invalid(CommandInvalidError { field });
         if command
             .evaluation_result_id
             .as_option()
@@ -27,13 +28,9 @@ impl RecordEvaluationResult {
         {
             return Err(invalid("evaluation_result_id"));
         }
-        let binding_id = command
-            .binding_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| invalid("binding_id"))?
-            .to_string();
+        if command.binding_id.as_option().is_none_or(|id| id.value.is_empty()) {
+            return Err(invalid("binding_id"));
+        }
         if command.evaluated_ref.as_option().is_none() {
             return Err(invalid("evaluated_ref"));
         }
@@ -54,22 +51,27 @@ impl RecordEvaluationResult {
             return Err(invalid("findings.target"));
         }
 
-        Ok(Self {
-            binding_id,
-            result: command,
-            evidence,
-        })
+        // Surface first, then vocabulary: neither refusal says which finding or term tripped it.
+        if command
+            .findings
+            .iter()
+            .any(|finding| !finding_inside_surface(finding, &evidence.editable_surface))
+        {
+            return Err(RecordEvaluationResultInputError::FindingOutsideEditableSurface);
+        }
+        if !command.findings.is_empty() && evidence.withheld_vocabulary == WithheldVocabularyScreen::Matched {
+            return Err(RecordEvaluationResultInputError::FindingMatchesWithheldVocabulary);
+        }
+
+        Ok(Self { result: command })
     }
 
     pub fn binding_id(&self) -> &str {
-        &self.binding_id
+        &self.result.binding_id.value
     }
 
     fn result_id(&self) -> &str {
-        self.result
-            .evaluation_result_id
-            .as_option()
-            .map_or("", |id| id.value.as_str())
+        &self.result.evaluation_result_id.value
     }
 }
 
@@ -82,31 +84,16 @@ impl Decider for RecordEvaluationResult {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        &self.binding_id
+        self.binding_id()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if !matches!(state.status, BindingStatus::Bound(_)) {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        if matches!(state.status(), BindingStatus::Missing) {
             return Err(EvaluationBindingDecideError::NotFound);
         }
-        if state.recorded_results.contains(command.result_id()) {
+        if state.recorded_results().contains(command.result_id()) {
             return Err(EvaluationBindingDecideError::ResultAlreadyRecorded);
         }
-        // Surface first, then vocabulary: neither refusal says which finding or term tripped it.
-        if command
-            .result
-            .findings
-            .iter()
-            .any(|finding| !finding_inside_surface(finding, &command.evidence.editable_surface))
-        {
-            return Err(EvaluationBindingDecideError::FindingOutsideEditableSurface);
-        }
-        if !command.result.findings.is_empty()
-            && command.evidence.withheld_vocabulary == WithheldVocabularyScreen::Matched
-        {
-            return Err(EvaluationBindingDecideError::FindingMatchesWithheldVocabulary);
-        }
-
         let result = &command.result;
         Ok(Decision::event(v1::EvaluationBindingEvent {
             event: Some(

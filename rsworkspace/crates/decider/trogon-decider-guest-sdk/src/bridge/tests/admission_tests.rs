@@ -109,7 +109,7 @@ fn admitted_command_preserves_its_identifier() {
 #[test]
 fn unrecognized_history_does_not_change_existing_state() {
     let state = FixtureState::Funded { amount: 42 };
-    let replayed = evolve_one::<OpenAndFund, WireError, _>(
+    let replayed = evolve_one::<OpenAndFund, _>(
         state,
         WireEvent {
             type_url: "future.event".to_string(),
@@ -123,7 +123,7 @@ fn unrecognized_history_does_not_change_existing_state() {
 
 #[test]
 fn malformed_known_history_is_a_decode_failure() {
-    let error = evolve_one::<OpenAndFund, WireError, _>(
+    let error = evolve_one::<OpenAndFund, _>(
         FixtureState::Opened,
         WireEvent {
             type_url: "fixture.funded".to_string(),
@@ -132,7 +132,8 @@ fn malformed_known_history_is_a_decode_failure() {
     )
     .unwrap_err();
 
-    assert_eq!(error.code, "decode-failed");
+    assert!(matches!(error, ReplayError::DecodeFailed(_)));
+    let error = error.diagnostic();
     assert_eq!(error.message, "failed to decode event: fixture codec error");
     assert_eq!(
         error.details,
@@ -142,7 +143,7 @@ fn malformed_known_history_is_a_decode_failure() {
 
 #[test]
 fn valid_history_in_an_invalid_state_is_an_evolve_failure() {
-    let error = evolve_one::<OpenAndFund, WireError, _>(
+    let error = evolve_one::<OpenAndFund, _>(
         FixtureState::New,
         WireEvent {
             type_url: "fixture.funded".to_string(),
@@ -151,7 +152,8 @@ fn valid_history_in_an_invalid_state_is_an_evolve_failure() {
     )
     .unwrap_err();
 
-    assert_eq!(error.code, "evolve-failed");
+    assert!(matches!(error, ReplayError::InvalidTransition(_)));
+    let error = error.diagnostic();
     assert_eq!(
         error.message,
         "failed to evolve state: invalid fixture event for current state"

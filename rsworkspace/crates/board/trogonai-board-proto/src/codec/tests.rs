@@ -1,7 +1,7 @@
 use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot};
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType, StreamPosition,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
+    SnapshotType, StreamPosition,
 };
 
 use super::*;
@@ -9,7 +9,6 @@ use super::*;
 fn decode(event_type: &str, payload: &[u8]) -> v1::BoardEvent {
     <v1::BoardEvent as EventDecode>::decode(EventData::new(event_type, payload))
         .unwrap()
-        .into_decoded()
         .unwrap()
 }
 
@@ -82,7 +81,7 @@ fn event_codec_rejects_missing_case() {
 fn event_decode_skips_unknown_type() {
     assert!(matches!(
         <v1::BoardEvent as EventDecode>::decode(EventData::new("trogonai.board.board.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

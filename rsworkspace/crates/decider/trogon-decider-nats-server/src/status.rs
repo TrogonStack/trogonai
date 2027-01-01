@@ -116,12 +116,16 @@ pub fn query_faulted(class: FaultClass, error: &dyn StdError) -> Status {
 
 /// Builds the `faulted` arm's status for a guest fault, whose chain crossed the
 /// WIT boundary as pairs rather than as a live `#[source]` chain.
-pub fn guest_faulted(message: String, chain: &[(String, String)]) -> Status {
+pub fn guest_faulted(message: String, guest_code: &str, chain: &[(String, String)]) -> Status {
     status(
         FaultClass::Guest.code(),
         message,
         [
-            Some(error_info(FaultClass::Guest.reason(), DECIDER_ERROR_DOMAIN)),
+            Some(pack_detail(&ErrorInfo {
+                reason: FaultClass::Guest.reason().to_owned(),
+                domain: DECIDER_ERROR_DOMAIN.to_owned(),
+                metadata: [("guestCode".to_owned(), guest_code.to_owned())].into_iter().collect(),
+            })),
             debug_info(flatten_pairs(chain)),
         ],
     )

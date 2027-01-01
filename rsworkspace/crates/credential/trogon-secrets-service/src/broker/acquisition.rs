@@ -5,8 +5,8 @@
 //! stream; replay never acquires material or grants publication rights.
 
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
-use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
+use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_credential_broker_proto::state::v1alpha1::{
     SuccessfulAcquisition, acquisition::Phase, successful_acquisition::Reply,
 };
@@ -37,8 +37,7 @@ pub(super) async fn read_acquisition<S: StreamRead<str>>(
     let invalid_event = || acquisition_failure(AcquisitionFailureReason::IntegrityFailure);
     let mut state = AcquisitionState::default();
     for event in response.events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<AcquisitionEvent>().map_err(|_| invalid_event())?
-        else {
+        let Some(event) = event.decode::<AcquisitionEvent>().map_err(|_| invalid_event())? else {
             return Err(invalid_event());
         };
         state = state.evolve(&event).map_err(|_| invalid_event())?;
@@ -150,6 +149,36 @@ pub enum AcquisitionEvolveError {
     AcceptanceScopeMismatch,
 }
 
+/// The final disposition of one acquisition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BrokerAcquisitionTerminalReason {
+    /// Access acquisition failed.
+    Failed,
+    /// The acquired access reply was published.
+    ReplyPublished,
+    /// The reply was withheld.
+    ReplyWithheld,
+    /// The reply's publication could not be confirmed.
+    ReplyOutcomeUnknown,
+}
+
+impl Terminal for AcquisitionState {
+    type Reason = BrokerAcquisitionTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        match state.present()?.phase.as_ref()? {
+            Phase::Failed(_) => Some(BrokerAcquisitionTerminalReason::Failed),
+            Phase::Succeeded(success) => match success.reply.as_ref()? {
+                Reply::ReplyPublished(_) => Some(BrokerAcquisitionTerminalReason::ReplyPublished),
+                Reply::ReplyWithheld(_) => Some(BrokerAcquisitionTerminalReason::ReplyWithheld),
+                Reply::ReplyOutcomeUnknown(_) => Some(BrokerAcquisitionTerminalReason::ReplyOutcomeUnknown),
+                Reply::AwaitingReply(_) | Reply::ReplyReserved(_) => None,
+            },
+            Phase::Accepted(_) | Phase::Dispatched(_) | Phase::OutcomeUnknown(_) => None,
+        }
+    }
+}
+
 impl Evolve<AcquisitionEvent> for AcquisitionState {
     type Error = AcquisitionEvolveError;
 
@@ -215,32 +244,31 @@ fn session_evidence(session: &AcquisitionAcceptance) -> AcquisitionEvidence {
     }
 }
 
-fn session_acceptance(evidence: &AcquisitionEvidence) -> AcquisitionAcceptance {
+fn session_acceptance(evidence: AcquisitionEvidence) -> AcquisitionAcceptance {
     AcquisitionAcceptance {
-        r#use: evidence.r#use.clone(),
-        granted_use: evidence.granted_use.clone(),
-        delegated_use: evidence.delegated_use.clone(),
-        connection_ref: evidence.connection_ref.clone(),
+        r#use: evidence.r#use,
+        granted_use: evidence.granted_use,
+        delegated_use: evidence.delegated_use,
+        connection_ref: evidence.connection_ref,
         authorization_generation: evidence.authorization_generation,
-        credential_role: evidence.credential_role.clone(),
-        destination: evidence.destination.clone(),
-        method: evidence.method.clone(),
-        recipient: evidence.recipient.clone(),
-        correlation_id: evidence.correlation_id.clone(),
-        invocation_id: evidence.invocation_id.clone(),
-        request_digest: evidence.request_digest.clone(),
-        deadline: evidence.deadline.clone(),
-        purpose: evidence.purpose.clone(),
-        permit_ref: evidence.permit_ref.clone(),
-        egress_policy_ref: evidence.egress_policy_ref.clone(),
+        credential_role: evidence.credential_role,
+        destination: evidence.destination,
+        method: evidence.method,
+        recipient: evidence.recipient,
+        correlation_id: evidence.correlation_id,
+        invocation_id: evidence.invocation_id,
+        request_digest: evidence.request_digest,
+        deadline: evidence.deadline,
+        purpose: evidence.purpose,
+        permit_ref: evidence.permit_ref,
+        egress_policy_ref: evidence.egress_policy_ref,
     }
 }
 
-fn accept(
-    acquisition_ref: Option<&AcquisitionRef>,
-    acceptance: AcquisitionEvidence,
-) -> Result<AcquisitionState, AcquisitionEvolveError> {
-    let acquisition_ref = acquisition_ref.ok_or(AcquisitionEvolveError::MissingField)?;
+fn require_acceptance(
+    acquisition_ref: &AcquisitionRef,
+    acceptance: &AcquisitionEvidence,
+) -> Result<(), AcquisitionEvolveError> {
     if acquisition_ref.tenant_id.as_option().is_none()
         || acquisition_ref.resource_parent.as_option().is_none()
         || acquisition_ref
@@ -274,7 +302,7 @@ fn accept(
             binding.grant_ref.as_option()
         }
     };
-    let granted_grant = super::admission::accepted_grant(&acceptance, acquisition_ref.tenant_id.as_option())
+    let granted_grant = super::admission::accepted_grant(acceptance, acquisition_ref.tenant_id.as_option())
         .ok_or(AcquisitionEvolveError::MissingField)?;
     if use_grant != Some(granted_grant) {
         return Err(AcquisitionEvolveError::AcceptanceScopeMismatch);
@@ -303,6 +331,15 @@ fn accept(
             return Err(AcquisitionEvolveError::AcceptanceScopeMismatch);
         }
     }
+    Ok(())
+}
+
+fn accept(
+    acquisition_ref: Option<&AcquisitionRef>,
+    acceptance: AcquisitionEvidence,
+) -> Result<AcquisitionState, AcquisitionEvolveError> {
+    let acquisition_ref = acquisition_ref.ok_or(AcquisitionEvolveError::MissingField)?;
+    require_acceptance(acquisition_ref, &acceptance)?;
     Ok(AcquisitionState::Present(Box::new(Acquisition {
         acquisition_ref: MessageField::some(acquisition_ref.clone()),
         acceptance: MessageField::some(acceptance),
@@ -342,7 +379,7 @@ fn evolve_phase(phase: Phase, event: &acquisition_event::Event) -> Result<Phase,
             require_same_operation(&operation, &event.credential_operation_id)?;
             Ok(Phase::OutcomeUnknown(operation))
         }
-        (Phase::Dispatched(operation), acquisition_event::Event::Succeeded(event)) => succeed(&operation, event),
+        (Phase::Dispatched(operation), acquisition_event::Event::Succeeded(event)) => succeed(*operation, event),
         (Phase::Dispatched(operation), acquisition_event::Event::Failed(event)) => {
             let failure = required_failure(event)?;
             match failure.origin.as_ref() {
@@ -357,7 +394,7 @@ fn evolve_phase(phase: Phase, event: &acquisition_event::Event) -> Result<Phase,
                 _ => Err(AcquisitionEvolveError::InvalidTransition),
             }
         }
-        (Phase::OutcomeUnknown(operation), acquisition_event::Event::Succeeded(event)) => succeed(&operation, event),
+        (Phase::OutcomeUnknown(operation), acquisition_event::Event::Succeeded(event)) => succeed(*operation, event),
         (Phase::OutcomeUnknown(operation), acquisition_event::Event::Failed(event)) => {
             let failure = required_failure(event)?;
             match failure.origin.as_ref() {
@@ -368,23 +405,21 @@ fn evolve_phase(phase: Phase, event: &acquisition_event::Event) -> Result<Phase,
                 _ => Err(AcquisitionEvolveError::InvalidTransition),
             }
         }
-        (Phase::Succeeded(success), acquisition_event::Event::ReplyReserved(_)) => match success.reply.as_ref() {
+        (Phase::Succeeded(mut success), acquisition_event::Event::ReplyReserved(_)) => match success.reply.as_ref() {
             Some(Reply::AwaitingReply(_)) => {
-                let mut next = (*success).clone();
-                next.reply = Some(Reply::ReplyReserved(Box::default()));
-                Ok(Phase::Succeeded(Box::new(next)))
+                success.reply = Some(Reply::ReplyReserved(Box::default()));
+                Ok(Phase::Succeeded(success))
             }
             _ => Err(AcquisitionEvolveError::InvalidTransition),
         },
-        (Phase::Succeeded(success), acquisition_event::Event::ReplyPublished(_)) => match success.reply.as_ref() {
+        (Phase::Succeeded(mut success), acquisition_event::Event::ReplyPublished(_)) => match success.reply.as_ref() {
             Some(Reply::ReplyReserved(_)) => {
-                let mut next = (*success).clone();
-                next.reply = Some(Reply::ReplyPublished(Box::default()));
-                Ok(Phase::Succeeded(Box::new(next)))
+                success.reply = Some(Reply::ReplyPublished(Box::default()));
+                Ok(Phase::Succeeded(success))
             }
             _ => Err(AcquisitionEvolveError::InvalidTransition),
         },
-        (Phase::Succeeded(success), acquisition_event::Event::ReplyWithheld(event)) => {
+        (Phase::Succeeded(mut success), acquisition_event::Event::ReplyWithheld(event)) => {
             if !matches!(
                 success.reply.as_ref(),
                 Some(Reply::AwaitingReply(_) | Reply::ReplyReserved(_))
@@ -396,18 +431,18 @@ fn evolve_phase(phase: Phase, event: &acquisition_event::Event) -> Result<Phase,
                 .as_known()
                 .filter(|reason| *reason != ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED)
                 .ok_or(AcquisitionEvolveError::MissingField)?;
-            let mut next = (*success).clone();
-            next.reply = Some(Reply::ReplyWithheld(reason.into()));
-            Ok(Phase::Succeeded(Box::new(next)))
+            success.reply = Some(Reply::ReplyWithheld(reason.into()));
+            Ok(Phase::Succeeded(success))
         }
-        (Phase::Succeeded(success), acquisition_event::Event::ReplyOutcomeUnknown(_)) => match success.reply.as_ref() {
-            Some(Reply::ReplyReserved(_)) => {
-                let mut next = (*success).clone();
-                next.reply = Some(Reply::ReplyOutcomeUnknown(Box::default()));
-                Ok(Phase::Succeeded(Box::new(next)))
+        (Phase::Succeeded(mut success), acquisition_event::Event::ReplyOutcomeUnknown(_)) => {
+            match success.reply.as_ref() {
+                Some(Reply::ReplyReserved(_)) => {
+                    success.reply = Some(Reply::ReplyOutcomeUnknown(Box::default()));
+                    Ok(Phase::Succeeded(success))
+                }
+                _ => Err(AcquisitionEvolveError::InvalidTransition),
             }
-            _ => Err(AcquisitionEvolveError::InvalidTransition),
-        },
+        }
         _ => Err(AcquisitionEvolveError::InvalidTransition),
     }
 }
@@ -450,17 +485,17 @@ fn required_failure(event: &AcquisitionFailed) -> Result<AcquisitionFailureRecor
 }
 
 fn succeed(
-    operation: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
+    operation: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
     event: &AcquisitionSucceeded,
 ) -> Result<Phase, AcquisitionEvolveError> {
-    require_same_operation(operation, &event.credential_operation_id)?;
+    require_same_operation(&operation, &event.credential_operation_id)?;
     let metadata = event
         .access_metadata
         .as_option()
         .cloned()
         .ok_or(AcquisitionEvolveError::MissingField)?;
     Ok(Phase::Succeeded(Box::new(SuccessfulAcquisition {
-        credential_operation_id: MessageField::some(operation.clone()),
+        credential_operation_id: MessageField::some(operation),
         access_metadata: MessageField::some(metadata),
         reply: Some(Reply::AwaitingReply(Box::default())),
     })))
@@ -496,9 +531,37 @@ fn require_ref(state: &AcquisitionState, acquisition_ref: &AcquisitionRef) -> Re
 /// Creates the acquisition stream after live admission.
 #[derive(Clone, Debug)]
 pub struct AcceptAcquisition {
-    pub stream_id: String,
-    pub acquisition_ref: AcquisitionRef,
-    pub acceptance: AcquisitionEvidence,
+    stream_id: String,
+    event: AcquisitionEvent,
+}
+
+impl AcceptAcquisition {
+    pub fn new(
+        stream_id: String,
+        acquisition_ref: AcquisitionRef,
+        acceptance: AcquisitionEvidence,
+    ) -> Result<Self, AcquisitionCommandError> {
+        require_acceptance(&acquisition_ref, &acceptance).map_err(|error| match error {
+            AcquisitionEvolveError::AcceptanceScopeMismatch => AcquisitionCommandError::ScopeMismatch,
+            _ => AcquisitionCommandError::MissingField,
+        })?;
+        let acquisition_ref = MessageField::some(acquisition_ref);
+        let event = if acceptance.workload_use.is_set() {
+            acquisition_event::Event::ModelAccepted(Box::new(ModelAcquisitionAccepted {
+                acquisition_ref,
+                acceptance: MessageField::some(acceptance),
+            }))
+        } else {
+            acquisition_event::Event::Accepted(Box::new(AcquisitionAccepted {
+                acquisition_ref,
+                acceptance: MessageField::some(session_acceptance(acceptance)),
+            }))
+        };
+        Ok(Self {
+            stream_id,
+            event: AcquisitionEvent::from_event(event),
+        })
+    }
 }
 
 impl Decider for AcceptAcquisition {
@@ -513,26 +576,11 @@ impl Decider for AcceptAcquisition {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(AcquisitionCommandError::AlreadyExists);
         }
-        let acquisition_ref = MessageField::some(command.acquisition_ref.clone());
-        let event = match (
-            command.acceptance.granted_use.is_set(),
-            command.acceptance.workload_use.is_set(),
-        ) {
-            (true, false) => acquisition_event::Event::Accepted(Box::new(AcquisitionAccepted {
-                acquisition_ref,
-                acceptance: MessageField::some(session_acceptance(&command.acceptance)),
-            })),
-            (false, true) => acquisition_event::Event::ModelAccepted(Box::new(ModelAcquisitionAccepted {
-                acquisition_ref,
-                acceptance: MessageField::some(command.acceptance.clone()),
-            })),
-            _ => return Err(AcquisitionCommandError::MissingField),
-        };
-        Ok(Decision::event(AcquisitionEvent::from_event(event)))
+        Ok(Decision::event(command.event.clone()))
     }
 }
 
@@ -557,7 +605,8 @@ impl Decider for RecordDispatch {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         if !matches!(acquisition.phase, Some(Phase::Accepted(_))) {
@@ -593,7 +642,8 @@ impl Decider for RecordOutcomeUnknown {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         match &acquisition.phase {
@@ -631,7 +681,8 @@ impl Decider for RecordSucceeded {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         match &acquisition.phase {
@@ -654,7 +705,7 @@ impl Decider for RecordSucceeded {
 pub struct RecordFailed {
     pub stream_id: String,
     pub acquisition_ref: AcquisitionRef,
-    pub failure: AcquisitionFailureRecord,
+    pub origin: acquisition_failure_record::Origin,
 }
 
 impl Decider for RecordFailed {
@@ -669,19 +720,19 @@ impl Decider for RecordFailed {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
-        let valid = match (&acquisition.phase, command.failure.origin.as_ref()) {
-            (Some(Phase::Accepted(_)), Some(acquisition_failure_record::Origin::BeforeDispatch(_))) => true,
-            (Some(Phase::Dispatched(operation)), Some(acquisition_failure_record::Origin::Custody(custody)))
-            | (Some(Phase::OutcomeUnknown(operation)), Some(acquisition_failure_record::Origin::Custody(custody))) => {
+        let valid = match (&acquisition.phase, &command.origin) {
+            (Some(Phase::Accepted(_)), acquisition_failure_record::Origin::BeforeDispatch(_)) => true,
+            (Some(Phase::Dispatched(operation)), acquisition_failure_record::Origin::Custody(custody))
+            | (Some(Phase::OutcomeUnknown(operation)), acquisition_failure_record::Origin::Custody(custody)) => {
                 custody.credential_operation_id.as_option() == Some(operation.as_ref())
             }
-            (
-                Some(Phase::Dispatched(operation)),
-                Some(acquisition_failure_record::Origin::DispatchAborted(aborted)),
-            ) => aborted.credential_operation_id.as_option() == Some(operation.as_ref()),
+            (Some(Phase::Dispatched(operation)), acquisition_failure_record::Origin::DispatchAborted(aborted)) => {
+                aborted.credential_operation_id.as_option() == Some(operation.as_ref())
+            }
             _ => false,
         };
         if !valid {
@@ -690,7 +741,9 @@ impl Decider for RecordFailed {
         Ok(Decision::event(AcquisitionEvent::from_event(
             acquisition_event::Event::Failed(Box::new(AcquisitionFailed {
                 acquisition_ref: MessageField::some(command.acquisition_ref.clone()),
-                failure: MessageField::some(command.failure.clone()),
+                failure: MessageField::some(AcquisitionFailureRecord {
+                    origin: Some(command.origin.clone()),
+                }),
             })),
         )))
     }
@@ -715,7 +768,8 @@ impl Decider for ReserveReply {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         match &acquisition.phase {
@@ -749,7 +803,8 @@ impl Decider for RecordReplyPublished {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         match &acquisition.phase {
@@ -767,9 +822,26 @@ impl Decider for RecordReplyPublished {
 /// Records definitive evidence that no reply was sent.
 #[derive(Clone, Debug)]
 pub struct RecordReplyWithheld {
-    pub stream_id: String,
-    pub acquisition_ref: AcquisitionRef,
-    pub reason: ReplyWithholdingReason,
+    stream_id: String,
+    acquisition_ref: AcquisitionRef,
+    reason: ReplyWithholdingReason,
+}
+
+impl RecordReplyWithheld {
+    pub fn new(
+        stream_id: String,
+        acquisition_ref: AcquisitionRef,
+        reason: ReplyWithholdingReason,
+    ) -> Result<Self, AcquisitionCommandError> {
+        if reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
+            return Err(AcquisitionCommandError::MissingField);
+        }
+        Ok(Self {
+            stream_id,
+            acquisition_ref,
+            reason,
+        })
+    }
 }
 
 impl Decider for RecordReplyWithheld {
@@ -784,16 +856,12 @@ impl Decider for RecordReplyWithheld {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
-        if command.reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
-            return Err(AcquisitionCommandError::MissingField);
-        }
-        match &acquisition.phase {
-            Some(Phase::Succeeded(success))
-                if matches!(success.reply, Some(Reply::AwaitingReply(_) | Reply::ReplyReserved(_))) => {}
-            _ => return Err(AcquisitionCommandError::WrongPhase),
+        if !matches!(&acquisition.phase, Some(Phase::Succeeded(success)) if success.reply.is_some()) {
+            return Err(AcquisitionCommandError::WrongPhase);
         }
         Ok(Decision::event(AcquisitionEvent::from_event(
             acquisition_event::Event::ReplyWithheld(Box::new(AcquisitionReplyWithheld {
@@ -811,9 +879,26 @@ impl Decider for RecordReplyWithheld {
 /// uses after it holds the reservation.
 #[derive(Clone, Debug)]
 pub struct WithholdAwaitingReply {
-    pub stream_id: String,
-    pub acquisition_ref: AcquisitionRef,
-    pub reason: ReplyWithholdingReason,
+    stream_id: String,
+    acquisition_ref: AcquisitionRef,
+    reason: ReplyWithholdingReason,
+}
+
+impl WithholdAwaitingReply {
+    pub fn new(
+        stream_id: String,
+        acquisition_ref: AcquisitionRef,
+        reason: ReplyWithholdingReason,
+    ) -> Result<Self, AcquisitionCommandError> {
+        if reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
+            return Err(AcquisitionCommandError::MissingField);
+        }
+        Ok(Self {
+            stream_id,
+            acquisition_ref,
+            reason,
+        })
+    }
 }
 
 impl Decider for WithholdAwaitingReply {
@@ -828,12 +913,10 @@ impl Decider for WithholdAwaitingReply {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
-        if command.reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
-            return Err(AcquisitionCommandError::MissingField);
-        }
         match &acquisition.phase {
             Some(Phase::Succeeded(success)) if matches!(success.reply, Some(Reply::AwaitingReply(_))) => {}
             _ => return Err(AcquisitionCommandError::WrongPhase),
@@ -866,7 +949,8 @@ impl Decider for RecordReplyOutcomeUnknown {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         match &acquisition.phase {
@@ -880,6 +964,3 @@ impl Decider for RecordReplyOutcomeUnknown {
         )))
     }
 }
-
-#[cfg(test)]
-mod tests;

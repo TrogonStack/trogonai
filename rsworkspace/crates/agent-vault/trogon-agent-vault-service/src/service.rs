@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use trogon_agent_vault_domain::attempt::RequestVaultItemUse;
+use trogon_agent_vault_domain::attempt::{RequestVaultItemUse, RequestVaultItemUseError};
 use trogon_agent_vault_domain::domain::{
     AgentId, AttemptId, CaptureRef, CardEffect, Currency, GrantId, IdempotencyKey, ItemId, ItemKind, Label, Money,
     Origin, PrincipalId, ProfileId, ProjectId, SecretRef, SecretVersion, SecretWriteFailure, SessionId, UsageHint,
@@ -17,9 +17,10 @@ use trogon_agent_vault_domain::domain::{
 use trogon_agent_vault_domain::evidence::{AdmissionEvidence, GrantEvidence, UseEvidence};
 use trogon_agent_vault_domain::grant::{GrantState, GrantVaultUse, RevokeVaultUseGrant};
 use trogon_agent_vault_domain::item::{
-    ActivateVaultItem, AddContact, AddEnvironmentSecret, AddLogin, AddPaymentCard, ClaimPaymentCardEffect,
-    CompleteVaultItemDestruction, DestroyVaultItem, DisableVaultItem, EnableVaultItem, ItemLifecycle, ItemState,
-    ReplacePaymentCard, ReplaceVaultItemSecret, ReviseVaultItemHint, SecretWrite, StoreVaultItemSecret,
+    ActivateVaultItem, AddContact, AddEnvironmentSecret, AddItemError, AddLogin, AddPaymentCard,
+    ClaimPaymentCardEffect, CompleteVaultItemDestruction, DestroyVaultItem, DisableVaultItem, EnableVaultItem,
+    ItemLifecycle, ItemState, ReplacePaymentCard, ReplaceVaultItemSecret, ReviseVaultItemHint, SecretWrite,
+    StoreVaultItemSecret,
 };
 use trogon_agent_vault_domain::vault::{
     Admission, AdmitVaultItem, CloseAgentVault, Closer, OpenAgentVault, ReleaseVaultItem, VaultState,
@@ -281,8 +282,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         crate::authorization::VaultAuthorizer: trogon_decider_runtime::CommandAuthorizer<C>,
     {
         let result = store::run(&self.0.store, command, principal, None).await?;
-        let events = result.events.into_vec();
-        self.fold(|p, at| p.apply_vault(vault_id.as_str(), &events, at))
+        self.fold(|p, at| p.apply_vault(vault_id.as_str(), result.events.as_slice(), at))
     }
 
     pub(crate) async fn run_item<C>(&self, command: &C, principal: &CommandPrincipal) -> Result<(), ServiceError>
@@ -297,8 +297,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         crate::authorization::VaultAuthorizer: trogon_decider_runtime::CommandAuthorizer<C>,
     {
         let result = store::run(&self.0.store, command, principal, None).await?;
-        let events = result.events.into_vec();
-        self.fold(|p, at| p.apply_items(&events, at))
+        self.fold(|p, at| p.apply_items(result.events.as_slice(), at))
     }
 
     /// Opens the owner's vault in `project_id` and returns its id.
@@ -403,6 +402,47 @@ impl<S: VaultStore> AgentVaultService<S> {
         }
     }
 
+    async fn reserve_item<C>(
+        &self,
+        command: Result<C, AddItemError>,
+        caller: &CommandPrincipal,
+        vault_id: &VaultId,
+        item_id: &ItemId,
+        profile: Option<(&ProfileId, Profile)>,
+    ) -> Result<(), ServiceError>
+    where
+        C: trogon_decider::Decider<
+                StreamId = ItemId,
+                State = ItemState,
+                Event = trogonai_agent_vault_proto::v1alpha1::VaultItemEvent,
+                DecideError = AddItemError,
+            > + crate::authorization::VaultCommand
+            + Sync,
+        crate::authorization::VaultAuthorizer: trogon_decider_runtime::CommandAuthorizer<C>,
+    {
+        let command = match command {
+            Ok(command) => command,
+            Err(error) => {
+                self.abandon_admission(vault_id, item_id, None).await;
+                return Err(ServiceError::refused(&error));
+            }
+        };
+        let profile_id = if let Some((profile_id, profile)) = profile {
+            if let Err(error) = self.0.ports.profiles.put(profile_id, profile).await {
+                self.abandon_admission(vault_id, item_id, None).await;
+                return Err(port_error(error));
+            }
+            Some(profile_id)
+        } else {
+            None
+        };
+        if let Err(error) = self.run_item(&command, caller).await {
+            self.abandon_admission(vault_id, item_id, profile_id).await;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub async fn add_login(&self, caller: &CommandPrincipal, input: request::AddLogin) -> Result<ItemId, ServiceError> {
         nonblank("username", &input.username)?;
         if input.password.is_empty() {
@@ -417,20 +457,9 @@ impl<S: VaultStore> AgentVaultService<S> {
             username: input.username,
             display_label: input.display_label,
         };
-        if let Err(error) = self.0.ports.profiles.put(&profile_id, profile).await {
-            self.abandon_admission(&vault_id, &item_id, None).await;
-            return Err(port_error(error));
-        }
-        let command = AddLogin {
-            evidence,
-            profile_id: profile_id.clone(),
-            websites,
-            usage_hint,
-        };
-        if let Err(error) = self.run_item(&command, caller).await {
-            self.abandon_admission(&vault_id, &item_id, Some(&profile_id)).await;
-            return Err(error);
-        }
+        let command = AddLogin::new(evidence, profile_id.clone(), websites, usage_hint);
+        self.reserve_item(command, caller, &vault_id, &item_id, Some((&profile_id, profile)))
+            .await?;
         self.store_first_secret(&vault_id, &item_id, &input.password).await?;
         Ok(item_id)
     }
@@ -454,15 +483,8 @@ impl<S: VaultStore> AgentVaultService<S> {
         let (item_id, evidence) = self
             .admit(caller, &vault_id, Admission::EnvironmentSecret(name))
             .await?;
-        let command = AddEnvironmentSecret {
-            evidence,
-            label,
-            usage_hint,
-        };
-        if let Err(error) = self.run_item(&command, caller).await {
-            self.abandon_admission(&vault_id, &item_id, None).await;
-            return Err(error);
-        }
+        let command = AddEnvironmentSecret::new(evidence, label, usage_hint);
+        self.reserve_item(command, caller, &vault_id, &item_id, None).await?;
         self.store_first_secret(&vault_id, &item_id, &input.value).await?;
         Ok(item_id)
     }
@@ -483,19 +505,9 @@ impl<S: VaultStore> AgentVaultService<S> {
             phone: input.phone,
             address: input.address,
         };
-        if let Err(error) = self.0.ports.profiles.put(&profile_id, profile).await {
-            self.abandon_admission(&vault_id, &item_id, None).await;
-            return Err(port_error(error));
-        }
-        let command = AddContact {
-            evidence,
-            profile_id: profile_id.clone(),
-            usage_hint,
-        };
-        if let Err(error) = self.run_item(&command, caller).await {
-            self.abandon_admission(&vault_id, &item_id, Some(&profile_id)).await;
-            return Err(error);
-        }
+        let command = AddContact::new(evidence, profile_id.clone(), usage_hint);
+        self.reserve_item(command, caller, &vault_id, &item_id, Some((&profile_id, profile)))
+            .await?;
         Ok(item_id)
     }
 
@@ -508,6 +520,7 @@ impl<S: VaultStore> AgentVaultService<S> {
     ) -> Result<ItemId, ServiceError> {
         let vault_id = parse_vault(&input.vault_id)?;
         let usage_hint = hint(input.usage_hint)?;
+        let capture_ref = CaptureRef::parse(input.capture_handle.as_str()).map_err(invalid)?;
         let (item_id, evidence) = self.admit(caller, &vault_id, Admission::PaymentCard).await?;
         let profile_id = ProfileId::parse(item_id.as_str()).map_err(invalid)?;
         let profile = Profile::PaymentCard {
@@ -515,27 +528,9 @@ impl<S: VaultStore> AgentVaultService<S> {
             cardholder_name: input.cardholder_name,
             billing_address: input.billing_address,
         };
-        if let Err(error) = self.0.ports.profiles.put(&profile_id, profile).await {
-            self.abandon_admission(&vault_id, &item_id, None).await;
-            return Err(port_error(error));
-        }
-        let capture_ref = match CaptureRef::parse(input.capture_handle.as_str()) {
-            Ok(capture_ref) => capture_ref,
-            Err(error) => {
-                self.abandon_admission(&vault_id, &item_id, Some(&profile_id)).await;
-                return Err(invalid(error));
-            }
-        };
-        let command = AddPaymentCard {
-            evidence,
-            profile_id: profile_id.clone(),
-            usage_hint,
-            capture_ref: Some(capture_ref),
-        };
-        if let Err(error) = self.run_item(&command, caller).await {
-            self.abandon_admission(&vault_id, &item_id, Some(&profile_id)).await;
-            return Err(error);
-        }
+        let command = AddPaymentCard::new(evidence, profile_id.clone(), Some(capture_ref), usage_hint);
+        self.reserve_item(command, caller, &vault_id, &item_id, Some((&profile_id, profile)))
+            .await?;
         Ok(item_id)
     }
 
@@ -811,11 +806,10 @@ impl<S: VaultStore> AgentVaultService<S> {
         let (vault_id, _, owner, vault, item) = self.owned_item(caller, vault_id, item_id).await?;
         let evidence = GrantEvidence::from_streams(&vault, &item, &owner).map_err(|e| ServiceError::from(&e))?;
         let use_kind = evidence.kind().use_kind();
-        let command = GrantVaultUse::new(evidence, agent, use_kind);
+        let command = GrantVaultUse::new(evidence, agent, use_kind).map_err(|error| ServiceError::refused(&error))?;
         let grant_id = command.grant_id().clone();
         let result = store::run(&self.0.store, &command, caller, None).await?;
-        let events = result.events.into_vec();
-        self.fold(|p, at| p.apply_grants(vault_id.as_str(), &events, at))?;
+        self.fold(|p, at| p.apply_grants(vault_id.as_str(), result.events.as_slice(), at))?;
         Ok(grant_id)
     }
 
@@ -845,8 +839,7 @@ impl<S: VaultStore> AgentVaultService<S> {
             ));
         }
         let result = store::run(&self.0.store, &RevokeVaultUseGrant { grant_id }, caller, None).await?;
-        let events = result.events.into_vec();
-        self.fold(|p, at| p.apply_grants(vault_id.as_str(), &events, at))
+        self.fold(|p, at| p.apply_grants(vault_id.as_str(), result.events.as_slice(), at))
     }
 
     async fn require_owner_or_administrator(
@@ -950,27 +943,21 @@ impl<S: VaultStore> AgentVaultService<S> {
         let grant = self.grant_state(&GrantId::derive(&item_id, use_kind, &agent)).await?;
         let evidence =
             UseEvidence::from_streams(&vault, &grant, &item, &agent, use_kind).map_err(|e| ServiceError::from(&e))?;
-        let charge = match (kind, amount) {
-            (ItemKind::PaymentCard, Some(amount)) => {
+        let charge = amount
+            .map(|amount| {
                 let currency = Currency::parse(amount.currency).map_err(invalid)?;
-                Some(Money::new(amount.amount_minor, currency).map_err(invalid)?)
-            }
-            (ItemKind::PaymentCard, None) => return Err(invalid("a card charge needs an amount")),
-            _ => None,
-        };
+                Money::new(amount.amount_minor, currency).map_err(invalid)
+            })
+            .transpose()?;
         let origin = scope.origin.map(Origin::parse).transpose().map_err(invalid)?;
         let attempt_id = AttemptId::from_uuid(Uuid::now_v7()).map_err(|e| ServiceError::Internal(e.to_string()))?;
-        let command = RequestVaultItemUse {
-            attempt_id: attempt_id.clone(),
-            evidence,
-            session_id: session,
-            charge,
-            origin,
-            submit: scope.submit,
-        };
+        let command = RequestVaultItemUse::new(attempt_id.clone(), evidence, session, charge, origin, scope.submit)
+            .map_err(|error| match error {
+                RequestVaultItemUseError::ChargeRequired => invalid(error),
+                _ => ServiceError::refused(&error),
+            })?;
         let result = store::run(&self.0.store, &command, caller, None).await?;
-        let events = result.events.into_vec();
-        self.fold(|p, at| p.apply_attempts(vault_id.as_str(), agent.as_str(), &events, at))?;
+        self.fold(|p, at| p.apply_attempts(vault_id.as_str(), agent.as_str(), result.events.as_slice(), at))?;
         Ok(attempt_id)
     }
 }

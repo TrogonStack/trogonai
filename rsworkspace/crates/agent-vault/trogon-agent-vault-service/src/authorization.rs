@@ -125,6 +125,6 @@ impl VaultCommand for RequestVaultItemUse {
     const ROLE: Role = Role::Agent;
 
     fn acts_as(&self) -> Option<&str> {
-        Some(self.evidence.agent_id().as_str())
+        Some(self.agent_id().as_str())
     }
 }

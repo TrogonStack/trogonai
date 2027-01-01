@@ -18,11 +18,11 @@ const BUCKET: &str = "PUBLISH_GATE_TEST";
 const MODULE_REFERENCE: &str = "scheduler.schedules@0.1.0";
 
 fn schedules_wasm() -> Vec<u8> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/components/decider/trogon_schedules_decider.wasm");
     std::fs::read(&path).unwrap_or_else(|error| {
         panic!(
-            "build trogon_schedules_decider.wasm for wasm32-unknown-unknown first (expected {}): {error}",
+            "run `mise run artifacts:wasm-components` to build trogon_schedules_decider.wasm (expected {}): {error}",
             path.display()
         )
     })

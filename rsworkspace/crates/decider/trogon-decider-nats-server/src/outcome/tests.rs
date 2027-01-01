@@ -1,8 +1,9 @@
 use trogon_decider_nats::JetStreamStoreError;
 use trogon_decider_runtime::{
     AdmissionLimit, AuthorizationDeniedError, EventId, Headers, OverloadedError, PreconditionConflictError,
-    RevisionAheadOfStream, SnapshotAheadOfStream, StreamPosition, StreamWritePrecondition, UnauthorizedError,
+    RevisionAheadOfStream, SnapshotAheadOfStreamError, StreamWritePrecondition, UnauthorizedError,
 };
+use trogon_decider_wasm_runtime::{ErrorDetails, EvolveError, SnapshotRestoreError};
 use trogonai_base_proto::google::rpc::{Code, DebugInfo, ErrorInfo};
 use uuid::Uuid;
 
@@ -23,13 +24,6 @@ fn module() -> ModuleName {
 
 fn position(value: u64) -> StreamPosition {
     StreamPosition::try_new(value).expect("test positions are non-zero")
-}
-
-fn result(events: Vec<Event>) -> WasmExecutionResult {
-    WasmExecutionResult {
-        stream_position: position(7),
-        events,
-    }
 }
 
 /// One appended event, named the way the stream names it: a bare protobuf full
@@ -71,8 +65,8 @@ fn write_conflict() -> StoreError {
     })
 }
 
-fn guest_error() -> GuestDomainError {
-    GuestDomainError {
+fn guest_diagnostic() -> GuestCommandDiagnostic {
+    GuestCommandDiagnostic {
         code: "schedule_already_exists".to_owned(),
         message: "schedule 'nightly' already exists".to_owned(),
         details: vec![("cause.0".to_owned(), "duplicate key".to_owned())],
@@ -81,10 +75,13 @@ fn guest_error() -> GuestDomainError {
 
 #[test]
 fn a_decided_command_reports_its_position_and_its_events_in_order() {
-    let reply = CommandReply::decided(&result(vec![
-        event(1, "test.v1.Created", vec![1]),
-        event(2, "test.v1.Scheduled", vec![2]),
-    ]));
+    let reply = CommandReply::decided_batch(
+        position(7),
+        vec![
+            event(1, "test.v1.Created", vec![1]),
+            event(2, "test.v1.Scheduled", vec![2]),
+        ],
+    );
 
     let accepted = accepted(&reply);
     assert_eq!(accepted.stream_position, 7);
@@ -112,12 +109,15 @@ fn a_decided_command_reports_its_position_and_its_events_in_order() {
 
 #[test]
 fn a_decided_reply_carries_the_event_payloads() {
-    let reply = CommandReply::decided(&result(vec![event(1, "test.v1.Created", vec![7; 4096])]));
+    let payload = vec![7; 4096];
+    let buffer = payload.as_ptr();
+    let reply = CommandReply::decided_batch(position(7), vec![event(1, "test.v1.Created", payload)]);
 
     let event = accepted(&reply).events[0]
         .event
         .as_option()
         .expect("an event is always carried");
+    assert_eq!(event.value.as_ptr(), buffer);
     assert_eq!(
         event.value.as_ref(),
         vec![7u8; 4096],
@@ -131,7 +131,7 @@ fn a_decided_reply_names_each_event_by_the_id_it_was_appended_under() {
         event(1, "test.v1.Created", vec![1]),
         event(2, "test.v1.Scheduled", vec![2]),
     ];
-    let reply = CommandReply::decided(&result(appended.clone()));
+    let reply = CommandReply::decided_batch(position(7), appended.clone());
 
     let ids: Vec<&str> = accepted(&reply)
         .events
@@ -148,11 +148,10 @@ fn a_decided_reply_names_each_event_by_the_id_it_was_appended_under() {
 
 #[test]
 fn a_decided_reply_strips_nothing_but_adds_the_any_type_url_prefix() {
-    let reply = CommandReply::decided(&result(vec![event(
-        1,
-        "trogonai.scheduler.schedules.v1.ScheduleCreated",
-        vec![],
-    )]));
+    let reply = CommandReply::decided_batch(
+        position(7),
+        vec![event(1, "trogonai.scheduler.schedules.v1.ScheduleCreated", vec![])],
+    );
 
     assert_eq!(
         accepted(&reply).events[0]
@@ -168,7 +167,7 @@ fn a_decided_reply_strips_nothing_but_adds_the_any_type_url_prefix() {
 
 #[test]
 fn a_rejection_keeps_the_guest_code_message_and_details() {
-    let reply = CommandReply::rejected(&module(), &guest_error());
+    let reply = CommandReply::rejected(&module(), &guest_diagnostic());
     let status = faulted(&reply);
 
     let info = find_detail::<ErrorInfo>(status).expect("every decider status names its reason");
@@ -181,7 +180,7 @@ fn a_rejection_keeps_the_guest_code_message_and_details() {
 
 #[test]
 fn a_rejection_reports_under_the_module_rather_than_under_the_host() {
-    let reply = CommandReply::from_command_error(&module(), &TestCommandError::Rejected(guest_error()));
+    let reply = CommandReply::from_command_error(&module(), &TestCommandError::Rejected(guest_diagnostic()));
 
     assert_eq!(reply.decision(), DecisionOutcome::Rejected);
     assert_eq!(
@@ -340,6 +339,41 @@ fn a_snapshot_read_failure_is_a_storage_fault() {
 }
 
 #[test]
+fn an_invalid_snapshot_preserves_the_guest_cause_on_the_fault_channel() {
+    let error = TestCommandError::InvalidSnapshot(SnapshotRestoreError::InvalidState(ErrorDetails {
+        message: "invalid snapshot state".to_owned(),
+        details: vec![("cause.0".to_owned(), "state value is missing".to_owned())],
+    }));
+    let reply = CommandReply::from_command_error(&module(), &error);
+    assert_eq!(fault_reason(&reply), FaultClass::Guest.reason());
+    let status = faulted(&reply);
+    assert_eq!(status.code, Code::INTERNAL as i32);
+    let info = find_detail::<ErrorInfo>(status).expect("the reply carries the guest error code");
+    assert_eq!(info.metadata["guestCode"], "invalid-snapshot-state");
+    let debug = find_detail::<DebugInfo>(status).unwrap();
+    assert!(debug.stack_entries[0].contains("state value is missing"));
+}
+
+#[test]
+fn a_snapshot_and_an_event_that_fail_to_decode_report_their_own_guest_codes() {
+    let diagnostic = ErrorDetails {
+        message: "failed to decode".to_owned(),
+        details: vec![("cause.0".to_owned(), "truncated payload".to_owned())],
+    };
+    let snapshot = TestCommandError::InvalidSnapshot(SnapshotRestoreError::DecodeFailed(diagnostic.clone()));
+    let event = TestCommandError::Evolve(EvolveError::DecodeFailed(diagnostic));
+    for (error, code) in [(snapshot, "snapshot-decode-failed"), (event, "decode-failed")] {
+        let reply = CommandReply::from_command_error(&module(), &error);
+        let status = faulted(&reply);
+        let info = find_detail::<ErrorInfo>(status).unwrap();
+        assert_eq!(info.reason, FaultClass::Guest.reason());
+        assert_eq!(info.metadata["guestCode"], code);
+        let debug = find_detail::<DebugInfo>(status).unwrap();
+        assert!(debug.stack_entries[0].contains("truncated payload"));
+    }
+}
+
+#[test]
 fn a_decision_with_no_events_is_a_guest_fault() {
     let reply = CommandReply::from_command_error(&module(), &TestCommandError::EmptyDecision);
 
@@ -352,7 +386,7 @@ fn a_decision_with_no_events_is_a_guest_fault() {
 
 #[test]
 fn a_guest_fault_keeps_the_details_the_guest_attached() {
-    let reply = CommandReply::from_command_error(&module(), &TestCommandError::Faulted(guest_error()));
+    let reply = CommandReply::from_command_error(&module(), &TestCommandError::Faulted(guest_diagnostic()));
 
     assert_eq!(fault_reason(&reply), FaultClass::Guest.reason());
     let debug = find_detail::<DebugInfo>(faulted(&reply)).expect("the guest attached a chain");
@@ -367,7 +401,7 @@ fn a_guest_fault_keeps_the_details_the_guest_attached() {
 fn a_host_fault_and_a_guest_fault_are_both_internal_but_not_the_same_reason() {
     let host = CommandReply::from_command_error(
         &module(),
-        &TestCommandError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+        &TestCommandError::SnapshotAheadOfStream(SnapshotAheadOfStreamError {
             snapshot_position: position(9),
             stream_position: Some(position(4)),
         }),
@@ -386,8 +420,8 @@ fn a_host_fault_and_a_guest_fault_are_both_internal_but_not_the_same_reason() {
 /// of them rather than over the ones a reader happened to think of.
 fn every_reply_shape() -> Vec<CommandReply> {
     vec![
-        CommandReply::decided(&result(vec![event(1, "test.v1.Created", vec![1])])),
-        CommandReply::rejected(&module(), &guest_error()),
+        CommandReply::decided_batch(position(7), vec![event(1, "test.v1.Created", vec![1])]),
+        CommandReply::rejected(&module(), &guest_diagnostic()),
         CommandReply::from_command_error(
             &module(),
             &TestCommandError::Overloaded(OverloadedError::new(

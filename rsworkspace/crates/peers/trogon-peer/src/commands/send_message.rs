@@ -1,20 +1,20 @@
 use super::domain::*;
 use super::state::PeerState;
-use super::{EvolveError, MessageError, state};
+use super::{MessageError, state};
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct SendMessage {
-    pub(crate) owner: TrustedPeerOwner,
-    pub(crate) attachment: AttachmentRef,
-    pub(crate) key: IdempotencyKey,
-    pub(crate) message_id: MessageId,
-    pub(crate) recipient: PeerId,
-    pub(crate) collaboration: CollaborationRef,
-    pub(crate) content: TrustedContent,
-    pub(crate) reply_to: Option<MessageId>,
-    pub(crate) now: DateTime<Utc>,
+    owner: TrustedPeerOwner,
+    attachment: AttachmentRef,
+    key: IdempotencyKey,
+    message_id: MessageId,
+    recipient: PeerId,
+    collaboration: CollaborationRef,
+    content: TrustedContent,
+    reply_to: Option<MessageId>,
+    now: DateTime<Utc>,
 }
 impl SendMessage {
     pub fn owner(&self) -> &TrustedPeerOwner {
@@ -66,9 +66,9 @@ impl Decider for SendMessage {
     fn stream_id(&self) -> &PeerId {
         self.attachment.peer_id()
     }
-    fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, MessageError> {
+    fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
+        let state = state.into_state();
         super::heartbeat::guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
-        let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
         let mut message = trogonai_peers_proto::v1alpha1::MessageMetadata {
             message_id: Some(command.message_id.as_str().to_owned()),
             sender_peer_id: Some(command.attachment.peer_id().to_string()),
@@ -80,9 +80,8 @@ impl Decider for SendMessage {
             reply_to_message_id: command.reply_to.as_ref().map(|id| id.as_str().to_owned()),
             ..Default::default()
         };
-        let digest = super::message_rules::semantic_digest(&message)?;
+        let digest = super::message_rules::semantic_digest(&message, &command.content.semantic_fingerprint);
         for old in &state.outbox {
-            super::message_rules::outbox_entry(old)?;
             if old.idempotency_key.as_deref() == Some(command.key.as_str()) {
                 return if old.semantic_digest.as_deref() == Some(digest.as_slice()) {
                     Err(MessageError::AlreadyAccepted(Box::new(old.clone())))
@@ -91,20 +90,19 @@ impl Decider for SendMessage {
                 };
             }
         }
-        if enrollment.collaboration_ref.as_deref() != Some(command.collaboration.as_str()) {
+        if state.enrollment.collaboration_ref.as_deref() != Some(command.collaboration.as_str()) {
             return Err(MessageError::CollaborationMismatch);
         }
+        // An exact retry keeps its original acceptance time and lifetime.
+        super::command_time::message_time(command.now, "accepted_at")?;
         let expires = command
             .now
             .checked_add_signed(chrono::Duration::hours(1))
-            .ok_or(EvolveError::InvalidMessageTransition)?;
-        if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
-            return Err(EvolveError::TimestampRange { field: "accepted_at" }.into());
-        }
+            .filter(|at| state::timestamp_seconds_supported(at.timestamp()))
+            .ok_or(MessageError::TimestampRange { field: "expires_at" })?;
         message.accepted_at =
             buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&command.now));
         message.expires_at = buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&expires));
-        super::message_rules::metadata(&message)?;
         if state
             .outbox
             .iter()
@@ -122,11 +120,11 @@ impl Decider for SendMessage {
         }
         let mut recent = 0;
         for entry in &state.outbox {
-            let accepted = state::read_time(entry.message.accepted_at.as_option(), "accepted_at")?;
-            if accepted > command.now {
+            let accepted = &entry.message.accepted_at;
+            if state::compare_time(accepted, command.now).is_gt() {
                 return Err(MessageError::Guard(super::HeartbeatError::ClockRegression));
             }
-            if command.now - accepted < chrono::Duration::seconds(60) {
+            if state::compare_time(accepted, command.now - chrono::Duration::seconds(60)).is_gt() {
                 recent += 1;
             }
         }

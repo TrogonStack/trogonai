@@ -43,7 +43,7 @@ use crate::execution::AcceptanceAcknowledgement;
 use crate::execution::completion_outbox::{CompletionAuditOutbox, publish_completion};
 use crate::journal::{
     ClaimInvocation, DeciderJournal, RESTORE_FENCE_BUCKET, RecordAcceptance, RecordSendIntent, RecordTerminal,
-    RelayInvocationKey, RelayJournal, RestoreFence, TerminalOutcome, protected_relay_stream_config,
+    RelayCompletionDetails, RelayInvocationKey, RelayJournal, RestoreFence, protected_relay_stream_config,
     provision_jetstream_journal,
 };
 
@@ -230,7 +230,7 @@ fn journal_key() -> RelayInvocationKey {
 async fn completion_outbox_replays_the_durable_outcome_without_duplicating_the_audit_fact() {
     replay_completion_outbox(
         accepted_fact(),
-        TerminalOutcome::Completed {
+        RelayCompletionDetails::Completed {
             result: "upstream".to_owned(),
             response_bytes: 21,
         },
@@ -256,7 +256,7 @@ async fn completion_outbox_replays_an_mcp_tool_result_without_http_metadata() {
     };
     replay_completion_outbox(
         fact,
-        TerminalOutcome::Completed {
+        RelayCompletionDetails::Completed {
             result: "mcp_tool".to_owned(),
             response_bytes: 0,
         },
@@ -271,7 +271,7 @@ async fn completion_outbox_replays_an_mcp_tool_result_without_http_metadata() {
 async fn completion_outbox_records_input_rejection_as_not_dispatched() {
     replay_completion_outbox(
         accepted_fact(),
-        TerminalOutcome::NotSent {
+        RelayCompletionDetails::NotSent {
             reason: "INPUT_REJECTED".to_owned(),
         },
         None,
@@ -283,7 +283,7 @@ async fn completion_outbox_records_input_rejection_as_not_dispatched() {
 
 async fn replay_completion_outbox(
     acceptance: ConnectionAuditFact,
-    outcome: TerminalOutcome,
+    outcome: RelayCompletionDetails,
     status: Option<u16>,
     response_bytes: u64,
     expected_result: ConnectionUseResult,
@@ -323,7 +323,7 @@ async fn replay_completion_outbox(
         .await
         .unwrap();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7).unwrap())
         .await
         .unwrap();
     let receipt = AcceptanceAcknowledgement::from_durable_ack(
@@ -335,7 +335,7 @@ async fn replay_completion_outbox(
     )
     .unwrap();
     let input_rejected = expected_result == ConnectionUseResult::InputRejected;
-    let record = RecordAcceptance::new(key.clone(), 7, receipt);
+    let record = RecordAcceptance::new(key.clone(), 7, receipt).unwrap();
     let record = if input_rejected {
         record.with_input_rejection()
     } else {
@@ -353,7 +353,7 @@ async fn replay_completion_outbox(
     .unwrap();
     let history =
         ConnectionAuditHistory::with_correlation_proof(writer.reader(), Grants(grant_record()), correlation_proof);
-    let has_send_intent = !matches!(outcome, TerminalOutcome::NotSent { .. });
+    let has_send_intent = !matches!(outcome, RelayCompletionDetails::NotSent { .. });
     if !input_rejected {
         assert_eq!(
             history.accepted(broker_query()).await.unwrap().acknowledgement.sequence,
@@ -361,13 +361,13 @@ async fn replay_completion_outbox(
         );
         if has_send_intent {
             journal
-                .record_send_intent(RecordSendIntent::new(key.clone(), 7))
+                .record_send_intent(RecordSendIntent::new(key.clone(), 7).unwrap())
                 .await
                 .unwrap();
         }
-        let terminal = RecordTerminal::new(key.clone(), 7, outcome);
+        let terminal = RecordTerminal::new(key.clone(), 7, outcome).unwrap();
         let terminal = match status {
-            Some(status) => terminal.with_provider_status(status),
+            Some(status) => terminal.with_provider_status(status).unwrap(),
             None => terminal,
         };
         journal.record_terminal(terminal).await.unwrap();
@@ -456,13 +456,13 @@ async fn journal_with_acceptance(event_id: &str, stream: &str, sequence: u64) ->
     let journal = DeciderJournal::new(InMemoryStore::new());
     let key = journal_key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7).unwrap())
         .await
         .unwrap();
     let acknowledgement =
         AcceptanceAcknowledgement::from_durable_ack(event_id, stream, sequence, invocation(), correlation()).unwrap();
     journal
-        .record_acceptance(RecordAcceptance::new(key, 7, acknowledgement))
+        .record_acceptance(RecordAcceptance::new(key, 7, acknowledgement).unwrap())
         .await
         .unwrap();
     journal
@@ -473,7 +473,11 @@ async fn workload_acceptance_state_retains_the_exact_audit_authorization() {
     let journal = DeciderJournal::new(InMemoryStore::new());
     let key = journal_key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7).with_workload(true))
+        .claim(
+            ClaimInvocation::new(key.clone(), "binding-1", 7)
+                .unwrap()
+                .with_workload(true),
+        )
         .await
         .unwrap();
     let acknowledgement =
@@ -481,7 +485,12 @@ async fn workload_acceptance_state_retains_the_exact_audit_authorization() {
             .unwrap();
     let workload = workload_use();
     journal
-        .record_acceptance(RecordAcceptance::new(key.clone(), 7, acknowledgement).with_workload_use(workload.clone()))
+        .record_acceptance(
+            RecordAcceptance::new(key.clone(), 7, acknowledgement)
+                .unwrap()
+                .with_workload_use(workload.clone())
+                .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -495,7 +504,11 @@ async fn gateway_journal_replays_model_evidence_and_rejects_mixed_files_evidence
     let journal = DeciderJournal::new(InMemoryStore::new());
     let key = journal_key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7).with_workload(true))
+        .claim(
+            ClaimInvocation::new(key.clone(), "binding-1", 7)
+                .unwrap()
+                .with_workload(true),
+        )
         .await
         .unwrap();
     let model = ModelInferenceUse {
@@ -512,13 +525,11 @@ async fn gateway_journal_replays_model_evidence_and_rejects_mixed_files_evidence
     let acknowledgement =
         AcceptanceAcknowledgement::from_durable_ack("event-1", "CONNECTION_AUDIT", 1, invocation(), correlation())
             .unwrap();
-    let command = RecordAcceptance::new(key.clone(), 7, acknowledgement).with_model_use(model.clone());
-    assert!(
-        journal
-            .record_acceptance(command.clone().with_workload_use(workload_use()))
-            .await
-            .is_err()
-    );
+    let command = RecordAcceptance::new(key.clone(), 7, acknowledgement)
+        .unwrap()
+        .with_model_use(model.clone())
+        .unwrap();
+    assert!(command.clone().with_workload_use(workload_use()).is_err());
     journal.record_acceptance(command).await.unwrap();
     let state = journal.load(&key).await.unwrap();
     assert!(state.is_workload());

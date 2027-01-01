@@ -1,12 +1,15 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use nkeys::KeyPair;
+use trogon_decider::Evolve as _;
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadFrom, ReadStreamRequest, ReadStreamResponse,
-    StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError, ReadFrom,
+    ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    StreamWritePrecondition,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, CleanupObligationKind, ConnectionId,
@@ -17,7 +20,8 @@ use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
 use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 use trogonai_secrets_credentials_proto::v1alpha1::{
-    CredentialKind, CredentialLifecycle, CredentialPurpose, PromoteTokenBundle, StageTokenBundle, TokenBundle,
+    CredentialBundleStaged, CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialStagePromotionProtected,
+    PromoteTokenBundle, ProtectStagePromotion, StageTokenBundle, TokenBundle,
 };
 
 use super::ports::{
@@ -25,7 +29,7 @@ use super::ports::{
     StageMaterialPromotion, StageTarget, StageTerminalAttempt,
 };
 use super::service::{CloseEvidence, StageCustodyService};
-use super::state::StagedLifecycle;
+use super::state::{StagedCredentialTerminalReason, StagedLifecycle};
 use super::store::StageStore;
 use super::wire::{get_staged, resolve_failure};
 use super::{StageError, live_secret_ref_for_connection, staged_secret_ref_for_attempt};
@@ -36,6 +40,7 @@ use trogonai_secrets_exchange_proto::v1alpha1::{
 
 #[derive(Clone, Default)]
 struct TestStore {
+    reads: Arc<AtomicUsize>,
     streams: Arc<Mutex<HashMap<String, Vec<StreamEvent>>>>,
 }
 
@@ -51,6 +56,7 @@ impl StreamRead<str> for TestStore {
     type Error = TestStoreError;
 
     async fn read_stream(&self, request: ReadStreamRequest<'_, str>) -> Result<ReadStreamResponse, Self::Error> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
         let streams = self.streams.lock().unwrap_or_else(PoisonError::into_inner);
         let events = streams.get(request.stream_id).cloned().unwrap_or_default();
         let current_position = events.last().map(|event| event.stream_position);
@@ -299,6 +305,72 @@ fn fresh_service() -> StageCustodyService<TestStore, FakeAuthority, FakeMaterial
 
 fn tenant() -> String {
     KeyPair::new_account().public_key()
+}
+
+#[tokio::test]
+async fn invalid_stage_is_rejected_before_reading_the_stream() {
+    let service = fresh_service();
+    let mut invalid = stage_command();
+    invalid.bundle = MessageField::some(bundle(&staged_ref(), 2));
+
+    assert!(matches!(
+        service.stage_token_bundle(invalid).await,
+        Err(StageError::Invalid(_))
+    ));
+    let store = service.store().history().inner();
+    assert_eq!(store.reads.load(Ordering::Relaxed), 0);
+    assert!(store.streams.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
+}
+
+#[test]
+fn replay_still_rejects_a_staged_bundle_with_an_invalid_initial_version() {
+    let raw = stage_command();
+    let event = CredentialBundleStaged {
+        secret_ref: raw.secret_ref,
+        attempt_ref: raw.attempt_ref,
+        connection_id: raw.connection_id,
+        bundle: MessageField::some(bundle(&staged_ref(), 2)),
+        expires_at: raw.expires_at,
+        resource_parent: raw.resource_parent,
+    };
+    assert!(matches!(
+        super::StagedCredentialState::default().evolve(&event.into()),
+        Err(super::StageCommandError::Invalid(_))
+    ));
+}
+
+#[tokio::test]
+async fn protection_must_match_the_staged_connection_at_decision_and_replay() {
+    let service = fresh_service();
+    service.stage_token_bundle(stage_command()).await.expect("stage");
+    let snapshot = service.store().load_by_secret_ref(&staged_ref()).await.expect("load");
+    let mut different = binding(1);
+    different.connection_id = MessageField::some(ConnectionId {
+        value: "other".to_owned(),
+    });
+    let raw = ProtectStagePromotion {
+        secret_ref: MessageField::some(staged_ref()),
+        resource_parent: MessageField::some(parent()),
+        binding: MessageField::some(different),
+    };
+    let command = super::ProtectStagePromotionCommand::new(&parent(), raw.clone()).expect("well-formed binding");
+    let event = CredentialStagePromotionProtected {
+        secret_ref: raw.secret_ref,
+        resource_parent: raw.resource_parent,
+        binding: raw.binding,
+    };
+    assert!(matches!(
+        CommandExecution::new(service.store().history().inner(), &command)
+            .execute()
+            .await,
+        Err(CommandError::Decision(DecisionError::Rejected(
+            super::StageCommandError::ScopeMismatch
+        )))
+    ));
+    assert!(matches!(
+        snapshot.state.evolve(&event.into()),
+        Err(super::StageCommandError::ScopeMismatch)
+    ));
 }
 
 #[tokio::test]
@@ -677,6 +749,7 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .expect("stage snapshot");
     let staged = snapshot.present().expect("present");
     assert_eq!(staged.lifecycle, StagedLifecycle::Retired);
+    assert!(trogon_decider_testing::terminal_reason(&snapshot.state).is_none());
     assert!(
         staged
             .cleanup_debt
@@ -694,6 +767,10 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .load_by_secret_ref(&staged_ref())
         .await
         .expect("stage snapshot");
+    assert_eq!(
+        trogon_decider_testing::terminal_reason(&snapshot.state),
+        Some(StagedCredentialTerminalReason::Destroyed)
+    );
     let staged = snapshot.present().expect("promoted stage");
     assert_eq!(staged.lifecycle, StagedLifecycle::Destroyed);
     assert!(staged.cleanup_debt.is_empty());

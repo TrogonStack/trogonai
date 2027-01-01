@@ -1,10 +1,10 @@
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_base_proto::convert::timestamp_from_datetime;
 use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, ClaimCheck, FileImportId};
-use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_status};
+use super::state::{AttemptStatus, FileImportState};
 
 /// Records the stored object of an attempt. The object must lie under
 /// `imports/{file_import_id}/{attempt}/`, so a stored object always names the
@@ -17,12 +17,51 @@ use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_
 /// the attempt open until the sweeper abandons it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordFileStored {
+    file_import_id: FileImportId,
+    attempt: AttemptNumber,
+    claim_check: ClaimCheck,
+    size: u64,
+    media_type: Option<String>,
+    stored_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("storage ref '{storage_ref}' does not lie under attempt {attempt} of file import '{file_import_id}'")]
+pub struct ForeignStorageRefError {
     pub file_import_id: FileImportId,
     pub attempt: AttemptNumber,
-    pub claim_check: ClaimCheck,
-    pub size: u64,
-    pub media_type: Option<String>,
-    pub stored_at: DateTime<Utc>,
+    pub storage_ref: String,
+}
+
+impl ForeignStorageRefError {
+    pub const REASON_CODE: &'static str = "FOREIGN_STORAGE_REF";
+}
+
+impl RecordFileStored {
+    pub fn new(
+        file_import_id: FileImportId,
+        attempt: AttemptNumber,
+        claim_check: ClaimCheck,
+        size: u64,
+        media_type: Option<String>,
+        stored_at: DateTime<Utc>,
+    ) -> Result<Self, ForeignStorageRefError> {
+        if !claim_check.storage_ref().names_attempt(&file_import_id, attempt) {
+            return Err(ForeignStorageRefError {
+                file_import_id,
+                attempt,
+                storage_ref: claim_check.storage_ref().as_str().to_owned(),
+            });
+        }
+        Ok(Self {
+            file_import_id,
+            attempt,
+            claim_check,
+            size,
+            media_type,
+            stored_at,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -43,16 +82,8 @@ pub enum RecordFileStoredError {
         file_import_id: FileImportId,
         attempt: AttemptNumber,
     },
-    #[error("storage ref '{storage_ref}' does not lie under attempt {attempt} of file import '{file_import_id}'")]
-    ForeignStorageRef {
-        file_import_id: FileImportId,
-        attempt: AttemptNumber,
-        storage_ref: String,
-    },
     #[error("stored size {size} exceeds the import cap of {max_bytes} bytes")]
     TooLarge { size: u64, max_bytes: u64 },
-    #[error(transparent)]
-    CorruptState(#[from] StateInvariantError),
 }
 
 impl RecordFileStoredError {
@@ -67,9 +98,7 @@ impl RecordFileStoredError {
             Self::NoChange { .. } => "NO_CHANGE",
             Self::UnknownAttempt { .. } => "UNKNOWN_ATTEMPT",
             Self::AttemptClosed { .. } => "ATTEMPT_CLOSED",
-            Self::ForeignStorageRef { .. } => "FOREIGN_STORAGE_REF",
             Self::TooLarge { .. } => "STORED_SIZE_OVER_CAP",
-            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
         }
     }
 }
@@ -80,34 +109,21 @@ impl Decider for RecordFileStored {
     type Event = v1alpha1::FileImportEvent;
     type DecideError = RecordFileStoredError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.file_import_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        state.check_invariants()?;
-        if !command
-            .claim_check
-            .storage_ref()
-            .names_attempt(&command.file_import_id, command.attempt)
-        {
-            return Err(RecordFileStoredError::ForeignStorageRef {
-                file_import_id: command.file_import_id.clone(),
-                attempt: command.attempt,
-                storage_ref: command.claim_check.storage_ref().as_str().to_owned(),
-            });
-        }
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let Some(attempt) = state.attempt(command.attempt) else {
             return Err(RecordFileStoredError::UnknownAttempt {
                 file_import_id: command.file_import_id.clone(),
                 attempt: command.attempt,
             });
         };
-        match attempt_status(attempt)? {
+        match attempt.status {
             AttemptStatus::Unstarted | AttemptStatus::Started { .. } => {
-                let max_bytes = state.max_bytes()?;
+                let max_bytes = attempt.max_bytes;
                 if command.size > max_bytes {
                     return Err(RecordFileStoredError::TooLarge {
                         size: command.size,
@@ -130,7 +146,7 @@ impl Decider for RecordFileStored {
                 if stored
                     .claim_check
                     .as_option()
-                    .is_some_and(|recorded| ClaimCheck::try_from(recorded).as_ref() == Ok(&command.claim_check)) =>
+                    .is_some_and(|recorded| recorded == &command.claim_check.to_proto()) =>
             {
                 Err(RecordFileStoredError::NoChange {
                     file_import_id: command.file_import_id.clone(),

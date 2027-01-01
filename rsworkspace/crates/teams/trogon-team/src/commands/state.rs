@@ -1,6 +1,6 @@
 use std::num::NonZeroU64;
 
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogonai_teams_proto::{AgentId, Event, TeamEvent, TeamScope, TeamStateSnapshot};
 
 use super::{TeamError, TeamStreamId};
@@ -14,9 +14,37 @@ impl StateSnapshot for TeamState {
     type Payload = TeamStateSnapshot;
 }
 
-impl From<TeamStateSnapshot> for TeamState {
-    fn from(value: TeamStateSnapshot) -> Self {
-        Self(value)
+/// The payload cannot be produced by the team's membership transitions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TeamSnapshotError {
+    #[error("invalid or missing team scope")]
+    Scope,
+    #[error("team revision is missing or inconsistent with the member count")]
+    Revision,
+    #[error("team member identifiers must be nonempty, sorted and unique")]
+    Members,
+}
+
+impl TryFrom<TeamStateSnapshot> for TeamState {
+    type Error = TeamSnapshotError;
+
+    fn try_from(value: TeamStateSnapshot) -> Result<Self, Self::Error> {
+        if value == TeamStateSnapshot::default() {
+            return Ok(Self(value));
+        }
+        let scope = value.scope.as_option().ok_or(TeamSnapshotError::Scope)?;
+        TeamStreamId::parts(scope).map_err(|_| TeamSnapshotError::Scope)?;
+        let revision = value.revision.ok_or(TeamSnapshotError::Revision)?;
+        let ids = &value.member_ids;
+        let count = ids.len() as u64;
+        // Each change after creation adds or removes exactly one member.
+        if count >= revision || (revision - count).is_multiple_of(2) {
+            return Err(TeamSnapshotError::Revision);
+        }
+        if ids.iter().any(|id| id.value.is_empty()) || !ids.is_sorted_by(|a, b| a.value < b.value) {
+            return Err(TeamSnapshotError::Members);
+        }
+        Ok(Self(value))
     }
 }
 
@@ -48,19 +76,7 @@ impl TeamState {
         if self.0.scope.as_option().ok_or(TeamError::MissingTeam)? != scope {
             return Err(TeamError::WrongStream);
         }
-        TeamStreamId::parts(scope)?;
-        let revision = self.0.revision.ok_or(TeamError::InvalidSnapshot)?;
-        let ids = &self.0.member_ids;
-        let count = ids.len() as u64;
-        // Each change after creation adds or removes exactly one member.
-        if count >= revision
-            || (revision - count).is_multiple_of(2)
-            || ids.iter().any(|id| id.value.is_empty())
-            || !ids.is_sorted_by(|a, b| a.value < b.value)
-        {
-            return Err(TeamError::InvalidSnapshot);
-        }
-        Ok(revision)
+        self.0.revision.ok_or(TeamError::MissingTeam)
     }
 
     pub(super) fn next_revision(&self, stream: &TeamStreamId, expected: NonZeroU64) -> Result<u64, TeamError> {
@@ -99,33 +115,42 @@ impl TeamState {
     }
 }
 
+impl Terminal for TeamState {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
+    }
+}
+
 impl Evolve<TeamEvent> for TeamState {
     type Error = TeamError;
 
-    fn evolve(mut self, event: &TeamEvent) -> Result<Self, TeamError> {
-        self.0.revision = match event.event.as_ref().ok_or(TeamError::MissingEvent)? {
+    fn evolve(self, event: &TeamEvent) -> Result<Self, TeamError> {
+        let mut state = self;
+        state.0.revision = match event.event.as_ref().ok_or(TeamError::MissingEvent)? {
             Event::TeamCreated(created) => {
-                self.require_missing()?;
+                state.require_missing()?;
                 TeamStreamId::parts(&created.scope)?;
                 if created.revision != Some(1) {
                     return Err(TeamError::InvalidRevision);
                 }
-                self.0.scope = created.scope.clone();
+                state.0.scope = created.scope.clone();
                 created.revision
             }
             Event::MemberAdded(added) => {
-                self.require_next(&added.scope, added.revision)?;
-                let index = self.add_index(&added.agent_id)?;
-                self.0.member_ids.insert(index, (*added.agent_id).clone());
+                state.require_next(&added.scope, added.revision)?;
+                let index = state.add_index(&added.agent_id)?;
+                state.0.member_ids.insert(index, (*added.agent_id).clone());
                 added.revision
             }
             Event::MemberRemoved(removed) => {
-                self.require_next(&removed.scope, removed.revision)?;
-                let index = self.remove_index(&removed.agent_id)?;
-                self.0.member_ids.remove(index);
+                state.require_next(&removed.scope, removed.revision)?;
+                let index = state.remove_index(&removed.agent_id)?;
+                state.0.member_ids.remove(index);
                 removed.revision
             }
         };
-        Ok(self)
+        Ok(state)
     }
 }

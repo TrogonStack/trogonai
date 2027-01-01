@@ -513,7 +513,7 @@ where
             .map_err(FaultyJournalError::Inner)?;
         if self.fence_after_send_intent.load(Ordering::SeqCst) {
             self.inner
-                .fence_owner(FenceOwner::new(key, 99).with_restore_epoch(restore_epoch))
+                .fence_owner(FenceOwner::new(key, 99).unwrap().with_restore_epoch(restore_epoch))
                 .await
                 .map_err(FaultyJournalError::Inner)?;
         }

@@ -12,7 +12,7 @@ use trogon_decider_wasm_runtime::WasmEngineConfig;
 use trogon_decider_wit::host;
 
 use crate::host::SimInstance;
-use crate::scenario::{ScenarioError, SimScenario};
+use crate::scenario::{ScenarioError, SimScenario, replay_session};
 
 /// A wire-form event or command envelope: a type URL plus its encoded payload.
 ///
@@ -75,9 +75,9 @@ impl From<host::CommandEnvelope> for WireEnvelope {
     }
 }
 
-/// The declared outcome a [`ScenarioStep`] expects from its `when` command.
+/// What a [`ScenarioStep`] asserts about its command.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExpectedOutcome {
+pub enum StepExpectation {
     /// The command must be accepted and produce exactly these events, in order.
     Events(Vec<WireEnvelope>),
     /// The command must be rejected by a business rule (not a fault).
@@ -129,60 +129,60 @@ impl BudgetOverrides {
 pub struct ScenarioStep {
     /// The command envelope decided against the state accumulated so far.
     pub when: WireEnvelope,
-    /// The outcome this step's `when` command is expected to produce.
-    pub expect: ExpectedOutcome,
+    /// The assertion to check after running the command.
+    pub expect: StepExpectation,
 }
 
-/// A domain error's shape, shared by every raw outcome that can carry a rejection or fault:
-/// [`StepOutcome::Rejected`], [`StepOutcome::Faulted`], and [`StreamIdOutcome::Failed`].
+/// The WIT `command-diagnostic` fields shared by the native and WASM runners.
+///
+/// [`StepOutcome`] distinguishes a rejection from a fault. Both carry the
+/// same fields so the parity check can compare causes as well as messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DomainErrorOutcome {
-    /// The domain error's stable, machine-readable code.
+pub struct WireCommandDiagnostic {
+    /// The stable, machine-readable command code.
     pub code: String,
-    /// The domain error's human-readable message.
+    /// The human-readable command diagnostic.
     pub message: String,
-    /// The domain error's causal chain, as ordered `(label, text)` pairs, most specific cause
-    /// last.
+    /// Ordered `(label, text)` pairs with the most specific cause last.
     pub details: Vec<(String, String)>,
 }
 
-impl From<host::DomainError> for DomainErrorOutcome {
-    fn from(value: host::DomainError) -> Self {
+impl std::fmt::Display for WireCommandDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+impl From<host::CommandDiagnostic> for WireCommandDiagnostic {
+    fn from(value: host::CommandDiagnostic) -> Self {
         Self {
             code: value.code,
-            message: value.message,
-            details: value.details,
+            message: value.diagnostic.message,
+            details: value.diagnostic.details,
         }
     }
 }
 
-/// The actual outcome one step produced, captured raw rather than checked against a declared
-/// [`ExpectedOutcome`].
-///
-/// The parity harness compares a native runner's and a wasm runner's `StepOutcome` values
-/// directly against each other, independent of what the scenario declares.
+/// What a runner observed for one command. For example, [`StepExpectation::Accepted`]
+/// permits any event batch, while [`StepOutcome::Events`] records the exact batch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepOutcome {
     /// The command was accepted, producing these events in order.
     Events(Vec<WireEnvelope>),
     /// The command was rejected by a business rule.
-    Rejected(DomainErrorOutcome),
+    Rejected(WireCommandDiagnostic),
     /// The command failed for a reason other than a business rule: an unknown command type, a
     /// decode failure, an encode failure, and so on.
-    Faulted(DomainErrorOutcome),
+    Faulted(WireCommandDiagnostic),
 }
 
-/// The stream id a scenario's first command resolved to, or the failure resolving it produced.
-///
-/// Captured raw the same way [`StepOutcome`] captures a step's decide outcome, so the parity
-/// harness can compare a native runner's and a wasm runner's resolved stream id directly against
-/// each other, independent of what the scenario declares.
+/// The stream ID or diagnostic obtained from the scenario's first command.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StreamIdOutcome {
+pub enum StreamIdResolution {
     /// The command's stream id resolved successfully.
     Resolved(String),
     /// Resolving the command's stream id failed.
-    Failed(DomainErrorOutcome),
+    Failed(WireCommandDiagnostic),
 }
 
 /// Everything one runner produced from a full run of a [`ScenarioIr`]: the stream id its first
@@ -190,9 +190,8 @@ pub enum StreamIdOutcome {
 /// [`StepOutcome`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScenarioRun {
-    /// The scenario's first command's resolved stream id, or `None` if the scenario has no
-    /// steps.
-    pub stream_id: Option<StreamIdOutcome>,
+    /// How the first command resolved its stream ID, or `None` for an empty scenario.
+    pub stream_id: Option<StreamIdResolution>,
     /// Each step's raw outcome, in order.
     pub steps: Vec<StepOutcome>,
 }
@@ -218,7 +217,7 @@ pub struct ScenarioIr {
     /// The session's seeded history, replayed via `evolve` before the first step's command is
     /// decided.
     pub given: Vec<WireEnvelope>,
-    /// The scenario's ordered `when`/`then` steps, run against a single open session.
+    /// The scenario's ordered `when`/`then` steps, each starting from the last accepted state.
     pub steps: Vec<ScenarioStep>,
     /// Fault-injection overrides this scenario runs the wasm component under, when it means to
     /// exercise a resource trap rather than the component's default production budget.
@@ -242,18 +241,18 @@ impl ScenarioIr {
         self.steps.first().map(|step| &step.when)
     }
 
-    /// Builds a [`SimScenario`] that asserts each step's declared [`ExpectedOutcome`], ready to
+    /// Builds a [`SimScenario`] that asserts each step's declared [`StepExpectation`], ready to
     /// run against a wasm component instance via [`SimScenario::run`].
     pub fn to_sim_scenario(&self) -> SimScenario {
         let mut sim = SimScenario::new().given(self.given.iter().map(host::AnyEnvelope::from));
         for step in &self.steps {
             sim = sim.when(host::CommandEnvelope::from(&step.when));
             sim = match &step.expect {
-                ExpectedOutcome::Events(events) => sim.then_events(events.iter().map(host::AnyEnvelope::from)),
-                ExpectedOutcome::Rejected => sim.then_rejected(),
-                ExpectedOutcome::Accepted => sim.then_accepted(),
-                ExpectedOutcome::Error(expected) => sim.then_error(expected.clone()),
-                ExpectedOutcome::Trap => sim.then_trap(),
+                StepExpectation::Events(events) => sim.then_events(events.iter().map(host::AnyEnvelope::from)),
+                StepExpectation::Rejected => sim.then_rejected(),
+                StepExpectation::Accepted => sim.then_accepted(),
+                StepExpectation::Error(expected) => sim.then_error(expected.clone()),
+                StepExpectation::Trap => sim.then_trap(),
             };
         }
         sim
@@ -261,7 +260,7 @@ impl ScenarioIr {
 
     /// Runs this scenario against a wasm component instance, capturing the first step's resolved
     /// stream id and each step's raw [`StepOutcome`] instead of asserting it against the step's
-    /// declared [`ExpectedOutcome`].
+    /// declared [`StepExpectation`].
     ///
     /// Used by the parity harness to compare the wasm runner's actual behavior against a native
     /// runner's.
@@ -273,58 +272,40 @@ impl ScenarioIr {
                     .stream_id(&command)
                     .map_err(|source| ScenarioError::StreamIdCall { source })?;
                 Some(match resolved {
-                    Ok(id) => StreamIdOutcome::Resolved(id),
-                    Err(err) => StreamIdOutcome::Failed(err.into()),
+                    Ok(id) => StreamIdResolution::Resolved(id),
+                    Err(err) => StreamIdResolution::Failed(err.into()),
                 })
             }
             None => None,
         };
 
-        let mut session = instance
-            .open_session(None)
-            .map_err(|source| ScenarioError::OpenSession { source })?;
-
-        if !self.given.is_empty() {
-            let given: Vec<host::AnyEnvelope> = self.given.iter().map(host::AnyEnvelope::from).collect();
-            session
-                .evolve(&given)
-                .map_err(|source| ScenarioError::EvolveCall { source })?
-                .map_err(|err| ScenarioError::Evolve { error: err.into() })?;
-        }
-
+        let given: Vec<_> = self.given.iter().map(host::AnyEnvelope::from).collect();
+        let mut session = replay_session(instance, [given.as_slice()])?;
         let mut outcomes = Vec::with_capacity(self.steps.len());
-        let mut forwarded: Vec<host::AnyEnvelope> = Vec::new();
 
         for step in &self.steps {
-            if !forwarded.is_empty() {
-                session
-                    .evolve(&forwarded)
-                    .map_err(|source| ScenarioError::EvolveCall { source })?
-                    .map_err(|err| ScenarioError::Evolve { error: err.into() })?;
-                forwarded.clear();
-            }
-
             let command = host::CommandEnvelope::from(&step.when);
             let outcome = session
                 .decide(&command)
                 .map_err(|source| ScenarioError::DecideCall { source })?;
-
-            let step_outcome = match outcome {
-                Ok(events) => {
-                    let events: Vec<WireEnvelope> = events.into_iter().map(WireEnvelope::from).collect();
-                    forwarded = events.iter().map(host::AnyEnvelope::from).collect();
-                    StepOutcome::Events(events)
-                }
-                Err(host::DecideError::Rejected(err)) => StepOutcome::Rejected(err.into()),
-                Err(host::DecideError::Faulted(err)) => StepOutcome::Faulted(err.into()),
-            };
-            outcomes.push(step_outcome);
+            let failed = outcome.is_err();
+            outcomes.push(outcome);
+            if failed && outcomes.len() < self.steps.len() {
+                drop(session);
+                let accepted = outcomes.iter().filter_map(|outcome| outcome.as_deref().ok());
+                session = replay_session(instance, std::iter::once(given.as_slice()).chain(accepted))?;
+            }
         }
 
-        Ok(ScenarioRun {
-            stream_id,
-            steps: outcomes,
-        })
+        let steps = outcomes
+            .into_iter()
+            .map(|outcome| match outcome {
+                Ok(events) => StepOutcome::Events(events.into_iter().map(WireEnvelope::from).collect()),
+                Err(host::DecideError::Rejected(err)) => StepOutcome::Rejected(err.into()),
+                Err(host::DecideError::Faulted(err)) => StepOutcome::Faulted(err.into()),
+            })
+            .collect();
+        Ok(ScenarioRun { stream_id, steps })
     }
 }
 

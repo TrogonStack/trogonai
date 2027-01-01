@@ -2,7 +2,8 @@
 # TLS implementation for first-party Rust code. This config fails the build if
 # native-tls or OpenSSL re-enter the workspace dependency graph, so the "reject
 # new native-tls/openssl" consequence is machine-checked rather than left to
-# manual review. Scope is intentionally narrow: run `cargo deny check bans`.
+# manual review. Also restrict access to the internal Decider evaluator.
+# Run `cargo deny check bans`.
 
 [graph]
 # Walk every optional dependency so a native-tls/OpenSSL feature cannot slip in
@@ -14,6 +15,9 @@ all-features = true
 multiple-versions = "allow"
 wildcards = "allow"
 deny = [
+    { crate = "trogon-decider-engine", wrappers = ["trogon-decider", "trogon-decider-runtime", "trogon-decider-guest-sdk", "trogon-decider-testing"], reason = "Run commands through CommandExecution. Only the domain facade, test helpers and execution adapters use the internal engine." },
+    { crate = "trogon-decider-guest-sdk", wrappers = ["trogon-schedules-decider", "trogon-act-chain-decider", "trogon-decider-sim", "trogon-decider-guest-macros"], reason = "Only WIT guests and their test harnesses may use the guest bridge." },
+    { crate = "trogon-decider-sim", wrappers = ["trogon-decider-test"], reason = "The simulator exposes direct native decisions for parity tests. Applications must use CommandExecution." },
     { crate = "native-tls", reason = "ADR#0015: first-party Rust uses rustls, not native-tls." },
     { crate = "openssl", reason = "ADR#0015: first-party Rust uses rustls, not the openssl crate." },
     { crate = "openssl-sys", reason = "ADR#0015: first-party Rust uses rustls, not OpenSSL (libssl)." },

@@ -2,39 +2,47 @@ use trogon_decider_wit::host;
 
 use crate::host::SimInstance;
 
-/// A guest-reported [`host::DomainError`], kept whole.
-///
-/// The WIT record carries a `details` source chain alongside `code` and `message`, so splitting
-/// it into two strings at the error boundary drops the causes a failing scenario most needs. This
-/// wrapper keeps the record intact and renders the chain in its `Display`.
-#[derive(Debug, Clone, thiserror::Error)]
-#[error("{}: {}{}", .0.code, .0.message, format_details(&.0.details))]
-pub struct GuestDomainError(host::DomainError);
+/// A guest's [`host::CommandDiagnostic`] with the full cause chain in its display text.
+/// The enclosing [`ScenarioError`] identifies the failed expectation.
+#[derive(Debug, Clone)]
+pub struct GuestCommandDiagnostic(host::CommandDiagnostic);
 
-impl GuestDomainError {
-    /// The domain error's stable, machine-readable code.
+impl std::fmt::Display for GuestCommandDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: {}{}",
+            self.code(),
+            self.message(),
+            format_details(self.details())
+        )
+    }
+}
+
+impl GuestCommandDiagnostic {
+    /// The stable, machine-readable command code.
     pub fn code(&self) -> &str {
         &self.0.code
     }
 
-    /// The domain error's human-readable message.
+    /// The guest's human-readable message.
     pub fn message(&self) -> &str {
-        &self.0.message
+        &self.0.diagnostic.message
     }
 
-    /// The error's source chain as ordered key/value pairs, most specific cause last.
+    /// Ordered key/value pairs with the most specific cause last.
     pub fn details(&self) -> &[(String, String)] {
-        &self.0.details
+        &self.0.diagnostic.details
     }
 }
 
-impl From<host::DomainError> for GuestDomainError {
-    fn from(error: host::DomainError) -> Self {
-        Self(error)
+impl From<host::CommandDiagnostic> for GuestCommandDiagnostic {
+    fn from(value: host::CommandDiagnostic) -> Self {
+        Self(value)
     }
 }
 
-/// Renders a domain error's source chain as a trailing ` (key: value)` sequence.
+/// Renders a guest error's source chain as a trailing ` (key: value)` sequence.
 fn format_details(details: &[(String, String)]) -> String {
     details
         .iter()
@@ -42,9 +50,8 @@ fn format_details(details: &[(String, String)]) -> String {
         .collect()
 }
 
-/// Typed failure from running a [`SimScenario`]: a Wasmtime/session fault, an evolve error, or a
-/// then-expectation mismatch. Each variant keeps its structured context (the source Wasmtime error
-/// or the whole [`GuestDomainError`]) instead of flattening it into a string.
+/// A [`SimScenario`] failure retains the Wasmtime error, the guest operation's typed error,
+/// or the details of the failed expectation.
 #[derive(Debug, thiserror::Error)]
 pub enum ScenarioError {
     /// `.run(...)` was called without ever setting a command via `.when(...)`.
@@ -53,14 +60,21 @@ pub enum ScenarioError {
     /// A step's command was set via `.when(...)` but no `.then_*(...)` expectation followed it.
     #[error("scenario missing .then_events(...) or .then_rejected()")]
     MissingExpectation,
-    /// Opening the guest session before the first step failed.
+    /// Opening a guest session for the initial state or recovery failed.
     #[error("failed to open session")]
     OpenSession {
         /// The underlying wasmtime error.
         #[source]
         source: wasmtime::Error,
     },
-    /// Folding `given` or a step's forwarded events via `evolve` failed at the host-call level.
+    /// The guest refused to construct a session.
+    #[error("session creation failed: {}{}", .error.diagnostic().message, format_details(&.error.diagnostic().details))]
+    SessionCreation {
+        /// The guest's constructor error.
+        #[source]
+        error: host::SnapshotRestoreError,
+    },
+    /// Replaying `given` or an accepted step's events via `evolve` failed at the host-call level.
     #[error("failed to call evolve")]
     EvolveCall {
         /// The underlying wasmtime error.
@@ -81,11 +95,12 @@ pub enum ScenarioError {
         #[source]
         source: wasmtime::Error,
     },
-    /// Folding `given` or a step's forwarded events was rejected by the decider's domain logic.
-    #[error("evolve failed: {error}")]
+    /// A recorded event could not be replayed into the session.
+    #[error("evolve failed: {}{}", .error.diagnostic().message, format_details(&.error.diagnostic().details))]
     Evolve {
-        /// The domain error the guest reported.
-        error: GuestDomainError,
+        /// The guest's replay error.
+        #[source]
+        error: host::EvolveError,
     },
     /// `.then_error(...)` expected a specific error but the command was rejected with a
     /// different code or message.
@@ -94,7 +109,7 @@ pub enum ScenarioError {
         /// The error code or message `.then_error(...)` expected.
         expected: String,
         /// The rejection the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_error(...)` expected a specific error but the command faulted with a different
     /// code or message.
@@ -103,7 +118,7 @@ pub enum ScenarioError {
         /// The error code or message `.then_error(...)` expected.
         expected: String,
         /// The fault the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_error(...)` expected the command to error but it was accepted instead.
     #[error("expected error '{expected}', got {count} event(s)")]
@@ -123,31 +138,31 @@ pub enum ScenarioError {
     #[error("expected rejection, got fault: {error}")]
     RejectionGotFault {
         /// The fault the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_accepted()` expected the command to be accepted but it was rejected instead.
     #[error("expected acceptance, got rejection: {error}")]
     AcceptanceGotRejection {
         /// The rejection the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_accepted()` expected the command to be accepted but it faulted instead.
     #[error("expected acceptance, got fault: {error}")]
     AcceptanceGotFault {
         /// The fault the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_events(...)` expected specific events but the command was rejected instead.
     #[error("rejected: {error}")]
     EventsGotRejection {
         /// The rejection the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_events(...)` expected specific events but the command faulted instead.
     #[error("faulted: {error}")]
     EventsGotFault {
         /// The fault the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_events(...)` expected a different number of events than the command produced.
     #[error("expected {expected} event(s), got {actual}")]
@@ -184,13 +199,13 @@ pub enum ScenarioError {
     #[error("expected a trap, got rejection: {error}")]
     TrapGotRejection {
         /// The rejection the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_trap()` expected the guest call to trap but the command faulted instead.
     #[error("expected a trap, got fault: {error}")]
     TrapGotFault {
         /// The fault the guest actually reported.
-        error: GuestDomainError,
+        error: GuestCommandDiagnostic,
     },
     /// `.then_trap()` was declared on a step that is not the scenario's last. A trap abandons
     /// the session, so no later step could run against it.
@@ -284,11 +299,9 @@ impl PendingStep {
 
 /// Fluent given/when/then helper over a loaded WASM decider component.
 ///
-/// A scenario runs an ordered sequence of one or more `when`/`then` steps
-/// against a single open guest session, the way a real caller issuing several
-/// commands in a row would: each step's emitted events are folded into the
-/// session via `evolve` before the next step's command is decided, instead of
-/// each step starting from a fresh session.
+/// Each successful decision advances the guest session. A rejection or fault
+/// invalidates that session. If another step follows, the runner restores
+/// the seeded history and accepted events in a fresh session.
 #[must_use = "sim scenarios must be completed with .run()"]
 pub struct SimScenario {
     given: Vec<host::AnyEnvelope>,
@@ -394,9 +407,7 @@ impl SimScenario {
         self
     }
 
-    /// Runs the scenario's ordered steps against `instance`'s guest session, asserting each
-    /// step's expectation in turn and folding its accepted events into the session before the
-    /// next step.
+    /// Runs the ordered steps against `instance`, asserting each step's expectation in turn.
     pub fn run<T>(mut self, instance: &mut SimInstance<T>) -> Result<(), ScenarioError> {
         self.current.flush_into(&mut self.steps);
         if self.current.when.is_some() {
@@ -407,29 +418,16 @@ impl SimScenario {
         }
         check_trap_is_final(&self.steps)?;
 
-        let mut session = instance
-            .open_session(None)
-            .map_err(|source| ScenarioError::OpenSession { source })?;
-
-        if !self.given.is_empty() {
-            session
-                .evolve(&self.given)
-                .map_err(|source| ScenarioError::EvolveCall { source })?
-                .map_err(|err| ScenarioError::Evolve { error: err.into() })?;
-        }
-
-        let wrap_per_step = self.steps.len() > 1;
-        let mut forwarded = Vec::new();
+        let step_count = self.steps.len();
+        let wrap_per_step = step_count > 1;
+        let mut session = replay_session(instance, [self.given.as_slice()])?;
+        // Only scenarios that expect a failure before the end can need the emitted events again.
+        let last_recovery = self.steps[..step_count - 1]
+            .iter()
+            .rposition(|step| matches!(step.expectation, Expectation::Rejected | Expectation::Error(_)));
+        let mut history = Vec::new();
 
         for (index, step) in self.steps.into_iter().enumerate() {
-            if !forwarded.is_empty() {
-                session
-                    .evolve(&forwarded)
-                    .map_err(|source| wrap_step(index, wrap_per_step, ScenarioError::EvolveCall { source }))?
-                    .map_err(|err| wrap_step(index, wrap_per_step, ScenarioError::Evolve { error: err.into() }))?;
-                forwarded.clear();
-            }
-
             let decide_result = session.decide(&step.when);
             if matches!(step.expectation, Expectation::Trap)
                 && matches!(decide_result.as_ref(), Err(source) if source.downcast_ref::<wasmtime::Trap>().is_some())
@@ -444,8 +442,18 @@ impl SimScenario {
 
             let outcome = decide_result
                 .map_err(|source| wrap_step(index, wrap_per_step, ScenarioError::DecideCall { source }))?;
-            forwarded =
+            let events =
                 check_outcome(outcome, step.expectation).map_err(|error| wrap_step(index, wrap_per_step, error))?;
+            match events {
+                Some(batch) if last_recovery.is_some_and(|last| index < last) => history.push(batch),
+                None if index + 1 < step_count => {
+                    drop(session);
+                    let batches = std::iter::once(self.given.as_slice()).chain(history.iter().map(Vec::as_slice));
+                    session = replay_session(instance, batches)
+                        .map_err(|error| wrap_step(index + 1, wrap_per_step, error))?;
+                }
+                _ => {}
+            }
         }
 
         Ok(())
@@ -456,6 +464,26 @@ impl Default for SimScenario {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Preserve each batch's call budget when reconstructing the last accepted state.
+pub(crate) fn replay_session<'i, 'e, T>(
+    instance: &'i mut SimInstance<T>,
+    history: impl IntoIterator<Item = &'e [host::AnyEnvelope]>,
+) -> Result<crate::SimSession<'i, T>, ScenarioError> {
+    let mut session = instance
+        .open_session(None)
+        .map_err(|source| ScenarioError::OpenSession { source })?
+        .map_err(|error| ScenarioError::SessionCreation { error })?;
+    for events in history {
+        if !events.is_empty() {
+            session
+                .evolve(events)
+                .map_err(|source| ScenarioError::EvolveCall { source })?
+                .map_err(|error| ScenarioError::Evolve { error })?;
+        }
+    }
+    Ok(session)
 }
 
 fn wrap_step(index: usize, wrap: bool, error: ScenarioError) -> ScenarioError {
@@ -490,18 +518,18 @@ fn check_trap_is_final(steps: &[ScenarioStep]) -> Result<(), ScenarioError> {
     }
 }
 
-/// Checks one step's `decide` outcome against its expectation, returning the
-/// events actually emitted so the caller can fold them into the next step.
+/// Returns the accepted batch or `None` for an expected failure.
 fn check_outcome(
     outcome: Result<Vec<host::AnyEnvelope>, host::DecideError>,
     expectation: Expectation,
-) -> Result<Vec<host::AnyEnvelope>, ScenarioError> {
+) -> Result<Option<Vec<host::AnyEnvelope>>, ScenarioError> {
     match expectation {
         Expectation::Error(expected) => {
-            let matches = |err: &host::DomainError| err.code == expected || err.message == expected;
+            let matches =
+                |report: &host::CommandDiagnostic| report.code == expected || report.diagnostic.message == expected;
             match outcome {
                 Err(host::DecideError::Rejected(err)) | Err(host::DecideError::Faulted(err)) if matches(&err) => {
-                    Ok(Vec::new())
+                    Ok(None)
                 }
                 Err(host::DecideError::Rejected(err)) => Err(ScenarioError::ErrorGotRejection {
                     expected,
@@ -518,12 +546,12 @@ fn check_outcome(
             }
         }
         Expectation::Rejected => match outcome {
-            Err(host::DecideError::Rejected(_)) => Ok(Vec::new()),
+            Err(host::DecideError::Rejected(_)) => Ok(None),
             Ok(events) => Err(ScenarioError::RejectionGotEvents { count: events.len() }),
             Err(host::DecideError::Faulted(err)) => Err(ScenarioError::RejectionGotFault { error: err.into() }),
         },
         Expectation::Accepted => match outcome {
-            Ok(events) => Ok(events),
+            Ok(events) => Ok(Some(events)),
             Err(host::DecideError::Rejected(err)) => Err(ScenarioError::AcceptanceGotRejection { error: err.into() }),
             Err(host::DecideError::Faulted(err)) => Err(ScenarioError::AcceptanceGotFault { error: err.into() }),
         },
@@ -549,7 +577,7 @@ fn check_outcome(
                     });
                 }
             }
-            Ok(actual)
+            Ok(Some(actual))
         }
         Expectation::Trap => match outcome {
             Ok(events) => Err(ScenarioError::TrapGotEvents { count: events.len() }),

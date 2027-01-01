@@ -15,7 +15,7 @@ use std::sync::Arc;
 use trogon_decider::{Decider, Evolve};
 use trogon_decider_nats::ensure_stream;
 use trogon_decider_runtime::{
-    CommandError, ConflictRetryLimit, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead,
+    CommandError, ConflictRetryLimit, DecisionError, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead,
 };
 
 use crate::{
@@ -142,7 +142,7 @@ impl ProcessManager {
                 if event.stream_position.as_u64() > end {
                     break;
                 }
-                let EventDecodeOutcome::Decoded(decoded) = event.decode::<ReactorEvent>()? else {
+                let Some(decoded) = event.decode::<ReactorEvent>()? else {
                     anyhow::bail!("unexpected event type in reactor stream");
                 };
                 state = state.evolve(&decoded)?;
@@ -173,7 +173,7 @@ impl ProcessManager {
             .with_conflict_retry(ConflictRetryLimit::try_new(CONFLICT_RETRIES)?);
         match Box::pin(execution.execute()).await {
             Ok(_) => Ok(Ok(())),
-            Err(CommandError::Decide(error)) => Ok(Err(error)),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
     }
@@ -251,9 +251,10 @@ impl ProcessManager {
         .await?;
         page.events
             .iter()
-            .map(|event| match event.decode::<ReactorEvent>()? {
-                EventDecodeOutcome::Decoded(decoded) => Ok(decoded),
-                EventDecodeOutcome::Skipped => anyhow::bail!("unexpected event type in reactor stream"),
+            .map(|event| {
+                event
+                    .decode::<ReactorEvent>()?
+                    .ok_or_else(|| anyhow::anyhow!("unexpected event type in reactor stream"))
             })
             .collect()
     }

@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_board_coordination_proto::tasks::{
     state_v1::TaskGraphStateSnapshot,
     v1::{__buffa::oneof::task_graph_event::Event, TaskGraphEvent, TaskNeedsProposed, TaskRegistered},
@@ -16,30 +16,36 @@ pub struct TaskGraph {
 impl StateSnapshot for TaskGraph {
     type Payload = TaskGraphStateSnapshot;
 }
-impl From<TaskGraphStateSnapshot> for TaskGraph {
-    fn from(mut value: TaskGraphStateSnapshot) -> Self {
-        value.committed = Vec::new();
-        value.abandoned = Vec::new();
-        Self {
-            rows: value
-                .tasks
-                .iter()
-                .enumerate()
-                .map(|(i, r)| (r.task.clone(), i))
-                .collect(),
-            pending_ids: value
-                .pending
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (p.proposal.clone(), i))
-                .collect(),
-            pending_tasks: value
-                .pending
-                .iter()
-                .map(|p| (p.task.clone(), p.proposal.clone()))
-                .collect(),
-            snapshot: value,
+impl TryFrom<TaskGraphStateSnapshot> for TaskGraph {
+    type Error = GraphError;
+
+    fn try_from(mut value: TaskGraphStateSnapshot) -> Result<Self, Self::Error> {
+        value.committed.clear();
+        value.abandoned.clear();
+        let mut rows = BTreeMap::new();
+        for (i, row) in value.tasks.iter().enumerate() {
+            if rows.insert(row.task.clone(), i).is_some() {
+                return Err(GraphError::Invalid);
+            }
         }
+        let mut pending_ids = BTreeMap::new();
+        let mut pending_tasks = BTreeMap::new();
+        for (i, proposal) in value.pending.iter().enumerate() {
+            if !rows.contains_key(&proposal.task)
+                || pending_ids.insert(proposal.proposal.clone(), i).is_some()
+                || pending_tasks
+                    .insert(proposal.task.clone(), proposal.proposal.clone())
+                    .is_some()
+            {
+                return Err(GraphError::Invalid);
+            }
+        }
+        Ok(Self {
+            snapshot: value,
+            rows,
+            pending_ids,
+            pending_tasks,
+        })
     }
 }
 impl AsRef<TaskGraphStateSnapshot> for TaskGraph {
@@ -77,31 +83,61 @@ impl TaskGraph {
         Ok(pending)
     }
 
+    fn check(&self, event: &Event) -> Result<(), GraphError> {
+        match event {
+            Event::Registered(row) => {
+                if self.pending_tasks.contains_key(&row.task) {
+                    return Err(GraphError::Pending);
+                }
+                if self
+                    .row(&row.task)
+                    .is_some_and(|old| old.thread_position >= row.thread_position)
+                {
+                    return Err(GraphError::AlreadyApplied);
+                }
+            }
+            Event::Proposed(proposal) => {
+                if self.pending_ids.contains_key(&proposal.proposal) {
+                    return Err(GraphError::AlreadyApplied);
+                }
+                self.validate(proposal)?;
+            }
+            Event::Committed(commit) if !self.pending_ids.contains_key(&commit.proposal) => {
+                return Err(GraphError::AlreadyApplied);
+            }
+            Event::Abandoned(abandon) if !self.pending_ids.contains_key(&abandon.proposal) => {
+                return Err(GraphError::AlreadyApplied);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn validate(&self, proposed: &TaskNeedsProposed) -> Result<(), GraphError> {
         if self.pending_tasks.contains_key(&proposed.task) {
             return Err(GraphError::Pending);
         }
-        let mut todo = proposed.needs.clone();
+        let mut todo: Vec<_> = proposed.needs.iter().collect();
         let mut seen = BTreeSet::new();
         let mut missing = BTreeSet::new();
         if self.row(&proposed.task).is_none() {
             missing.insert(proposed.task.clone());
         }
         while let Some(id) = todo.pop() {
-            if id == proposed.task {
+            if id == &proposed.task {
                 return Err(GraphError::Cycle);
             }
-            if !seen.insert(id.clone()) {
+            if !seen.insert(id) {
                 continue;
             }
-            if let Some(row) = self.row(&id) {
-                todo.extend(row.needs.iter().cloned());
+            if let Some(row) = self.row(id) {
+                todo.extend(row.needs.iter());
             } else {
                 missing.insert(id.clone());
             }
-            if let Some(index) = self.pending_tasks.get(&id).and_then(|p| self.pending_ids.get(p)) {
+            if let Some(index) = self.pending_tasks.get(id).and_then(|p| self.pending_ids.get(p)) {
                 let pending = &self.snapshot.pending[*index];
-                todo.extend(pending.needs.iter().cloned());
+                todo.extend(pending.needs.iter());
             }
         }
         if missing.is_empty() {
@@ -114,45 +150,47 @@ impl TaskGraph {
 
 impl Evolve<TaskGraphEvent> for TaskGraph {
     type Error = GraphError;
-    fn evolve(mut self, event: &TaskGraphEvent) -> Result<Self, GraphError> {
-        match event.event.as_ref().ok_or(GraphError::Invalid)? {
+    fn evolve(self, event: &TaskGraphEvent) -> Result<Self, GraphError> {
+        let mut state = self;
+        let event = event.event.as_ref().ok_or(GraphError::Invalid)?;
+        state.check(event)?;
+        match event {
             Event::Registered(row) => {
-                if self.pending_tasks.contains_key(&row.task) {
-                    return Err(GraphError::Pending);
-                }
-                if let Some(i) = self.rows.get(&row.task) {
-                    let old = &mut self.snapshot.tasks[*i];
-                    if old.thread_position >= row.thread_position {
-                        return Err(GraphError::AlreadyApplied);
-                    }
-                    *old = row.as_ref().clone();
+                if let Some(i) = state.rows.get(&row.task) {
+                    state.snapshot.tasks[*i].clone_from(row);
                 } else {
-                    self.rows.insert(row.task.clone(), self.snapshot.tasks.len());
-                    self.snapshot.tasks.push(row.as_ref().clone());
+                    state.rows.insert(row.task.clone(), state.snapshot.tasks.len());
+                    state.snapshot.tasks.push(row.as_ref().clone());
                 }
             }
             Event::Proposed(p) => {
-                if self.pending_ids.contains_key(&p.proposal) {
-                    return Err(GraphError::AlreadyApplied);
-                }
-                self.validate(p)?;
-                self.pending_tasks.insert(p.task.clone(), p.proposal.clone());
-                self.pending_ids.insert(p.proposal.clone(), self.snapshot.pending.len());
-                self.snapshot.pending.push(p.as_ref().clone());
+                state.pending_tasks.insert(p.task.clone(), p.proposal.clone());
+                state
+                    .pending_ids
+                    .insert(p.proposal.clone(), state.snapshot.pending.len());
+                state.snapshot.pending.push(p.as_ref().clone());
             }
             Event::Committed(c) => {
-                let pending = self.take_pending(&c.proposal)?;
-                let row = &mut self.snapshot.tasks[*self.rows.get(&pending.task).ok_or(GraphError::Invalid)?];
+                let pending = state.take_pending(&c.proposal)?;
+                let row = &mut state.snapshot.tasks[*state.rows.get(&pending.task).ok_or(GraphError::Invalid)?];
                 if c.thread_position > row.thread_position && c.thread_position > pending.expected_position {
                     row.needs = pending.needs;
                     row.thread_position = c.thread_position;
                 }
             }
             Event::Abandoned(a) => {
-                self.take_pending(&a.proposal)?;
+                state.take_pending(&a.proposal)?;
             }
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for TaskGraph {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 
@@ -166,7 +204,8 @@ impl Decider for TaskGraphCommand {
     fn stream_id(&self) -> &str {
         "graph"
     }
-    fn decide(state: &TaskGraph, command: &Self) -> Result<Decision<Self>, GraphError> {
+    fn decide(state: Active<TaskGraph>, command: &Self) -> Result<Decision<Self>, GraphError> {
+        let state = state.into_state();
         if let Event::Proposed(proposal) = &command.0
             && state
                 .row(&proposal.task)
@@ -174,11 +213,10 @@ impl Decider for TaskGraphCommand {
         {
             return Err(GraphError::AlreadyApplied);
         }
-        let event = TaskGraphEvent {
+        state.check(&command.0)?;
+        Ok(Decision::event(TaskGraphEvent {
             event: Some(command.0.clone()),
-        };
-        state.clone().evolve(&event)?;
-        Ok(Decision::event(event))
+        }))
     }
 }
 

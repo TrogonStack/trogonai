@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use trogon_decider_runtime::store_contract::assert_store_contract;
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode,
-    EventIdentity, EventType, ReadFrom, ReadStreamRequest, ReplayLimit, ReplayLimitExceeded, StreamRead,
+    CommandError, CommandExecution, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType,
+    ReadFrom, ReadStreamRequest, ReplayError, ReplayLimit, ReplayLimitExceededError, StoreError, StreamRead,
     StreamWritePrecondition, WritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
@@ -58,18 +58,14 @@ impl EventEncode for CreatedEvent {
 impl EventDecode for CreatedEvent {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != CREATED_EVENT_TYPE {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
 
-        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+        serde_json::from_slice(event.payload).map(Some)
     }
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("stream already exists")]
-struct AlreadyExistsError;
 
 #[derive(Debug, Clone)]
 struct CreateCommand {
@@ -94,26 +90,26 @@ impl Decider for CreateCommand {
     type StreamId = str;
     type State = CreateState;
     type Event = CreatedEvent;
-    type DecideError = AlreadyExistsError;
+    type DecideError = std::convert::Infallible;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        state: trogon_decider_runtime::Active<Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         command
             .observed_states
             .lock()
             .expect("lock observed states")
             .push(*state);
 
-        match state {
-            CreateState::Missing => Ok(Decision::event(CreatedEvent {
-                stream_id: command.stream_id.clone(),
-            })),
-            CreateState::Created => Err(AlreadyExistsError),
-        }
+        Ok(Decision::event(CreatedEvent {
+            stream_id: command.stream_id.clone(),
+        }))
     }
 }
 
@@ -145,12 +141,12 @@ impl EventEncode for AppendedEvent {
 impl EventDecode for AppendedEvent {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != APPENDED_EVENT_TYPE {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
 
-        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+        serde_json::from_slice(event.payload).map(Some)
     }
 }
 
@@ -183,7 +179,10 @@ impl Decider for AppendCommand {
         &self.stream_id
     }
 
-    fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider_runtime::Active<Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(AppendedEvent {
             stream_id: command.stream_id.clone(),
         }))
@@ -218,7 +217,10 @@ impl Decider for ExistingAppendCommand {
         &self.stream_id
     }
 
-    fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider_runtime::Active<Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(AppendedEvent {
             stream_id: command.stream_id.clone(),
         }))
@@ -258,7 +260,10 @@ impl Decider for UnguardedAppendCommand {
         &self.stream_id
     }
 
-    fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider_runtime::Active<Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(AppendedEvent {
             stream_id: command.stream_id.clone(),
         }))
@@ -383,13 +388,13 @@ async fn a_no_stream_command_rejects_an_existing_stream_at_append_without_replay
     assert!(
         matches!(
             &error,
-            CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
+            CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
                 OptimisticConcurrencyConflictError::WithPosition {
                     stream_id,
                     expected: StreamWritePrecondition::NoStream,
                     current_position,
                 }
-            )) if stream_id == "existing" && *current_position == first_result.stream_position
+            ))) if stream_id == "existing" && *current_position == first_result.stream_position
         ),
         "expected an append OCC conflict, got {error:?}"
     );
@@ -416,7 +421,7 @@ async fn concurrent_no_stream_creates_have_one_winner_and_one_append_conflict() 
 
     assert!(matches!(
         conflict,
-        CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
+        CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
             OptimisticConcurrencyConflictError::WithPosition {
                 stream_id,
                 expected: StreamWritePrecondition::NoStream,
@@ -425,7 +430,7 @@ async fn concurrent_no_stream_creates_have_one_winner_and_one_append_conflict() 
                 stream_id,
                 expected: StreamWritePrecondition::NoStream,
             }
-        )) if stream_id == "concurrent"
+        ))) if stream_id == "concurrent"
     ));
     assert_eq!(first.observed_states(), [CreateState::Missing]);
     assert_eq!(second.observed_states(), [CreateState::Missing]);
@@ -456,12 +461,12 @@ async fn a_stream_exists_command_rejects_a_missing_stream() {
     assert!(
         matches!(
             &error,
-            CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
+            CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
                 OptimisticConcurrencyConflictError::NoPosition {
                     stream_id,
                     expected: StreamWritePrecondition::StreamExists,
                 }
-            )) if stream_id == "stream-exists-missing"
+            ))) if stream_id == "stream-exists-missing"
         ),
         "expected a StreamExists OCC conflict, got {error:?}"
     );
@@ -533,13 +538,13 @@ async fn a_stale_expected_revision_is_rejected() {
     assert!(
         matches!(
             &error,
-            CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
+            CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
                 OptimisticConcurrencyConflictError::WithPosition {
                     stream_id,
                     expected: StreamWritePrecondition::At(position),
                     ..
                 }
-            )) if stream_id == "at-precondition-stale" && *position == first_result.stream_position
+            ))) if stream_id == "at-precondition-stale" && *position == first_result.stream_position
         ),
         "expected an At OCC conflict, got {error:?}"
     );
@@ -568,10 +573,10 @@ async fn append_with_replay_limit_caps_the_replay_read_below_the_stream_length()
     assert!(
         matches!(
             &error,
-            CommandError::ReplayLimitExceeded(ReplayLimitExceeded {
+            CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceededError {
                 limit: error_limit,
                 replayed_event_count: 3,
-            }) if *error_limit == limit
+            })) if *error_limit == limit
         ),
         "expected the read to stop at limit + 1 events instead of the full five-event stream, got {error:?}"
     );
@@ -651,7 +656,7 @@ async fn a_resolver_that_leaves_its_declared_scope_is_refused_before_the_append(
     assert!(
         matches!(
             &error,
-            CommandError::Append(JetStreamStoreError::SubjectOutsideScope { subject, scope })
+            CommandError::Store(StoreError::Append(JetStreamStoreError::SubjectOutsideScope { subject, scope }))
                 if subject == "decider.commands.escapee" && scope == "decider.other_tenant.>"
         ),
         "expected a scope escape, got {error:?}"
@@ -746,6 +751,19 @@ impl trogon_decider_runtime::Evolve<CreatedEvent> for CreateState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CreationTerminalReason {
+    Created,
+}
+
+impl trogon_decider_runtime::Terminal for CreateState {
+    type Reason = CreationTerminalReason;
+
+    fn terminal_reason(state: trogon_decider_runtime::TerminalCheck<Self>) -> Option<Self::Reason> {
+        matches!(state.into_state(), Self::Created).then_some(CreationTerminalReason::Created)
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct AppendState(u32);
 
@@ -754,5 +772,13 @@ impl trogon_decider_runtime::Evolve<AppendedEvent> for AppendState {
 
     fn evolve(self, _event: &AppendedEvent) -> Result<Self, Self::Error> {
         Ok(Self(self.0 + 1))
+    }
+}
+
+impl trogon_decider_runtime::Terminal for AppendState {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: trogon_decider_runtime::TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }

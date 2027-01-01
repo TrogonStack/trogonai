@@ -866,7 +866,7 @@ impl AttachmentImports {
             .and_then(|headers| headers.get(trogon_decider_nats::TROGON_EVENT_TYPE))
             .context("Board trigger has no stored event type")?
             .as_str();
-        let Some(event) = ThreadEvent::decode(EventData::new(event_type, &message.payload))?.into_decoded() else {
+        let Some(event) = ThreadEvent::decode(EventData::new(event_type, &message.payload))? else {
             return Ok(());
         };
         let Some(board) = message.subject.as_str().split('.').nth(4) else {

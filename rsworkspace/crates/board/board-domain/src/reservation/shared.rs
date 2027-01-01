@@ -1,5 +1,5 @@
 use super::{ReservationError, ReservationState, v1};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 
 /// Marks `key` as relied on by a second write for its `owner`.
 ///
@@ -22,7 +22,7 @@ impl Decider for ShareReservation<'_> {
         self.key
     }
 
-    fn decide(state: &ReservationState, cmd: &Self) -> Result<Decision<Self>, ReservationError> {
+    fn decide(state: Active<ReservationState>, cmd: &Self) -> Result<Decision<Self>, ReservationError> {
         if let Some(provisional) = state.0.provisional.as_option() {
             return Err(ReservationError::AlreadyReserved {
                 owner: provisional.transfer_id.clone(),

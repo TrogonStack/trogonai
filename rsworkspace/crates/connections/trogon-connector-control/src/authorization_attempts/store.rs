@@ -5,8 +5,8 @@ use trogon_decider_nats::{
     SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventDecodeOutcome, EventEncode as _, EventType as _, ReadFrom, ReadStreamRequest,
-    ReadStreamResponse, StreamEvent, StreamRead,
+    CommandError, CommandExecution, CommandId, DecisionError, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    StreamEvent, StreamRead, VerificationError, verify_recorded_event,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 
@@ -170,7 +170,7 @@ impl AuthorizationAttemptStore {
         command_id: CommandId,
         command: &BeginAuthorization,
     ) -> Result<u64, AuthorizationAttemptStoreError> {
-        self.require_project(command.0.resource_parent.as_option())?;
+        self.require_project(Some(command.parent()))?;
         let attempt_id = command.stream_id();
         if let Some(revision) = self.recover_command(attempt_id, command_id, command, None).await? {
             return Ok(revision);
@@ -184,7 +184,15 @@ impl AuthorizationAttemptStore {
             Err(error) => self
                 .recover_command(attempt_id, command_id, command, None)
                 .await?
-                .ok_or_else(|| AuthorizationAttemptStoreError::Append(error.to_string())),
+                .ok_or_else(|| match error {
+                    CommandError::Decision(DecisionError::Terminal { .. }) => {
+                        AuthorizationAttemptStoreError::Command(AuthorizationAttemptCommandError::LifecycleConflict)
+                    }
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
+                        AuthorizationAttemptStoreError::Command(error)
+                    }
+                    other => AuthorizationAttemptStoreError::Append(other.to_string()),
+                }),
         }
     }
 
@@ -194,7 +202,7 @@ impl AuthorizationAttemptStore {
         command: &AttemptTransition,
         expected_revision: u64,
     ) -> Result<u64, AuthorizationAttemptStoreError> {
-        self.require_project(command.parent())?;
+        self.require_project(Some(command.parent()))?;
         let attempt_id = command.stream_id();
         let expected = trogon_decider_runtime::StreamPosition::try_new(expected_revision)
             .map_err(|error| AuthorizationAttemptStoreError::Append(error.to_string()))?;
@@ -214,7 +222,15 @@ impl AuthorizationAttemptStore {
             Err(error) => self
                 .recover_command(attempt_id, command_id, command, Some(expected_revision))
                 .await?
-                .ok_or_else(|| AuthorizationAttemptStoreError::Append(error.to_string())),
+                .ok_or_else(|| match error {
+                    CommandError::Decision(DecisionError::Terminal { .. }) => {
+                        AuthorizationAttemptStoreError::Command(AuthorizationAttemptCommandError::LifecycleConflict)
+                    }
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
+                        AuthorizationAttemptStoreError::Command(error)
+                    }
+                    other => AuthorizationAttemptStoreError::Append(other.to_string()),
+                }),
         }
     }
 
@@ -260,16 +276,12 @@ impl AuthorizationAttemptStore {
             return Err(AuthorizationAttemptStoreError::Conflict);
         }
         let before = replay(preceding)?;
-        let expected = decided_event(&before, command).map_err(|_| AuthorizationAttemptStoreError::Conflict)?;
-        let event_type = expected
-            .event_type()
-            .map_err(|error| AuthorizationAttemptStoreError::Decode(error.to_string()))?;
-        let content = expected
-            .encode()
-            .map_err(|error| AuthorizationAttemptStoreError::Decode(error.to_string()))?;
-        if event.event.r#type != event_type || event.event.content != content {
-            return Err(AuthorizationAttemptStoreError::Conflict);
-        }
+        verify_recorded_event(before, command, &event.event).map_err(|error| match error {
+            VerificationError::Decision(_) | VerificationError::Mismatch => AuthorizationAttemptStoreError::Conflict,
+            VerificationError::EventType(error) | VerificationError::Payload(error) => {
+                AuthorizationAttemptStoreError::Decode(error.to_string())
+            }
+        })?;
         Ok(Some(event.stream_position.as_u64()))
     }
 
@@ -287,44 +299,15 @@ impl AuthorizationAttemptStore {
 fn replay(events: &[StreamEvent]) -> Result<AuthorizationAttemptState, AuthorizationAttemptStoreError> {
     let mut state = AuthorizationAttemptState::default();
     for event in events {
-        match event
+        let event = event
             .decode::<AuthorizationAttemptEvent>()
             .map_err(|error| AuthorizationAttemptStoreError::Decode(error.to_string()))?
-        {
-            EventDecodeOutcome::Decoded(event) => {
-                state = state
-                    .evolve(&event)
-                    .map_err(|error| AuthorizationAttemptStoreError::Evolve(error.to_string()))?;
-            }
-            EventDecodeOutcome::Skipped => return Err(AuthorizationAttemptStoreError::UnknownEvent),
-        }
+            .ok_or(AuthorizationAttemptStoreError::UnknownEvent)?;
+        state = state
+            .evolve(&event)
+            .map_err(|error| AuthorizationAttemptStoreError::Evolve(error.to_string()))?;
     }
     Ok(state)
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "recovery must re-decide the recorded prefix to prove the same command produced the event"
-)]
-fn decided_event<C>(
-    state: &AuthorizationAttemptState,
-    command: &C,
-) -> Result<AuthorizationAttemptEvent, AuthorizationAttemptStoreError>
-where
-    C: Decider<
-            State = AuthorizationAttemptState,
-            Event = AuthorizationAttemptEvent,
-            DecideError = AuthorizationAttemptCommandError,
-        >,
-{
-    match C::decide(state, command)? {
-        trogon_decider::Decision::Events(events) => events
-            .into_vec()
-            .into_iter()
-            .next()
-            .ok_or(AuthorizationAttemptStoreError::Conflict),
-        _ => Err(AuthorizationAttemptStoreError::Conflict),
-    }
 }
 
 pub trait AttemptStore {

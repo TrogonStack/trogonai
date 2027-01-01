@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadStreamRequest, ReadStreamResponse, StreamAppend,
-    StreamRead,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, ReadStreamRequest, ReadStreamResponse,
+    StoreError, StreamAppend, StreamRead,
 };
 use trogon_peer_service::{PeerApplication, PeerClock, PeerPortError, PeerService};
 use trogonai_peers_proto::v1alpha1 as proto;
@@ -140,7 +140,6 @@ async fn send_rebuilds_its_acceptance_time_after_a_validated_heartbeat_conflict(
         if matches!(
             event
                 .decode::<proto::PeerEvent>()?
-                .into_decoded()
                 .ok_or(PeerPortError::Integrity)?
                 .event,
             Some(trogonai_peers_proto::PeerEventCase::PeerMessageAccepted(_))
@@ -268,7 +267,7 @@ async fn preparation_stops_after_one_retry_and_orphans_both_conflicting_candidat
     assert!(matches!(
         app.prepare_batch(&f.bob, prepare(&f)).await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            trogon_decider_runtime::CommandError::Append(InterleavingError::Store(source))
+            CommandError::Store(StoreError::Append(InterleavingError::Store(source)))
         )) if f.store.classify_append_failure(&source) == AppendFailure::WriteConflict
     ));
     assert_eq!(
@@ -300,7 +299,6 @@ async fn preparation_stops_after_one_retry_and_orphans_both_conflicting_candidat
         assert!(matches!(
             event
                 .decode::<proto::PeerEvent>()?
-                .into_decoded()
                 .ok_or(PeerPortError::Integrity)?
                 .event,
             Some(trogonai_peers_proto::PeerEventCase::PeerHeartbeatRecorded(_))
@@ -353,7 +351,6 @@ async fn reconciliation_revalidates_and_retries_a_recipient_heartbeat_conflict()
     assert!(matches!(
         history.events[3]
             .decode::<proto::PeerEvent>()?
-            .into_decoded()
             .ok_or(PeerPortError::Integrity)?
             .event,
         Some(trogonai_peers_proto::PeerEventCase::PeerMessageIntakeRecorded(_))

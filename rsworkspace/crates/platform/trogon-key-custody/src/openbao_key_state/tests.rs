@@ -81,7 +81,7 @@ async fn fixture(endpoint: &str) -> Fixture {
         "backend-1",
         KEY_REF,
         "purpose-1",
-        locator.clone(),
+        &locator,
         vec![pb::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )
@@ -138,7 +138,7 @@ async fn bind_additional_key(fixture: &Fixture, key_ref: &str) {
         "backend-1",
         key_ref,
         "purpose-1",
-        openbao_locator(),
+        &openbao_locator(),
         vec![pb::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )

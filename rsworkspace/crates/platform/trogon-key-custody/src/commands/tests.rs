@@ -1,10 +1,11 @@
 use buffa::MessageField;
-use trogon_decider::{Decider, evaluate_decision};
+use trogon_decider::{Decider, DecisionError};
+use trogon_decider_testing::evaluate_decision;
 use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use super::*;
 use crate::event_codec::{KEY_BACKEND_EVENT_TYPE, KeyBackendEvent};
-use crate::state::KeyCustodyState;
+use crate::state::{KeyBackendTerminalReason, KeyCustodyState};
 use crate::test_support::{
     binding_validation, connected_validation, failed_validation, openbao_locator, platform_configuration,
     tenant_configuration,
@@ -17,11 +18,9 @@ where
     evaluate_decision(state, command)
         .map(|(state, _events)| state)
         .map_err(|error| match error {
-            trogon_decider::DecisionError::Decide(error) => error,
-            trogon_decider::DecisionError::Evolve(error) => match error {
-                crate::state::EvolveError::MissingEvent => KeyCustodyDecideError::Invalid("event"),
-                _ => KeyCustodyDecideError::Invalid("evolve"),
-            },
+            DecisionError::Terminal { reason, .. } => panic!("unexpected terminal reason: {reason:?}"),
+            DecisionError::Rejected(error) => error,
+            DecisionError::Evolve(error) => panic!("unexpected evolve failure: {error}"),
         })
 }
 
@@ -62,6 +61,15 @@ fn connected_validation_activates() {
     assert_eq!(
         state.registration().expect("registered").lifecycle,
         pb::KeyBackendLifecycle::Active
+    );
+}
+
+#[test]
+fn validating_an_active_backend_is_a_command_rejection() {
+    let command = ValidateKeyBackendCommand::new("backend-1", connected_validation(1)).expect("valid validation");
+    assert_eq!(
+        evaluate_decision(active(), &command),
+        Err(DecisionError::Rejected(KeyCustodyDecideError::NotPending))
     );
 }
 
@@ -131,13 +139,25 @@ fn failed_resume_stays_paused() {
 #[test]
 fn retired_is_terminal() {
     let retire = RetireKeyBackendCommand::new("backend-1").expect("valid retire");
-    let retired = decide(active(), &retire).expect("retire succeeds");
+    let state = active();
+    assert!(trogon_decider_testing::terminal_reason(&state).is_none());
+    let retired = decide(state, &retire).expect("retire succeeds");
+    assert_eq!(
+        trogon_decider_testing::terminal_reason(&retired),
+        Some(KeyBackendTerminalReason::Retired)
+    );
     assert_eq!(
         retired.registration().expect("registered").lifecycle,
         pb::KeyBackendLifecycle::Retired
     );
     let pause = PauseKeyBackendCommand::new("backend-1").expect("valid pause");
-    assert_eq!(decide(retired, &pause), Err(KeyCustodyDecideError::Retired));
+    assert!(matches!(
+        evaluate_decision(retired, &pause),
+        Err(DecisionError::Terminal {
+            reason: KeyBackendTerminalReason::Retired,
+            ..
+        })
+    ));
 }
 
 fn bind_command(key_ref: &str) -> BindExternalKeyCommand {
@@ -145,7 +165,7 @@ fn bind_command(key_ref: &str) -> BindExternalKeyCommand {
         "backend-1",
         key_ref,
         "purpose-1",
-        openbao_locator(),
+        &openbao_locator(),
         vec![pb::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )
@@ -198,7 +218,7 @@ fn bind_rejects_duplicate_key_ref_and_platform_owner() {
         "backend-2",
         "key-ref-2",
         "purpose-1",
-        openbao_locator(),
+        &openbao_locator(),
         vec![pb::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )
@@ -216,5 +236,39 @@ fn event_codec_skips_foreign_types() {
         b"{}",
     ))
     .expect("decode");
-    assert_eq!(decoded, trogon_decider::EventDecodeOutcome::Skipped);
+    assert_eq!(decoded, None);
+}
+
+#[test]
+fn malformed_key_commands_fail_before_dispatch() {
+    let mut config = tenant_configuration("tenant-a");
+    config.access = MessageField::none();
+    assert_eq!(
+        RegisterKeyBackendCommand::new("backend-1", config).unwrap_err(),
+        KeyCustodyInputError("configuration.access")
+    );
+    let mut missing = connected_validation(1);
+    missing.observation = MessageField::none();
+    assert_eq!(
+        ValidateKeyBackendCommand::new("backend-1", missing).unwrap_err(),
+        KeyCustodyInputError("validation.observation")
+    );
+    let mut missing = connected_validation(1);
+    missing.receipt = MessageField::none();
+    assert_eq!(
+        ResumeKeyBackendCommand::new("backend-1", missing).unwrap_err(),
+        KeyCustodyInputError("validation.receipt")
+    );
+    assert_eq!(
+        BindExternalKeyCommand::new(
+            "backend-1",
+            "key-ref-1",
+            "purpose-1",
+            &openbao_locator(),
+            vec![pb::KeyCapability::Unspecified],
+            binding_validation(),
+        )
+        .unwrap_err(),
+        KeyCustodyInputError("required_capabilities")
+    );
 }

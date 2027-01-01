@@ -882,13 +882,14 @@ where
         let connection_id = types::ConnectionId {
             value: request_identity(&request_key, b"connector.connection.v1"),
         };
-        let reserve = ReserveConnection(connections_v1::ReserveConnection {
+        let reserve = ReserveConnection::try_from(connections_v1::ReserveConnection {
             connection_id: connection_id.clone().into(),
             owner: owner.clone().into(),
             connector_release_ref: release_ref.into(),
             provider_app_ref: requester.into(),
             resource_parent: parent.clone().into(),
-        });
+        })
+        .map_err(|error| AdminError::InvalidArgument(error.to_string()))?;
         let provisioning = provisioning_ref(
             request_identity(&request_key, b"connector.qualification.v1"),
             connection_id.clone(),
@@ -908,11 +909,11 @@ where
             .await
             .map_err(|error| AdminError::Unavailable(error.to_string()))?
         {
-            if current.id != reserve.0.connection_id
-                || current.owner != reserve.0.owner
-                || current.resource_parent != reserve.0.resource_parent
-                || current.connector_release_ref != reserve.0.connector_release_ref
-                || current.provider_app_ref != reserve.0.provider_app_ref
+            if current.id != reserve.as_ref().connection_id
+                || current.owner != reserve.as_ref().owner
+                || current.resource_parent != reserve.as_ref().resource_parent
+                || current.connector_release_ref != reserve.as_ref().connector_release_ref
+                || current.provider_app_ref != reserve.as_ref().provider_app_ref
             {
                 return Err(AdminError::IdempotencyConflict);
             }
@@ -1044,14 +1045,15 @@ where
                     "qualified account does not match the configured subject kind".to_owned(),
                 ));
             }
-            let activate = UpdateConnection::Activate(connections_v1::ActivateConnection {
+            let activate = UpdateConnection::try_from(connections_v1::ActivateConnection {
                 connection_id: connection.connection_id.clone(),
                 configuration: configuration.into(),
                 authorization: authorization.into(),
                 mcp_protected_resource: Default::default(),
                 egress_acknowledgement: Default::default(),
                 resource_parent: parent.clone().into(),
-            });
+            })
+            .map_err(|error| AdminError::InvalidArgument(error.to_string()))?;
             self.store
                 .update_connection(activate, revision)
                 .await
@@ -1185,12 +1187,13 @@ where
                     "requalification did not retain the account claim".to_owned(),
                 ));
             }
-            let complete = UpdateConnection::CompleteReconnect(connections_v1::CompleteReconnect {
+            let complete = UpdateConnection::try_from(connections_v1::CompleteReconnect {
                 connection_id: connection_id.into(),
                 authorization: qualified.into(),
                 mcp_protected_resource: Default::default(),
                 resource_parent: parent.clone().into(),
-            });
+            })
+            .map_err(|error| AdminError::InvalidArgument(error.to_string()))?;
             self.store
                 .update_connection(complete, expected_revision)
                 .await
@@ -1204,5 +1207,4 @@ where
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods)]
 mod tests;

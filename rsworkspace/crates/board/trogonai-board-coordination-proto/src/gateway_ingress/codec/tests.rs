@@ -1,6 +1,6 @@
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
+    SnapshotType,
 };
 
 use super::*;
@@ -71,7 +71,6 @@ fn binding_events_round_trip_with_public_kind_and_protobuf_type() {
     let decoded =
         <v1::GatewayBindingEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
     assert_eq!(decoded, event);
 }
@@ -89,7 +88,6 @@ fn poison_events_round_trip_with_public_kind_and_protobuf_type() {
     let decoded =
         <v1::GatewayIngressEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
     assert_eq!(decoded, event);
 }
@@ -150,7 +148,6 @@ fn poison_resolution_events_round_trip_with_public_kinds() {
         let encoded = EventEncode::encode(&event).unwrap();
         let decoded = <v1::GatewayIngressEvent as EventDecode>::decode(EventData::new(full_name, &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
         assert_eq!(decoded, event);
     }
@@ -172,7 +169,6 @@ fn a_poison_record_without_replay_fields_decodes_with_empty_defaults() {
         &encoded,
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
     let Some(GatewayIngressEventCase::PoisonRecorded(record)) = decoded.event else {
         panic!("expected a poison record");
@@ -194,11 +190,11 @@ fn event_codecs_reject_missing_cases_and_skip_unknown_types() {
     ));
     assert!(matches!(
         <v1::GatewayBindingEvent as EventDecode>::decode(EventData::new("example.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
     assert!(matches!(
         <v1::GatewayIngressEvent as EventDecode>::decode(EventData::new("example.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

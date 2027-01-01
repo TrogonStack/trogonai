@@ -233,16 +233,15 @@ impl<'a> TaskQueue<'a> {
                     .context("exhausted transfer fence sequence")?;
                 continue;
             }
-            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
-                .into_decoded()
-                .context("invalid claim event")?;
+            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?.context("invalid claim event")?;
             state = state.evolve(&event)?;
             if event.kind() == "task.claimed"
                 && event.actor == req.actor
                 && event.receipt().is_some_and(|receipt| receipt.key == receipt_key)
             {
                 let current = self.store.thread_state(board, thread).await?;
-                for entry in &mut state.messages {
+                let mut snapshot = board_domain::thread::state_v1::ThreadStateSnapshot::from(state);
+                for entry in &mut snapshot.messages {
                     let Some(old) = entry.message.as_option_mut() else {
                         continue;
                     };
@@ -250,10 +249,10 @@ impl<'a> TaskQueue<'a> {
                         old.clone_from(tombstone);
                     }
                 }
-                if state.root().is_some_and(|m| m.is_deleted()) {
-                    state.set_task(None);
+                if current.root().is_some_and(|m| m.is_deleted()) {
+                    snapshot.task = Default::default();
                 }
-                return Ok(state);
+                return Ok(ThreadState::try_from(snapshot)?);
             }
             sequence = raw.sequence.checked_add(1).context("exhausted sequence space")?;
         }
@@ -328,7 +327,8 @@ impl<'a> TaskQueue<'a> {
                 let (state, pin_sequence) = self.claim_state(board, &id).await?;
                 match state {
                     TaskClaimState::Empty => continue,
-                    TaskClaimState::Won { pin, .. } => {
+                    TaskClaimState::Won(winner) => {
+                        let pin = winner.pin;
                         let state = self.claimed_state(board, &pin.thread, req).await?;
                         if state
                             .task()
@@ -343,7 +343,7 @@ impl<'a> TaskQueue<'a> {
                         if caller.is_some() {
                             presence.won(clock_ms()?);
                         }
-                        return Ok(Some((pin.thread.clone(), state)));
+                        return Ok(Some((pin.thread, state)));
                     }
                     TaskClaimState::Pinned { pin, .. } => {
                         self.finish_pin(board, &id, req, (&pin, pin_sequence), &claimant)

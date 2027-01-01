@@ -1,9 +1,12 @@
-use trogon_credential_aggregate::proto::{active_credential_ref, decode_message_field, rotated_to_proto};
+use trogon_credential_aggregate::proto::rotated_to_proto;
 use trogon_credential_domain::{CredentialKey, CredentialMetadata};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, v1};
+use trogon_decider_runtime::{Active, Decider, Decision, WritePrecondition};
+use trogonai_gateway_proto::credentials::v1;
 
-use super::state::{CredentialDecideError, ensure_active_metadata, ensure_recorded_identity};
+use super::state::{
+    CredentialDecideError, CredentialPhase, InactiveCredentialMetadataError, ensure_active_metadata,
+    ensure_recorded_identity,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivateCredentialRotation {
@@ -12,11 +15,12 @@ pub struct ActivateCredentialRotation {
 }
 
 impl ActivateCredentialRotation {
-    pub fn new(metadata: CredentialMetadata) -> Self {
-        Self {
+    pub fn new(metadata: CredentialMetadata) -> Result<Self, InactiveCredentialMetadataError> {
+        ensure_active_metadata(&metadata)?;
+        Ok(Self {
             stream_id: metadata.reference().key(),
             metadata,
-        }
+        })
     }
 }
 
@@ -32,33 +36,21 @@ impl Decider for ActivateCredentialRotation {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
-        let CredentialStateSnapshotCase::RotationPending(rotation) = current else {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let current = state.phase();
+        let CredentialPhase::RotationPending(current_ref) = current else {
             return Err(CredentialDecideError::CredentialRotationNotPending {
                 credential_id: command.metadata.reference().id().clone(),
             });
         };
-        let active = decode_message_field("rotation_pending.active", &rotation.active)?;
-        let previous_credential_ref = active_credential_ref(active)?;
 
-        ensure_active_metadata(&command.metadata)?;
-        ensure_recorded_identity(
-            previous_credential_ref.identity(),
-            command.metadata.reference().identity(),
-        )?;
-        if command.metadata.reference().version() <= previous_credential_ref.version() {
+        ensure_recorded_identity(current_ref.identity(), command.metadata.reference().identity())?;
+        if command.metadata.reference().version() <= current_ref.version() {
             return Err(CredentialDecideError::RotationVersionNotNewer);
         }
 
         Ok(Decision::event(v1::CredentialEvent {
-            event: Some(rotated_to_proto(&previous_credential_ref, &command.metadata).into()),
+            event: Some(rotated_to_proto(current_ref, &command.metadata).into()),
         }))
     }
-}
-
-impl CommandSnapshotPolicy for ActivateCredentialRotation {
-    type SnapshotPolicy = FrequencySnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 }

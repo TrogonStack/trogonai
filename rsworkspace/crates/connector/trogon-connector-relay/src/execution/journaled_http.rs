@@ -19,8 +19,8 @@ use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use super::{AcquisitionPort, AdmissionError, AdmittedInvocation, BrokerOnlyAcquisition, WorkloadUse};
 use crate::acquisition::VerifiedCredential;
 use crate::journal::{
-    ClaimInvocation, RecordAcceptance, RecordSendIntent, RecordTerminal, RelayInvocationKey, RelayInvocationKeyError,
-    RelayInvocationState, RelayJournal, RelayPhase, TerminalOutcome,
+    ClaimInvocation, RecordAcceptance, RecordSendIntent, RecordTerminal, RelayCompletionDetails, RelayInvocationKey,
+    RelayInvocationKeyError, RelayInvocationState, RelayJournal, RelayPhase,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -698,6 +698,8 @@ pub enum JournaledHttpError {
     Journal(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("relay invocation key is invalid")]
     Key(#[from] RelayInvocationKeyError),
+    #[error("invalid relay journal command: {0}")]
+    Command(#[from] crate::RelayCommandError),
 }
 
 /// Transport-neutral production composition for admitted HTTP invocations.
@@ -756,13 +758,17 @@ impl<J, P, A, E> JournaledHttpExecutor<J, P, A, E> {
         self.binding.as_ref()
     }
 
-    fn claim_command(binding: &AdmittedHttpBinding, key: RelayInvocationKey, owner_fence: u64) -> ClaimInvocation {
-        let command = ClaimInvocation::new(key, binding.binding_id.value.as_str(), owner_fence);
-        match binding.grant_expires_at {
+    fn claim_command(
+        binding: &AdmittedHttpBinding,
+        key: RelayInvocationKey,
+        owner_fence: u64,
+    ) -> Result<ClaimInvocation, JournaledHttpError> {
+        let command = ClaimInvocation::new(key, binding.binding_id.value.as_str(), owner_fence)?;
+        Ok(match binding.grant_expires_at {
             Some(expiry) => command.with_max_acknowledged_expiry(expiry),
             None => command,
         }
-        .with_workload(binding.is_workload())
+        .with_workload(binding.is_workload()))
     }
 }
 
@@ -798,7 +804,7 @@ where
         let key = binding.journal_key(&self.tenant, invocation.invocation_id())?;
         if let Err(error) = self
             .journal
-            .claim(Self::claim_command(binding, key.clone(), owner_fence))
+            .claim(Self::claim_command(binding, key.clone(), owner_fence)?)
             .await
         {
             return self.claim_failed(&key, error).await;
@@ -847,7 +853,7 @@ where
     {
         let key = binding.journal_key(&self.tenant, invocation.invocation_id())?;
         let input_rejected = self.effect.validate_request(binding, &request).is_err();
-        let acceptance = RecordAcceptance::new(key.clone(), owner_fence, invocation.acceptance().clone());
+        let acceptance = RecordAcceptance::new(key.clone(), owner_fence, invocation.acceptance().clone())?;
         let acceptance = match invocation.workload_use() {
             Some(workload) if workload.purpose == WorkloadPurpose::ModelInference => {
                 let Some(model) = workload.model_audit() else {
@@ -855,9 +861,9 @@ where
                         AdmissionError::WrongUseMode,
                     )));
                 };
-                acceptance.with_model_use(model)
+                acceptance.with_model_use(model)?
             }
-            Some(workload) => acceptance.with_workload_use(workload.files_audit()),
+            Some(workload) => acceptance.with_workload_use(workload.files_audit())?,
             None => acceptance,
         };
         let acceptance = if input_rejected {
@@ -909,7 +915,7 @@ where
         let pinned = pin.with_credential(credential);
         let send_intent_position = match self
             .journal
-            .record_send_intent(RecordSendIntent::new(key.clone(), owner_fence))
+            .record_send_intent(RecordSendIntent::new(key.clone(), owner_fence)?)
             .await
         {
             Ok(position) => position,
@@ -984,10 +990,10 @@ where
                     .record_terminal(RecordTerminal::new(
                         key.clone(),
                         owner_fence,
-                        TerminalOutcome::NotSent {
+                        RelayCompletionDetails::NotSent {
                             reason: "durable acceptance was not acknowledged".to_owned(),
                         },
-                    ))
+                    )?)
                     .await
                     .map_err(|error| JournaledHttpError::Journal(Box::new(error)))?;
                 Ok(JournaledHttpOutcome::NotSent(NotSentReason::AcceptanceNotAcknowledged))
@@ -1016,10 +1022,10 @@ where
                     .record_terminal(RecordTerminal::new(
                         key.clone(),
                         owner_fence,
-                        TerminalOutcome::NotSent {
+                        RelayCompletionDetails::NotSent {
                             reason: "send intent was not acknowledged".to_owned(),
                         },
-                    ))
+                    )?)
                     .await
                     .map_err(|error| JournaledHttpError::Journal(Box::new(error)))?;
                 Ok(JournaledHttpOutcome::NotSent(NotSentReason::SendIntentNotAcknowledged))
@@ -1029,10 +1035,10 @@ where
                     .record_terminal(RecordTerminal::new(
                         key.clone(),
                         owner_fence,
-                        TerminalOutcome::OutcomeUnknown {
+                        RelayCompletionDetails::OutcomeUnknown {
                             reason: "send intent acknowledgement was lost; no provider request was sent".to_owned(),
                         },
-                    ))
+                    )?)
                     .await
                     .map_err(|error| JournaledHttpError::Journal(Box::new(error)))?;
                 Ok(JournaledHttpOutcome::OutcomeUnknown(
@@ -1058,10 +1064,10 @@ where
                 .record_terminal(RecordTerminal::new(
                     key.clone(),
                     owner_fence,
-                    TerminalOutcome::NotSent {
+                    RelayCompletionDetails::NotSent {
                         reason: reason.to_owned(),
                     },
-                ))
+                )?)
                 .await
                 .map_err(|error| JournaledHttpError::Journal(Box::new(error)))?;
         }
@@ -1082,10 +1088,10 @@ where
             .record_terminal(RecordTerminal::new(
                 key.clone(),
                 owner_fence,
-                TerminalOutcome::OutcomeUnknown {
+                RelayCompletionDetails::OutcomeUnknown {
                     reason: reason.to_owned(),
                 },
-            ))
+            )?)
             .await
             .map_err(|error| JournaledHttpError::Journal(Box::new(error)))
     }
@@ -1116,17 +1122,22 @@ where
                 JournaledHttpOutcome::ResponseRejected(rejection),
             ),
         };
-        let terminal = TerminalOutcome::Completed {
+        let terminal = RelayCompletionDetails::Completed {
             result: result.to_owned(),
             response_bytes,
         };
-        let mut command = RecordTerminal::new(key.clone(), owner_fence, terminal.clone());
-        if let Some(status) = provider_status {
-            command = command.with_provider_status(status);
-        }
-        if let Some(bytes) = provider_bytes_read {
-            command = command.with_provider_bytes_read(bytes);
-        }
+        let command = RecordTerminal::new(key.clone(), owner_fence, terminal)
+            .and_then(|command| match provider_status {
+                Some(status) => command.with_provider_status(status),
+                None => Ok(command),
+            })
+            .and_then(|command| match provider_bytes_read {
+                Some(bytes) => command.with_provider_bytes_read(bytes),
+                None => Ok(command),
+            });
+        let Ok(command) = command else {
+            return JournaledHttpOutcome::OutcomeUnknown(UnknownOutcomeReason::TerminalNotAcknowledged);
+        };
         if self.journal.record_terminal(command).await.is_ok() {
             return outcome;
         }
@@ -1134,9 +1145,14 @@ where
             Ok(state)
                 if state.phase() == RelayPhase::Completed
                     && state.owner_fence() == owner_fence
-                    && state.terminal_provider_status() == provider_status
-                    && state.terminal_provider_bytes_read() == provider_bytes_read
-                    && state.terminal() == Some(&terminal) =>
+                    && state.completion().is_some_and(|completion| {
+                        completion.provider_status == provider_status
+                            && completion.provider_bytes_read == provider_bytes_read
+                            && matches!(&completion.details,
+                                RelayCompletionDetails::Completed { result: recorded, response_bytes: bytes }
+                                    if recorded == result && *bytes == response_bytes
+                            )
+                    }) =>
             {
                 outcome
             }

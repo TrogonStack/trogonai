@@ -13,6 +13,7 @@ workspace = true
 buffa = { workspace = true }
 buffa-types = { workspace = true }
 serde = { workspace = true }
+trogon-decider-codec = { workspace = true, features = ["persistence", "protobuf"] }
 trogonai-base-proto = { workspace = true }
 trogonai-connection-types-proto = { workspace = true }
 trogonai-identity-proto = { workspace = true }

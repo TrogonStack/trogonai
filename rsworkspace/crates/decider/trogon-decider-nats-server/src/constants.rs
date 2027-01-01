@@ -17,6 +17,9 @@ pub const DEFAULT_EVENTS_STREAM: &str = "DECIDER_EVENTS";
 /// Key/Value bucket holding decider snapshots when none is configured.
 pub const DEFAULT_SNAPSHOT_BUCKET: &str = "DECIDER_SNAPSHOTS";
 
+/// Number of events between snapshots when the operator has not set a cadence.
+pub const DEFAULT_SNAPSHOT_EVERY_EVENTS: u64 = 32;
+
 /// Object store bucket holding decider components when none is configured.
 pub const DEFAULT_MODULE_BUCKET: &str = "DECIDER_MODULES";
 
@@ -101,6 +104,9 @@ pub const ENV_DECIDER_EVENTS_STREAM: &str = "DECIDER_EVENTS_STREAM";
 
 /// Environment variable naming the Key/Value bucket that holds snapshots.
 pub const ENV_DECIDER_SNAPSHOT_BUCKET: &str = "DECIDER_SNAPSHOT_BUCKET";
+
+/// Number of replayed and appended events between snapshots. Zero disables writes.
+pub const ENV_DECIDER_SNAPSHOT_EVERY_EVENTS: &str = "DECIDER_SNAPSHOT_EVERY_EVENTS";
 
 /// Environment variable carrying a comma-separated list of `{name}@{version}`
 /// module references.

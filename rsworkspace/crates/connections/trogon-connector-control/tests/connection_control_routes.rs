@@ -880,26 +880,29 @@ async fn disconnect_recovers_a_lost_receipt_write_through_nats() {
     let _service = serve(&fixture).await;
     let revision = fixture
         .runtime
-        .reserve_connection(&ReserveConnection(connections_v1::ReserveConnection {
-            connection_id: types::ConnectionId {
-                value: "conn-a".to_owned(),
-            }
-            .into(),
-            owner: owner().into(),
-            connector_release_ref: release().into(),
-            provider_app_ref: types::ProviderAppRef {
-                provider_app_id: types::ProviderAppId {
-                    value: "app".to_owned(),
+        .reserve_connection(
+            &ReserveConnection::try_from(connections_v1::ReserveConnection {
+                connection_id: types::ConnectionId {
+                    value: "conn-a".to_owned(),
                 }
                 .into(),
-                resource_parent: types::ProviderAppParent {
-                    scope: Some(types::provider_app_parent::Scope::Project(Box::new(project()))),
+                owner: owner().into(),
+                connector_release_ref: release().into(),
+                provider_app_ref: types::ProviderAppRef {
+                    provider_app_id: types::ProviderAppId {
+                        value: "app".to_owned(),
+                    }
+                    .into(),
+                    resource_parent: types::ProviderAppParent {
+                        scope: Some(types::provider_app_parent::Scope::Project(Box::new(project()))),
+                    }
+                    .into(),
                 }
                 .into(),
-            }
-            .into(),
-            resource_parent: project().into(),
-        }))
+                resource_parent: project().into(),
+            })
+            .expect("valid command"),
+        )
         .await
         .expect("reserve");
 
@@ -1018,13 +1021,16 @@ async fn list_status_pages_filter_and_reauthorize() {
     for id in ["conn-a", "conn-b"] {
         fixture
             .runtime
-            .reserve_connection(&ReserveConnection(connections_v1::ReserveConnection {
-                connection_id: types::ConnectionId { value: id.to_owned() }.into(),
-                owner: owner().into(),
-                connector_release_ref: release().into(),
-                provider_app_ref: Default::default(),
-                resource_parent: project().into(),
-            }))
+            .reserve_connection(
+                &ReserveConnection::try_from(connections_v1::ReserveConnection {
+                    connection_id: types::ConnectionId { value: id.to_owned() }.into(),
+                    owner: owner().into(),
+                    connector_release_ref: release().into(),
+                    provider_app_ref: Default::default(),
+                    resource_parent: project().into(),
+                })
+                .expect("valid command"),
+            )
             .await
             .expect("reserve");
     }

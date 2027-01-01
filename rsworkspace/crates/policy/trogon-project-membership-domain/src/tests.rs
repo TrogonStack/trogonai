@@ -1,5 +1,6 @@
-use trogon_decider::{Evolve, TestCase};
-use trogonai_project_memberships_proto::v1alpha1;
+use trogon_decider::Evolve;
+use trogon_decider_testing::TestCase;
+use trogonai_project_memberships_proto::{state_v1alpha1 as state, v1alpha1};
 
 use crate::*;
 
@@ -275,4 +276,70 @@ fn reason_codes_are_stable() {
         GrantProjectRoleError::LastAdministrator { project_id: project() }.reason_code(),
         "LAST_ADMINISTRATOR"
     );
+}
+
+#[test]
+fn restore_rejects_malformed_members_before_authorization() {
+    let view = ProjectMembershipStateView::default()
+        .evolve(&established("alice"))
+        .unwrap();
+    let valid = state::ProjectMembershipState::from(view.clone());
+    assert_eq!(ProjectMembershipStateView::try_from(valid.clone()).unwrap(), view);
+    let mut invalid = valid.clone();
+    invalid.members.push(invalid.members[0].clone());
+    assert_eq!(
+        ProjectMembershipStateView::try_from(invalid),
+        Err(EvolveError::DuplicatePrincipal)
+    );
+    let mut invalid = valid.clone();
+    invalid.members[0].role = None;
+    assert_eq!(
+        ProjectMembershipStateView::try_from(invalid),
+        Err(EvolveError::MissingField("role"))
+    );
+    let mut invalid = valid.clone();
+    invalid.members[0].role = Some(v1alpha1::ProjectRole::PROJECT_ROLE_UNSPECIFIED.into());
+    assert_eq!(
+        ProjectMembershipStateView::try_from(invalid),
+        Err(EvolveError::UnknownRole)
+    );
+    let mut invalid = valid.clone();
+    invalid.members[0].principal_id = v1alpha1::PrincipalId::default().into();
+    assert!(matches!(
+        ProjectMembershipStateView::try_from(invalid),
+        Err(EvolveError::InvalidId(_))
+    ));
+    let mut invalid = valid.clone();
+    invalid.project_id = Default::default();
+    assert_eq!(
+        ProjectMembershipStateView::try_from(invalid),
+        Err(EvolveError::NotEstablished)
+    );
+    let mut invalid = valid;
+    invalid.members[0].role = Some(ProjectRole::Member.to_proto());
+    assert_eq!(
+        ProjectMembershipStateView::try_from(invalid),
+        Err(EvolveError::MissingAdministrator)
+    );
+}
+
+#[test]
+fn replay_rejects_invalid_ids_and_loss_of_the_last_administrator() {
+    let state = ProjectMembershipStateView::default()
+        .evolve(&established("alice"))
+        .unwrap();
+    assert_eq!(
+        state.clone().evolve(&revoked("alice")),
+        Err(EvolveError::MissingAdministrator)
+    );
+    assert_eq!(
+        state.clone().evolve(&granted("alice", ProjectRole::Member)),
+        Err(EvolveError::MissingAdministrator)
+    );
+    let invalid = wrap(v1alpha1::ProjectRoleGranted {
+        project_id: project().to_proto().into(),
+        principal_id: v1alpha1::PrincipalId::default().into(),
+        role: ProjectRole::Administrator.to_proto(),
+    });
+    assert!(matches!(state.evolve(&invalid), Err(EvolveError::InvalidId(_))));
 }

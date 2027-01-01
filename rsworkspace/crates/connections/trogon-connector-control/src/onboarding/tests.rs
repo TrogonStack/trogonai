@@ -2,12 +2,11 @@ use catalog_v1::user_exchange_profile::{Protocol, SubjectSource};
 
 use super::*;
 use crate::admin::{AdminNamespace, AllowAll, InMemoryAdminRequests};
-use crate::connections::{
-    ConnectionState, ReserveConnection as ReserveConnectionCommand, UpdateConnection as UpdateConnectionCommand,
-};
+use crate::connections::{ConnectionDecideError, ConnectionEvent, ConnectionEvolveError, ConnectionState};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use trogon_decider::{Decider as _, Evolve as _};
+use trogon_decider::Evolve as _;
+use trogon_decider_testing::evaluate_decision;
 use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
 
 struct FixedClock;
@@ -22,7 +21,7 @@ impl Clock for FixedClock {
 struct FakeStore {
     releases: Mutex<HashMap<String, (ConnectorRelease, u64)>>,
     apps: Mutex<HashMap<(String, String), (ProviderApp, u64)>>,
-    connections: Mutex<HashMap<(String, String), (Connection, u64)>>,
+    connections: Mutex<HashMap<(String, String), (ConnectionState, u64)>>,
     provisioning: Mutex<HashMap<String, types::ProvisioningRef>>,
 }
 
@@ -220,57 +219,40 @@ impl OnboardingStore for FakeStore {
             .lock()
             .expect("lock")
             .get(&(format!("{parent:?}"), connection_id.to_owned()))
-            .cloned())
+            .map(|(state, revision)| (state.present().cloned().expect("present"), *revision)))
     }
 
     async fn reserve_connection(&self, command: ReserveConnection) -> Result<u64, Self::Error> {
-        let parent = command.0.resource_parent.as_option().cloned().unwrap_or_default();
+        let parent = command
+            .as_ref()
+            .resource_parent
+            .as_option()
+            .cloned()
+            .unwrap_or_default();
         let id = command
-            .0
+            .as_ref()
             .connection_id
             .as_option()
             .map(|id| id.value.clone())
             .unwrap_or_default();
-        let state = ConnectionState::default();
-        let event = match ReserveConnectionCommand::decide(&state, &command).expect("decide") {
-            trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
-            _ => panic!("unexpected act"),
-        };
-        let state = state.evolve(&event).expect("evolve");
-        let connection = state.present().cloned().expect("present");
+        let (state, events) = evaluate_decision(ConnectionState::default(), &command).expect("decide");
+        assert_eq!(events.len(), 1);
         self.connections
             .lock()
             .expect("lock")
-            .insert((format!("{parent:?}"), id), (connection, 1));
+            .insert((format!("{parent:?}"), id), (state, 1));
         Ok(1)
     }
 
     async fn update_connection(&self, command: UpdateConnection, _expected_revision: u64) -> Result<u64, Self::Error> {
-        let (parent, id) = match &command {
-            UpdateConnection::Activate(command) => (&command.resource_parent, &command.connection_id),
-            UpdateConnection::CompleteReconnect(command) => (&command.resource_parent, &command.connection_id),
-            UpdateConnection::ReplaceBindings(command) => (&command.resource_parent, &command.connection_id),
-            UpdateConnection::Revoke(command) => (&command.resource_parent, &command.connection_id),
-            UpdateConnection::Abort(command) => (&command.resource_parent, &command.connection_id),
-        };
-        let parent = parent.as_option().cloned().unwrap_or_default();
-        let id = id.as_option().map(|id| id.value.clone()).unwrap_or_default();
+        let (parent, id) = command.target();
+        let id = id.value.clone();
         let key = (format!("{parent:?}"), id);
         let mut connections = self.connections.lock().expect("lock");
         let (connection, revision) = connections.get_mut(&key).expect("connection");
-        let state = ConnectionState(trogonai_connections_proto::connections::state::v1alpha1::State {
-            state: Some(
-                trogonai_connections_proto::connections::state::v1alpha1::state::State::Present(Box::new(
-                    connection.clone(),
-                )),
-            ),
-        });
-        let event = match UpdateConnectionCommand::decide(&state, &command).expect("decide") {
-            trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
-            _ => panic!("unexpected act"),
-        };
-        let state = state.evolve(&event).expect("evolve");
-        *connection = state.present().cloned().expect("present");
+        let (state, events) = evaluate_decision(connection.clone(), &command).expect("decide");
+        assert_eq!(events.len(), 1);
+        *connection = state;
         *revision += 1;
         Ok(*revision)
     }
@@ -881,4 +863,52 @@ async fn a_member_cannot_provision_another_members_personal_connection() {
     assert_eq!(error, AdminError::PermissionDenied);
     assert!(provisioning.store.connections.lock().unwrap().is_empty());
     assert!(provisioning.store.provisioning.lock().unwrap().is_empty());
+}
+
+#[test]
+fn missing_authorization_is_rejected_at_construction_and_on_replay() {
+    let reserve = ReserveConnection::try_from(connections_v1::ReserveConnection {
+        connection_id: types::ConnectionId {
+            value: "connection".into(),
+        }
+        .into(),
+        owner: types::ConnectionOwner {
+            owner: Some(types::connection_owner::Owner::Project(Box::new(types::ProjectOwner {
+                project_id: project_parent("project").project_id,
+            }))),
+        }
+        .into(),
+        connector_release_ref: release_ref(&release()).into(),
+        resource_parent: project_parent("project").into(),
+        ..Default::default()
+    })
+    .expect("valid command");
+    let (pending, _) = evaluate_decision(ConnectionState::default(), &reserve).expect("reserved");
+    let configuration = committed_configuration(connections_v1::ConnectionConfiguration {
+        authentication: connections_v1::Authentication {
+            method: Some(connections_v1::authentication::Method::ClientCredentials(Box::default())),
+        }
+        .into(),
+        ..Default::default()
+    })
+    .expect("configuration");
+    let activation = UpdateConnection::try_from(connections_v1::ActivateConnection {
+        connection_id: types::ConnectionId {
+            value: "connection".into(),
+        }
+        .into(),
+        resource_parent: project_parent("project").into(),
+        configuration: configuration.clone().into(),
+        ..Default::default()
+    });
+    assert!(matches!(activation, Err(ConnectionDecideError::MissingAuthorization)));
+    let event = ConnectionEvent(connections_v1::ConnectionEvent {
+        event: Some(connections_v1::connection_event::Event::Activated(Box::new(
+            connections_v1::ConnectionActivated {
+                configuration: configuration.into(),
+                ..Default::default()
+            },
+        ))),
+    });
+    assert!(matches!(pending.evolve(&event), Err(ConnectionEvolveError::Invalid(_))));
 }

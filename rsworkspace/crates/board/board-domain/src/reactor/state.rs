@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, convert::Infallible};
 
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -43,10 +43,11 @@ impl ReactorState {
 impl Evolve<v1::ReactorEvent> for ReactorState {
     type Error = ReactorEvolveError;
 
-    fn evolve(mut self, event: &v1::ReactorEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::ReactorEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
             Some(ReactorEventCase::Issued(issued)) => {
-                let lane = self.lanes.entry(issued.lane.clone()).or_default();
+                let lane = state.lanes.entry(issued.lane.clone()).or_default();
                 if lane.after.is_none() && !issued.after.is_empty() {
                     lane.after = Some(issued.after.clone());
                 }
@@ -54,14 +55,14 @@ impl Evolve<v1::ReactorEvent> for ReactorState {
                 lane.retry = None;
             }
             Some(ReactorEventCase::Settled(settled)) => {
-                let lane = self.lanes.entry(settled.lane.clone()).or_default();
+                let lane = state.lanes.entry(settled.lane.clone()).or_default();
                 lane.after = Some(settled.step.clone());
                 lane.outcome = Some(outcome_from_proto(&settled.outcome)?);
                 lane.pending = None;
                 lane.retry = None;
             }
             Some(ReactorEventCase::Failed(failed)) => {
-                let lane = self.lanes.entry(failed.lane.clone()).or_default();
+                let lane = state.lanes.entry(failed.lane.clone()).or_default();
                 lane.pending = None;
                 lane.retry = Some(Retry {
                     step: failed.step.clone(),
@@ -71,7 +72,15 @@ impl Evolve<v1::ReactorEvent> for ReactorState {
             }
             None => return Err(ReactorEvolveError::Invalid("reactor event")),
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for ReactorState {
+    type Reason = Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 

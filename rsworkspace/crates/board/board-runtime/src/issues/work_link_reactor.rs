@@ -12,7 +12,6 @@ struct WorkLinks<'a> {
 fn decode_mutation(record: &StreamEvent) -> Result<Option<IssueEvent>> {
     let event = record
         .decode::<LedgerEvent>()?
-        .into_decoded()
         .context("unrecognized issue ledger event")?;
     Ok(proto::decode_issue(&event)?)
 }

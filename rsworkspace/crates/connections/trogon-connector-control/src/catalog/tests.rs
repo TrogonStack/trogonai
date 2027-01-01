@@ -1,5 +1,7 @@
 use super::*;
 use buffa::MessageField;
+use trogon_decider::DecisionError;
+use trogon_decider_testing::evaluate_decision;
 use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
 
 fn digest(bytes: &[u8]) -> types::Digest {
@@ -98,7 +100,7 @@ fn file_import_rules_require_a_declared_get_only_destination() {
 fn publish() -> PublishRelease {
     let definition = definition();
     let definition_bytes = definition.encode_to_vec();
-    PublishRelease(v1::PublishConnectorRelease {
+    PublishRelease::try_from(v1::PublishConnectorRelease {
         release_id: types::ConnectorReleaseId { value: "v1".to_owned() }.into(),
         definition: definition.into(),
         definition_digest: digest(&definition_bytes).into(),
@@ -111,24 +113,13 @@ fn publish() -> PublishRelease {
         }
         .into(),
     })
-}
-
-fn decide_event<C: Decider<State = ReleaseState, Event = ReleaseEvent>>(
-    state: &ReleaseState,
-    command: &C,
-) -> ReleaseEvent {
-    match C::decide(state, command).expect("decide") {
-        Decision::Events(events) => events.into_iter().next().expect("one event"),
-        _ => panic!("unexpected act decision"),
-    }
+    .expect("valid command")
 }
 
 #[test]
 fn publishes_and_folds_a_release() {
     let command = publish();
-    let state = ReleaseState::default();
-    let event = decide_event(&state, &command);
-    let state = state.evolve(&event).expect("evolve");
+    let (state, _) = evaluate_decision(ReleaseState::default(), &command).expect("publish release");
     let release = state.present().expect("present release");
     assert_eq!(
         release.standing.to_i32(),
@@ -139,19 +130,20 @@ fn publishes_and_folds_a_release() {
 
 #[test]
 fn rejects_a_digest_over_different_bytes() {
-    let mut command = publish();
-    command.0.definition_digest = digest(b"other").into();
-    let error = PublishRelease::decide(&ReleaseState::default(), &command).expect_err("digest must fail");
-    assert_eq!(error, ConnectorReleaseDecideError::DigestMismatch);
+    let mut command = publish().0;
+    command.definition_digest = digest(b"other").into();
+    assert!(matches!(
+        PublishRelease::try_from(command),
+        Err(ConnectorReleaseDecideError::DigestMismatch)
+    ));
 }
 
 #[test]
 fn deprecates_then_blocks_a_release() {
     let publish = publish();
-    let state = ReleaseState::default();
-    let event = decide_event(&state, &publish);
-    let state = state.evolve(&event).expect("evolve");
-    let deprecate = DeprecateRelease(v1::DeprecateConnectorRelease {
+    let (state, _) = evaluate_decision(ReleaseState::default(), &publish).expect("publish release");
+    let definition = state.present().expect("published").definition_bytes.as_ptr();
+    let deprecate = DeprecateRelease::try_from(v1::DeprecateConnectorRelease {
         release_id: publish.0.release_id.clone(),
         notice: v1::DeprecationNotice {
             reason: v1::ConnectorReleaseDeprecationReason::Superseded.into(),
@@ -160,37 +152,49 @@ fn deprecates_then_blocks_a_release() {
         }
         .into(),
         resource_parent: publish.0.resource_parent.clone(),
-    });
-    let event = decide_event(&state, &deprecate);
-    let state = state.evolve(&event).expect("evolve");
-    let block = BlockRelease(v1::BlockConnectorRelease {
+    })
+    .expect("valid command");
+    let (state, _) = evaluate_decision(state, &deprecate).expect("deprecate release");
+    assert_eq!(
+        state.present().expect("deprecated").definition_bytes.as_ptr(),
+        definition
+    );
+    let block = BlockRelease::try_from(v1::BlockConnectorRelease {
         release_id: publish.0.release_id,
         reason: v1::ConnectorReleaseBlockReason::Defect.into(),
         resource_parent: publish.0.resource_parent,
-    });
-    let event = decide_event(&state, &block);
-    let state = state.evolve(&event).expect("evolve");
+    })
+    .expect("valid command");
+    let (state, _) = evaluate_decision(state, &block).expect("block release");
     let release = state.present().expect("present release");
+    assert_eq!(release.definition_bytes.as_ptr(), definition);
     assert_eq!(release.standing.to_i32(), v1::ConnectorReleaseStanding::Blocked as i32);
     assert!(release.deprecation.is_set());
     assert_eq!(
         release.block_reason.map(|reason| reason.to_i32()),
         Some(v1::ConnectorReleaseBlockReason::Defect as i32)
     );
+    assert!(matches!(
+        evaluate_decision(state, &block),
+        Err(DecisionError::Terminal {
+            reason: ConnectorReleaseTerminalReason::Blocked,
+            ..
+        })
+    ));
 }
 
 #[test]
 fn refuses_standing_changes_for_a_different_release_identity() {
     let publish = publish();
-    let state = ReleaseState::default()
-        .evolve(&decide_event(&ReleaseState::default(), &publish))
-        .expect("publish release");
-    let mut block = BlockRelease(v1::BlockConnectorRelease {
+    let (state, _) = evaluate_decision(ReleaseState::default(), &publish).expect("publish release");
+    let block = BlockRelease::try_from(v1::BlockConnectorRelease {
         release_id: publish.0.release_id.clone(),
         reason: v1::ConnectorReleaseBlockReason::Defect.into(),
         resource_parent: publish.0.resource_parent.clone(),
-    });
-    let event = decide_event(&state, &block);
+    })
+    .expect("valid command");
+    let (_, events) = evaluate_decision(state.clone(), &block).expect("block release");
+    let [event]: [_; 1] = events.into_vec().try_into().expect("one block event");
     let v1::connector_release_event::Event::Blocked(mut blocked) = event.0.event.expect("event") else {
         panic!("expected block event");
     };
@@ -207,18 +211,23 @@ fn refuses_standing_changes_for_a_different_release_identity() {
             types::ConnectorReleaseId { value: "v2".into() }.into(),
         ),
     ] {
-        block.0.resource_parent = parent;
-        block.0.release_id = id;
-        assert!(BlockRelease::decide(&state, &block).is_err());
+        let block = BlockRelease::try_from(v1::BlockConnectorRelease {
+            resource_parent: parent,
+            release_id: id,
+            reason: block.0.reason,
+        })
+        .expect("foreign release");
+        assert!(matches!(
+            evaluate_decision(state.clone(), &block),
+            Err(DecisionError::Rejected(ConnectorReleaseDecideError::IdentityMismatch))
+        ));
         blocked.resource_parent = block.0.resource_parent.clone();
         blocked.release_id = block.0.release_id.clone();
-        assert!(
-            state
-                .clone()
-                .evolve(&ReleaseEvent(v1::ConnectorReleaseEvent {
-                    event: Some(v1::connector_release_event::Event::Blocked(blocked.clone())),
-                }))
-                .is_err()
+        assert_eq!(
+            state.clone().evolve(&ReleaseEvent(v1::ConnectorReleaseEvent {
+                event: Some(v1::connector_release_event::Event::Blocked(blocked.clone())),
+            })),
+            Err(ConnectorReleaseEvolveError::IdentityMismatch)
         );
     }
 }
@@ -226,12 +235,9 @@ fn refuses_standing_changes_for_a_different_release_identity() {
 #[test]
 fn codec_round_trips_each_event() {
     let publish = publish();
-    let event = decide_event(&ReleaseState::default(), &publish);
+    let (_, events) = evaluate_decision(ReleaseState::default(), &publish).expect("publish release");
+    let [event]: [_; 1] = events.into_vec().try_into().expect("one publish event");
     let encoded = event.encode().expect("encode");
-    let decoded =
-        match ReleaseEvent::decode(EventData::new(event.event_type().expect("type"), &encoded)).expect("decode") {
-            EventDecodeOutcome::Decoded(decoded) => decoded,
-            other => panic!("unexpected decode outcome: {other:?}"),
-        };
-    assert_eq!(decoded, event);
+    let decoded = ReleaseEvent::decode(EventData::new(event.event_type().expect("type"), &encoded)).expect("decode");
+    assert_eq!(decoded, Some(event));
 }

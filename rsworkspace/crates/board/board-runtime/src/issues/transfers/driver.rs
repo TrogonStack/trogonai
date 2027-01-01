@@ -6,7 +6,7 @@ use board_domain::{
 use buffa::Message;
 use sha2::{Digest, Sha256};
 use trogonai_board_issues_proto::v1::{
-    TransferEffectConfirmed, TransferProcessDecision, TransferProcessEvent, TransferStep,
+    TransferEffectConfirmed, TransferProcessDecision, TransferStep, transfer_process_event::Event,
 };
 
 use crate::{Store, issues::proto::transfer_decision_to_proto};
@@ -157,13 +157,7 @@ impl Effects {
     }
 
     pub(super) async fn record(&self, store: &Store) -> Result<()> {
-        self.write(
-            store,
-            TransferProcessEvent {
-                event: Some(self.plan.clone().into()),
-            },
-        )
-        .await
+        self.write(store, self.plan.clone().into()).await
     }
 
     pub(super) async fn confirm(&self, store: &Store, step: TransferStep, board: &str, subject: &str) -> Result<()> {
@@ -173,35 +167,16 @@ impl Effects {
             .iter()
             .find(|e| e.step == step && e.board == board && e.subject == subject)
             .context("transfer effect outside plan")?;
-        self.write(
-            store,
-            TransferProcessEvent {
-                event: Some(
-                    trogonai_board_issues_proto::v1::transfer_process_event::Event::Confirmed(Box::new(effect.clone())),
-                ),
-            },
-        )
-        .await
+        self.write(store, Event::Confirmed(Box::new(effect.clone()))).await
     }
 
     pub(super) async fn finish(&self, store: &Store) -> Result<()> {
-        self.write(
-            store,
-            TransferProcessEvent {
-                event: Some((*self.plan.decision).clone().into()),
-            },
-        )
-        .await
+        self.write(store, (*self.plan.decision).clone().into()).await
     }
-    async fn write(&self, store: &Store, event: TransferProcessEvent) -> Result<()> {
+
+    async fn write(&self, store: &Store, event: Event) -> Result<()> {
         store
-            .record_transfer_progress(
-                &self.source,
-                &RecordTransferProgress {
-                    id: self.id.clone(),
-                    event,
-                },
-            )
+            .record_transfer_progress(&self.source, &RecordTransferProgress::new(&self.id, event)?)
             .await?;
         Ok(())
     }

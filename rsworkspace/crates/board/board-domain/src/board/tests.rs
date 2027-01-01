@@ -17,29 +17,31 @@ fn caller(id: &str) -> AccessContext {
     }
 }
 
-fn apply(board: &mut Board, action: BoardAction) {
-    let event = board.decide(&action).unwrap();
+fn command(action: &BoardAction) -> BoardCommand<'_> {
+    BoardCommand::new("brd_01jd0000000000000000000000", action).unwrap()
+}
+
+fn replay_action(board: Board, action: BoardAction) -> Board {
+    let event = board.decide(command(&action)).unwrap();
     let roundtrip = serde_json::from_slice(&serde_json::to_vec(&event).unwrap()).unwrap();
-    board.apply(&roundtrip).unwrap();
+    board.evolve(&roundtrip).unwrap()
 }
 
 fn board() -> Board {
-    let mut board = Board::default();
-    apply(
-        &mut board,
+    replay_action(
+        Board::default(),
         BoardAction::Create {
             name: "Engineering".into(),
         },
-    );
-    board
+    )
 }
 
 fn snapshot_bytes(board: &Board) -> Vec<u8> {
     <state_v1::BoardStateSnapshot as SnapshotPayloadEncode>::encode(board.snapshot_state()).unwrap()
 }
 
-fn grant(board: &mut Board, id: &str, pattern: &str, grantee: Grantee, permissions: &[Permission]) {
-    apply(
+fn grant(board: Board, id: &str, pattern: &str, grantee: Grantee, permissions: &[Permission]) -> Board {
+    replay_action(
         board,
         BoardAction::Grant(Grant {
             id: id.into(),
@@ -47,21 +49,20 @@ fn grant(board: &mut Board, id: &str, pattern: &str, grantee: Grantee, permissio
             grantee,
             permissions: permissions.iter().copied().collect(),
         }),
-    );
+    )
 }
 
 #[test]
 fn grant_entries_borrow_ids_from_native_and_bundled_grants() {
-    let mut board = board();
-    grant(&mut board, "native", "*", Grantee::Everyone, &[Read]);
+    let board = grant(board(), "native", "*", Grantee::Everyone, &[Read]);
     let bundle = GrantBundle {
         id: "bundle".into(),
         grantees: vec![Grantee::AllPeople, Grantee::AllWorkloads],
         can: BTreeMap::from([(ChannelPattern::Everywhere, GrantCan::All)]),
         match_subject_first: true,
     };
-    board
-        .apply(&board_event(v1::GrantBundleCreated {
+    let board = board
+        .evolve(&board_event(v1::GrantBundleCreated {
             grant: grant_bundle_to_proto(&bundle).into(),
             ..Default::default()
         }))
@@ -78,10 +79,9 @@ fn grant_entries_borrow_ids_from_native_and_bundled_grants() {
 
 #[test]
 fn a_private_pattern_without_a_caller_grant_never_falls_back_to_wildcard() {
-    let mut board = board();
-    grant(&mut board, "global", "*", Grantee::Everyone, &[Read, Post]);
-    grant(
-        &mut board,
+    let board = grant(board(), "global", "*", Grantee::Everyone, &[Read, Post]);
+    let board = grant(
+        board,
         "alice",
         "security/",
         Grantee::Individual(person("alice")),
@@ -104,40 +104,30 @@ fn codec_accepts_only_matching_board_envelopes() {
     let event_type = event.event_type().unwrap();
     let bytes = event.encode().unwrap();
     assert_eq!(
-        BoardEvent::decode(EventData::new(event_type, &bytes))
-            .unwrap()
-            .into_decoded(),
+        BoardEvent::decode(EventData::new(event_type, &bytes)).unwrap(),
         Some(event)
     );
     assert!(BoardEvent::decode(EventData::new(<v1::Revoked as buffa::MessageName>::FULL_NAME, b"\0")).is_err());
     assert!(
         BoardEvent::decode(EventData::new("message.edited", b"unknown"))
             .unwrap()
-            .into_decoded()
             .is_none()
     );
 }
 
 #[test]
 fn exact_beats_longest_matching_subtree_then_individual_beats_group() {
-    let mut board = board();
-    grant(&mut board, "wild", "*", Grantee::Everyone, &[Read, Post]);
-    grant(&mut board, "security", "security/", Grantee::Everyone, &[]);
-    grant(
-        &mut board,
-        "restricted",
-        "security/private/",
-        Grantee::Everyone,
-        &[Read],
-    );
-    grant(
-        &mut board,
+    let board = grant(board(), "wild", "*", Grantee::Everyone, &[Read, Post]);
+    let board = grant(board, "security", "security/", Grantee::Everyone, &[]);
+    let board = grant(board, "restricted", "security/private/", Grantee::Everyone, &[Read]);
+    let board = grant(
+        board,
         "alice",
         "security/",
         Grantee::Individual(person("alice")),
         &[Read, Post, Manage],
     );
-    grant(&mut board, "exact", "security/private/a", Grantee::Everyone, &[Label]);
+    let board = grant(board, "exact", "security/private/a", Grantee::Everyone, &[Label]);
     let alice = caller("alice");
     let bob = caller("bob");
     let resolve = |who, path: &str| board.resolve(who, &path.parse().unwrap());
@@ -151,16 +141,15 @@ fn exact_beats_longest_matching_subtree_then_individual_beats_group() {
 
 #[test]
 fn tied_grants_union_before_role_and_delegated_caps_and_revocation() {
-    let mut board = board();
-    grant(
-        &mut board,
+    let board = grant(
+        board(),
         "group",
         "*",
         Grantee::Group("engineering".into()),
         &[Read, Manage],
     );
-    grant(&mut board, "people", "*", Grantee::AllPeople, &[Post]);
-    grant(&mut board, "workloads", "*", Grantee::AllWorkloads, &[Label]);
+    let board = grant(board, "people", "*", Grantee::AllPeople, &[Post]);
+    let board = grant(board, "workloads", "*", Grantee::AllWorkloads, &[Label]);
     let mut subject = caller("bob");
     let channel = "dev".parse().unwrap();
     subject.role_cap = [Read, Post].into();
@@ -170,8 +159,8 @@ fn tied_grants_union_before_role_and_delegated_caps_and_revocation() {
     assert!(decision.allows_reply());
     let narrowed = subject.narrow(&[Read].into()).narrow(&[Post, Read, Manage].into());
     assert_eq!(board.resolve(&narrowed, &channel).permissions, [Read].into());
-    apply(
-        &mut board,
+    let board = replay_action(
+        board,
         BoardAction::Revoke {
             grant_id: "group".into(),
         },
@@ -184,17 +173,60 @@ fn tied_grants_union_before_role_and_delegated_caps_and_revocation() {
 }
 
 #[test]
+fn board_commands_reject_invalid_actions_before_reading_state() {
+    let id = "brd_01jd0000000000000000000000";
+    let grant = |id: &str, grantee| {
+        BoardAction::Grant(Grant {
+            id: id.into(),
+            pattern: ChannelPattern::Everywhere,
+            grantee,
+            permissions: [Read].into(),
+        })
+    };
+    for action in [
+        BoardAction::Create { name: " ".into() },
+        grant(" ", Grantee::Everyone),
+        grant("valid-id", Grantee::Group(" ".into())),
+    ] {
+        assert_eq!(BoardCommand::new(id, &action), Err(BoardError::EmptyName));
+    }
+    let sync = BoardAction::SetConnectorSync(ConnectorSyncGrant {
+        channel: "support".parse().unwrap(),
+        workload_id: "worker".to_owned().try_into().unwrap(),
+        key: "invalid key".into(),
+        enabled: true,
+    });
+    assert_eq!(BoardCommand::new(id, &sync), Err(BoardError::InvalidConnectorSyncKey));
+    let watcher = BoardAction::RegisterWatcher(Box::new(Watcher {
+        id: "alerts".into(),
+        filter: Default::default(),
+        target: crate::watcher::Target::Nats("alerts.*".into()),
+        owner: crate::watcher::Owner {
+            principal: person("alice"),
+            github: None,
+            profile: None,
+            delegated_cap: None,
+            delegated_until: None,
+        },
+    }));
+    assert_eq!(
+        BoardCommand::new(id, &watcher),
+        Err(BoardError::Watcher(WatcherError::Target))
+    );
+}
+
+#[test]
 fn channels_and_grants_require_a_board_and_reject_duplicate_writes() {
-    let mut board = Board::default();
+    let board = Board::default();
     let channel = BoardAction::CreateChannel {
         path: "dev/ci".parse().unwrap(),
     };
-    assert_eq!(board.decide(&channel), Err(BoardError::BoardMissing));
+    assert_eq!(board.decide(command(&channel)), Err(BoardError::BoardMissing));
     let create = BoardAction::Create { name: "CI".into() };
-    apply(&mut board, create.clone());
-    assert_eq!(board.decide(&create), Err(BoardError::BoardExists));
-    apply(&mut board, channel.clone());
-    assert_eq!(board.decide(&channel), Err(BoardError::ChannelExists));
+    let board = replay_action(board, create.clone());
+    assert_eq!(board.decide(command(&create)), Err(BoardError::BoardExists));
+    let board = replay_action(board, channel.clone());
+    assert_eq!(board.decide(command(&channel)), Err(BoardError::ChannelExists));
     assert!(board.channels().contains(&"dev/ci".parse().unwrap()));
     let g = Grant {
         id: "ci".into(),
@@ -202,11 +234,14 @@ fn channels_and_grants_require_a_board_and_reject_duplicate_writes() {
         grantee: Grantee::Everyone,
         permissions: [Read].into(),
     };
-    apply(&mut board, BoardAction::Grant(g.clone()));
-    assert_eq!(board.decide(&BoardAction::Grant(g)), Err(BoardError::GrantExists));
-    apply(&mut board, BoardAction::Revoke { grant_id: "ci".into() });
+    let board = replay_action(board, BoardAction::Grant(g.clone()));
     assert_eq!(
-        board.decide(&BoardAction::Revoke { grant_id: "ci".into() }),
+        board.decide(command(&BoardAction::Grant(g))),
+        Err(BoardError::GrantExists)
+    );
+    let board = replay_action(board, BoardAction::Revoke { grant_id: "ci".into() });
+    assert_eq!(
+        board.decide(command(&BoardAction::Revoke { grant_id: "ci".into() })),
         Err(BoardError::GrantMissing)
     );
     assert_eq!(
@@ -221,9 +256,8 @@ fn channels_and_grants_require_a_board_and_reject_duplicate_writes() {
 
 #[test]
 fn board_snapshot_payload_uses_the_generated_protobuf_state_contract() {
-    let mut board = board();
-    apply(
-        &mut board,
+    let board = replay_action(
+        board(),
         BoardAction::CreateChannel {
             path: "ops".parse().unwrap(),
         },
@@ -244,15 +278,19 @@ fn board_snapshot_payload_uses_the_generated_protobuf_state_contract() {
 
 #[test]
 fn board_snapshot_decode_rejects_domain_invalid_state() {
-    let mut board = board();
-    apply(
-        &mut board,
+    let board = replay_action(
+        board(),
         BoardAction::CreateChannel {
             path: "ops".parse().unwrap(),
         },
     );
     let mut state = board.snapshot_state().clone();
     state.channels.push(state.channels[0].clone());
+    assert!(matches!(
+        Board::try_from(state.clone()),
+        Err(BoardStateError::Duplicate("channel"))
+    ));
+    assert!(serde_json::from_value::<Board>(serde_json::to_value(&state).unwrap()).is_err());
     let encoded = <state_v1::BoardStateSnapshot as SnapshotPayloadEncode>::encode(&state).unwrap();
     assert!(matches!(
         <Board as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)),
@@ -261,14 +299,14 @@ fn board_snapshot_decode_rejects_domain_invalid_state() {
 }
 
 #[test]
-fn applying_events_does_not_rebuild_the_protobuf_snapshot_each_time() {
-    let mut board = Board::default();
-    apply(&mut board, BoardAction::Create { name: "Perf".into() });
-    assert!(board.snapshot_state().channels.is_empty());
+fn evolving_a_restored_board_reuses_its_view_and_invalidates_the_snapshot() {
+    let bytes = snapshot_bytes(&board());
+    let mut board = <Board as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&bytes)).unwrap();
+    assert!(board.state.get().unwrap().channels.is_empty());
     let name = board.name().unwrap().as_ptr();
     for index in 0..64 {
-        apply(
-            &mut board,
+        board = replay_action(
+            board,
             BoardAction::CreateChannel {
                 path: format!("ops/{index}").parse().unwrap(),
             },
@@ -277,31 +315,26 @@ fn applying_events_does_not_rebuild_the_protobuf_snapshot_each_time() {
         assert_eq!(board.name().unwrap().as_ptr(), name);
     }
     assert_eq!(board.snapshot_state().channels.len(), 64);
+    let restored = <Board as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&snapshot_bytes(&board))).unwrap();
+    assert_eq!(restored, board);
 }
 
 #[test]
-fn rejected_events_leave_the_board_and_its_snapshot_unchanged() {
-    let mut board = board();
-    apply(
-        &mut board,
-        BoardAction::CreateChannel {
-            path: "ops".parse().unwrap(),
-        },
-    );
-    let before = board.clone();
-    let state = board.snapshot_state().clone();
-    let invalid = [
-        BoardEvent { event: None },
-        board_event(v1::Created { name: "  ".to_owned() }),
-        board_event(v1::Granted {
-            grant: Default::default(),
-        }),
-    ];
-    for event in &invalid {
-        assert!(board.apply(event).is_err());
-        assert_eq!(board, before);
-        assert_eq!(board.snapshot_state(), &state);
-    }
+fn replay_rejects_malformed_events_after_restoring_a_board() {
+    let bytes = snapshot_bytes(&board());
+    let restore = || <Board as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&bytes)).unwrap();
+    assert!(matches!(
+        restore().evolve(&BoardEvent { event: None }),
+        Err(BoardStateError::MissingField("event"))
+    ));
+    assert!(matches!(
+        restore().evolve(&board_event(v1::Created { name: "  ".into() })),
+        Err(BoardStateError::Board(BoardError::EmptyName))
+    ));
+    assert!(matches!(
+        restore().evolve(&board_event(v1::Granted::default())),
+        Err(BoardStateError::MissingField("granted.grant"))
+    ));
 }
 
 #[test]
@@ -319,4 +352,37 @@ fn discussion_ids_round_trip_without_accepting_other_resource_kinds() {
     }
     assert_eq!(task_thread_id(&issue), None);
     assert_eq!(issue_thread_id(&task), None);
+}
+
+#[test]
+fn malformed_permits_and_queued_grants_fail_before_the_next_command() {
+    let original = board().snapshot_state().clone();
+    let permit = v1::TransferPermit::default();
+    let mut snapshot = original.clone();
+    snapshot.transfer_permits.push(permit.clone());
+    assert!(matches!(
+        Board::try_from(snapshot),
+        Err(BoardStateError::MissingField("permit caller"))
+    ));
+    assert!(matches!(
+        board().evolve(&board_event(v1::TransferPermitAcquired { permit: permit.into() })),
+        Err(BoardStateError::MissingField("permit caller"))
+    ));
+
+    let pending = v1::AuthorizationChangePending {
+        change_id: 1,
+        changes: vec![board_event(v1::Granted::default())],
+        ..Default::default()
+    };
+    let mut snapshot = original;
+    snapshot.last_change_id = 1;
+    snapshot.pending_changes.push(pending.clone());
+    assert!(matches!(
+        Board::try_from(snapshot),
+        Err(BoardStateError::MissingField("granted.grant"))
+    ));
+    assert!(matches!(
+        board().evolve(&board_event(pending)),
+        Err(BoardStateError::MissingField("granted.grant"))
+    ));
 }

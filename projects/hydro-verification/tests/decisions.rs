@@ -1,5 +1,6 @@
 use hydro_lang::prelude::*;
-use trogon_decider::{Decider, Events, Evolve};
+use trogon_decider::{Decider, DecisionError, Events, Evolve};
+use trogon_decider_testing::evaluate_decision;
 use trogon_scheduler_domain::domain::{
     Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleHeaders, ScheduleId,
     ScheduleMessage,
@@ -7,6 +8,7 @@ use trogon_scheduler_domain::domain::{
 use trogon_scheduler_domain::{
     CreateSchedule, CreateScheduleDecideError, PauseSchedule, PauseScheduleError, RemoveSchedule,
     RemoveScheduleError, ResumeSchedule, ResumeScheduleError, ScheduleState,
+    ScheduleTerminalReason,
 };
 use trogonai_hydro_verification::{Command, Scheduler, client_orders};
 use trogonai_scheduler_proto::{ScheduleEventCase, state_v1, v1};
@@ -64,14 +66,22 @@ impl History {
     where
         C: Decider<State = ScheduleState, Event = v1::ScheduleEvent>,
     {
-        match C::decide(&self.state, &command) {
-            Ok(decision) => {
-                let (next, events) = decision.handle(self.state.clone(), &command).unwrap();
+        match evaluate_decision(self.state.clone(), &command) {
+            Ok((next, events)) => {
                 self.state = next;
                 self.events.extend(events.iter().cloned());
                 Some(events)
             }
-            Err(error) => {
+            Err(DecisionError::Terminal {
+                state,
+                reason: ScheduleTerminalReason::Removed,
+            }) => {
+                assert_eq!(state, self.state);
+                assert_eq!(status(&state), state_v1::StateValue::STATE_VALUE_DELETED);
+                None
+            }
+            Err(DecisionError::Evolve(error)) => panic!("unexpected evolve error: {error:?}"),
+            Err(DecisionError::Rejected(error)) => {
                 reject(error);
                 None
             }
@@ -87,9 +97,6 @@ impl History {
         let id = schedule_id();
         let events = match command {
             Command::Create => self.execute(create(), |error| match before_status {
-                STATE_VALUE_DELETED => {
-                    assert_eq!(error, CreateScheduleDecideError::ScheduleDeleted { id });
-                }
                 STATE_VALUE_PRESENT_ENABLED | STATE_VALUE_PRESENT_DISABLED => {
                     assert_eq!(error, CreateScheduleDecideError::AlreadyExists { id });
                 }
@@ -98,7 +105,6 @@ impl History {
             Command::Pause => self.execute(PauseSchedule::new(id.clone()), |error| {
                 let expected = match before_status {
                     STATE_VALUE_MISSING => PauseScheduleError::ScheduleNotFound { id },
-                    STATE_VALUE_DELETED => PauseScheduleError::ScheduleDeleted { id },
                     STATE_VALUE_PRESENT_DISABLED => PauseScheduleError::AlreadyPaused { id },
                     _ => panic!("unexpected pause rejection: {error:?}"),
                 };
@@ -107,7 +113,6 @@ impl History {
             Command::Resume => self.execute(ResumeSchedule::new(id.clone()), |error| {
                 let expected = match before_status {
                     STATE_VALUE_MISSING => ResumeScheduleError::ScheduleNotFound { id },
-                    STATE_VALUE_DELETED => ResumeScheduleError::ScheduleDeleted { id },
                     STATE_VALUE_PRESENT_ENABLED => ResumeScheduleError::AlreadyActive { id },
                     _ => panic!("unexpected resume rejection: {error:?}"),
                 };
@@ -116,7 +121,6 @@ impl History {
             Command::Remove => self.execute(RemoveSchedule::new(id.clone()), |error| {
                 let expected = match before_status {
                     STATE_VALUE_MISSING => RemoveScheduleError::ScheduleNotFound { id },
-                    STATE_VALUE_DELETED => RemoveScheduleError::ScheduleDeleted { id },
                     _ => panic!("unexpected remove rejection: {error:?}"),
                 };
                 assert_eq!(error, expected);

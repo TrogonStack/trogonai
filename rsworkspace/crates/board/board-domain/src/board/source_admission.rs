@@ -1,5 +1,5 @@
 use super::{AccessContext, Board, BoardEvent, ChannelPath, Permission, board_event, v1};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 pub use v1::source_transfer_admission_recorded::Outcome;
 
 pub struct AdmitSourceTransfer<'a> {
@@ -17,8 +17,6 @@ pub enum AdmissionError {
     Recorded(Outcome),
     #[error("transfer input differs from the recorded admission")]
     Conflict,
-    #[error("invalid queued authorization change")]
-    InvalidPendingChange,
 }
 
 impl Board {
@@ -38,7 +36,8 @@ impl Decider for AdmitSourceTransfer<'_> {
         self.board
     }
 
-    fn decide(state: &Board, cmd: &Self) -> Result<Decision<Self>, AdmissionError> {
+    fn decide(state: Active<Board>, cmd: &Self) -> Result<Decision<Self>, AdmissionError> {
+        let state = state.into_state();
         if let Some(prior) = state.source_admission(cmd.id) {
             return Err(if prior.input_digest.as_slice() == cmd.digest {
                 AdmissionError::Recorded(prior.outcome)
@@ -50,11 +49,7 @@ impl Decider for AdmitSourceTransfer<'_> {
         if !state.view.pending_changes.is_empty() {
             let mut projected = state.clone();
             for pending in state.view.pending_changes.values() {
-                for event in &pending.changes {
-                    projected
-                        .apply(event)
-                        .map_err(|_| AdmissionError::InvalidPendingChange)?;
-                }
+                pending.apply(&mut projected);
                 if projected.references_unknown_group(state, cmd.caller, cmd.channel) {
                     permissions.clear();
                     break;

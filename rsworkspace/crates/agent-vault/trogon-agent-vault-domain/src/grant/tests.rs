@@ -1,5 +1,6 @@
 use buffa::EnumValue;
-use trogon_decider::{Evolve, TestCase};
+use trogon_decider::Evolve;
+use trogon_decider_testing::TestCase;
 use trogonai_agent_vault_proto::{VaultUseGrantEventCase, types_v1alpha1, v1alpha1};
 
 use super::*;
@@ -8,7 +9,7 @@ use crate::evidence::{EvidenceError, GrantEvidence};
 use crate::test_support::*;
 
 fn grant_cmd(id: &ItemId, kind: ItemKind, use_kind: UseKind, events: Vec<v1alpha1::VaultItemEvent>) -> GrantVaultUse {
-    GrantVaultUse::new(grant_evidence(id, kind, events), agent(), use_kind)
+    GrantVaultUse::new(grant_evidence(id, kind, events), agent(), use_kind).unwrap()
 }
 
 #[test]
@@ -57,13 +58,14 @@ fn every_item_kind_has_its_own_grant() {
 #[test]
 fn reject_a_use_that_does_not_fit_the_item() {
     let id = item(1);
-    TestCase::<GrantVaultUse>::new()
-        .given_no_history()
-        .when(grant_cmd(&id, ItemKind::Login, UseKind::CardCharge, active_login(&id)))
-        .then_error(GrantVaultUseError::UseKindMismatch {
+    let evidence = grant_evidence(&id, ItemKind::Login, active_login(&id));
+    assert_eq!(
+        GrantVaultUse::new(evidence, agent(), UseKind::CardCharge),
+        Err(GrantVaultUseError::UseKindMismatch {
             use_kind: "card_charge",
             item_kind: "login",
-        });
+        })
+    );
 }
 
 #[test]
@@ -203,6 +205,7 @@ fn grant_state_tracks_liveness_and_routes_events() {
     let dead = grant_with([granted(&id, UseKind::LoginSignIn), revoked(&id, UseKind::LoginSignIn)]);
     assert!(dead.exists());
     assert!(!dead.is_live());
+    assert!(trogon_decider_testing::terminal_reason(&dead).is_none());
     assert!(event_grant_id(&granted(&id, UseKind::LoginSignIn)).is_some());
     assert!(event_grant_id(&v1alpha1::VaultUseGrantEvent::default()).is_none());
 }
@@ -229,6 +232,38 @@ fn grant_reason_codes_are_stable() {
 }
 
 #[test]
+fn replay_and_restore_keep_the_recorded_grant_id() {
+    let recorded = crate::domain::GrantId::parse("grt_70c0acd6-8c74-52f7-865b-da0cb9a70027").unwrap();
+    let mut event = granted(&item(1), UseKind::LoginSignIn);
+    let Some(VaultUseGrantEventCase::VaultUseGranted(value)) = &mut event.event else {
+        panic!("expected VaultUseGranted");
+    };
+    value.grant_id = recorded.to_proto().into();
+    let grant = GrantState::default().evolve(&event).unwrap();
+    assert_eq!(grant.grant_id(), Some(recorded));
+    let mut snapshot = grant.as_ref().clone();
+    snapshot.identity_version = None;
+    assert_eq!(GrantState::try_from(snapshot.clone()), Ok(grant));
+    snapshot.grant_id = Default::default();
+    assert_eq!(
+        GrantState::try_from(snapshot),
+        Err(crate::StateInvariantError("grant_id"))
+    );
+}
+
+#[test]
+fn reissuing_a_grant_cannot_change_its_item() {
+    let id = item(1);
+    let grant = grant_with([granted(&id, UseKind::LoginSignIn), revoked(&id, UseKind::LoginSignIn)]);
+    let mut event = granted(&id, UseKind::LoginSignIn);
+    let Some(VaultUseGrantEventCase::VaultUseGranted(value)) = &mut event.event else {
+        panic!("expected VaultUseGranted");
+    };
+    value.item_id = item(2).to_proto().into();
+    assert_eq!(grant.evolve(&event), Err(EvolveError::ForeignGrant));
+}
+
+#[test]
 fn a_grant_without_an_identity_version_is_v1_and_unknown_versions_are_refused() {
     let id = item(1);
     let granted_under = |identity_version| {
@@ -250,6 +285,12 @@ fn a_grant_without_an_identity_version_is_v1_and_unknown_versions_are_refused() 
         assert_eq!(
             granted_under(Some(unknown)).unwrap_err(),
             EvolveError::UnknownIdentityVersion
+        );
+        let mut snapshot = grant_with([granted(&id, UseKind::LoginSignIn)]).as_ref().clone();
+        snapshot.identity_version = Some(unknown);
+        assert_eq!(
+            GrantState::try_from(snapshot),
+            Err(crate::StateInvariantError("identity_version"))
         );
     }
 }

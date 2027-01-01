@@ -1,4 +1,4 @@
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 use trogonai_evaluation_proto::bindings::v1alpha1 as v1;
 
 use super::*;
@@ -8,8 +8,8 @@ fn command(
     binding: v1::EvaluationBinding,
     rubric_version: RubricVersionStanding,
     judge_scope: JudgeScope,
-) -> BindRubric {
-    BindRubric::new(bind_command_proto(binding), rubric_version, judge_scope).unwrap()
+) -> Result<BindRubric, BindRubricInputError> {
+    BindRubric::new(bind_command_proto(binding), rubric_version, judge_scope)
 }
 
 #[test]
@@ -26,11 +26,14 @@ fn binds_to_a_node_subject_when_the_judge_is_proven_outside_it() {
 
     TestCase::<BindRubric>::new()
         .given_no_history()
-        .when(command(
-            binding.clone(),
-            RubricVersionStanding::Available,
-            JudgeScope::OutsideSubject,
-        ))
+        .when(
+            command(
+                binding.clone(),
+                RubricVersionStanding::Available,
+                JudgeScope::OutsideSubject,
+            )
+            .unwrap(),
+        )
         .then([v1::EvaluationBindingEvent {
             event: Some(
                 v1::RubricBound {
@@ -54,94 +57,94 @@ fn refuses_to_rebind_under_the_id_of_an_unbound_binding() {
     TestCase::<BindRubric>::new()
         .given([bound(), unbound()])
         .when(bind_command())
-        .then_error(EvaluationBindingDecideError::AlreadyExists);
+        .then_terminal(crate::EvaluationBindingTerminalReason::Unbound);
 }
 
 #[test]
 fn refuses_a_rubric_version_that_does_not_exist() {
-    TestCase::<BindRubric>::new()
-        .given_no_history()
-        .when(command(
-            binding(),
-            RubricVersionStanding::Unknown,
-            JudgeScope::OutsideSubject,
-        ))
-        .then_error(EvaluationBindingDecideError::RubricVersionNotFound);
+    assert_eq!(
+        command(binding(), RubricVersionStanding::Unknown, JudgeScope::OutsideSubject).unwrap_err(),
+        BindRubricInputError::RubricVersionNotFound,
+    );
 }
 
 #[test]
 fn refuses_a_rubric_version_on_a_retired_rubric() {
-    TestCase::<BindRubric>::new()
-        .given_no_history()
-        .when(command(
-            binding(),
-            RubricVersionStanding::Retired,
-            JudgeScope::OutsideSubject,
-        ))
-        .then_error(EvaluationBindingDecideError::RubricVersionNotFound);
+    assert_eq!(
+        command(binding(), RubricVersionStanding::Retired, JudgeScope::OutsideSubject).unwrap_err(),
+        BindRubricInputError::RubricVersionNotFound
+    );
 }
 
 #[test]
 fn refuses_a_judge_that_is_the_subject_agent() {
-    TestCase::<BindRubric>::new()
-        .given_no_history()
-        .when(command(
+    assert_eq!(
+        command(
             binding_with(BINDING_ID, agent_subject(JUDGE), JUDGE),
             RubricVersionStanding::Available,
             JudgeScope::OutsideSubject,
-        ))
-        .then_error(EvaluationBindingDecideError::JudgeMatchesSubject);
+        )
+        .unwrap_err(),
+        BindRubricInputError::JudgeMatchesSubject
+    );
 }
 
 #[test]
 fn refuses_a_judge_proven_to_sit_inside_the_subject_node() {
-    TestCase::<BindRubric>::new()
-        .given_no_history()
-        .when(command(
+    assert_eq!(
+        command(
             binding_with(BINDING_ID, node_subject("node-1"), JUDGE),
             RubricVersionStanding::Available,
             JudgeScope::InsideSubject,
-        ))
-        .then_error(EvaluationBindingDecideError::JudgeMatchesSubject);
+        )
+        .unwrap_err(),
+        BindRubricInputError::JudgeMatchesSubject
+    );
 }
 
 #[test]
 fn reports_a_missing_rubric_version_before_a_judge_conflict() {
-    TestCase::<BindRubric>::new()
-        .given_no_history()
-        .when(command(
+    assert_eq!(
+        command(
             binding_with(BINDING_ID, agent_subject(JUDGE), JUDGE),
             RubricVersionStanding::Unknown,
             JudgeScope::OutsideSubject,
-        ))
-        .then_error(EvaluationBindingDecideError::RubricVersionNotFound);
+        )
+        .unwrap_err(),
+        BindRubricInputError::RubricVersionNotFound
+    );
 }
 
 #[test]
 fn rejects_commands_that_miss_required_fields() {
     let build = |binding: Option<v1::EvaluationBinding>| {
-        BindRubric::new(
+        let error = BindRubric::new(
             v1::BindRubric {
                 binding: binding.map(Into::into).unwrap_or_default(),
             },
             RubricVersionStanding::Available,
             JudgeScope::OutsideSubject,
         )
+        .unwrap_err();
+        let BindRubricInputError::Invalid(error) = error else {
+            panic!("expected invalid field, got {error:?}");
+        };
+        error.field
     };
 
-    assert_eq!(build(None).unwrap_err().field, "binding");
+    assert_eq!(build(None), "binding");
 
     let mut no_id = binding();
     no_id.binding_id = Default::default();
-    assert_eq!(build(Some(no_id)).unwrap_err().field, "binding.binding_id");
+    assert_eq!(build(Some(no_id)), "binding.binding_id");
 
     let mut empty_id = binding();
     empty_id.binding_id = v1::EvaluationBindingId { value: String::new() }.into();
-    assert_eq!(build(Some(empty_id)).unwrap_err().field, "binding.binding_id");
+    assert_eq!(build(Some(empty_id)), "binding.binding_id");
 
     let mut no_rubric = binding();
     no_rubric.rubric_version_ref = Default::default();
-    assert_eq!(build(Some(no_rubric)).unwrap_err().field, "binding.rubric_version_ref");
+    assert_eq!(build(Some(no_rubric)), "binding.rubric_version_ref");
 
     let mut no_version = binding();
     no_version.rubric_version_ref = trogonai_evaluation_proto::rubrics::v1alpha1::RubricVersionRef {
@@ -149,15 +152,15 @@ fn rejects_commands_that_miss_required_fields() {
         version: String::new(),
     }
     .into();
-    assert_eq!(build(Some(no_version)).unwrap_err().field, "binding.rubric_version_ref");
+    assert_eq!(build(Some(no_version)), "binding.rubric_version_ref");
 
     let mut no_subject = binding();
     no_subject.subject = Default::default();
-    assert_eq!(build(Some(no_subject)).unwrap_err().field, "binding.subject");
+    assert_eq!(build(Some(no_subject)), "binding.subject");
 
     let mut no_judge = binding();
     no_judge.judge = Default::default();
-    assert_eq!(build(Some(no_judge)).unwrap_err().field, "binding.judge");
+    assert_eq!(build(Some(no_judge)), "binding.judge");
 }
 
 #[test]
@@ -176,11 +179,11 @@ fn refusals_display_the_fault_messages_without_naming_the_rubric() {
         "The evaluation binding already exists."
     );
     assert_eq!(
-        EvaluationBindingDecideError::RubricVersionNotFound.to_string(),
+        BindRubricInputError::RubricVersionNotFound.to_string(),
         "The rubric version named by the binding does not exist or its rubric is retired."
     );
     assert_eq!(
-        EvaluationBindingDecideError::JudgeMatchesSubject.to_string(),
+        BindRubricInputError::JudgeMatchesSubject.to_string(),
         "The judge must be distinct from every agent it evaluates."
     );
     assert_eq!(

@@ -5,8 +5,8 @@ proc-macro crate; this one owns exactly one function-like macro, `export_decider
 one or more `Decider` implementations sharing a `State`/`Event` into a compiled WASM
 component's WIT glue: a hidden `wit_bindgen::generate!` bindings module, a `Component` unit
 struct implementing the WIT `Guest` trait, and a `Session` struct implementing `GuestSession`
-(`new`, `evolve`, `decide`, `snapshot`) around the native decider's own `evaluate_decision`
-logic. It reads `trogon_decider_wit::WIT_DIR` at this crate's own compile time so the generated
+(`new`, `evolve`, `decide`, `snapshot`) using the same decision engine as the native
+runtime. It reads `trogon_decider_wit::WIT_DIR` at this crate's own compile time so the generated
 `wit_bindgen::generate!` call's `path:` stays independent of the calling component crate's
 directory depth. Cargo supplies an absolute path; Bazel supplies a package-relative one that the
 macro resolves from the compile action's working directory, keeping the value reusable across

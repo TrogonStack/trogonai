@@ -2,11 +2,11 @@ use crate::{Store, access::Caller, thread_history::ThreadHistory};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
-    request_binding::{BindRequest, RequestBinding, RequestBindingError, RequestBindingState},
-    thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
+    request_binding::{BindRequest, RequestBinding, RequestBindingState, RequestBindingTerminalReason},
+    thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, ThreadWrite, VERCEL_POST_KEY_PREFIX},
 };
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_board_coordination_proto::requests::v1;
 
 pub(crate) fn reply_id(action: &ThreadAction) -> Option<&str> {
@@ -38,18 +38,21 @@ fn reply_id_mut(action: &mut ThreadAction) -> Option<&mut String> {
 struct Binding(RequestBinding);
 
 impl Binding {
-    fn from_command(command: &ThreadCommand) -> Result<RequestBinding> {
+    fn from_command(write: &ThreadWrite<'_>) -> Result<RequestBinding> {
+        let command = write.command();
         Ok(RequestBinding {
             thread: command.thread_id.clone(),
             reply: reply_id(&command.action).map(str::to_owned),
-            fingerprint: command.fingerprint()?,
+            fingerprint: write.fingerprint()?,
         })
     }
 
     fn resolve(self, mut command: ThreadCommand) -> Result<ThreadCommand> {
         let Self(binding) = self;
         if command.thread_id.is_empty() {
-            command.thread_id.clone_from(&binding.thread);
+            command.thread_id = binding.thread;
+        } else {
+            ensure!(binding.thread == command.thread_id, ThreadError::KeyConflict);
         }
         if let Some(id) = reply_id_mut(&mut command.action)
             && id.is_empty()
@@ -57,10 +60,7 @@ impl Binding {
         {
             *id = reply;
         }
-        ensure!(
-            binding.thread == command.thread_id && binding.fingerprint == command.fingerprint()?,
-            ThreadError::KeyConflict
-        );
+        ensure!(binding.fingerprint == command.fingerprint()?, ThreadError::KeyConflict);
         Ok(command)
     }
 }
@@ -83,8 +83,8 @@ fn request_slot(board: &str, owner: &str, key: &str) -> Result<String> {
 }
 
 impl Store {
-    /// Appends one binding to a request key stream. Domain rejections come back in the inner result.
-    async fn run_request(&self, command: &BindRequest) -> Result<Result<RequestBindingState, RequestBindingError>> {
+    /// Binds a slot, or returns the binding that already won it. Bindings are never removed.
+    async fn bind_slot(&self, command: &BindRequest) -> Result<RequestBinding> {
         let store = self.requests.store()?;
         let result = Box::pin(
             CommandExecution::new(&store, command)
@@ -92,11 +92,15 @@ impl Store {
                 .execute(),
         )
         .await;
-        match result {
-            Ok(out) => Ok(Ok(out.state)),
-            Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
-            Err(error) => Err(error.into()),
-        }
+        let state = match result {
+            Ok(out) => out.state,
+            Err(CommandError::Decision(DecisionError::Terminal {
+                state,
+                reason: RequestBindingTerminalReason::Bound,
+            })) => state,
+            Err(error) => return Err(error.into()),
+        };
+        state.into_binding().context("missing request binding")
     }
 
     async fn request_binding(&self, slot: &str) -> Result<Option<RequestBinding>> {
@@ -104,23 +108,7 @@ impl Store {
             .requests
             .state::<RequestBindingState, v1::RequestEvent>(slot)
             .await?
-            .binding()
-            .cloned())
-    }
-
-    /// Binds a slot, or returns the binding that already won it. Bindings are never removed.
-    async fn bind_slot(&self, command: &BindRequest) -> Result<RequestBinding> {
-        match self.run_request(command).await? {
-            Ok(state) => state.binding().cloned().context("missing request binding"),
-            Err(RequestBindingError::AlreadyBound) => self
-                .requests
-                .state::<RequestBindingState, v1::RequestEvent>(&command.key)
-                .await?
-                .binding()
-                .cloned()
-                .context("missing request binding"),
-            Err(error) => Err(error.into()),
-        }
+            .into_binding())
     }
 
     pub(crate) async fn read_owned_bound_post(
@@ -133,8 +121,8 @@ impl Store {
         let Some(binding) = Box::pin(self.request_binding(&slot)).await? else {
             return Ok(None);
         };
-        let message = binding.reply.unwrap_or_else(|| binding.thread.clone());
         let history = self.read_thread_history(board, caller, &binding.thread).await?;
+        let message = binding.reply.unwrap_or(binding.thread);
         let landed = history.state.message(&message).is_some_and(|message| {
             caller.authored_message(&message.author)
                 && history.state.receipt_message_id(&message.author, key) == Some(&message.id)
@@ -163,8 +151,8 @@ impl Store {
         let Some(binding) = Box::pin(self.request_binding(&slot)).await? else {
             return Ok(None);
         };
-        let message = binding.reply.unwrap_or_else(|| binding.thread.clone());
         let history = self.read_thread_history(board, caller, &binding.thread).await?;
+        let message = binding.reply.unwrap_or(binding.thread);
         let landed = history.state.receipt_message_id(&caller.actor(), key) == Some(&message);
         Ok(landed.then_some((history, message)))
     }
@@ -202,7 +190,8 @@ impl Store {
         }
         let candidate = generate_ids(command.clone());
         self.schemas.check_action(&candidate.action).await?;
-        match current.decide(&candidate) {
+        let write = ThreadWrite::new(&candidate, self.live_run_details)?;
+        match current.decide(&write) {
             // Graph execution derives completed dependencies from the current queue projection.
             Ok(events) if events.is_empty() && !crate::tasks::changes_dependencies(&candidate.action) => {
                 return Err(ThreadError::NoChange.into());
@@ -214,7 +203,7 @@ impl Store {
         // The immutable binding survives a crash between reserving a destination and appending.
         let bind = BindRequest {
             key: slot,
-            binding: Binding::from_command(&candidate)?,
+            binding: Binding::from_command(&write)?,
         };
         let winner = Box::pin(self.bind_slot(&bind)).await?;
         if winner == bind.binding {

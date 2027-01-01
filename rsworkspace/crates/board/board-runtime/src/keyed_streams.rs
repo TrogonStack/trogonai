@@ -11,7 +11,7 @@ use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError,
     SubjectState, subject_current_position,
 };
-use trogon_decider_runtime::{EventDecode, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{EventDecode, ReadFrom, ReadStreamRequest, StreamRead};
 
 /// True for one or more dot-separated subject tokens of URL-safe characters.
 fn valid_key(key: &str) -> bool {
@@ -110,7 +110,7 @@ impl KeyedStreams {
         .await?;
         let mut state = S::default();
         for event in &page.events {
-            let EventDecodeOutcome::Decoded(decoded) = event.decode::<E>()? else {
+            let Some(decoded) = event.decode::<E>()? else {
                 bail!("unexpected event type in {}", self.scope);
             };
             state = state.evolve(&decoded)?;

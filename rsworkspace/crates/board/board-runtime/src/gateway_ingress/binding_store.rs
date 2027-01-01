@@ -18,8 +18,8 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, TROGON_EVENT_TYPE, read_snapshot, snapshot_key, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, EventDecodeOutcome,
-    FrequencySnapshot, Headers, ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure, Headers,
+    ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
 };
 use trogonai_board_coordination_proto::gateway_ingress::{GatewayIngressEventCase, state_v1, v1};
 
@@ -27,7 +27,7 @@ use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;
 use crate::gateway_ingress::replayers::{GatewayIntegrationNotConsumedError, GatewayReplayOperator};
 use crate::gateway_ingress::{gateway_poison_action_command_id, gateway_poison_command_id, is_duplicate_event_id};
-use crate::snapshot::PAGE;
+use crate::snapshot::SNAPSHOT_CADENCE;
 use crate::{Store, board_id};
 use board_domain::gateway_ingress::GATEWAY_INGRESS_SUBJECT_SCOPE;
 
@@ -120,7 +120,7 @@ macro_rules! execute_gateway_poison {
             let result = Box::pin(
                 CommandExecution::new(&store, $command)
                     .with_headers(headers)
-                    .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                    .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
                     .with_task_runtime(TokioSnapshotTaskScheduler)
                     .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                     .with_conflict_retry(retry)
@@ -130,9 +130,7 @@ macro_rules! execute_gateway_poison {
             .await;
             match result {
                 Ok(executed) => Ok(Some(executed.stream_position.as_u64())),
-                Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => {
-                    Err(PoisonCommandError::Domain(error))
-                }
+                Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(PoisonCommandError::Domain(error)),
                 Err(error) => {
                     let error = anyhow::Error::from(error);
                     if is_duplicate_event_id(&error) {
@@ -188,8 +186,8 @@ impl Store {
         let events = store.read_stream(ReadStreamRequest { stream_id, from }).await?;
         for record in events.events {
             let event = match record.decode::<GatewayBindingEvent>() {
-                Ok(EventDecodeOutcome::Decoded(event)) => event,
-                Ok(_) => continue,
+                Ok(Some(event)) => event,
+                Ok(None) => continue,
                 Err(error) => return Ok(Err(error.into())),
             };
             state = match state.evolve(&event) {
@@ -213,7 +211,7 @@ impl Store {
         };
         let events = store.read_stream(ReadStreamRequest { stream_id, from }).await?;
         for record in events.events {
-            if let EventDecodeOutcome::Decoded(event) = record.decode::<GatewayIngressEvent>()? {
+            if let Some(event) = record.decode::<GatewayIngressEvent>()? {
                 state = state.evolve(&event)?;
             }
         }
@@ -247,7 +245,7 @@ impl Store {
         let stream_id = gateway_binding_stream_id(integration, location);
         let state = self.gateway_binding_state_for(&stream_id).await?;
         ensure!(
-            state.matches(integration, location)?,
+            state.matches(integration, location),
             GatewayIngressError::StreamMismatch
         );
         state.binding().map_err(Into::into)
@@ -263,12 +261,12 @@ impl Store {
         board: &str,
     ) -> Result<GatewayBinding> {
         self.authorize_gateway_binding_manager(board, caller).await?;
-        let command = BindGatewayLocation::new(integration.clone(), location.clone(), board);
+        let command = BindGatewayLocation::new(integration.clone(), location.clone(), board)?;
         let store = self.gateway_binding_store()?;
         let result = Box::pin(
             CommandExecution::new(&store, &command)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
@@ -280,12 +278,12 @@ impl Store {
                 .state
                 .binding()?
                 .context("gateway binding command did not leave a binding"),
-            Err(CommandError::Decide(GatewayIngressError::AlreadyBound)) => self
+            Err(CommandError::Decision(DecisionError::Rejected(GatewayIngressError::AlreadyBound))) => self
                 .gateway_binding(&integration, &location)
                 .await?
                 .filter(|binding| binding.board_id() == board)
                 .ok_or_else(|| GatewayIngressError::AlreadyBound.into()),
-            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
@@ -302,12 +300,12 @@ impl Store {
         board: &str,
     ) -> Result<bool> {
         self.authorize_gateway_binding_manager(board, caller).await?;
-        let command = UnbindGatewayLocation::new(integration.clone(), location.clone(), board);
+        let command = UnbindGatewayLocation::new(integration.clone(), location.clone(), board)?;
         let store = self.gateway_binding_store()?;
         let result = Box::pin(
             CommandExecution::new(&store, &command)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
@@ -316,8 +314,8 @@ impl Store {
         .await;
         match result {
             Ok(_) => Ok(true),
-            Err(CommandError::Decide(GatewayIngressError::NotBound)) => Ok(false),
-            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(GatewayIngressError::NotBound))) => Ok(false),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
@@ -428,7 +426,7 @@ impl Store {
         let delivery_id = delivery.delivery_id.clone();
         let recorded_at_ms = clock_ms()?;
         let command_id = gateway_poison_command_id(integration, &delivery_id, recorded_at_ms);
-        let command = RecordGatewayPoison::new(integration.clone(), delivery, reason, recorded_at_ms, retention);
+        let command = RecordGatewayPoison::new(integration.clone(), delivery, reason, recorded_at_ms, retention)?;
         match execute_gateway_poison!(self, &command, "gateway-ingress", command_id) {
             // The recorded event is the last one the decision appends, so the
             // append position is that event's own position.
@@ -453,7 +451,7 @@ impl Store {
         recorded_at_ms: u64,
         event_sequence: u64,
     ) -> Result<()> {
-        let command = LocateGatewayPoison::new(integration.clone(), delivery_id, recorded_at_ms, event_sequence);
+        let command = LocateGatewayPoison::new(integration.clone(), delivery_id, recorded_at_ms, event_sequence)?;
         let command_id = gateway_poison_action_command_id(integration, delivery_id, recorded_at_ms, "locate", 0);
         match execute_gateway_poison!(self, &command, "gateway-ingress", command_id) {
             Ok(_)
@@ -671,7 +669,7 @@ impl Store {
             .await?;
         let mut kept = None;
         for event in events.events {
-            if let EventDecodeOutcome::Decoded(event) = event.decode::<GatewayIngressEvent>()?
+            if let Some(event) = event.decode::<GatewayIngressEvent>()?
                 && let Some(GatewayIngressEventCase::PoisonRecorded(recorded)) = event.event
                 && recorded.delivery_id == delivery_id
             {
@@ -706,7 +704,7 @@ impl Store {
         if raw.subject.as_str() != subject {
             return Ok(None);
         }
-        let decoded = GatewayIngressEvent::decode(EventData::new(event_type.as_str(), &raw.payload))?.into_decoded();
+        let decoded = GatewayIngressEvent::decode(EventData::new(event_type.as_str(), &raw.payload))?;
         Ok(match decoded.and_then(|event| event.event) {
             Some(GatewayIngressEventCase::PoisonRecorded(recorded)) => Some(*recorded),
             _ => None,

@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::{str::FromStr as _, sync::Mutex};
 use trogonai_connections_proto::catalog::v1alpha1 as catalog;
@@ -8,8 +8,9 @@ use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{Decision, WritePrecondition};
+use trogon_decider::{DecisionError, WritePrecondition};
 use trogon_decider_runtime::CommandId;
+use trogon_decider_testing::evaluate_decision;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{self as types, ConnectionUseMode};
@@ -25,7 +26,7 @@ use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::*;
-use crate::connection_grants::ConnectionGrantReader;
+use crate::connection_grants::{ConnectionGrantReader, ConnectionGrantTerminalReason};
 
 const PREFIX: &str = "connections.grants.events.v1alpha1";
 const NOW: i64 = 1_000_000;
@@ -473,74 +474,76 @@ fn authority() -> AuthoritativeConnectionGrant {
 }
 
 fn prepare_command(grant_id: &str) -> PrepareConnectionGrant {
-    PrepareConnectionGrant(v1::PrepareConnectionGrant {
+    PrepareConnectionGrant::try_from(v1::PrepareConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         terms: MessageField::some(terms()),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn activate_command(grant_id: &str) -> ActivateConnectionGrant {
-    ActivateConnectionGrant(v1::ActivateConnectionGrant {
+    ActivateConnectionGrant::try_from(v1::ActivateConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn renew_command(grant_id: &str, expires_at: i64) -> RenewConnectionGrant {
-    RenewConnectionGrant(v1::RenewConnectionGrant {
+    RenewConnectionGrant::try_from(v1::RenewConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         expires_at: MessageField::some(timestamp(expires_at)),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn revoke_command(grant_id: &str, reason: v1::ConnectionGrantRevocationReason) -> RevokeConnectionGrant {
-    RevokeConnectionGrant(v1::RevokeConnectionGrant {
+    RevokeConnectionGrant::try_from(v1::RevokeConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         reason: reason.into(),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn expire_command(grant_id: &str) -> ExpireConnectionGrant {
-    ExpireConnectionGrant(v1::ExpireConnectionGrant {
+    ExpireConnectionGrant::try_from(v1::ExpireConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn orphan_command(grant_id: &str) -> RevokeOrphanedConnectionGrant {
-    RevokeOrphanedConnectionGrant(v1::RevokeOrphanedConnectionGrant {
+    RevokeOrphanedConnectionGrant::try_from(v1::RevokeOrphanedConnectionGrant {
         grant_id: MessageField::some(types::ConnectionGrantId {
             value: grant_id.to_owned(),
         }),
         resource_parent: MessageField::some(parent()),
     })
+    .unwrap()
 }
 
 fn command_id(value: u128) -> CommandId {
     CommandId::from_str(&format!("00000000-0000-4000-8000-{value:012x}")).unwrap()
 }
 
-fn decided<C>(state: &C::State, command: &C) -> C::Event
-where
-    C: Decider,
-{
-    match C::decide(state, command).expect("command decides") {
-        Decision::Events(events) => events.into_iter().next().expect("one event"),
-        _ => panic!("unexpected deferred decision"),
-    }
+fn apply<C: Decider>(state: C::State, command: &C) -> C::State {
+    let (state, events) = evaluate_decision(state, command).expect("command succeeds");
+    assert_eq!(events.len(), 1);
+    state
 }
 
 async fn fixture(
@@ -595,22 +598,19 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
         WritePrecondition::StreamUnchanged
     );
 
-    let prepared_event = decided(&ConnectionGrantState::default(), &prepare_command("grant-1"));
-    let prepared = ConnectionGrantState::default().evolve(&prepared_event).unwrap();
+    let prepared = apply(ConnectionGrantState::default(), &prepare_command("grant-1"));
     assert_eq!(
         prepared.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Prepared)
     );
 
-    let activated_event = decided(&prepared, &activate_command("grant-1"));
-    let activated = prepared.clone().evolve(&activated_event).unwrap();
+    let activated = apply(prepared.clone(), &activate_command("grant-1"));
     assert_eq!(
         activated.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Activated)
     );
 
-    let renewed_event = decided(&activated, &renew_command("grant-1", NOW + 120));
-    let renewed = activated.evolve(&renewed_event).unwrap();
+    let renewed = apply(activated, &renew_command("grant-1", NOW + 120));
     assert_eq!(
         renewed
             .present()
@@ -622,25 +622,39 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
         Some(NOW + 120)
     );
 
-    let revoked_event = decided(
-        &renewed,
+    let revoked = apply(
+        renewed,
         &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::ConnectionRevoked),
     );
-    let revoked = renewed.evolve(&revoked_event).unwrap();
     assert_eq!(
         revoked.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Revoked)
     );
+    assert!(matches!(
+        evaluate_decision(revoked, &expire_command("grant-1")),
+        Err(DecisionError::Terminal {
+            reason: ConnectionGrantTerminalReason::Revoked,
+            ..
+        })
+    ));
 
-    let expired_event = decided(&prepared, &expire_command("grant-1"));
-    let expired = prepared.clone().evolve(&expired_event).unwrap();
+    let expired = apply(prepared.clone(), &expire_command("grant-1"));
     assert_eq!(
         expired.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Expired)
     );
+    assert!(matches!(
+        evaluate_decision(
+            expired,
+            &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::ConnectionRevoked)
+        ),
+        Err(DecisionError::Terminal {
+            reason: ConnectionGrantTerminalReason::Expired,
+            ..
+        })
+    ));
 
-    let orphaned_event = decided(&prepared, &orphan_command("grant-1"));
-    let orphaned = prepared.clone().evolve(&orphaned_event).unwrap();
+    let orphaned = apply(prepared.clone(), &orphan_command("grant-1"));
     assert_eq!(
         orphaned
             .present()
@@ -651,14 +665,17 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
         Some(v1::ConnectionGrantRevocationReason::Orphaned)
     );
 
-    assert_eq!(
-        RevokeConnectionGrant::decide(
-            &prepared,
-            &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::Orphaned)
-        )
-        .err(),
-        Some(ConnectionGrantCommandError::Invalid("revocation reason is invalid"))
-    );
+    assert!(matches!(
+        RevokeConnectionGrant::try_from(v1::RevokeConnectionGrant {
+            grant_id: types::ConnectionGrantId {
+                value: "grant-1".to_owned()
+            }
+            .into(),
+            resource_parent: parent().into(),
+            reason: v1::ConnectionGrantRevocationReason::Orphaned.into(),
+        }),
+        Err(ConnectionGrantCommandError::Invalid("revocation reason is invalid"))
+    ));
 }
 
 #[tokio::test]
@@ -678,8 +695,9 @@ async fn prepare_activate_revoke_and_exact_recovery_use_the_protected_reader() {
     assert_eq!(first.outcome, ConnectionGrantWriteOutcome::Appended);
     assert_eq!(writer.prepare(&scope, prepare_id, &prepare).await.unwrap(), first);
 
-    let mut changed = prepare.clone();
-    changed.0.terms.as_option_mut().unwrap().expires_at = MessageField::some(timestamp(NOW + 61));
+    let mut changed = prepare.0.clone();
+    changed.terms.as_option_mut().unwrap().expires_at = MessageField::some(timestamp(NOW + 61));
+    let changed = PrepareConnectionGrant::try_from(changed).unwrap();
     assert!(matches!(
         writer.prepare(&scope, prepare_id, &changed).await,
         Err(ConnectionGrantWriteError::CommandIdConflict)

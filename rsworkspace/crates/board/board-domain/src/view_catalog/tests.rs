@@ -1,5 +1,5 @@
 use super::*;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 fn spec(name: &str) -> ViewSpec {
     ViewSpec {

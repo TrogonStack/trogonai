@@ -11,10 +11,10 @@ use std::sync::OnceLock;
 use crate::{WasmDeciderEngine, WasmDeciderModule, WasmEngineConfig};
 
 pub(crate) fn schedules_bytes() -> Vec<u8> {
-    let relative = "../../../target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm";
+    let relative = "../../../target/components/decider/trogon_schedules_decider.wasm";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
     let missing_fixture = format!(
-        "build trogon_schedules_decider.wasm for wasm32-unknown-unknown first (expected {})",
+        "run `mise run artifacts:wasm-components` to build trogon_schedules_decider.wasm (expected {})",
         path.display()
     );
     fs::read(&path).expect(&missing_fixture)

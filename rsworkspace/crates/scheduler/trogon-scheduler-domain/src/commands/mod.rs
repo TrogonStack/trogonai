@@ -15,7 +15,7 @@ pub use domain::generated::{CreateSchedule, PauseSchedule, RemoveSchedule, Resum
 pub use pause_schedule::PauseScheduleError;
 pub use remove_schedule::RemoveScheduleError;
 pub use resume_schedule::ResumeScheduleError;
-pub use state::{EvolveError, ScheduleState, evolve};
+pub use state::{EvolveError, ScheduleState, ScheduleTerminalReason};
 
 #[cfg(test)]
 mod generated_tests;

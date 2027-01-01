@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 
-use crate::{Event, EventData, EventDecode, EventDecodeOutcome, StreamPosition};
+use crate::{Event, EventData, EventDecode, StreamPosition};
 
 /// Event envelope returned from a concrete stream.
 ///
@@ -26,9 +26,9 @@ impl StreamEvent {
 
     /// Decodes the enclosed event payload against a domain event set.
     ///
-    /// A skipped outcome means the stored envelope remains part of stream
-    /// history, but the selected decoder does not own its event type.
-    pub fn decode<E>(&self) -> Result<EventDecodeOutcome<E>, E::Error>
+    /// `Ok(None)` leaves the envelope in the stream history without
+    /// producing an event for this decoder.
+    pub fn decode<E>(&self) -> Result<Option<E>, E::Error>
     where
         E: EventDecode,
     {

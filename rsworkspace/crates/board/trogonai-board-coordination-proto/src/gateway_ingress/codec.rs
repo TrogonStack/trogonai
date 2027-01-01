@@ -1,8 +1,7 @@
 use buffa::Message as _;
 use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
-    SnapshotTypeName, StateSnapshot,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, InvalidSnapshotTypeNameError,
+    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{GatewayBindingEventCase, GatewayIngressEventCase, state_v1, v1};
@@ -66,14 +65,14 @@ impl EventEncode for v1::GatewayBindingEvent {
 impl EventDecode for v1::GatewayBindingEvent {
     type Error = GatewayBindingEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let Some(event) = decode_event_case::<v1::GatewayLocationBound, GatewayBindingEventCase>(&event)
             .or_else(|| decode_event_case::<v1::GatewayLocationUnbound, GatewayBindingEventCase>(&event))
         else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         event
-            .map(|event| EventDecodeOutcome::Decoded(v1::GatewayBindingEvent { event: Some(event) }))
+            .map(|event| Some(v1::GatewayBindingEvent { event: Some(event) }))
             .map_err(GatewayBindingEventPayloadError::Decode)
     }
 }
@@ -111,7 +110,7 @@ impl EventEncode for v1::GatewayIngressEvent {
 impl EventDecode for v1::GatewayIngressEvent {
     type Error = GatewayIngressEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let Some(event) = decode_event_case::<v1::GatewayPoisonRecorded, GatewayIngressEventCase>(&event)
             .or_else(|| decode_event_case::<v1::GatewayPoisonDismissed, GatewayIngressEventCase>(&event))
             .or_else(|| decode_event_case::<v1::GatewayPoisonReplayed, GatewayIngressEventCase>(&event))
@@ -119,10 +118,10 @@ impl EventDecode for v1::GatewayIngressEvent {
             .or_else(|| decode_event_case::<v1::GatewayPoisonExpired, GatewayIngressEventCase>(&event))
             .or_else(|| decode_event_case::<v1::GatewayPoisonLocated, GatewayIngressEventCase>(&event))
         else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         event
-            .map(|event| EventDecodeOutcome::Decoded(v1::GatewayIngressEvent { event: Some(event) }))
+            .map(|event| Some(v1::GatewayIngressEvent { event: Some(event) }))
             .map_err(GatewayIngressEventPayloadError::Decode)
     }
 }

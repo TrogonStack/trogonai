@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use trogon_decider_runtime::{CommandExecution, ImmediateSnapshotTaskScheduler, StreamPosition};
+use trogon_decider_runtime::{CommandExecution, ImmediateSnapshotTaskScheduler, Snapshots, StreamPosition};
+use trogon_scheduler::constants::DEFAULT_SNAPSHOT_CADENCE;
 use trogon_scheduler::{
     CreateSchedule, GetScheduleCommand, ListSchedulesCommand, MessageContent, MessageEnvelope, MessageHeaders,
     PauseSchedule, RemoveSchedule, Schedule, ScheduleEventDelivery, ScheduleEventSchedule, ScheduleEventStatus,
@@ -100,7 +101,7 @@ async fn client_pause_job_toggles_job() {
         .await
         .unwrap();
     CommandExecution::new(&store, &PauseSchedule::new(command_schedule_id("toggle")))
-        .with_snapshot(&store)
+        .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(ImmediateSnapshotTaskScheduler)
         .execute()
         .await
@@ -131,7 +132,7 @@ async fn client_remove_and_list_schedules_use_store_paths() {
     assert_eq!(listed.len(), 2);
 
     CommandExecution::new(&store, &RemoveSchedule::new(command_schedule_id("beta")))
-        .with_snapshot(&store)
+        .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(ImmediateSnapshotTaskScheduler)
         .execute()
         .await

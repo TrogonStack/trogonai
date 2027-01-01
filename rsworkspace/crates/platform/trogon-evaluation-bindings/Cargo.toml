@@ -17,6 +17,6 @@ trogonai-evaluation-proto = { workspace = true }
 trogonai-identity-proto = { workspace = true }
 
 [dev-dependencies]
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }
 trogonai-base-proto = { workspace = true }
 trogonai-session-references-proto = { workspace = true }

@@ -764,6 +764,7 @@ where
     SnapshotTypeError<T>: std::error::Error + Send + Sync + 'static,
     K: JetStreamKvEntry + JetStreamKvCreate + JetStreamKeyValueUpdate,
 {
+    let value = Bytes::from(value);
     loop {
         let Some(entry) = bucket
             .entry(key.to_string())
@@ -787,7 +788,7 @@ where
             return Ok(());
         }
 
-        match bucket.update(key, value.clone().into(), entry.revision).await {
+        match bucket.update(key, value.clone(), entry.revision).await {
             Ok(_) => return Ok(()),
             Err(source) if source.kind() == kv::UpdateErrorKind::WrongLastRevision => continue,
             Err(source) => {
@@ -800,14 +801,14 @@ where
 async fn create_snapshot_value<PayloadError, SnapshotTypeError, K>(
     bucket: &K,
     key: &str,
-    value: Vec<u8>,
+    value: Bytes,
 ) -> Result<bool, SnapshotStoreError<PayloadError, SnapshotTypeError>>
 where
     PayloadError: std::error::Error + Send + Sync + 'static,
     SnapshotTypeError: std::error::Error + Send + Sync + 'static,
     K: JetStreamKvCreate,
 {
-    match bucket.create(key, value.into()).await {
+    match bucket.create(key, value).await {
         Ok(_) => Ok(true),
         Err(source) if source.kind() == kv::CreateErrorKind::AlreadyExists => Ok(false),
         Err(source) => Err(SnapshotKvError::CreateSnapshotEntry { source }.into()),

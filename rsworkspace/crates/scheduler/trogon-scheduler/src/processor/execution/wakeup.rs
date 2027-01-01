@@ -4,11 +4,13 @@ use std::time::Duration;
 use async_nats::jetstream::consumer::pull;
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, ReplayPolicy};
 use chrono::{DateTime, Utc};
-use trogon_decider_runtime::{CommandError, CommandExecution, CommandId, StreamAppend, StreamPosition, StreamRead};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, CommandId, DecisionError, StoreError, StreamAppend, StreamPosition, StreamRead,
+};
 use trogon_std::time::{EpochClock, SystemClock};
 
 use crate::commands::domain::ScheduleId;
-use crate::commands::{EvolveError, RecordScheduleOccurrence, RecordScheduleOccurrenceError};
+use crate::commands::{OccurrenceState, OccurrenceStateError, RecordScheduleOccurrence, RecordScheduleOccurrenceError};
 use crate::constants::{RRULE_WAKEUP_COMMAND_NAMESPACE, RRULE_WAKEUP_CONSUMER, RRULE_WAKEUP_FILTER};
 use crate::processor::execution::reconciliation::{RRuleWakeupPayload, RRuleWakeupPayloadDecodeError, ScheduleSubject};
 use trogonai_scheduler_proto::ScheduleEventPayloadError;
@@ -128,7 +130,10 @@ where
             Ok(result) => Ok(RRuleWakeupOutcome::Recorded {
                 stream_position: result.stream_position,
             }),
-            Err(CommandError::Decide(source)) => wakeup_outcome_from_rejection(source),
+            Err(CommandError::Decision(DecisionError::Terminal { reason, .. })) => {
+                Ok(wakeup_outcome_from_terminal(reason))
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(source))) => wakeup_outcome_from_rejection(source),
             Err(error) => Err(command_error(error)),
         }
     }
@@ -180,15 +185,20 @@ fn ensure_subject_matches_payload(
     })
 }
 
+fn wakeup_outcome_from_terminal(reason: crate::ScheduleTerminalReason) -> RRuleWakeupOutcome {
+    match reason {
+        crate::ScheduleTerminalReason::Removed => RRuleWakeupOutcome::Obsolete {
+            reason: RRuleWakeupObsoleteReason::Deleted,
+        },
+    }
+}
+
 fn wakeup_outcome_from_rejection(
     source: RecordScheduleOccurrenceError,
 ) -> Result<RRuleWakeupOutcome, RRuleWakeupError> {
     match source {
         RecordScheduleOccurrenceError::ScheduleNotFound { .. } => Ok(RRuleWakeupOutcome::Obsolete {
             reason: RRuleWakeupObsoleteReason::Missing,
-        }),
-        RecordScheduleOccurrenceError::ScheduleDeleted { .. } => Ok(RRuleWakeupOutcome::Obsolete {
-            reason: RRuleWakeupObsoleteReason::Deleted,
         }),
         RecordScheduleOccurrenceError::OccurrenceAlreadyRecorded { .. }
         | RecordScheduleOccurrenceError::OccurrenceNotPending { .. } => Ok(RRuleWakeupOutcome::DuplicateStale),
@@ -198,13 +208,14 @@ fn wakeup_outcome_from_rejection(
 
 type WakeupCommandError<ReadStreamError, AppendStreamError> = CommandError<
     RecordScheduleOccurrenceError,
-    EvolveError,
+    OccurrenceStateError,
     Infallible,
     ReadStreamError,
     AppendStreamError,
     ScheduleEventPayloadError,
     ScheduleEventPayloadError,
     ScheduleEventPayloadError,
+    OccurrenceState,
 >;
 
 fn command_error<ReadStreamError, AppendStreamError>(
@@ -215,7 +226,7 @@ where
     AppendStreamError: std::error::Error + Send + Sync + 'static,
 {
     match error {
-        CommandError::ReadStream(_) | CommandError::Append(_) => RRuleWakeupError::CommandTransient {
+        CommandError::Store(StoreError::ReadStream(_) | StoreError::Append(_)) => RRuleWakeupError::CommandTransient {
             source: Box::new(error),
         },
         other => RRuleWakeupError::CommandPermanent {

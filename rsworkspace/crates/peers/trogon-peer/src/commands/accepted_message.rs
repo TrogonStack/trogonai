@@ -1,6 +1,6 @@
 use super::domain::{MessageId, PeerId, TenantId, TrustedContent};
 use super::peer_state::PeerState;
-use super::{evolve_error::EvolveError, message_error::MessageError, message_values, state_values};
+use super::{message_error::MessageError, message_values};
 use trogonai_peers_proto::v1alpha1 as proto;
 #[derive(Debug, Clone)]
 pub struct AcceptedMessage {
@@ -11,19 +11,13 @@ pub struct AcceptedMessage {
 }
 impl AcceptedMessage {
     pub fn from_sender_history(state: &PeerState, id: &MessageId) -> Result<Self, MessageError> {
-        let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-        let facts = state_values::parse_enrollment_facts(enrollment)?;
+        let facts = state.facts.as_ref().ok_or(MessageError::MissingEnrollment)?;
         let entry = state
             .outbox
             .iter()
             .find(|entry| entry.message.message_id.as_deref() == Some(id.as_str()))
             .ok_or(MessageError::InvalidTransition)?;
-        let parsed = message_values::outbox_entry(entry)?;
-        if &parsed.metadata.sender != facts.identity().peer_id()
-            || &parsed.metadata.collaboration != facts.collaboration()
-        {
-            return Err(MessageError::InvalidTransition);
-        }
+        let parsed = message_values::outbox_entry(entry).map_err(|_| MessageError::InvalidTransition)?;
         Ok(Self {
             tenant: facts.identity().owner().tenant().clone(),
             recipient: parsed.metadata.recipient,

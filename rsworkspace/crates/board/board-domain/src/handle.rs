@@ -6,7 +6,7 @@ use crate::board::{BoardStateError, owner_to_proto};
 use crate::watcher::Owner;
 use buffa::MessageField;
 use std::convert::Infallible;
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -57,23 +57,32 @@ impl HandleState {
 impl Evolve<v1::HandleEvent> for HandleState {
     type Error = HandleError;
 
-    fn evolve(mut self, event: &v1::HandleEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::HandleEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref().ok_or(HandleError::Invalid("handle event"))? {
             HandleEventCase::Reserved(reserved) => {
-                if self.holder.is_some() {
+                if state.holder.is_some() {
                     return Err(HandleError::AlreadyReserved);
                 }
-                self.holder = Some(owner_from_proto(reserved.owner.as_option())?);
+                state.holder = Some(owner_from_proto(reserved.owner.as_option())?);
             }
             HandleEventCase::Released(released) => {
                 let owner = owner_from_proto(released.owner.as_option())?;
-                if self.holder.as_ref() != Some(&owner) {
+                if state.holder.as_ref() != Some(&owner) {
                     return Err(HandleError::NotOwner);
                 }
-                self.holder = None;
+                state.holder = None;
             }
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for HandleState {
+    type Reason = Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 
@@ -95,7 +104,7 @@ impl Decider for ReserveHandle {
         &self.handle
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match &state.holder {
             Some(holder) if holder == &command.holder => Err(HandleError::AlreadyHeld),
             Some(_) => Err(HandleError::AlreadyReserved),
@@ -126,7 +135,7 @@ impl Decider for ReleaseHandle {
         &self.handle
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match &state.holder {
             None => Err(HandleError::NotReserved),
             Some(holder) if holder != &command.holder => Err(HandleError::NotOwner),

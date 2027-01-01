@@ -2,7 +2,7 @@ use buffa::MessageField;
 use trogonai_files_proto::imports::{FileImportStatusKind, v1alpha1};
 
 use crate::commands::domain::{FileImportId, RequesterRef};
-use crate::commands::{AttemptStatus, CommandWireError, FileImportState, StateInvariantError, attempt_status};
+use crate::commands::{AttemptStatus, CommandWireError, FileImportState};
 
 /// Reads an import's latest attempt and its status. Board treats this answer as
 /// the source of truth and the events only as wake-ups, so the answer always
@@ -20,8 +20,6 @@ pub enum GetFileImportError {
     /// imports.
     #[error("file import '{file_import_id}' was not found")]
     NotFound { file_import_id: FileImportId },
-    #[error(transparent)]
-    CorruptState(#[from] StateInvariantError),
 }
 
 impl GetFileImportError {
@@ -29,21 +27,18 @@ impl GetFileImportError {
     pub const fn reason_code(&self) -> &'static str {
         match self {
             Self::NotFound { .. } => "FILE_IMPORT_NOT_FOUND",
-            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
         }
     }
 }
 
 impl GetFileImport {
     pub fn answer(&self, state: &FileImportState) -> Result<v1alpha1::GetFileImportResponse, GetFileImportError> {
-        if !state.is_requested() || !state.has_requester(&self.requester) {
+        let Some(latest) = state.latest_attempt().filter(|_| state.has_requester(&self.requester)) else {
             return Err(GetFileImportError::NotFound {
                 file_import_id: self.file_import_id.clone(),
             });
-        }
-        state.check_invariants()?;
-        let latest = state.latest_attempt()?;
-        let kind = match attempt_status(latest)? {
+        };
+        let kind = match latest.status {
             AttemptStatus::Unstarted => {
                 FileImportStatusKind::Pending(Box::new(v1alpha1::FileImportPending { started: false }))
             }

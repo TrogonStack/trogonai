@@ -1,0 +1,13 @@
+[package]
+name = "trogon-decider-engine"
+version = "0.1.0"
+edition = "2024"
+description = "Shared execution internals for the native Decider runtime and WebAssembly guest"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = { workspace = true }

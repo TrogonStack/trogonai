@@ -1,7 +1,7 @@
 use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot};
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType, StreamPosition,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
+    SnapshotType, StreamPosition,
 };
 
 use super::*;
@@ -78,7 +78,6 @@ fn event_round_trips_with_public_kind_and_protobuf_type() {
     let decoded =
         <v1::TenantDefinitionsEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
 
     assert_eq!(decoded, event);
@@ -98,7 +97,6 @@ fn starter_initialized_round_trips_with_public_kind_and_protobuf_type() {
     let decoded =
         <v1::TenantDefinitionsEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
 
     assert_eq!(decoded, event);
@@ -122,7 +120,7 @@ fn event_codec_rejects_missing_case() {
 fn event_decode_skips_unknown_type() {
     assert!(matches!(
         <v1::TenantDefinitionsEvent as EventDecode>::decode(EventData::new("trogonai.board.tenants.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

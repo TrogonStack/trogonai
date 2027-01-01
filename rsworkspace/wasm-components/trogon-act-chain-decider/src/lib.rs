@@ -8,8 +8,8 @@
 //! this crate's `[package.metadata.decider-test] exempt` key, and not consumed by any other crate.
 
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, StateSnapshot,
-    WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, StateSnapshot, Terminal,
+    TerminalCheck, WritePrecondition,
 };
 use trogon_decider_guest_sdk::export_decider;
 
@@ -61,7 +61,12 @@ impl buffa::Message for RunTwoStepPlan {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanState {
-    pub steps_applied: u32,
+    steps_applied: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TwoStepPlanTerminalReason {
+    Applied,
 }
 
 impl StateSnapshot for PlanState {
@@ -116,14 +121,16 @@ pub enum PlanEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum PlanDecideError {
-    #[error("plan already ran")]
-    AlreadyRan,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid plan event")]
 pub struct PlanEvolveError;
+
+impl Terminal for PlanState {
+    type Reason = TwoStepPlanTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        (state.steps_applied != 0).then_some(TwoStepPlanTerminalReason::Applied)
+    }
+}
 
 impl Evolve<PlanEvent> for PlanState {
     type Error = PlanEvolveError;
@@ -166,18 +173,18 @@ impl EventEncode for PlanEvent {
 impl EventDecode for PlanEvent {
     type Error = StepTwoDecodeError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         match event.event_type {
-            constants::STEP_ONE_EVENT_TYPE => Ok(EventDecodeOutcome::Decoded(Self::StepOneApplied)),
+            constants::STEP_ONE_EVENT_TYPE => Ok(Some(Self::StepOneApplied)),
             constants::STEP_TWO_EVENT_TYPE => {
                 let bytes: [u8; 4] = event.payload.try_into().map_err(|_| StepTwoDecodeError {
                     actual: event.payload.len(),
                 })?;
-                Ok(EventDecodeOutcome::Decoded(Self::StepTwoApplied {
+                Ok(Some(Self::StepTwoApplied {
                     steps_observed_before: u32::from_le_bytes(bytes),
                 }))
             }
-            _ => Ok(EventDecodeOutcome::Skipped),
+            _ => Ok(None),
         }
     }
 }
@@ -186,17 +193,14 @@ impl Decider for RunTwoStepPlan {
     type StreamId = str;
     type State = PlanState;
     type Event = PlanEvent;
-    type DecideError = PlanDecideError;
+    type DecideError = std::convert::Infallible;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
         &self.stream_id
     }
 
-    fn decide(state: &PlanState, _command: &Self) -> Result<Decision<Self>, PlanDecideError> {
-        if state.steps_applied != 0 {
-            return Err(PlanDecideError::AlreadyRan);
-        }
+    fn decide(_state: Active<PlanState>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Decision::<Self>::act()
             .execute(|_state, _command| Decision::event(PlanEvent::StepOneApplied))
             .execute(|state, _command| {

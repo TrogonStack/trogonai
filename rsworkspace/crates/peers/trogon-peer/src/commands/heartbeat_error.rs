@@ -1,5 +1,3 @@
-use super::evolve_error::EvolveError;
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum HeartbeatError {
     #[error("peer identity is not enrolled")]
@@ -14,10 +12,6 @@ pub enum HeartbeatError {
     Expired,
     #[error("service time moved backwards")]
     ClockRegression,
-    #[error("reported activity moved backwards or is in the future")]
+    #[error("reported activity moved backwards")]
     InvalidActivity,
-    #[error("attachment deadline is outside the supported range")]
-    LeaseDeadlineOverflow,
-    #[error("invalid peer state: {0}")]
-    InvalidState(#[from] EvolveError),
 }

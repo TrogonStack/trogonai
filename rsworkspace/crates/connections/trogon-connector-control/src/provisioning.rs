@@ -3,13 +3,13 @@ use std::error::Error;
 
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_nats::{
     JetStreamStore, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType, ReadFrom,
-    ReadStreamRequest, StreamRead,
+    CommandExecution, EventData, EventDecode, EventEncode, EventIdentity, EventType, ReadFrom, ReadStreamRequest,
+    StreamRead,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef;
 
@@ -54,7 +54,7 @@ impl ProvisioningStore {
     }
 
     pub(crate) async fn save(&self, intent: ProvisioningRef) -> Result<ProvisioningWrite, ProvisioningError> {
-        let command = RecordProvisioning(intent);
+        let command = RecordProvisioning::try_from(intent)?;
         match CommandExecution::new(&self.0, &command).execute().await {
             Ok(_) => Ok(ProvisioningWrite::Recorded),
             Err(error) => match self.load(command.stream_id()).await? {
@@ -81,7 +81,7 @@ impl ProvisioningStore {
                 Err(ProvisioningError::History)
             };
         };
-        let EventDecodeOutcome::Decoded(event) = record
+        let Some(event) = record
             .decode::<ProvisioningRecorded>()
             .map_err(ProvisioningError::Decode)?
         else {
@@ -150,13 +150,24 @@ impl EventEncode for ProvisioningRecorded {
 impl EventDecode for ProvisioningRecorded {
     type Error = buffa::DecodeError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, buffa::DecodeError> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, buffa::DecodeError> {
         if event.event_type != ProvisioningRef::FULL_NAME {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
-        Ok(EventDecodeOutcome::Decoded(Self(ProvisioningRef::decode_from_slice(
-            event.payload,
-        )?)))
+        Ok(Some(Self(ProvisioningRef::decode_from_slice(event.payload)?)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProvisioningIntentTerminalReason {
+    Recorded,
+}
+
+impl Terminal for ProvisioningState {
+    type Reason = ProvisioningIntentTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.0.as_ref().map(|_| ProvisioningIntentTerminalReason::Recorded)
     }
 }
 
@@ -174,6 +185,15 @@ impl Evolve<ProvisioningRecorded> for ProvisioningState {
 
 struct RecordProvisioning(ProvisioningRef);
 
+impl TryFrom<ProvisioningRef> for RecordProvisioning {
+    type Error = ProvisioningError;
+
+    fn try_from(intent: ProvisioningRef) -> Result<Self, Self::Error> {
+        require_intent(&intent)?;
+        Ok(Self(intent))
+    }
+}
+
 impl Decider for RecordProvisioning {
     type StreamId = str;
     type State = ProvisioningState;
@@ -186,11 +206,7 @@ impl Decider for RecordProvisioning {
         self.0.operation_id.value.as_str()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ProvisioningError> {
-        if state.0.is_some() {
-            return Err(ProvisioningError::Conflict);
-        }
-        require_intent(&command.0)?;
+    fn decide(_state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ProvisioningError> {
         Ok(Decision::event(ProvisioningRecorded(command.0.clone())))
     }
 }

@@ -30,12 +30,15 @@ async fn reply_ids_reject_cross_thread_races_and_failed_validation_does_not_rese
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create {
-                name: "Messages".into(),
-            },
-        })
+        .board(
+            &BoardCommand::new(
+                BOARD,
+                &BoardAction::Create {
+                    name: "Messages".into(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     for thread in [THREAD, SECOND] {
@@ -85,12 +88,15 @@ async fn commands_survive_reconnect_and_scope_concurrent_claims_to_one_thread() 
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
     let board = store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create {
-                name: "Coordination".into(),
-            },
-        })
+        .board(
+            &BoardCommand::new(
+                BOARD,
+                &BoardAction::Create {
+                    name: "Coordination".into(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(board.state.name(), Some("Coordination"));

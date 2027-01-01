@@ -391,7 +391,7 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             activation,
             revision,
             verified.expires_at(),
-            ActivateProviderConnection::from_trusted_validation(connection.clone(), verified.into_validation()),
+            ActivateProviderConnection::from_trusted_validation(&connection, verified.into_validation()).unwrap(),
         )
         .await
         .unwrap();

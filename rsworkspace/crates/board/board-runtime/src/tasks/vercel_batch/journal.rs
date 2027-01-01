@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::reservation::ClaimAction;
-use board_domain::thread::{ThreadError, ThreadState};
+use board_domain::thread::{ThreadError, ThreadState, ThreadWrite};
 use board_domain::{board::ChannelPath, thread::ThreadEvent};
 use buffa::Message;
 use trogon_decider::{EventEncode, EventType};
@@ -231,9 +231,10 @@ impl Store {
                 );
                 let key = format!("board.task-batch.{hash}.{}", item.request_key);
                 let cmd = super::item_command(item, &decision.manifest.channel, Some(key.clone()));
+                let write = ThreadWrite::new(&cmd, self.live_run_details)?;
                 if let Err(error) = Box::pin(self.execute_thread_command(
                     board,
-                    &cmd,
+                    &write,
                     None,
                     Some(&item.actor),
                     crate::connector_write::ConnectorWriteIds::default(),
@@ -253,7 +254,7 @@ impl Store {
                             continue;
                         }
                         // A deletion fence hides aggregate state, including the original command receipt.
-                        let creation = ThreadState::default().decide(&cmd)?;
+                        let creation = ThreadState::default().decide(&write)?;
                         ensure!(
                             self.matches_thread_prefix(board, &item.thread_id, &creation).await?,
                             ThreadError::Deleted
@@ -262,7 +263,7 @@ impl Store {
                         let state = self.thread_state(board, &item.thread_id).await?;
                         if !state
                             .receipt(&item.actor, &key)
-                            .is_some_and(|r| cmd.fingerprint().is_ok_and(|fp| fp.as_slice() == r.fingerprint))
+                            .is_some_and(|r| write.fingerprint().is_ok_and(|fp| fp.as_slice() == r.fingerprint))
                         {
                             return Err(error);
                         }

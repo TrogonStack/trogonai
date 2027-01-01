@@ -1,6 +1,6 @@
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
+use trogonai_model_access_proto::provider_connections::v1alpha1;
 
 use super::domain::ProviderConnectionId;
 use super::validation::{ProviderConnectionValidationError, validate_registration};
@@ -19,8 +19,6 @@ impl RegisterProviderConnection {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RegisterProviderConnectionError {
-    #[error("provider connection state is missing")]
-    MissingState,
     #[error("provider connection is already registered")]
     AlreadyRegistered,
 }
@@ -56,17 +54,16 @@ impl Decider for RegisterProviderConnection {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.state.as_ref() {
-            Some(state_v1::state::State::Missing(_)) => Ok(Decision::event(v1alpha1::ProviderConnectionEvent {
-                event: Some(v1alpha1::provider_connection_event::Event::Registered(Box::new(
-                    v1alpha1::ProviderConnectionRegistered {
-                        registration: MessageField::some(command.registration.clone()),
-                    },
-                ))),
-            })),
-            Some(state_v1::state::State::Present(_)) => Err(RegisterProviderConnectionError::AlreadyRegistered),
-            None => Err(RegisterProviderConnectionError::MissingState),
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        if state.registered().is_some() {
+            return Err(RegisterProviderConnectionError::AlreadyRegistered);
         }
+        Ok(Decision::event(v1alpha1::ProviderConnectionEvent {
+            event: Some(v1alpha1::provider_connection_event::Event::Registered(Box::new(
+                v1alpha1::ProviderConnectionRegistered {
+                    registration: MessageField::some(command.registration.clone()),
+                },
+            ))),
+        }))
     }
 }

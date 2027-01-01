@@ -299,6 +299,24 @@ async fn append_stream_publishes_single_event_and_returns_position() {
 }
 
 #[tokio::test]
+async fn append_stream_transfers_owned_payload_buffers_to_jetstream() {
+    let js = MockJetStreamPublishMessage::new();
+    let events = vec![make_event(1, b"first"), make_event(2, b"second")];
+    let buffers = [events[0].content.as_ptr(), events[1].content.as_ptr()];
+
+    append_stream(&js, make_subject("test.events"), Some(0), events)
+        .await
+        .expect("publish should succeed");
+
+    let messages = js.published_messages();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].payload, b"first".as_slice());
+    assert_eq!(messages[1].payload, b"second".as_slice());
+    assert_eq!(messages[0].payload.as_ptr(), buffers[0]);
+    assert_eq!(messages[1].payload.as_ptr(), buffers[1]);
+}
+
+#[tokio::test]
 async fn append_stream_publishes_batch_with_shared_batch_id() {
     let js = MockJetStreamPublishMessage::new();
 

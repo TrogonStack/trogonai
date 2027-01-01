@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, num::NonZeroU64};
 
 use serde_json::Value;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_board_threads_proto::schemas::{SchemaEventCase, v1};
 
 use super::{
@@ -24,16 +24,25 @@ impl SchemaVersions {
 impl Evolve<v1::SchemaEvent> for SchemaVersions {
     type Error = SchemaEvolveError;
 
-    fn evolve(mut self, event: &v1::SchemaEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::SchemaEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
             Some(SchemaEventCase::VersionRegistered(event)) => {
                 let definition = definition_from_proto(event)?;
                 // The first registration of a version is the one that stands.
-                self.versions.entry(event.version).or_insert(definition);
+                state.versions.entry(event.version).or_insert(definition);
             }
             None => return Err(SchemaEvolveError::Invalid("schema event")),
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for SchemaVersions {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 
@@ -56,7 +65,8 @@ impl Decider for RegisterSchemaVersion {
         &self.subject
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         match state.get(command.version) {
             Some(existing) if *existing == command.definition => Err(SchemaDecideError::AlreadyRegistered),
             Some(_) => Err(SchemaDecideError::DefinitionConflict),

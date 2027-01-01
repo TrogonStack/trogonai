@@ -2,7 +2,8 @@
 
 use buffa::MessageField;
 use chrono::{DateTime, TimeZone, Utc};
-use trogon_decider::{Decider, WritePrecondition, testing::TestCase};
+use trogon_decider::{Decider, WritePrecondition};
+use trogon_decider_testing::TestCase;
 use trogon_peer::PeerState;
 use trogon_peer::commands::state::{evolve, initial_state};
 use trogon_peer::{
@@ -54,14 +55,19 @@ fn state(now: DateTime<Utc>) -> PeerState {
         }),
         attachment: MessageField::some(attachment(&identity, "old_connector", 1, now)),
         availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
-        next_intake_ordinal: Some(19),
-        inbox: vec![proto::InboxEntry::default()],
-        outbox: vec![proto::OutboxEntry::default()],
-        batches: vec![proto::PeerBatch::default()],
-        dispositions: vec![proto::RecipientReceipt::default()],
+        next_intake_ordinal: Some(1),
+        dispositions: vec![proto::RecipientReceipt {
+            message_id: Some("prior_message".into()),
+            recipient_peer_id: Some(identity.peer_id().to_string()),
+            outcome: Some(proto::PreparationOutcome::PREPARATION_OUTCOME_UNAVAILABLE.into()),
+            recipient_revision: Some(1),
+            decided_at: MessageField::some(timestamp_from_datetime(&now)),
+            ..Default::default()
+        }],
         ..Default::default()
     }
-    .into()
+    .try_into()
+    .unwrap()
 }
 
 #[test]
@@ -75,12 +81,13 @@ fn an_expired_attachment_advances_generation_without_replacing_mailbox_history()
         ConnectorId::new("new_connector").unwrap(),
         CollaborationRef::new("collaboration").unwrap(),
         now,
-    );
+    )
+    .unwrap();
     assert_eq!(command.identity(), &identity());
     assert_eq!(command.connector_id().as_str(), "new_connector");
     assert_eq!(command.collaboration().as_str(), "collaboration");
     assert_eq!(command.now(), now);
-    let mut expected = before.clone();
+    let mut expected = before.as_ref().clone();
     expected.attachment = MessageField::some(next.clone());
     expected.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
     TestCase::<Attach>::new()
@@ -94,18 +101,19 @@ fn an_expired_attachment_advances_generation_without_replacing_mailbox_history()
                 .into(),
             ),
         }])
-        .then_state(expected);
+        .then_state(expected.try_into().unwrap());
 }
 
 #[test]
 fn replacement_does_not_report_the_previous_connectors_blocked_condition() {
     let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
     let now = start + chrono::Duration::seconds(10);
-    let mut before = state(start);
+    let mut before = state(start).as_ref().clone();
     before.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_BLOCKED.into());
     before.condition = Some(proto::PeerCondition::PEER_CONDITION_RATE_LIMIT.into());
+    let before = PeerState::try_from(before).unwrap();
     let next = attachment(&identity(), "new_connector", 2, now);
-    let mut expected = before.clone();
+    let mut expected = before.as_ref().clone();
     expected.attachment = MessageField::some(next.clone());
     expected.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
     expected.condition = None;
@@ -120,16 +128,19 @@ fn replacement_does_not_report_the_previous_connectors_blocked_condition() {
                 .into(),
             ),
         }])
-        .then_state(expected);
+        .then_state(expected.try_into().unwrap());
 }
 
-fn command(connector: &str, collaboration: &str, now: DateTime<Utc>) -> Attach {
+fn try_command(connector: &str, collaboration: &str, now: DateTime<Utc>) -> Result<Attach, trogon_peer::PeerTimeError> {
     Attach::new(
         identity(),
         ConnectorId::new(connector).unwrap(),
         CollaborationRef::new(collaboration).unwrap(),
         now,
     )
+}
+fn command(connector: &str, collaboration: &str, now: DateTime<Utc>) -> Attach {
+    try_command(connector, collaboration, now).unwrap()
 }
 
 #[test]
@@ -161,12 +172,15 @@ fn attachment_cannot_change_immutable_identity_or_collaboration() {
     );
     TestCase::<Attach>::new()
         .given_state(state(start))
-        .when(Attach::new(
-            other,
-            ConnectorId::new("new_connector").unwrap(),
-            CollaborationRef::new("collaboration").unwrap(),
-            now,
-        ))
+        .when(
+            Attach::new(
+                other,
+                ConnectorId::new("new_connector").unwrap(),
+                CollaborationRef::new("collaboration").unwrap(),
+                now,
+            )
+            .unwrap(),
+        )
         .then_error(AttachError::IdentityMismatch);
     TestCase::<Attach>::new()
         .given_no_history()
@@ -185,10 +199,10 @@ fn attachment_rejects_clock_regression_and_exhausted_generation() {
             start - chrono::Duration::seconds(1),
         ))
         .then_error(AttachError::ClockRegression);
-    let mut exhausted = state(start);
+    let mut exhausted = state(start).as_ref().clone();
     exhausted.attachment = MessageField::some(attachment(&identity(), "old_connector", u64::MAX, start));
     TestCase::<Attach>::new()
-        .given_state(exhausted)
+        .given_state(PeerState::try_from(exhausted).unwrap())
         .when(command(
             "new_connector",
             "collaboration",
@@ -260,13 +274,12 @@ fn attachment_timestamp_preserves_valid_nanoseconds() {
 
 #[test]
 fn attachment_timestamp_rejects_leap_seconds_before_protobuf_conversion() {
-    let start = DateTime::from_timestamp(1_483_228_779, 0).unwrap();
     for nanos in [1_000_000_000, 1_500_000_000, 1_999_999_999] {
         let now = DateTime::from_timestamp(1_483_228_799, nanos).unwrap();
-        TestCase::<Attach>::new()
-            .given(enrollment_history(start))
-            .when(command("new_connector", "collaboration", now))
-            .then_error(AttachError::LeaseDeadlineOverflow);
+        assert!(matches!(
+            try_command("new_connector", "collaboration", now),
+            Err(trogon_peer::PeerTimeError::TimestampRange { .. })
+        ));
     }
 }
 
@@ -320,13 +333,13 @@ fn attachment_lease_excludes_connectors_until_the_exact_expiry() {
             .then_error(error);
         for now in [expiry, expiry + chrono::Duration::nanoseconds(1)] {
             let next = attachment(&identity(), connector, 2, now);
-            let mut expected = replayed_state(start);
+            let mut expected = replayed_state(start).as_ref().clone();
             expected.attachment = MessageField::some(next.clone());
             TestCase::<Attach>::new()
                 .given(enrollment_history(start))
                 .when(command(connector, "collaboration", now))
                 .then([attached(next)])
-                .then_state(expected);
+                .then_state(expected.try_into().unwrap());
         }
     }
 }
@@ -343,10 +356,10 @@ fn attachment_lease_deadline_must_fit_the_protobuf_timestamp_range() {
         DateTime::from_timestamp(253_402_300_790, 0).unwrap(),
         DateTime::<Utc>::MAX_UTC,
     ] {
-        TestCase::<Attach>::new()
-            .given(enrollment_history(start))
-            .when(command("new_connector", "collaboration", now))
-            .then_error(AttachError::LeaseDeadlineOverflow);
+        assert!(matches!(
+            try_command("new_connector", "collaboration", now),
+            Err(trogon_peer::PeerTimeError::TimestampRange { .. })
+        ));
     }
 }
 
@@ -357,45 +370,34 @@ fn attachment_requires_the_initial_attachment_after_enrollment() {
     TestCase::<Attach>::new()
         .given([enrolled])
         .when(command("new_connector", "collaboration", start))
-        .then_error(AttachError::InvalidState(EvolveError::MissingField {
-            field: "attachment",
-        }));
+        .then_error(AttachError::MissingAttachment);
 }
 
 #[test]
 fn attachment_rejects_missing_or_invalid_lease_fields_in_a_persisted_snapshot() {
     let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
     // Persisted protobuf snapshots can be corrupt even when replayed events cannot produce these states.
-    let mut missing_expiry = replayed_state(start);
-    missing_expiry.attachment = MessageField::some(proto::PeerAttachment {
-        expires_at: MessageField::default(),
-        ..missing_expiry.attachment.clone().into_option().unwrap()
-    });
-    TestCase::<Attach>::new()
-        .given_state(missing_expiry)
-        .when(command(
-            "new_connector",
-            "collaboration",
-            start + chrono::Duration::seconds(10),
-        ))
-        .then_error(AttachError::InvalidState(EvolveError::MissingField {
+    let mut missing_expiry = replayed_state(start).as_ref().clone();
+    missing_expiry.attachment.as_option_mut().unwrap().expires_at = MessageField::default();
+    assert_eq!(
+        PeerState::try_from(missing_expiry),
+        Err(EvolveError::MissingField {
             field: "attachment.expires_at",
-        }));
-    let mut missing_generation = replayed_state(start);
-    let mut value = missing_generation.attachment.clone().into_option().unwrap();
-    value.attachment_ref = MessageField::some(proto::AttachmentRef {
-        generation: None,
-        ..value.attachment_ref.into_option().unwrap()
-    });
-    missing_generation.attachment = MessageField::some(value);
-    TestCase::<Attach>::new()
-        .given_state(missing_generation)
-        .when(command(
-            "new_connector",
-            "collaboration",
-            start + chrono::Duration::seconds(10),
-        ))
-        .then_error(AttachError::InvalidState(EvolveError::InvalidAttachment));
+        })
+    );
+    let mut missing_generation = replayed_state(start).as_ref().clone();
+    missing_generation
+        .attachment
+        .as_option_mut()
+        .unwrap()
+        .attachment_ref
+        .as_option_mut()
+        .unwrap()
+        .generation = None;
+    assert_eq!(
+        PeerState::try_from(missing_generation),
+        Err(EvolveError::InvalidAttachment)
+    );
 }
 
 #[test]
@@ -474,20 +476,21 @@ fn replacement_replay_requires_the_next_generation_and_monotonic_observation() {
         2,
         observed + chrono::Duration::seconds(10),
     );
-    let mut expected = before.clone();
+    let mut expected = before.as_ref().clone();
     expected.attachment = MessageField::some(next.clone());
-    assert_eq!(evolve(before, &attached(next)), Ok(expected));
+    assert_eq!(evolve(before, &attached(next)), Ok(expected.try_into().unwrap()));
 }
 
 #[test]
 fn replacement_clears_the_previous_connectors_condition_and_preserves_progress() {
     let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
     let now = start + chrono::Duration::seconds(10);
-    let mut before = state(start);
+    let mut before = state(start).as_ref().clone();
     before.condition = Some(proto::PeerCondition::PEER_CONDITION_AUTHENTICATION.into());
     before.active_at = MessageField::some(timestamp_from_datetime(&start));
+    let before = PeerState::try_from(before).unwrap();
     let next = attachment(&identity(), "new_connector", 2, now);
-    let mut expected = before.clone();
+    let mut expected = before.as_ref().clone();
     expected.attachment = MessageField::some(next.clone());
     expected.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
     expected.condition = None;
@@ -502,5 +505,5 @@ fn replacement_clears_the_previous_connectors_condition_and_preserves_progress()
                 .into(),
             ),
         }])
-        .then_state(expected);
+        .then_state(expected.try_into().unwrap());
 }

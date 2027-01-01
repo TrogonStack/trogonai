@@ -10,10 +10,6 @@ use super::domain::{
 };
 use super::evolve_error::EvolveError;
 
-pub(super) fn parse_enrollment(enrollment: &proto::PeerEnrollment) -> Result<EnrollmentIdentity, EvolveError> {
-    Ok(parse_enrollment_facts(enrollment)?.identity)
-}
-
 pub(super) fn parse_enrollment_facts(enrollment: &proto::PeerEnrollment) -> Result<EnrollmentFacts, EvolveError> {
     let tenant = TenantId::new(required(&enrollment.tenant_id, "enrollment.tenant_id")?).map_err(|source| {
         EvolveError::InvalidValue {
@@ -117,4 +113,8 @@ pub(super) fn validate_attachment(
         Some(proto::AttachmentStatus::ATTACHMENT_STATUS_DETACHED) if expires == observed => Ok(()),
         _ => Err(EvolveError::InvalidAttachment),
     }
+}
+
+pub(super) fn compare_time(value: &Timestamp, at: DateTime<Utc>) -> std::cmp::Ordering {
+    (value.seconds, i64::from(value.nanos)).cmp(&(at.timestamp(), i64::from(at.timestamp_subsec_nanos())))
 }

@@ -71,7 +71,9 @@ async fn write_snapshot_retries_on_wrong_last_revision() {
         .await
         .expect("write should succeed after retry");
 
-    assert_eq!(bucket.update_calls().len(), 2);
+    let updates = bucket.update_calls();
+    assert_eq!(updates.len(), 2);
+    assert_eq!(updates[0].1.as_ptr(), updates[1].1.as_ptr());
     assert_eq!(bucket.entry_calls().len(), 2);
 }
 
@@ -101,8 +103,11 @@ async fn write_snapshot_retries_when_create_already_exists() {
         .await
         .expect("write should succeed after race");
 
-    assert_eq!(bucket.create_calls().len(), 1);
-    assert_eq!(bucket.update_calls().len(), 1);
+    let creates = bucket.create_calls();
+    let updates = bucket.update_calls();
+    assert_eq!(creates.len(), 1);
+    assert_eq!(updates.len(), 1);
+    assert_eq!(creates[0].1.as_ptr(), updates[0].1.as_ptr());
 }
 
 #[tokio::test]

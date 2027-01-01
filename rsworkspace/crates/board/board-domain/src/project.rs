@@ -5,7 +5,8 @@ use crate::issue::IssueStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
+    WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 
@@ -166,62 +167,32 @@ impl Project {
     }
 
     fn validate(&self) -> Result<(), ProjectError> {
-        if !valid_project_id(&self.id)
-            || !valid_board_id(&self.home_board_id)
-            || self.parent.trim().is_empty()
-            || self.parent.len() > 128
-            || !valid_name(&self.name)
-            || self.outcome.trim().is_empty()
-            || self.outcome.len() > 4096
-            || self.lead_id.trim().is_empty()
-            || self.lead_id.len() > 256
-            || !valid_optional_date(self.start_date.as_deref())
-            || !valid_optional_date(self.target_date.as_deref())
-            || self
-                .start_date
-                .as_deref()
-                .zip(self.target_date.as_deref())
-                .is_some_and(|(start, target)| target < start)
+        check_identity(&self.parent, &self.id)?;
+        check_details(
+            Some(&self.name),
+            Some(&self.outcome),
+            Some(&self.lead_id),
+            self.start_date.as_deref(),
+            self.target_date.as_deref(),
+        )?;
+        if !valid_board_id(&self.home_board_id)
             || self.revision == 0
             || self.created_at_ms == 0
             || self.updated_at_ms < self.created_at_ms
         {
             return Err(ProjectError::Invalid("project"));
         }
-        if self.milestones.len() > MAX_PROJECT_MILESTONES {
-            return Err(ProjectError::Invalid("project milestone limit"));
-        }
+        self.check_timeline()?;
         let mut milestone_ids = BTreeSet::new();
         for milestone in &self.milestones {
-            if !valid_id(&milestone.id)
-                || !milestone_ids.insert(milestone.id.as_str())
-                || !valid_name(&milestone.name)
-                || !valid_date(&milestone.date)
-                || self
-                    .start_date
-                    .as_deref()
-                    .is_some_and(|start| milestone.date.as_str() < start)
-                || self
-                    .target_date
-                    .as_deref()
-                    .is_some_and(|target| milestone.date.as_str() > target)
-            {
+            milestone.validate()?;
+            if !milestone_ids.insert(&milestone.id) {
                 return Err(ProjectError::Invalid("project milestone"));
             }
         }
-        let mut membership_ids = BTreeSet::new();
-        for membership in self.memberships.values() {
-            if !valid_board_id(&membership.board_id)
-                || !valid_issue_id(&membership.issue_id)
-                || !membership_ids.insert(membership.coordinate())
-                || !valid_optional_date(membership.planned_start_date.as_deref())
-                || !valid_optional_date(membership.planned_target_date.as_deref())
-                || membership
-                    .planned_start_date
-                    .as_deref()
-                    .zip(membership.planned_target_date.as_deref())
-                    .is_some_and(|(start, target)| target < start)
-            {
+        for (key, membership) in &self.memberships {
+            membership.validate()?;
+            if key != &membership.coordinate() {
                 return Err(ProjectError::Invalid("project membership"));
             }
         }
@@ -230,17 +201,31 @@ impl Project {
         }
         let mut update_ids = BTreeSet::new();
         for update in &self.health_updates {
-            if !valid_id(&update.id)
-                || !update_ids.insert(update.id.as_str())
-                || update.author.trim().is_empty()
-                || update.author.len() > 256
-                || update.explanation.trim().is_empty()
-                || update.explanation.len() > 4096
-                || !valid_date(&update.occurred_on)
-                || update.created_at_ms == 0
-            {
+            update.validate()?;
+            if !update_ids.insert(&update.id) {
                 return Err(ProjectError::Invalid("project health update"));
             }
+        }
+        Ok(())
+    }
+
+    fn check_timeline(&self) -> Result<(), ProjectError> {
+        if self
+            .start_date
+            .as_ref()
+            .zip(self.target_date.as_ref())
+            .is_some_and(|(start, target)| target < start)
+        {
+            return Err(ProjectError::Invalid("project"));
+        }
+        if self.milestones.len() > MAX_PROJECT_MILESTONES {
+            return Err(ProjectError::Invalid("project milestone limit"));
+        }
+        if self.milestones.iter().any(|milestone| {
+            self.start_date.as_ref().is_some_and(|start| &milestone.date < start)
+                || self.target_date.as_ref().is_some_and(|target| &milestone.date > target)
+        }) {
+            return Err(ProjectError::Invalid("project milestone"));
         }
         Ok(())
     }
@@ -306,14 +291,139 @@ pub enum ProjectIntent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectCommand {
+pub struct ProjectInput {
     pub parent: String,
     pub project_id: String,
     pub expected_revision: u64,
-    pub actor: String,
     pub can_edit: bool,
     pub now: u64,
     pub intent: ProjectIntent,
+}
+
+fn check_identity(parent: &str, project_id: &str) -> Result<(), ProjectError> {
+    if !valid_project_id(project_id) || parent.trim().is_empty() || parent.len() > 128 {
+        return Err(ProjectError::Invalid("project"));
+    }
+    Ok(())
+}
+
+fn check_details(
+    name: Option<&str>,
+    outcome: Option<&str>,
+    lead: Option<&str>,
+    start: Option<&str>,
+    target: Option<&str>,
+) -> Result<(), ProjectError> {
+    if name.is_some_and(|value| !valid_name(value))
+        || outcome.is_some_and(|value| value.trim().is_empty() || value.len() > 4096)
+        || lead.is_some_and(|value| value.trim().is_empty() || value.len() > 256)
+        || !valid_date_range(start, target)
+    {
+        return Err(ProjectError::Invalid("project"));
+    }
+    Ok(())
+}
+
+impl ProjectMilestone {
+    fn validate(&self) -> Result<(), ProjectError> {
+        if !valid_id(&self.id) || !valid_name(&self.name) || !valid_date(&self.date) {
+            return Err(ProjectError::Invalid("project milestone"));
+        }
+        Ok(())
+    }
+}
+
+impl ProjectMembership {
+    fn validate(&self) -> Result<(), ProjectError> {
+        if !valid_board_id(&self.board_id)
+            || !valid_issue_id(&self.issue_id)
+            || !valid_date_range(self.planned_start_date.as_deref(), self.planned_target_date.as_deref())
+        {
+            return Err(ProjectError::Invalid("project membership"));
+        }
+        Ok(())
+    }
+}
+
+impl ProjectHealthUpdate {
+    fn validate(&self) -> Result<(), ProjectError> {
+        if !valid_id(&self.id)
+            || self.author.trim().is_empty()
+            || self.author.len() > 256
+            || self.explanation.trim().is_empty()
+            || self.explanation.len() > 4096
+            || !valid_date(&self.occurred_on)
+            || self.created_at_ms == 0
+        {
+            return Err(ProjectError::Invalid("project health update"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectCommand(ProjectInput);
+
+impl TryFrom<ProjectInput> for ProjectCommand {
+    type Error = ProjectError;
+
+    fn try_from(input: ProjectInput) -> Result<Self, Self::Error> {
+        if !input.can_edit {
+            return Err(ProjectError::Denied);
+        }
+        check_identity(&input.parent, &input.project_id)?;
+        match &input.intent {
+            ProjectIntent::Create(create) => {
+                if input.expected_revision != 0 {
+                    return Err(ProjectError::RevisionConflict);
+                }
+                if !valid_board_id(&create.home_board_id) || input.now == 0 {
+                    return Err(ProjectError::Invalid("project"));
+                }
+                check_details(
+                    Some(&create.name),
+                    Some(&create.outcome),
+                    Some(&create.lead_id),
+                    create.start_date.as_deref(),
+                    create.target_date.as_deref(),
+                )?;
+            }
+            ProjectIntent::UpdateDetails {
+                name,
+                outcome,
+                lead_id,
+                start_date,
+                target_date,
+            } => {
+                check_details(
+                    name.as_deref(),
+                    outcome.as_deref(),
+                    lead_id.as_deref(),
+                    start_date.as_ref().and_then(Option::as_deref),
+                    target_date.as_ref().and_then(Option::as_deref),
+                )?;
+            }
+            ProjectIntent::LinkMemberships { memberships } => {
+                for membership in memberships {
+                    membership.validate()?;
+                }
+            }
+            ProjectIntent::UnlinkMembership { board_id, issue_id } => {
+                if !valid_board_id(board_id) || !valid_issue_id(issue_id) {
+                    return Err(ProjectError::Invalid("project membership"));
+                }
+            }
+            ProjectIntent::SaveMilestone { milestone } => milestone.validate()?,
+            ProjectIntent::RemoveMilestone { milestone_id } => {
+                if !valid_id(milestone_id) {
+                    return Err(ProjectError::Invalid("project milestone"));
+                }
+            }
+            ProjectIntent::PostHealthUpdate { update } => update.validate()?,
+            ProjectIntent::SetLifecycle { .. } => {}
+        }
+        Ok(Self(input))
+    }
 }
 
 impl ProjectCommand {
@@ -333,18 +443,13 @@ impl Decider for ProjectCommand {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
-        &self.parent
+        &self.0.parent
     }
 
-    fn decide(state: &ProjectState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if !command.can_edit {
-            return Err(ProjectError::Denied);
-        }
+    fn decide(state: Active<ProjectState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let command = &command.0;
         let (project, operation) = match &command.intent {
             ProjectIntent::Create(create) => {
-                if command.expected_revision != 0 {
-                    return Err(ProjectError::RevisionConflict);
-                }
                 if state.projects.contains_key(&command.project_id) {
                     return Err(ProjectError::AlreadyExists);
                 }
@@ -365,7 +470,6 @@ impl Decider for ProjectCommand {
                     created_at_ms: command.now,
                     updated_at_ms: command.now,
                 };
-                project.validate()?;
                 (project, "created")
             }
             intent => {
@@ -433,6 +537,7 @@ impl Decider for ProjectCommand {
                         if !changed {
                             return Err(ProjectError::Unchanged);
                         }
+                        project.check_timeline()?;
                         "details_updated"
                     }
                     ProjectIntent::LinkMemberships { memberships } => {
@@ -470,6 +575,9 @@ impl Decider for ProjectCommand {
                         "membership_unlinked"
                     }
                     ProjectIntent::PostHealthUpdate { update } => {
+                        if project.health_updates.len() >= MAX_PROJECT_HEALTH_UPDATES {
+                            return Err(ProjectError::Invalid("project health update limit"));
+                        }
                         project.health_updates.push(update.clone());
                         "health_updated"
                     }
@@ -493,6 +601,7 @@ impl Decider for ProjectCommand {
                         project
                             .milestones
                             .sort_by_key(|item| (item.date.clone(), item.position, item.id.clone()));
+                        project.check_timeline()?;
                         "milestone_saved"
                     }
                     ProjectIntent::RemoveMilestone { milestone_id } => {
@@ -504,7 +613,6 @@ impl Decider for ProjectCommand {
                     }
                 };
                 project.advance(command.now)?;
-                project.validate()?;
                 (project, operation)
             }
         };
@@ -539,20 +647,24 @@ impl EventEncode for ProjectEvent {
 impl EventDecode for ProjectEvent {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != PROJECTS_EVENT_TYPE {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
-        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+        serde_json::from_slice(event.payload).map(Some)
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ProjectState {
-    pub projects: BTreeMap<String, Project>,
+    projects: BTreeMap<String, Project>,
 }
 
 impl ProjectState {
+    pub fn into_projects(self) -> impl Iterator<Item = Project> {
+        self.projects.into_values()
+    }
+
     pub fn project(&self, id: &str) -> Option<&Project> {
         self.projects.get(id)
     }
@@ -561,20 +673,29 @@ impl ProjectState {
 impl Evolve<ProjectEvent> for ProjectState {
     type Error = ProjectError;
 
-    fn evolve(mut self, event: &ProjectEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &ProjectEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         let project = &event.project;
         if event.operation.trim().is_empty() || event.operation.len() > 64 {
             return Err(ProjectError::Invalid("project event"));
         }
         project.validate()?;
-        match self.projects.get(&project.id) {
+        match state.projects.get(&project.id) {
             Some(current)
-                if current.parent == project.parent && project.revision == current.revision.saturating_add(1) => {}
+                if current.parent == project.parent && current.revision.checked_add(1) == Some(project.revision) => {}
             None if project.revision == 1 => {}
             _ => return Err(ProjectError::Invalid("project event revision")),
         }
-        self.projects.insert(project.id.clone(), project.clone());
-        Ok(self)
+        state.projects.insert(project.id.clone(), project.clone());
+        Ok(state)
+    }
+}
+
+impl Terminal for ProjectState {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 
@@ -612,8 +733,10 @@ fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 160
 }
 
-fn valid_optional_date(value: Option<&str>) -> bool {
-    value.is_none_or(valid_date)
+fn valid_date_range(start: Option<&str>, target: Option<&str>) -> bool {
+    start.is_none_or(valid_date)
+        && target.is_none_or(valid_date)
+        && start.zip(target).is_none_or(|(start, target)| start <= target)
 }
 
 fn valid_date(value: &str) -> bool {

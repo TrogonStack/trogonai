@@ -1,7 +1,5 @@
 use buffa::Message as _;
-use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_codec::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 
 use super::v1::{self, __buffa::oneof::task_reactor_event::Event};
 use trogon_decider_codec::protobuf::{decode_event_case, event_type};
@@ -39,14 +37,14 @@ impl EventEncode for v1::TaskReactorEvent {
 impl EventDecode for v1::TaskReactorEvent {
     type Error = PayloadError;
 
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, PayloadError> {
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, PayloadError> {
         let event = decode_event_case::<v1::ReactionPlanned, Event>(&data)
             .or_else(|| decode_event_case::<v1::ReactionSettled, Event>(&data))
             .or_else(|| decode_event_case::<v1::ReactorCursorImported, Event>(&data))
             .or_else(|| decode_event_case::<v1::ReactionCheckpoint, Event>(&data));
-        match event.transpose().map_err(PayloadError::Decode)? {
-            Some(event) => Ok(EventDecodeOutcome::Decoded(Self { event: Some(event) })),
-            None => Ok(EventDecodeOutcome::Skipped),
-        }
+        Ok(event
+            .transpose()
+            .map_err(PayloadError::Decode)?
+            .map(|event| Self { event: Some(event) }))
     }
 }

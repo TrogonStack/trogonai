@@ -1,12 +1,11 @@
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_base_proto::convert::timestamp_from_datetime;
 use trogonai_peers_proto::v1alpha1::{self as proto, PeerEvent};
 
-use super::constants::ATTACHMENT_LEASE;
 use super::domain::{CollaborationRef, ConnectorId, EnrollmentIdentity, PeerId};
-use super::state::{self, EvolveError, PeerState};
+use super::state::{self, PeerState};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AttachError {
@@ -24,10 +23,8 @@ pub enum AttachError {
     ClockRegression,
     #[error("attachment generation cannot advance")]
     GenerationOverflow,
-    #[error("attachment deadline is outside the supported timestamp range")]
-    LeaseDeadlineOverflow,
-    #[error("peer attachment state is invalid: {0}")]
-    InvalidState(#[from] EvolveError),
+    #[error("the initial attachment has not been recorded")]
+    MissingAttachment,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +33,7 @@ pub struct Attach {
     connector_id: ConnectorId,
     collaboration: CollaborationRef,
     now: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
 }
 
 impl Attach {
@@ -44,13 +42,14 @@ impl Attach {
         connector_id: ConnectorId,
         collaboration: CollaborationRef,
         now: DateTime<Utc>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, super::PeerTimeError> {
+        Ok(Self {
             identity,
             connector_id,
             collaboration,
             now,
-        }
+            expires_at: super::command_time::lease_deadline(now)?,
+        })
     }
 
     pub fn identity(&self) -> &EnrollmentIdentity {
@@ -76,29 +75,22 @@ impl Decider for Attach {
     fn stream_id(&self) -> &Self::StreamId {
         self.identity.peer_id()
     }
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let enrollment = state.enrollment.as_option().ok_or(AttachError::MissingEnrollment)?;
-        if state::parse_enrollment(enrollment)? != command.identity {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let enrollment = state.facts.as_ref().ok_or(AttachError::MissingEnrollment)?;
+        if enrollment.identity() != &command.identity {
             return Err(AttachError::IdentityMismatch);
         }
-        if state::required(&enrollment.collaboration_ref, "enrollment.collaboration_ref")?
-            != command.collaboration.as_str()
-        {
+        if enrollment.collaboration() != &command.collaboration {
             return Err(AttachError::CollaborationMismatch);
         }
-        let previous = state
-            .attachment
-            .as_option()
-            .ok_or(EvolveError::MissingField { field: "attachment" })?;
-        state::validate_attachment(enrollment, previous)?;
-        let observed = state::read_time(previous.observed_at.as_option(), "attachment.observed_at")?;
-        let expires = state::read_time(previous.expires_at.as_option(), "attachment.expires_at")?;
-        if command.now < observed {
+        let previous = state.attachment.as_option().ok_or(AttachError::MissingAttachment)?;
+
+        if state::compare_time(&previous.observed_at, command.now).is_gt() {
             return Err(AttachError::ClockRegression);
         }
         if previous.status.and_then(|status| status.as_known())
             == Some(proto::AttachmentStatus::ATTACHMENT_STATUS_ATTACHED)
-            && command.now < expires
+            && state::compare_time(&previous.expires_at, command.now).is_gt()
         {
             return Err(
                 if previous.attachment_ref.connector_id.as_deref() == Some(command.connector_id.as_str()) {
@@ -113,14 +105,6 @@ impl Decider for Attach {
             .generation
             .and_then(|generation| generation.checked_add(1))
             .ok_or(AttachError::GenerationOverflow)?;
-        if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
-            return Err(AttachError::LeaseDeadlineOverflow);
-        }
-        let expires_at = command
-            .now
-            .checked_add_signed(ATTACHMENT_LEASE)
-            .filter(|at| state::timestamp_seconds_supported(at.timestamp()))
-            .ok_or(AttachError::LeaseDeadlineOverflow)?;
         let attachment = proto::PeerAttachment {
             attachment_ref: MessageField::some(proto::AttachmentRef {
                 peer_id: Some(command.identity.peer_id().to_string()),
@@ -129,7 +113,7 @@ impl Decider for Attach {
             }),
             status: Some(proto::AttachmentStatus::ATTACHMENT_STATUS_ATTACHED.into()),
             observed_at: MessageField::some(timestamp_from_datetime(&command.now)),
-            expires_at: MessageField::some(timestamp_from_datetime(&expires_at)),
+            expires_at: MessageField::some(timestamp_from_datetime(&command.expires_at)),
         };
         Ok(Decision::event(PeerEvent {
             event: Some(

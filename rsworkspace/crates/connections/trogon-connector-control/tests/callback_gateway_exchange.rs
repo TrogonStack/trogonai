@@ -310,7 +310,7 @@ async fn begin(store: &AuthorizationAttemptStore) -> u64 {
     store
         .begin(
             CommandId::from_str("00000000-0000-4000-8000-000000000001").expect("command id"),
-            &BeginAuthorization(begin_command()),
+            &BeginAuthorization::try_from(begin_command()).expect("valid command"),
         )
         .await
         .expect("begin")
@@ -333,7 +333,7 @@ async fn advance_to_exchanging(store: &AuthorizationAttemptStore) -> u64 {
     let claimed = store
         .transition(
             CommandId::from_str("00000000-0000-4000-8000-000000000002").expect("command id"),
-            &AttemptTransition::ClaimCallback(claim),
+            &AttemptTransition::try_from(claim).expect("valid command"),
             revision,
         )
         .await
@@ -353,7 +353,7 @@ async fn advance_to_exchanging(store: &AuthorizationAttemptStore) -> u64 {
     store
         .transition(
             CommandId::from_str("00000000-0000-4000-8000-000000000003").expect("command id"),
-            &AttemptTransition::StartExchange(start),
+            &AttemptTransition::try_from(start).expect("valid command"),
             claimed,
         )
         .await

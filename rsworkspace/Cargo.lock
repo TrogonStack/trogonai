@@ -1608,6 +1608,7 @@ dependencies = [
  "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-scheduler",
  "trogon-scheduler-domain",
  "trogonai-board-coordination-proto",
@@ -1681,6 +1682,7 @@ dependencies = [
  "trogon-decider-nats",
  "trogon-decider-nats-server",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-files-domain",
  "trogon-files-service",
  "trogon-identity-types",
@@ -11765,6 +11767,7 @@ dependencies = [
  "trogon-decider-nats",
  "trogon-decider-nats-server",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-identity-types",
  "trogon-nats",
  "trogon-scheduler",
@@ -12698,6 +12701,7 @@ dependencies = [
  "thiserror 2.0.21",
  "trogon-decider",
  "trogon-decider-guest-sdk",
+ "trogon-decider-testing",
  "wit-bindgen 0.64.0",
 ]
 
@@ -12710,7 +12714,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "trogon-decider",
- "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogonai-agent-vault-proto",
  "uuid",
 ]
@@ -12929,6 +12933,7 @@ dependencies = [
  "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-identity-types",
  "trogon-nats",
  "trogon-policy-eval",
@@ -12982,9 +12987,9 @@ dependencies = [
  "trogon-connection-audit",
  "trogon-connector-control",
  "trogon-credential-domain",
- "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-nats",
  "trogon-proto-preflight",
  "trogon-secrets-service",
@@ -13084,7 +13089,7 @@ version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
  "trogon-decider-codec",
- "trybuild",
+ "trogon-decider-engine",
 ]
 
 [[package]]
@@ -13096,6 +13101,13 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "trogon-decider-engine"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -13122,6 +13134,7 @@ dependencies = [
  "buffa",
  "thiserror 2.0.21",
  "trogon-decider",
+ "trogon-decider-engine",
  "trogon-decider-guest-macros",
  "trogonai-scheduler-proto",
  "trybuild",
@@ -13214,6 +13227,7 @@ dependencies = [
  "tracing-subscriber",
  "trogon-decider",
  "trogon-decider-codec",
+ "trogon-decider-engine",
  "trogon-identity-types",
  "trogon-semconv",
  "trogon-std",
@@ -13257,6 +13271,16 @@ dependencies = [
  "thiserror 2.0.21",
  "trogon-decider-sim",
  "trogonai-scheduler-proto",
+]
+
+[[package]]
+name = "trogon-decider-testing"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "trogon-decider",
+ "trogon-decider-engine",
+ "trybuild",
 ]
 
 [[package]]
@@ -13341,6 +13365,7 @@ dependencies = [
  "buffa",
  "thiserror 2.0.21",
  "trogon-decider",
+ "trogon-decider-testing",
  "trogonai-base-proto",
  "trogonai-evaluation-proto",
  "trogonai-identity-proto",
@@ -13374,6 +13399,7 @@ dependencies = [
  "tokio",
  "trogon-decider",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogonai-base-proto",
  "trogonai-connection-types-proto",
  "trogonai-files-proto",
@@ -13464,6 +13490,7 @@ dependencies = [
  "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-nats",
  "trogon-secret-store",
  "trogon-semconv",
@@ -13596,6 +13623,7 @@ dependencies = [
  "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-key-management",
  "trogon-key-management-openbao",
  "trogon-nats",
@@ -13673,6 +13701,7 @@ dependencies = [
  "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-identity-types",
  "trogon-key-management",
  "trogon-nats",
@@ -13750,6 +13779,7 @@ dependencies = [
  "thiserror 2.0.21",
  "trogon-decider",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogonai-base-proto",
  "trogonai-peers-proto",
 ]
@@ -13864,6 +13894,7 @@ dependencies = [
  "futures",
  "thiserror 2.0.21",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-std",
  "trogonai-base-proto",
  "trogonai-connection-types-proto",
@@ -13879,7 +13910,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "trogon-decider",
- "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogonai-project-memberships-proto",
 ]
 
@@ -13978,6 +14009,7 @@ dependencies = [
  "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-identity-types",
  "trogon-key-management",
  "trogon-key-management-openbao",
@@ -15927,10 +15959,10 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-opentelemetry",
- "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-nats-server",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-decider-wasm-runtime",
  "trogon-nats",
  "trogon-scheduler-domain",
@@ -15958,7 +15990,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "trogon-decider",
- "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon_object_id",
  "trogonai-base-proto",
  "trogonai-scheduler-proto",
@@ -16087,6 +16119,7 @@ dependencies = [
  "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogon-identity-types",
  "trogon-key-custody",
  "trogon-key-management",
@@ -16259,6 +16292,7 @@ dependencies = [
  "tokio",
  "trogon-decider",
  "trogon-decider-runtime",
+ "trogon-decider-testing",
  "trogonai-teams-proto",
 ]
 
@@ -18210,6 +18244,7 @@ dependencies = [
  "buffa-types",
  "serde",
  "serde_json",
+ "trogon-decider-codec",
  "trogonai-base-proto",
  "trogonai-connection-types-proto",
  "trogonai-identity-proto",

@@ -1,20 +1,16 @@
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 
-use super::domain::{Lifecycle, LifecycleError, ScheduleId, ScheduleResumed};
+use super::domain::{Lifecycle, ScheduleId, ScheduleResumed};
 use super::{ResumeSchedule, ScheduleEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ResumeScheduleError {
     #[error("schedule '{id}' does not exist")]
     ScheduleNotFound { id: ScheduleId },
-    #[error("schedule '{id}' was deleted")]
-    ScheduleDeleted { id: ScheduleId },
     #[error("schedule '{id}' is already active")]
     AlreadyActive { id: ScheduleId },
     #[error("schedule '{id}' has already completed its recurrence")]
     AlreadyCompleted { id: ScheduleId },
-    #[error(transparent)]
-    Lifecycle(#[from] LifecycleError),
 }
 
 impl Decider for ResumeSchedule {
@@ -23,24 +19,25 @@ impl Decider for ResumeSchedule {
     type Event = ScheduleEvent;
     type DecideError = ResumeScheduleError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle()? {
-            Lifecycle::Missing => Err(ResumeScheduleError::ScheduleNotFound { id: command.id.clone() }),
-            Lifecycle::Deleted => Err(ResumeScheduleError::ScheduleDeleted { id: command.id.clone() }),
-            Lifecycle::PresentEnabled => Err(ResumeScheduleError::AlreadyActive { id: command.id.clone() }),
-            Lifecycle::PresentDisabled if state.is_completed() => {
-                Err(ResumeScheduleError::AlreadyCompleted { id: command.id.clone() })
-            }
-            Lifecycle::PresentDisabled => Ok(Decision::event(ScheduleEvent::from(ScheduleResumed {
-                id: command.id.clone(),
-            }))),
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        if state.lifecycle() == Lifecycle::Missing {
+            return Err(ResumeScheduleError::ScheduleNotFound { id: command.id.clone() });
         }
+        if state.lifecycle() == Lifecycle::PresentEnabled {
+            return Err(ResumeScheduleError::AlreadyActive { id: command.id.clone() });
+        }
+        if state.is_completed() {
+            return Err(ResumeScheduleError::AlreadyCompleted { id: command.id.clone() });
+        }
+
+        Ok(Decision::event(ScheduleEvent::from(ScheduleResumed {
+            id: command.id.clone(),
+        })))
     }
 }
 

@@ -76,7 +76,8 @@ testcontainers-modules = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
 tracing-subscriber = { workspace = true }
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider = { workspace = true }
+trogon-decider-testing = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-secret-store = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }

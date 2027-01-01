@@ -1,8 +1,6 @@
 use super::*;
 use crate::headers::{FromEntriesError, HeaderName, HeaderNameError, HeaderValue, HeaderValueError};
-use crate::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventId, EventIdentity, EventType, StreamPosition,
-};
+use crate::{EventData, EventDecode, EventEncode, EventId, EventIdentity, EventType, StreamPosition};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::str::FromStr;
@@ -72,8 +70,8 @@ impl EventEncode for TestEvent {
 impl EventDecode for TestEvent {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        decode_json(event.payload).map(EventDecodeOutcome::Decoded)
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        decode_json(event.payload).map(Some)
     }
 }
 
@@ -118,7 +116,6 @@ fn event_uses_event_traits() {
     assert_eq!(
         TestEvent::decode(EventData::new(&event.r#type, &event.content))
             .unwrap()
-            .into_decoded()
             .unwrap()
             .value,
         "beta"
@@ -186,7 +183,6 @@ fn event_and_stream_event_decode_payloads() {
     assert_eq!(
         TestEvent::decode(EventData::new(&event.r#type, &event.content))
             .unwrap()
-            .into_decoded()
             .unwrap()
             .id,
         "alpha"
@@ -198,10 +194,7 @@ fn event_and_stream_event_decode_payloads() {
         stream_position: position(1),
         recorded_at: DateTime::<Utc>::from_timestamp(1_700_000_001, 0).unwrap(),
     };
-    assert_eq!(
-        recorded.decode::<TestEvent>().unwrap().into_decoded().unwrap().id,
-        "alpha"
-    );
+    assert_eq!(recorded.decode::<TestEvent>().unwrap().unwrap().id, "alpha");
 }
 
 #[test]
@@ -216,7 +209,6 @@ fn event_and_stream_event_round_trip_headers() {
     assert_eq!(
         TestEvent::decode(EventData::new(&generated.r#type, &generated.content))
             .unwrap()
-            .into_decoded()
             .unwrap(),
         event
     );
@@ -237,7 +229,7 @@ fn event_and_stream_event_round_trip_headers() {
 
     assert_eq!(recorded.stream_id(), "alpha");
     assert_eq!(recorded.stream_position, position(7));
-    assert_eq!(recorded.decode::<TestEvent>().unwrap().into_decoded().unwrap(), event);
+    assert_eq!(recorded.decode::<TestEvent>().unwrap().unwrap(), event);
     assert_eq!(recorded.event.headers, headers);
 }
 

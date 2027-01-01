@@ -1,18 +1,23 @@
-use trogon_scheduler_domain::LifecycleError;
-
 use super::*;
+use trogon_scheduler_domain::domain::ScheduleId;
 
 #[test]
-fn invalid_persisted_lifecycle_is_an_internal_fault_for_every_command() {
-    for error in [
-        LifecycleError::Missing,
-        LifecycleError::Unknown(0),
-        LifecycleError::Unknown(-7),
-    ] {
-        let expected = status::faulted(FaultClass::Internal, &error);
-        assert_eq!(CreateScheduleDecideError::from(error).status(), expected);
-        assert_eq!(PauseScheduleError::from(error).status(), expected);
-        assert_eq!(ResumeScheduleError::from(error).status(), expected);
-        assert_eq!(RemoveScheduleError::from(error).status(), expected);
-    }
+fn domain_refusals_retain_their_public_reasons() {
+    let id = ScheduleId::from(uuid::Uuid::from_u128(1));
+    assert_eq!(
+        CreateScheduleDecideError::AlreadyExists { id: id.clone() }.reason(),
+        Some("SCHEDULE_ALREADY_EXISTS")
+    );
+    assert_eq!(
+        PauseScheduleError::AlreadyPaused { id: id.clone() }.reason(),
+        Some("SCHEDULE_ALREADY_PAUSED")
+    );
+    assert_eq!(
+        ResumeScheduleError::AlreadyActive { id: id.clone() }.reason(),
+        Some("SCHEDULE_ALREADY_ACTIVE")
+    );
+    assert_eq!(
+        RemoveScheduleError::ScheduleNotFound { id }.reason(),
+        Some("SCHEDULE_NOT_FOUND")
+    );
 }

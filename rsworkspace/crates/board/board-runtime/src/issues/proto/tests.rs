@@ -179,7 +179,6 @@ fn round_trip(event: TransferEvent) -> TransferEvent {
     let encoded = EventEncode::encode(&ledger).unwrap();
     let decoded = <LedgerEvent as EventDecode>::decode(EventData::new(ledger.event_type().unwrap(), &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap();
     decode_transfer(&decoded).unwrap().unwrap()
 }
@@ -431,12 +430,7 @@ async fn concurrent_starts_append_one_lock_receipt() {
     let store = Store::open(server.jetstream().await).await.unwrap();
     let board = "brd_01jd0000000000000000000000";
     let lock = lock();
-    let command = RecordTransferProgress {
-        event: v1::TransferProcessEvent {
-            event: Some(transfer_lock_to_proto(&lock).into()),
-        },
-        id: lock.id,
-    };
+    let command = RecordTransferProgress::new(&lock.id, transfer_lock_to_proto(&lock).into()).unwrap();
     let barrier = Barrier::new(2);
     let run = || async {
         barrier.wait().await;
@@ -444,7 +438,7 @@ async fn concurrent_starts_append_one_lock_receipt() {
     };
     let (first, second) = tokio::join!(run(), run());
     assert_ne!(first, second);
-    let subject = format!("trogonai.board.v1.events.{board}.issue_transfer.{}", command.id);
+    let subject = format!("trogonai.board.v1.events.{board}.issue_transfer.{}", lock.id);
     let first = store
         .stream()
         .get_first_raw_message_by_subject(&subject, 1)

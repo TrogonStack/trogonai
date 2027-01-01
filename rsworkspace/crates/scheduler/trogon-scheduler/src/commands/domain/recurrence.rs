@@ -74,9 +74,8 @@ pub(crate) enum RecurrenceStep {
 
 /// A parsed schedule definition the aggregate plans occurrences from.
 ///
-/// Built from the persisted proto definition at the command boundary, then
-/// planned purely in domain terms so callers never compute an occurrence
-/// themselves, whatever the schedule kind.
+/// Parsed when the definition is restored or created. Commands can plan
+/// an occurrence directly from the resulting value.
 #[derive(Debug, Clone)]
 pub(crate) enum Recurrence {
     At(DateTime<Utc>),

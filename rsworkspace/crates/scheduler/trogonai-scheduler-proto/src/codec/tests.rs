@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider_codec::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider_codec::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_codec::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode};
 
 use super::*;
@@ -151,9 +151,8 @@ fn event_decode_dispatches_by_generated_full_name() {
         <v1::ScheduleCreated as buffa::MessageName>::FULL_NAME,
         &encoded,
     ))
+    .unwrap()
     .unwrap();
-
-    let decoded = decoded.into_decoded().unwrap();
     assert!(matches!(decoded.event, Some(ScheduleEventCase::ScheduleCreated(_))));
 }
 
@@ -191,7 +190,6 @@ fn event_decode_dispatches_all_lifecycle_event_types() {
         &paused.encode_to_vec(),
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
     assert!(matches!(decoded.event, Some(ScheduleEventCase::SchedulePaused(_))));
 
@@ -200,7 +198,6 @@ fn event_decode_dispatches_all_lifecycle_event_types() {
         &resumed.encode_to_vec(),
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
     assert!(matches!(decoded.event, Some(ScheduleEventCase::ScheduleResumed(_))));
 
@@ -209,7 +206,6 @@ fn event_decode_dispatches_all_lifecycle_event_types() {
         &removed.encode_to_vec(),
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
     assert!(matches!(decoded.event, Some(ScheduleEventCase::ScheduleRemoved(_))));
 
@@ -218,7 +214,6 @@ fn event_decode_dispatches_all_lifecycle_event_types() {
         &occurrence_recorded.encode_to_vec(),
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
     assert!(matches!(
         decoded.event,
@@ -230,7 +225,6 @@ fn event_decode_dispatches_all_lifecycle_event_types() {
         &occurrence_scheduled.encode_to_vec(),
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
     assert!(matches!(
         decoded.event,
@@ -242,7 +236,6 @@ fn event_decode_dispatches_all_lifecycle_event_types() {
         &completed.encode_to_vec(),
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
     assert!(matches!(decoded.event, Some(ScheduleEventCase::ScheduleCompleted(_))));
 }
@@ -251,7 +244,7 @@ fn event_decode_dispatches_all_lifecycle_event_types() {
 fn event_decode_skips_unknown_event_type() {
     assert!(matches!(
         <v1::ScheduleEvent as EventDecode>::decode(EventData::new("trogonai.scheduler.schedules.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

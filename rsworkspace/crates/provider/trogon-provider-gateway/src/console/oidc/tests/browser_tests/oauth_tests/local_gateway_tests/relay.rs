@@ -8,7 +8,7 @@
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
-use trogon_connector_relay::{RelayInvocationKey, RelayJournal, TerminalOutcome};
+use trogon_connector_relay::{RelayCompletionDetails, RelayInvocationKey, RelayJournal};
 
 use async_nats::jetstream;
 use axum::{
@@ -154,12 +154,13 @@ impl Relay {
         )
         .ok()?;
         let state = self.journal.store.load(&key).await.ok()?;
-        let TerminalOutcome::Completed { result, .. } = state.terminal()? else {
+        let completion = state.completion()?;
+        let RelayCompletionDetails::Completed { result, .. } = &completion.details else {
             return None;
         };
         Some((
             result.clone(),
-            reqwest::StatusCode::from_u16(state.terminal_provider_status()?).ok()?,
+            reqwest::StatusCode::from_u16(completion.provider_status?).ok()?,
         ))
     }
 }
@@ -183,6 +184,33 @@ fn verify_credential(headers: &HeaderMap) {
         "expected the broker's rotated access credential"
     );
     assert!(!headers.contains_key("signature") && !headers.contains_key("trogon-connection-context"));
+}
+
+#[derive(serde::Serialize)]
+struct UsageReply {
+    data: Usage,
+}
+
+#[derive(serde::Serialize)]
+struct Usage {
+    usage: u64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum ModelsReply {
+    List { object: &'static str, data: [Model; 1] },
+    Error { error: ProviderError },
+}
+
+#[derive(serde::Serialize)]
+struct Model {
+    id: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct ProviderError {
+    message: &'static str,
 }
 
 async fn simulated_provider(statuses: ModelStatuses) -> (EgressPolicy, Option<JoinHandle<()>>) {
@@ -256,7 +284,7 @@ async fn simulated_provider(statuses: ModelStatuses) -> (EgressPolicy, Option<Jo
             "/api/v1/key",
             get(|headers: HeaderMap| async move {
                 verify_credential(&headers);
-                Json(serde_json::json!({"data": {"usage": 0}}))
+                Json(UsageReply { data: Usage {usage: 0} })
             }),
         )
         .route(
@@ -266,9 +294,9 @@ async fn simulated_provider(statuses: ModelStatuses) -> (EgressPolicy, Option<Jo
                 async move {
                     verify_credential(&headers);
                     let body = if status == 200 {
-                        serde_json::json!({"object": "list", "data": [{"id":"gpt-6"}]})
+                        ModelsReply::List { object: "list", data: [Model {id: "gpt-6"}] }
                     } else {
-                        serde_json::json!({"error":{"message":"private provider detail"}})
+                        ModelsReply::Error {error: ProviderError {message: "private provider detail"}}
                     };
                     (axum::http::StatusCode::from_u16(status).unwrap(), Json(body))
                 }

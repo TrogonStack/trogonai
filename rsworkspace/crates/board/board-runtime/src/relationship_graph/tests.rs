@@ -5,7 +5,7 @@ use board_domain::{
     issue::{Issue, IssueStatus, NewIssue},
     issue_relationships::{RelationshipAction, RelationshipCommand, RelationshipEvent, RelationshipEventCase, v1},
 };
-use trogon_decider_runtime::{CommandError, Headers, StreamPosition};
+use trogon_decider_runtime::{CommandError, Headers, StoreError, StreamPosition};
 
 use super::feed::FeedError;
 use crate::{Store, access::Caller, relationship_scope::IssueRef, test_support::Server};
@@ -53,14 +53,13 @@ async fn issue(store: &Store, caller: &Caller, title: &str) -> Issue {
 
 fn blocks(blocked: &str, blocker: &str) -> RelationshipCommand {
     let qualify = |id: &str| IssueRef { board: BOARD, id }.qualified();
-    RelationshipCommand {
-        event: RelationshipEvent {
-            event: Some(RelationshipEventCase::DependencyAdded(Box::new(v1::DependencyAdded {
-                blocked_issue_id: qualify(blocked),
-                blocker_issue_id: qualify(blocker),
-            }))),
-        },
-    }
+    RelationshipCommand::try_from(RelationshipEvent {
+        event: Some(RelationshipEventCase::DependencyAdded(Box::new(v1::DependencyAdded {
+            blocked_issue_id: qualify(blocked),
+            blocker_issue_id: qualify(blocker),
+        }))),
+    })
+    .unwrap()
 }
 
 async fn cursor(store: &Store) -> u64 {
@@ -89,6 +88,11 @@ async fn relationship_write_conflicts_only_with_another_relationship_write() {
         )
         .await
         .unwrap();
+    let stale = store
+        .commit_relationship_at(BOARD, &caller.actor(), &blocks(&c, &a), 0)
+        .await
+        .unwrap();
+    assert!(matches!(stale, super::Guarded::Moved));
     let observed = StreamPosition::try_new(cursor(&store).await).unwrap();
     let feed = store.relationship_feed(BOARD);
     let headers = || Headers::from_entries([("actor", caller.actor())]).unwrap();
@@ -108,7 +112,7 @@ async fn relationship_write_conflicts_only_with_another_relationship_write() {
         .execute()
         .await;
     assert!(
-        matches!(moved, Err(CommandError::Append(FeedError::Conflict))),
+        matches!(moved, Err(CommandError::Store(StoreError::Append(FeedError::Conflict)))),
         "{moved:?}"
     );
 }

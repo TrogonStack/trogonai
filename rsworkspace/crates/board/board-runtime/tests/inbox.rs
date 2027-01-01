@@ -274,7 +274,7 @@ async fn supervision_rollout_requires_writer_opt_in_and_keeps_readers_compatible
             .live_run()
             .is_some()
     );
-    assert!(reader.sync_inbox(BOARD, &observer).await?.items.contains_key(thread));
+    assert!(reader.sync_inbox(BOARD, &observer).await?.items().contains_key(thread));
     Ok(())
 }
 
@@ -339,7 +339,7 @@ async fn permission_requests_become_authorized_inbox_attention_and_retract_after
     let (claim, epoch, now) = pending_permission(&store, &owner, &observer).await?;
     let thread = claim.thread_id;
     let attention = store.sync_inbox(BOARD, &observer).await?;
-    let item = attention.items.get(&thread).expect("permission inbox item");
+    let item = attention.items().get(&thread).expect("permission inbox item");
     assert_eq!(attention.unread_count_at(0), 1);
     assert!(
         item.reasons
@@ -400,7 +400,7 @@ async fn permission_requests_become_authorized_inbox_attention_and_retract_after
     let settled = store.sync_inbox(BOARD, &observer).await?;
     assert_eq!(settled.unread_count_at(0), 0);
     assert!(
-        settled.items[&thread]
+        settled.items()[&thread]
             .reasons
             .values()
             .all(|reason| !reason.source_id.starts_with("permission:"))
@@ -430,7 +430,7 @@ async fn permission_rights_restricted_sync_preserves_another_sessions_live_reque
     restricted.access.role_cap.clear();
     store.sync_inbox(BOARD, &restricted).await?;
     let preserved = store.inbox_state(BOARD, &inbox_owner(&reviewer)).await?;
-    assert_eq!(preserved.items[thread], initial.items[thread]);
+    assert_eq!(preserved.items()[thread], initial.items()[thread]);
     let visible = store
         .read_inbox(BOARD, &reviewer, InboxReadOptions::default(), now)
         .await?;
@@ -450,17 +450,17 @@ async fn permission_rights_gained_after_scan_recover_only_unseen_requests() -> a
     let mut restricted = reviewer.clone();
     restricted.access.delegated_cap = Some([Permission::Read].into());
     let missed = store.sync_inbox(BOARD, &restricted).await?;
-    assert!(missed.cursor.is_some());
+    assert!(missed.cursor().is_some());
     assert_eq!(missed.unread_count_at(now), 0);
 
     let found = store.sync_inbox(BOARD, &reviewer).await?;
-    assert_eq!(found.cursor, missed.cursor);
+    assert_eq!(found.cursor(), missed.cursor());
     assert_eq!(
         found.unread_count_at(now),
         1,
         "the feed cursor has passed the open request"
     );
-    let item = &found.items[thread];
+    let item = &found.items()[thread];
     assert_eq!(item.reasons.len(), 1);
     assert!(
         item.reasons
@@ -489,7 +489,7 @@ async fn permission_rights_gained_after_scan_recover_only_unseen_requests() -> a
         .await?;
     let acknowledged = store.sync_inbox(BOARD, &reviewer).await?;
     assert_eq!(acknowledged.unread_count_at(now), 0);
-    assert_eq!(acknowledged.items[thread].revision, item.revision);
+    assert_eq!(acknowledged.items()[thread].revision, item.revision);
 
     store
         .thread(
@@ -508,11 +508,11 @@ async fn permission_rights_gained_after_scan_recover_only_unseen_requests() -> a
     let next = store.sync_inbox(BOARD, &reviewer).await?;
     assert_eq!(next.unread_count_at(now), 1);
     store
-        .dismiss_inbox(BOARD, &reviewer, thread, Some(next.items[thread].revision), None)
+        .dismiss_inbox(BOARD, &reviewer, thread, Some(next.items()[thread].revision), None)
         .await?;
     store.sync_inbox(BOARD, &restricted).await?;
     let dismissed = store.sync_inbox(BOARD, &reviewer).await?;
-    assert!(dismissed.items[thread].dismissed);
+    assert!(dismissed.items()[thread].dismissed);
     assert_eq!(dismissed.unread_count_at(now), 0);
     Ok(())
 }
@@ -573,7 +573,7 @@ async fn permission_delivery_reused_and_delimited_calls_are_distinct_after_ackno
         ..claim.clone()
     };
     let first = store.sync_inbox(BOARD, &reviewer).await?;
-    let mut revision = first.items[thread].revision;
+    let mut revision = first.items()[thread].revision;
     let mut previous = ("session-inbox", "call-inbox", "call-inbox");
     for (session, call, request) in [
         ("session-inbox", "call-inbox", "reused"),
@@ -614,7 +614,7 @@ async fn permission_delivery_reused_and_delimited_calls_are_distinct_after_ackno
         }
         let next = store.sync_inbox(BOARD, &reviewer).await?;
         assert_eq!(next.unread_count_at(now), 1, "missing request {request}");
-        let item = &next.items[thread];
+        let item = &next.items()[thread];
         assert_eq!(item.reasons.len(), 1);
         assert!(item.revision > revision);
         revision = item.revision;
@@ -647,8 +647,8 @@ async fn permission_delivery_projection_outage_does_not_block_mentions_or_erase_
     let mut outage = store.clone();
     outage.fail_inbox_permission_reads();
     let during = outage.sync_inbox(BOARD, &reviewer).await?;
-    assert_eq!(during.items[thread], initial.items[thread]);
-    assert!(during.items[&issue.id].reasons.contains_key("mention"));
+    assert_eq!(during.items()[thread], initial.items()[thread]);
+    assert!(during.items()[&issue.id].reasons.contains_key("mention"));
     store
         .thread(
             BOARD,
@@ -663,15 +663,15 @@ async fn permission_delivery_projection_outage_does_not_block_mentions_or_erase_
         )
         .await?;
     let deferred = outage.sync_inbox(BOARD, &reviewer).await?;
-    assert_eq!(deferred.items[thread], initial.items[thread]);
+    assert_eq!(deferred.items()[thread], initial.items()[thread]);
     let visible = outage
         .read_inbox(BOARD, &reviewer, InboxReadOptions::default(), now)
         .await?;
     assert_eq!(visible.unread_count, 1);
     assert_eq!(visible.items[0].issue_id, issue.id);
     let recovered = store.sync_inbox(BOARD, &reviewer).await?;
-    assert!(recovered.items[thread].reasons.is_empty());
-    assert!(recovered.items[&issue.id].reasons.contains_key("mention"));
+    assert!(recovered.items()[thread].reasons.is_empty());
+    assert!(recovered.items()[&issue.id].reasons.contains_key("mention"));
     Ok(())
 }
 
@@ -684,7 +684,7 @@ async fn permission_clear_survives_concurrent_lease_and_live_run_updates() -> an
     let observer = caller("observer", false);
     let (claim, epoch, now) = pending_permission(&store, &caller("owner", false), &observer).await?;
     let thread = &claim.thread_id;
-    assert!(store.sync_inbox(BOARD, &observer).await?.items.contains_key(thread));
+    assert!(store.sync_inbox(BOARD, &observer).await?.items().contains_key(thread));
     let change = |command| ThreadCommand {
         idempotency_key: None,
         action: ThreadAction::Task {
@@ -727,7 +727,7 @@ async fn permission_clear_survives_concurrent_lease_and_live_run_updates() -> an
     assert!(task.permission().is_none());
     let settled = store.sync_inbox(BOARD, &observer).await?;
     assert_eq!(settled.unread_count_at(now + 20), 0);
-    assert!(settled.items[thread].reasons.is_empty());
+    assert!(settled.items()[thread].reasons.is_empty());
     Ok(())
 }
 
@@ -784,7 +784,7 @@ async fn permission_reconciliation_preserves_replacements_and_unrelated_attentio
     let (claim, epoch, now) = pending_permission(&store, &owner, &observer).await?;
     let thread = &claim.thread_id;
     let initial = store.sync_inbox(BOARD, &observer).await?;
-    let item = &initial.items[thread];
+    let item = &initial.items()[thread];
     let original = &item.reasons.values().next().unwrap().source_id;
     let original_revision = item.review_revisions[original];
     let transition = |key: &str, command| ThreadCommand {
@@ -819,7 +819,7 @@ async fn permission_reconciliation_preserves_replacements_and_unrelated_attentio
     pause.release();
     let resumed = tokio::time::timeout(Duration::from_secs(15), stale).await???;
     assert_eq!(resumed, latest);
-    let item = &resumed.items[thread];
+    let item = &resumed.items()[thread];
     assert_eq!(item.review_revisions[original], original_revision);
     assert_eq!(item.reasons.len(), 2);
     assert!(
@@ -831,7 +831,7 @@ async fn permission_reconciliation_preserves_replacements_and_unrelated_attentio
         .thread(BOARD, &transition("release-next", TaskCommand::Release { epoch }))
         .await?;
     let released = store.sync_inbox(BOARD, &observer).await?;
-    let remaining = &released.items[thread].reasons;
+    let remaining = &released.items()[thread].reasons;
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining.values().next().unwrap().preview, "@observer still relevant");
     Ok(())
@@ -861,7 +861,7 @@ async fn mention_and_subscription_group_once_per_recipient_and_survive_restart()
     .await?;
 
     let observer_view = store.sync_inbox(BOARD, &observer).await?;
-    let item = &observer_view.items[&issue.id];
+    let item = &observer_view.items()[&issue.id];
     assert_eq!(item.revision, 1);
     assert_eq!(item.reasons.len(), 2);
     assert!(item.reasons.contains_key("mention"));
@@ -870,7 +870,7 @@ async fn mention_and_subscription_group_once_per_recipient_and_survive_restart()
 
     let agent_view = store.sync_inbox(BOARD, &agent).await?;
     assert_eq!(agent_view.unread_count_at(0), 1);
-    assert_eq!(agent_view.items[&issue.id].reasons.len(), 1);
+    assert_eq!(agent_view.items()[&issue.id].reasons.len(), 1);
 
     store
         .acknowledge_inbox(BOARD, &observer, &issue.id, Some(1), None)
@@ -897,7 +897,7 @@ async fn mention_and_subscription_group_once_per_recipient_and_survive_restart()
     assert_eq!(observer_after.unread_count_at(0), 0);
     assert_eq!(agent_after.unread_count_at(0), 1);
     assert_eq!(
-        agent_after.items[&issue.id].reasons["mention"].comment_id.as_deref(),
+        agent_after.items()[&issue.id].reasons["mention"].comment_id.as_deref(),
         Some(first.as_str())
     );
     Ok(())
@@ -925,7 +925,7 @@ async fn acknowledgement_through_eight_retains_nine_and_exact_comment_link() -> 
         comments.push(comment(&store, &owner, &issue.thread_id, &format!("comment-{index}"), &text).await?);
     }
     let state = store.sync_inbox(BOARD, &observer).await?;
-    assert_eq!(state.items[&issue.id].revision, 9);
+    assert_eq!(state.items()[&issue.id].revision, 9);
     store
         .acknowledge_inbox(BOARD, &observer, &issue.id, Some(8), None)
         .await?;
@@ -966,7 +966,7 @@ async fn assignment_review_reminder_snooze_and_retraction_are_durable() -> anyho
         )
         .await?;
     let state = store.sync_inbox(BOARD, &observer).await?;
-    assert!(state.items[&issue.id].reasons.contains_key("assignment"));
+    assert!(state.items()[&issue.id].reasons.contains_key("assignment"));
 
     let recipient = InboxOwner {
         principal: observer.access.principal.clone(),
@@ -996,8 +996,8 @@ async fn assignment_review_reminder_snooze_and_retraction_are_durable() -> anyho
         })
         .await?;
     let state = store.inbox_state(BOARD, &recipient).await?;
-    assert!(state.items[&issue.id].reasons.contains_key("review:task-review-1"));
-    assert_eq!(state.items[&issue.id].reasons["review:task-review-1"].revision, 2);
+    assert!(state.items()[&issue.id].reasons.contains_key("review:task-review-1"));
+    assert_eq!(state.items()[&issue.id].reasons["review:task-review-1"].revision, 2);
 
     store.snooze_inbox(BOARD, &observer, &issue.id, u64::MAX, None).await?;
     assert_eq!(
@@ -1014,15 +1014,15 @@ async fn assignment_review_reminder_snooze_and_retraction_are_durable() -> anyho
     let broker = broker.restart().await;
     let store = Store::open(broker.jetstream().await).await?;
     let state = store.sync_inbox(BOARD, &observer).await?;
-    assert!(state.items[&issue.id].reasons.contains_key("reminder:reminder-1"));
+    assert!(state.items()[&issue.id].reasons.contains_key("reminder:reminder-1"));
     let state = store.sync_inbox(BOARD, &observer).await?;
-    assert_eq!(state.items[&issue.id].reasons["reminder:reminder-1"].revision, 3);
+    assert_eq!(state.items()[&issue.id].reasons["reminder:reminder-1"].revision, 3);
 
     store
         .retract_pending_review_request(BOARD, &recipient, &issue.id, "task-review-1", 7)
         .await?;
     let state = store.sync_inbox(BOARD, &observer).await?;
-    assert!(!state.items[&issue.id].reasons.contains_key("review:task-review-1"));
+    assert!(!state.items()[&issue.id].reasons.contains_key("review:task-review-1"));
     Ok(())
 }
 
@@ -1052,7 +1052,7 @@ async fn revoked_or_deleted_sources_disappear_with_pending_reminders() -> anyhow
         )
         .await?;
     let state = store.sync_inbox(BOARD, &observer).await?;
-    assert!(state.items[&issue.id].reminder.is_none());
+    assert!(state.items()[&issue.id].reminder.is_none());
     assert_eq!(
         store
             .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
@@ -1092,7 +1092,7 @@ async fn deleted_source_disappears_from_reads_and_counts() -> anyhow::Result<()>
     );
     store.delete_issue(BOARD, &owner, &issue.id, issue.revision).await?;
     let state = store.sync_inbox(BOARD, &observer).await?;
-    assert!(state.items[&issue.id].unread);
+    assert!(state.items()[&issue.id].unread);
     let view = store
         .read_inbox(BOARD, &observer, InboxReadOptions::default(), 0)
         .await?;
@@ -1126,16 +1126,18 @@ async fn concurrent_readers_keep_the_same_scan_and_attention() -> anyhow::Result
     let newest = comment(&store, &owner, &issue.thread_id, "second", "@observer second").await?;
     let advanced = store.sync_inbox(BOARD, &observer).await?;
     assert_eq!(
-        advanced.items[&issue.id].reasons["subscription"].comment_id.as_deref(),
+        advanced.items()[&issue.id].reasons["subscription"]
+            .comment_id
+            .as_deref(),
         Some(newest.as_str())
     );
 
     pause.release();
     let stale = tokio::time::timeout(Duration::from_secs(15), stale).await???;
-    assert_eq!(stale.cursor, advanced.cursor);
-    assert_eq!(stale.items[&issue.id].revision, 2);
+    assert_eq!(stale.cursor(), advanced.cursor());
+    assert_eq!(stale.items()[&issue.id].revision, 2);
     assert_eq!(
-        stale.items[&issue.id].reasons["subscription"].comment_id.as_deref(),
+        stale.items()[&issue.id].reasons["subscription"].comment_id.as_deref(),
         Some(newest.as_str())
     );
     Ok(())
@@ -1153,7 +1155,7 @@ async fn operational_source_and_subscription_errors_leave_scan_retryable() -> an
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
     let issue = create_issue(&store, &owner).await?;
     store.set_subscription(BOARD, &observer, &issue.thread_id, true).await?;
-    let before = store.sync_inbox(BOARD, &observer).await?.cursor;
+    let before = store.sync_inbox(BOARD, &observer).await?.into_cursor();
     let message = comment(&store, &owner, &issue.thread_id, "retry", "@observer retry this").await?;
 
     let mut source_outage = store.clone();
@@ -1162,8 +1164,8 @@ async fn operational_source_and_subscription_errors_leave_scan_retryable() -> an
     assert!(format!("{error:#}").contains("simulated inbox source read failure"));
     let recipient = inbox_owner(&observer);
     let after_source_error = store.inbox_state(BOARD, &recipient).await?;
-    assert_eq!(after_source_error.cursor, before);
-    assert!(after_source_error.items.get(&issue.id).is_none_or(|item| {
+    assert_eq!(after_source_error.cursor(), before.as_deref());
+    assert!(after_source_error.items().get(&issue.id).is_none_or(|item| {
         !item
             .reasons
             .values()
@@ -1174,12 +1176,12 @@ async fn operational_source_and_subscription_errors_leave_scan_retryable() -> an
     subscription_outage.fail_inbox_subscription_reads();
     let error = subscription_outage.sync_inbox(BOARD, &observer).await.unwrap_err();
     assert!(format!("{error:#}").contains("simulated inbox subscription read failure"));
-    assert_eq!(store.inbox_state(BOARD, &recipient).await?.cursor, before);
+    assert_eq!(store.inbox_state(BOARD, &recipient).await?.cursor(), before.as_deref());
 
     let recovered = store.sync_inbox(BOARD, &observer).await?;
-    assert_ne!(recovered.cursor, before);
+    assert_ne!(recovered.cursor(), before.as_deref());
     assert!(
-        recovered.items[&issue.id]
+        recovered.items()[&issue.id]
             .reasons
             .values()
             .any(|reason| reason.comment_id.as_deref() == Some(message.as_str()))
@@ -1210,17 +1212,17 @@ async fn operational_source_errors_do_not_suppress_due_reminders() -> anyhow::Re
     assert!(format!("{error:#}").contains("simulated inbox source read failure"));
     let recipient = inbox_owner(&observer);
     let during_outage = store.inbox_state(BOARD, &recipient).await?;
-    let reminder = during_outage.items[&issue.id].reminder.as_ref().unwrap();
+    let reminder = during_outage.items()[&issue.id].reminder.as_ref().unwrap();
     assert_eq!(reminder.id, "reminder-1");
     assert!(!reminder.surfaced);
     assert!(
-        !during_outage.items[&issue.id]
+        !during_outage.items()[&issue.id]
             .reasons
             .contains_key("reminder:reminder-1")
     );
 
     let recovered = store.sync_inbox(BOARD, &observer).await?;
-    assert!(recovered.items[&issue.id].reasons.contains_key("reminder:reminder-1"));
+    assert!(recovered.items()[&issue.id].reasons.contains_key("reminder:reminder-1"));
     Ok(())
 }
 
@@ -1256,7 +1258,7 @@ async fn feed_reasons_use_the_events_recorded_time() -> anyhow::Result<()> {
 
     tokio::time::sleep(Duration::from_millis(20)).await;
     let state = store.sync_inbox(BOARD, &observer).await?;
-    let reason = state.items[&issue.id]
+    let reason = state.items()[&issue.id]
         .reasons
         .values()
         .find(|reason| reason.comment_id.as_deref() == Some(message.as_str()))
@@ -1288,7 +1290,7 @@ async fn recent_lower_revision_issue_outranks_older_high_revision_issue() -> any
         )
         .await?;
     }
-    assert_eq!(store.sync_inbox(BOARD, &observer).await?.items[&older.id].revision, 5);
+    assert_eq!(store.sync_inbox(BOARD, &observer).await?.items()[&older.id].revision, 5);
 
     tokio::time::sleep(Duration::from_millis(30)).await;
     let recent = create_issue(&store, &owner).await?;
@@ -1297,7 +1299,7 @@ async fn recent_lower_revision_issue_outranks_older_high_revision_issue() -> any
         .await?;
     let recent_comment = comment(&store, &owner, &recent.thread_id, "recent", "@observer recent").await?;
     let state = store.sync_inbox(BOARD, &observer).await?;
-    assert_eq!(state.items[&recent.id].revision, 1);
+    assert_eq!(state.items()[&recent.id].revision, 1);
 
     let view = store
         .read_inbox(

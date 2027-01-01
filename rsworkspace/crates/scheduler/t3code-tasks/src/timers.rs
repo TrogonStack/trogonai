@@ -22,7 +22,9 @@ use trogon_decider_nats_server::constants::{
     CONTENT_TYPE_HEADER, NATS_SERVICE_ERROR_CODE_HEADER, PROTOBUF_CONTENT_TYPE,
 };
 use trogon_decider_nats_server::find_detail;
-use trogon_decider_runtime::{CommandError, CommandExecution, NoSnapshot, Snapshots, TokioSnapshotTaskScheduler};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, DecisionError, SnapshotCadence, Snapshots, TokioSnapshotTaskScheduler,
+};
 use trogon_scheduler::commands::domain::ScheduleId;
 use trogonai_base_proto::convert::duration_from_std;
 use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
@@ -34,7 +36,7 @@ use uuid::Uuid;
 
 use crate::command_host::{OwnerOnly, conflict_retries};
 use crate::commands::domain::{TaskStreamId, Trigger};
-use crate::commands::state::TaskStateView;
+use crate::commands::state::{TaskStateView, TaskTerminalReason};
 use crate::commands::{RecordTimerStatus, TaskRefusalError, TimerOutcome};
 use crate::constants::{
     CATCHUP_WINDOW, DUE_CONTENT_TYPE, IO_TIMEOUT, SCHEDULER_ERROR_DOMAIN, TIMER_ACK_WAIT, TIMER_CONCURRENCY,
@@ -183,15 +185,16 @@ impl Processor {
             _ => false,
         };
         let lock = self.lock(key);
-        let result = {
+        let result = async {
             let _guard = lock.lock().await;
             let row = self.tasks.refresh(key).await.map_err(transient)?;
             if touches_timer {
-                self.converge(key, &row_state(&row)).await
+                self.converge(key, &row_state(row).map_err(transient)?).await
             } else {
                 Ok(())
             }
-        };
+        }
+        .await;
         self.unlock(key, lock);
         result
     }
@@ -377,7 +380,7 @@ impl Processor {
             outcome,
         };
         let mut execution = CommandExecution::new(&self.store, &command)
-            .with_snapshot(Snapshots::new(&self.tasks, NoSnapshot))
+            .with_snapshot(Snapshots::new(&self.tasks, SnapshotCadence::Never))
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .with_principal(key.owner().clone())
             .with_authorizer(OwnerOnly);
@@ -387,7 +390,13 @@ impl Processor {
         match execution.execute().await {
             Ok(_) => self.tasks.refresh(key).await.map(drop).map_err(transient),
             // The task moved on; the event that moved it converges again.
-            Err(CommandError::Decide(TaskRefusalError::Unchanged | TaskRefusalError::Removed)) => Ok(()),
+            Err(CommandError::Decision(
+                DecisionError::Rejected(TaskRefusalError::Unchanged)
+                | DecisionError::Terminal {
+                    reason: TaskTerminalReason::Removed,
+                    ..
+                },
+            )) => Ok(()),
             Err(error) => Err(transient(error.to_string())),
         }
     }
@@ -413,16 +422,9 @@ fn create_schedule(
     schedule_id: &ScheduleId,
     state: &TaskStateView,
 ) -> Result<schedules::CreateSchedule, ConvergenceError> {
-    let refused = |_| ConvergenceError::Refused {
+    let trigger = state.trigger().ok_or_else(|| ConvergenceError::Refused {
         reason: "TASK_TIMING_INVALID".to_owned(),
-    };
-    let trigger = Trigger::try_from(
-        state
-            .definition
-            .as_option()
-            .and_then(|definition| definition.trigger.as_option()),
-    )
-    .map_err(refused)?;
+    })?;
     let status: schedules::__buffa::oneof::schedule_status::Kind = if state.enabled() {
         schedules::schedule_status::Scheduled {}.into()
     } else {
@@ -433,7 +435,7 @@ fn create_schedule(
         schedule_id: schedule_id.to_string(),
         status: MessageField::some(schedules::ScheduleStatus { kind: Some(status) }),
         schedule: MessageField::some(schedules::Schedule {
-            kind: Some(schedule_kind(&trigger)?),
+            kind: Some(schedule_kind(trigger)?),
             catchup_window: MessageField::some(duration_from_std(CATCHUP_WINDOW).map_err(transient)?),
         }),
         delivery: MessageField::some(schedules::Delivery {

@@ -181,9 +181,9 @@ async fn foreign_records_do_not_wedge_the_project_creation_checkpoint() {
     foreign_record(&js, 1, TENANT, "project").await;
     create(&js, 2, TENANT, "project", "project", actor(PrincipalKind::Person)).await;
 
-    let outcome = follower.catch_up().await.unwrap();
-    assert_eq!(outcome.checkpoint.as_u64(), 2);
-    assert_eq!(outcome.events_applied, 2);
+    let success = follower.catch_up().await.unwrap();
+    assert_eq!(success.checkpoint.as_u64(), 2);
+    assert_eq!(success.events_applied, 2);
 }
 
 #[tokio::test]

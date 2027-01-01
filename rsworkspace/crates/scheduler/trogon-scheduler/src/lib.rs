@@ -37,7 +37,7 @@ pub mod mocks;
 pub use commands::{
     CreateSchedule, CreateScheduleDecideError, EvolveError, PauseSchedule, PauseScheduleError,
     RecordScheduleOccurrence, RecordScheduleOccurrenceError, RemoveSchedule, RemoveScheduleError, ResumeSchedule,
-    ResumeScheduleError, ScheduleNextOccurrence, ScheduleNextOccurrenceError,
+    ResumeScheduleError, ScheduleNextOccurrence, ScheduleNextOccurrenceError, ScheduleTerminalReason,
 };
 pub use config::ScheduleWriteCondition;
 pub use constants::{SCHEDULES_BUCKET, SCHEDULES_CHECKPOINT_KEY};
@@ -59,7 +59,10 @@ pub use queries::{GetSchedule, GetScheduleCommand, ListSchedules, ListSchedulesC
 pub use queries::{get_schedule, get_schedule_for_owner, list_schedules, list_schedules_for_owner};
 pub use schedule_owner::ScheduleOwner;
 pub use store::{Store, connect_store, open_command_snapshot_bucket};
-pub use trogon_decider_runtime::{CommandError, CommandResult, ExecutionResult, StreamWritePrecondition};
+pub use trogon_decider_runtime::{
+    AdmissionError, CommandError, CommandResult, CommandSuccess, DecisionError, EncodeError, ReplayError, StoreError,
+    StreamWritePrecondition,
+};
 pub use trogonai_scheduler_proto::{
     DeliveryKind, ScheduleEventCase, ScheduleEventPayloadError, ScheduleKind, ScheduleStatusKind, SourceKind,
     projections_v1, state_v1, v1,

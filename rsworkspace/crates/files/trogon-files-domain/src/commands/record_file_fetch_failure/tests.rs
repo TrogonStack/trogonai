@@ -1,6 +1,7 @@
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 use super::*;
+use crate::commands::domain::FetchFailureReason;
 use crate::commands::tests::{attempt, failed, file_import_id, requested, started, stored};
 
 fn record(number: u32, reason: FetchFailureReason) -> RecordFileFetchFailure {

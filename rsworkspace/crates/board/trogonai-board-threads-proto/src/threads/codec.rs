@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use buffa::Message as _;
 use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType, InvalidSnapshotTypeNameError,
-    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
+    EventData, EventDecode, EventEncode, EventIdentity, EventType, InvalidSnapshotTypeNameError, SnapshotPayloadData,
+    SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{state_v1, v1};
@@ -313,9 +313,9 @@ impl EventEncode for v1::ThreadEvent {
 impl EventDecode for v1::ThreadEvent {
     type Error = ThreadEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if !is_known_event_type(event.event_type) {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
         let fence = match event.event_type {
             <v1::TransferFenceAcquired as buffa::MessageName>::FULL_NAME => {
@@ -330,7 +330,7 @@ impl EventDecode for v1::ThreadEvent {
             _ => None,
         };
         if let Some(change) = fence {
-            return Ok(EventDecodeOutcome::Decoded(v1::ThreadEvent {
+            return Ok(Some(v1::ThreadEvent {
                 change: v1::ThreadChange { change: Some(change) }.into(),
                 ..Default::default()
             }));
@@ -339,7 +339,7 @@ impl EventDecode for v1::ThreadEvent {
         if decoded.event_type()? != event.event_type {
             return Err(ThreadEventPayloadError::TypeMismatch);
         }
-        Ok(EventDecodeOutcome::Decoded(decoded))
+        Ok(Some(decoded))
     }
 }
 

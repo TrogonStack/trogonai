@@ -311,7 +311,7 @@ async fn pending_operation(fixture: &Fixture, issue_id: &str) -> TransitionOpera
         .state()
         .await
         .unwrap()
-        .operations
+        .operations()
         .values()
         .find(|operation| operation.issue_id == issue_id && operation.state == OperationState::Pending)
         .cloned()
@@ -330,9 +330,9 @@ async fn a_missing_issue_does_not_stall_other_pending_operations() -> Result<()>
     fixture.plan_pull(&fixture.manager, ready(2, "ready-2")).await?;
 
     let state = fixture.state().await?;
-    assert_eq!(state.operations.len(), 2);
+    assert_eq!(state.operations().len(), 2);
     let stalled_issue = state
-        .operations
+        .operations()
         .values()
         .find(|operation| operation.state == OperationState::Pending)
         .unwrap()
@@ -350,14 +350,14 @@ async fn a_missing_issue_does_not_stall_other_pending_operations() -> Result<()>
     let state = fixture.state().await?;
     assert!(
         state
-            .operations
+            .operations()
             .values()
             .all(|operation| operation.state != OperationState::Pending),
         "operations: {:#?}",
-        state.operations
+        state.operations()
     );
     assert_eq!(fixture.status(&survivor.id).await?, IssueStatus::InReview);
-    assert!(state.operations.values().any(|operation| {
+    assert!(state.operations().values().any(|operation| {
         operation.issue_id == stalled_issue
             && operation.state == OperationState::Skipped
             && operation.blocked_reason == Some(AutomationReason::IssueUnavailable)
@@ -483,7 +483,7 @@ async fn disabled_rules_do_not_apply_a_previously_planned_operation() -> Result<
     let operation = fixture
         .state()
         .await?
-        .operations
+        .operations()
         .values()
         .find(|operation| operation.issue_id == issue.id)
         .cloned()
@@ -520,7 +520,7 @@ async fn revoked_links_do_not_apply_a_previously_planned_operation() -> Result<(
     let operation = fixture
         .state()
         .await?
-        .operations
+        .operations()
         .values()
         .find(|operation| operation.issue_id == issue.id)
         .cloned()
@@ -561,7 +561,7 @@ async fn changed_approval_evidence_skips_the_stale_merge() -> Result<()> {
     let operation = fixture
         .state()
         .await?
-        .operations
+        .operations()
         .values()
         .find(|operation| operation.issue_id == issue.id)
         .cloned()
@@ -579,18 +579,18 @@ async fn newer_evidence_supersedes_the_interrupted_operation() -> Result<()> {
     fixture.link(&issue.id, 1).await?;
     fixture.plan_pull(&fixture.manager, ready(1, "ready-1")).await?;
     fixture.plan_pull(&fixture.manager, merged(1, "merge-1")).await?;
-    assert_eq!(fixture.state().await?.operations.len(), 2);
+    assert_eq!(fixture.state().await?.operations().len(), 2);
 
     fixture.settle().await?;
 
     let state = fixture.state().await?;
     let ready = state
-        .operations
+        .operations()
         .values()
         .find(|operation| operation.target.base_status == IssueStatus::InReview)
         .unwrap();
     let merge = state
-        .operations
+        .operations()
         .values()
         .find(|operation| operation.target.base_status == IssueStatus::Done)
         .unwrap();
@@ -619,7 +619,7 @@ async fn lost_acknowledgement_retry_applies_the_pending_operation_once() -> Resu
     let state = fixture.state().await?;
     assert_eq!(
         state
-            .operations
+            .operations()
             .values()
             .filter(|candidate| candidate.id == operation.id && candidate.state == OperationState::Applied)
             .count(),
@@ -652,7 +652,7 @@ async fn obsolete_notifications_are_suppressed_instead_of_posted() -> Result<()>
             ),
         )
         .await?;
-    assert_eq!(fixture.state().await?.notifications.len(), 1);
+    assert_eq!(fixture.state().await?.notifications().len(), 1);
 
     fixture
         .plan_pull(
@@ -675,7 +675,7 @@ async fn obsolete_notifications_are_suppressed_instead_of_posted() -> Result<()>
         .await?;
 
     let state = fixture.state().await?;
-    assert!(state.notifications.values().all(|notification| notification.sent));
+    assert!(state.notifications().values().all(|notification| notification.sent));
     let thread = fixture.store.thread_state(BOARD, &issue.thread_id).await?;
     assert!(!thread.messages().any(|message| {
         message
@@ -709,16 +709,16 @@ async fn recovery_receipt_records_a_merge_committed_before_settlement() -> Resul
 
     assert_eq!(fixture.revision(&issue.id).await?, applied.revision);
     let state = fixture.state().await?;
-    let settled = &state.operations[&operation.id];
+    let settled = &state.operations()[&operation.id];
     assert_eq!(settled.state, OperationState::Applied, "{:?}", settled.blocked_reason);
     assert_eq!(settled.resulting_issue_revision, Some(applied.revision));
     assert_eq!(
-        state.links[&operation.link_key].completion_operation_id.as_deref(),
+        state.links()[&operation.link_key].completion_operation_id.as_deref(),
         Some(operation.id.as_str())
     );
     assert_eq!(
         state
-            .audits
+            .audits()
             .iter()
             .filter(|audit| audit.outcome == crate::github_automation::AuditOutcome::Applied)
             .count(),
@@ -755,7 +755,7 @@ async fn recovery_receipt_preserves_a_later_manual_change_after_rule_disable() -
     assert_eq!(fixture.revision(&issue.id).await?, manual.revision);
     assert_eq!(fixture.status(&issue.id).await?, IssueStatus::Todo);
     let state = fixture.state().await?;
-    let settled = &state.operations[&operation.id];
+    let settled = &state.operations()[&operation.id];
     assert_eq!(settled.state, OperationState::Applied, "{:?}", settled.blocked_reason);
     assert_eq!(settled.resulting_issue_revision, Some(applied.revision));
     assert_eq!(settled.previous_step_id.as_deref(), Some("wfs_in-progress"));
@@ -784,8 +784,8 @@ async fn matching_manual_closure_is_not_automation_evidence() -> Result<()> {
         .await?;
     fixture.settle().await?;
     let state = fixture.state().await?;
-    assert_eq!(state.operations[&operation.id].state, OperationState::Skipped);
-    assert!(state.links[&operation.link_key].completion_operation_id.is_none());
+    assert_eq!(state.operations()[&operation.id].state, OperationState::Skipped);
+    assert!(state.links()[&operation.link_key].completion_operation_id.is_none());
     Ok(())
 }
 
@@ -802,7 +802,7 @@ async fn recovery_receipt_for_a_merge_does_not_credit_an_older_review_transition
     // Settle the merge first, independent of how the operation IDs sort.
     let state = fixture.state().await?;
     let merge = state
-        .operations
+        .operations()
         .values()
         .find(|op| op.target.base_status == IssueStatus::Done)
         .unwrap();
@@ -827,7 +827,7 @@ async fn recovery_receipt_for_a_merge_does_not_credit_an_older_review_transition
         .await?;
     fixture.settle().await?;
     let result = fixture.state().await?;
-    let review = &result.operations[&earlier.id];
+    let review = &result.operations()[&earlier.id];
     assert_eq!(review.state, OperationState::Skipped);
     assert_eq!(review.blocked_reason, Some(AutomationReason::StaleObservation));
     assert_eq!(fixture.revision(&issue.id).await?, applied.revision);

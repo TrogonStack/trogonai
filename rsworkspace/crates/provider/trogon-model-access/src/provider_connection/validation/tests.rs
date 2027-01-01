@@ -1,10 +1,12 @@
 use buffa::{EnumValue, Message, MessageField};
 use nkeys::KeyPair;
 use trogon_decider::Evolve;
+use trogon_decider_testing::evaluate_decision;
 use trogon_nats::test_support::JetStreamTestServer;
 
 use super::ProviderValidationReceiptError as Error;
 use super::*;
+use crate::provider_connection::commands::ActivateProviderConnection;
 use crate::provider_connection::tests::{activated_event, registered_event, registration, revoked_event};
 use v1alpha1::ProviderProtocol as Protocol;
 
@@ -699,6 +701,24 @@ fn checks_receipt_purpose_window_and_exact_pending_route() {
         Err(Error::Mismatch)
     ));
     record = record_for(&tenant, &registration, position, 100);
+    record.connection_id = "another-connection".into();
+    assert!(matches!(
+        verify_fixture(&record, &tenant, &state, position, 101),
+        Err(Error::Mismatch)
+    ));
+    record = record_for(&tenant, &registration, position, 100);
+    record.binding_id = "another-binding".into();
+    assert!(matches!(
+        verify_fixture(&record, &tenant, &state, position, 101),
+        Err(Error::Mismatch)
+    ));
+    record = record_for(&tenant, &registration, position, 100);
+    record.configuration_sha256 = hex::encode(Sha256Digest::of(b"another configuration").as_bytes());
+    assert!(matches!(
+        verify_fixture(&record, &tenant, &state, position, 101),
+        Err(Error::Mismatch)
+    ));
+    record = record_for(&tenant, &registration, position, 100);
     record.binding_configuration_sha256 = hex::encode(Sha256Digest::of(b"another binding").as_bytes());
     assert!(matches!(
         verify_fixture(&record, &tenant, &state, position, 101),
@@ -800,9 +820,10 @@ async fn reads_exact_immutable_receipt_under_authenticated_tenant() {
     assert_eq!(verified.validation_id(), &id);
     assert_eq!(verified.evidence().provider_subject, None);
     let command = ActivateProviderConnection::from_trusted_validation(
-        ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap(),
+        &ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap(),
         verified,
-    );
+    )
+    .unwrap();
     let (active, _) = evaluate_decision(state.clone(), &command).unwrap();
     assert!(
         receipts
@@ -863,7 +884,7 @@ async fn check_active_pin(command_id: Option<CommandId>) {
     assert_eq!(pin.version().get(), 7);
     assert_eq!(pin.credential_digest(), &fingerprint);
     let connection = ProviderConnectionId::parse(record.connection_id.clone()).unwrap();
-    let command = ActivateProviderConnection::from_trusted_validation(connection, verified.into_validation());
+    let command = ActivateProviderConnection::from_trusted_validation(&connection, verified.into_validation()).unwrap();
     let (active, _) = evaluate_decision(pending.clone(), &command).unwrap();
     assert!(matches!(
         receipts.active_credential_pin(&tenant, &pending, &id).await,

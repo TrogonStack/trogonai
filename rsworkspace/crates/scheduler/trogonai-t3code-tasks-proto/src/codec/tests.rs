@@ -1,5 +1,5 @@
 use buffa::{Message, MessageName};
-use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode};
 
 use crate::{TaskEventCase, TaskEventPayloadError, state_v1alpha1, v1alpha1};
@@ -21,7 +21,6 @@ fn an_event_round_trips_through_the_public_codec() {
     let decoded =
         <v1alpha1::TaskEvent as EventDecode>::decode(EventData::new(v1alpha1::TaskThreadBound::FULL_NAME, &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
     assert_eq!(decoded, event);
 }
@@ -29,7 +28,7 @@ fn an_event_round_trips_through_the_public_codec() {
 #[test]
 fn an_event_type_of_another_stream_is_skipped() {
     let outcome = <v1alpha1::TaskEvent as EventDecode>::decode(EventData::new("other.Event", &[])).unwrap();
-    assert!(matches!(outcome, EventDecodeOutcome::Skipped));
+    assert!(outcome.is_none());
 }
 
 #[test]

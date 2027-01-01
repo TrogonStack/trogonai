@@ -6,9 +6,7 @@
 use async_nats::jetstream;
 use trogon_decider::Evolve;
 use trogon_decider_nats::{StreamStoreError, StreamSubjectResolver, read_subject_stream};
-use trogon_decider_runtime::{
-    EventDecodeOutcome, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamPosition, StreamRead,
-};
+use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamPosition, StreamRead};
 use trogon_files_domain::domain::FileImportId;
 use trogon_files_domain::{EvolveError, FileImportState};
 use trogonai_files_proto::imports::{FileImportEventPayloadError, v1alpha1};
@@ -84,13 +82,10 @@ impl FileImportReader {
         let mut state = FileImportState::default();
         for stored in &response.events {
             let position = stored.stream_position;
-            let event = match stored
+            let event = stored
                 .decode::<v1alpha1::FileImportEvent>()
                 .map_err(|source| ReadImportError::Decode { position, source })?
-            {
-                EventDecodeOutcome::Decoded(event) => event,
-                EventDecodeOutcome::Skipped => return Err(ReadImportError::Foreign { position }),
-            };
+                .ok_or(ReadImportError::Foreign { position })?;
             state = state
                 .evolve(&event)
                 .map_err(|source| ReadImportError::Evolve { position, source })?;

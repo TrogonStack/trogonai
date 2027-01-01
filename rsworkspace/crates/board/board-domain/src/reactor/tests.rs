@@ -1,5 +1,5 @@
-use trogon_decider::testing::TestCase;
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode};
+use trogon_decider_testing::TestCase;
 
 use super::{
     proto::{failed, issued, settled},

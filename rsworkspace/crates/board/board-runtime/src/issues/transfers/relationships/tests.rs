@@ -2,6 +2,7 @@ use anyhow::Result;
 use board_domain::issue_relationships::RelationshipCommand;
 use board_domain::issue_relationships::{IssueGraph, RelationshipEventCase as Case, v1};
 use tokio::sync::Barrier;
+use trogon_decider::Evolve;
 
 use super::*;
 
@@ -14,14 +15,12 @@ fn placed(child: &str, parent: &str) -> RelationshipEvent {
     })))
 }
 
-fn converge(graph: &mut IssueGraph, issue: &str, edges: &TransferEdges) -> Result<()> {
-    for _ in 0..16 {
-        let Some(event) = next_reconcile_edge(graph, issue, edges, None)? else {
-            return Ok(());
-        };
-        *graph = graph.clone().evolve(&event)?;
-    }
-    anyhow::bail!("relationship handoff did not converge")
+fn reconcile(graph: IssueGraph, source: &TransferEdges, baseline: Option<&TransferEdges>) -> Result<IssueGraph> {
+    let receipt = copy_receipt(&graph, "parent", "transfer", &[7; 32], source, baseline)?;
+    let graph = graph.evolve(&relationship_event(Case::TransferDecided(Box::new(receipt))))?;
+    let repeated = copy_receipt(&graph, "parent", "next", &[8; 32], source, baseline)?;
+    assert!(repeated.applied.is_empty());
+    Ok(graph)
 }
 
 #[test]
@@ -57,25 +56,24 @@ fn transfer_edges_keep_the_source_child_order() -> Result<()> {
 
 #[test]
 fn missing_children_are_appended_in_source_order() -> Result<()> {
-    let mut graph = IssueGraph::default();
+    let graph = IssueGraph::default();
     let edges = TransferEdges {
         children: vec!["child-a".into(), "child-b".into(), "child-c".into()],
         ..Default::default()
     };
 
-    converge(&mut graph, "parent", &edges)?;
+    let graph = reconcile(graph, &edges, None)?;
 
     assert_eq!(
         graph.relationships("parent").children,
         ["child-a", "child-b", "child-c"]
     );
-    assert!(next_reconcile_edge(&graph, "parent", &edges, None)?.is_none());
     Ok(())
 }
 
 #[test]
 fn existing_children_are_reordered_without_duplicate_edges() -> Result<()> {
-    let mut graph = IssueGraph::default()
+    let graph = IssueGraph::default()
         .evolve(&placed("child-c", "parent"))?
         .evolve(&placed("child-a", "parent"))?
         .evolve(&placed("child-b", "parent"))?;
@@ -84,13 +82,12 @@ fn existing_children_are_reordered_without_duplicate_edges() -> Result<()> {
         ..Default::default()
     };
 
-    converge(&mut graph, "parent", &edges)?;
+    let graph = reconcile(graph, &edges, None)?;
 
     assert_eq!(
         graph.relationships("parent").children,
         ["child-a", "child-b", "child-c"]
     );
-    assert!(next_reconcile_edge(&graph, "parent", &edges, None)?.is_none());
     Ok(())
 }
 
@@ -104,17 +101,12 @@ fn a_return_keeps_destination_order_when_the_source_order_is_unchanged() -> Resu
         children: baseline.children.clone(),
         ..Default::default()
     };
-    let mut graph = IssueGraph::default()
+    let graph = IssueGraph::default()
         .evolve(&placed("child-c", "parent"))?
         .evolve(&placed("child-a", "parent"))?
         .evolve(&placed("child-b", "parent"))?;
 
-    for _ in 0..16 {
-        let Some(event) = next_reconcile_edge(&graph, "parent", &edges, Some(&baseline))? else {
-            break;
-        };
-        graph = graph.evolve(&event)?;
-    }
+    let graph = reconcile(graph, &edges, Some(&baseline))?;
 
     assert_eq!(
         graph.relationships("parent").children,
@@ -137,9 +129,7 @@ async fn a_concurrent_relocation_replays_the_quarantined_edge_after_restart() ->
         )))
     };
     let graph = store.relationship_feed(board);
-    let existing = RelationshipCommand {
-        event: depends("A", "B"),
-    };
+    let existing = RelationshipCommand::try_from(depends("A", "B"))?;
     graph.command(&existing).execute().await?;
     let input = TransferGraphCommand {
         transfer_id: "transfer".into(),

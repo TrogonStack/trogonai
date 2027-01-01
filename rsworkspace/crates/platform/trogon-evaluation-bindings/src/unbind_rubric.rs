@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_evaluation_proto::bindings::v1alpha1 as v1;
 
 use crate::error::{CommandInvalidError, EvaluationBindingDecideError};
@@ -37,8 +37,8 @@ impl Decider for UnbindRubric {
         &self.binding_id.value
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if !matches!(state.status, BindingStatus::Bound(_)) {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        if matches!(state.status(), BindingStatus::Missing) {
             return Err(EvaluationBindingDecideError::NotFound);
         }
 

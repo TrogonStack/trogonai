@@ -16,18 +16,18 @@ use trogon_decider_nats_server::{
     CommandEndpoint, DeciderHost, FileModuleSource, ModuleReference, ModuleSource, ModuleStore,
     ObjectStoreModuleSource, ObjectStoreModuleSourceError, ServerConfig, StartupError, SubjectPrefix, TenantPosition,
 };
-use trogon_decider_runtime::AdmissionLimit;
+use trogon_decider_runtime::{AdmissionLimit, SnapshotCadence};
 use trogon_nats::test_support::JetStreamTestServer;
 
 const BUCKET: &str = "MODULE_STORE_TEST";
 const MODULE_REFERENCE: &str = "scheduler.schedules@0.1.0";
 
 fn module_path() -> PathBuf {
-    let relative = "../../../target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm";
+    let relative = "../../../target/components/decider/trogon_schedules_decider.wasm";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
     assert!(
         path.exists(),
-        "build trogon_schedules_decider.wasm for wasm32-unknown-unknown first (expected {})",
+        "run `mise run artifacts:wasm-components` to build trogon_schedules_decider.wasm (expected {})",
         path.display()
     );
     path
@@ -51,6 +51,7 @@ fn config(root: &Path, modules: Vec<ModuleReference>) -> ServerConfig {
         modules,
         admission_limit: AdmissionLimit::try_new(4).expect("four is non-zero"),
         replay_limit: None,
+        snapshot_cadence: SnapshotCadence::Never,
         duplicate_window: DuplicateWindow::try_new(Duration::from_secs(120)).expect("two minutes is enforceable"),
     }
 }

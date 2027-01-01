@@ -1497,23 +1497,25 @@ fn disconnect_command(
     connection_id: &types::ConnectionId,
 ) -> Result<Option<UpdateConnection>, ConnectionControlError> {
     Ok(match lifecycle {
-        connections_v1::ConnectionLifecycle::Pending => {
-            Some(UpdateConnection::Abort(connections_v1::AbortConnection {
+        connections_v1::ConnectionLifecycle::Pending => Some(
+            UpdateConnection::try_from(connections_v1::AbortConnection {
                 connection_id: connection_id.clone().into(),
                 reason: connections_v1::AbortReason::AuthorizationUncompleted.into(),
                 resource_parent: parent.clone().into(),
-            }))
-        }
+            })
+            .map_err(|error| ConnectionControlError::Internal(error.to_string()))?,
+        ),
         connections_v1::ConnectionLifecycle::Active
         | connections_v1::ConnectionLifecycle::Degraded
         | connections_v1::ConnectionLifecycle::ReconnectRequired
-        | connections_v1::ConnectionLifecycle::Suspended => {
-            Some(UpdateConnection::Revoke(connections_v1::RevokeConnection {
+        | connections_v1::ConnectionLifecycle::Suspended => Some(
+            UpdateConnection::try_from(connections_v1::RevokeConnection {
                 connection_id: connection_id.clone().into(),
                 trigger: connections_v1::RevocationTrigger::Disconnect.into(),
                 resource_parent: parent.clone().into(),
-            }))
-        }
+            })
+            .map_err(|error| ConnectionControlError::Internal(error.to_string()))?,
+        ),
         connections_v1::ConnectionLifecycle::Revoked | connections_v1::ConnectionLifecycle::Aborted => None,
         connections_v1::ConnectionLifecycle::Unspecified => {
             return Err(ConnectionControlError::Internal(
@@ -1533,20 +1535,22 @@ fn disconnect_recovery_command(
         .as_known()
         .ok_or_else(|| ConnectionControlError::Internal("connection has an unknown lifecycle".to_owned()))?;
     Ok(match lifecycle {
-        connections_v1::ConnectionLifecycle::Revoked => {
-            Some(UpdateConnection::Revoke(connections_v1::RevokeConnection {
+        connections_v1::ConnectionLifecycle::Revoked => Some(
+            UpdateConnection::try_from(connections_v1::RevokeConnection {
                 connection_id: connection_id.clone().into(),
                 trigger: connections_v1::RevocationTrigger::Disconnect.into(),
                 resource_parent: parent.clone().into(),
-            }))
-        }
-        connections_v1::ConnectionLifecycle::Aborted => {
-            Some(UpdateConnection::Abort(connections_v1::AbortConnection {
+            })
+            .map_err(|error| ConnectionControlError::Internal(error.to_string()))?,
+        ),
+        connections_v1::ConnectionLifecycle::Aborted => Some(
+            UpdateConnection::try_from(connections_v1::AbortConnection {
                 connection_id: connection_id.clone().into(),
                 reason: connections_v1::AbortReason::AuthorizationUncompleted.into(),
                 resource_parent: parent.clone().into(),
-            }))
-        }
+            })
+            .map_err(|error| ConnectionControlError::Internal(error.to_string()))?,
+        ),
         _ => disconnect_command(lifecycle, parent, connection_id)?,
     })
 }

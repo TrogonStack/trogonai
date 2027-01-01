@@ -1,7 +1,7 @@
 use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot};
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType, StreamPosition,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
+    SnapshotType, StreamPosition,
 };
 
 use super::*;
@@ -27,7 +27,6 @@ fn every_event_case_round_trips_with_public_kind_and_protobuf_type() {
         let encoded = EventEncode::encode(&event).unwrap();
         let decoded = <v1::SubscriptionEvent as EventDecode>::decode(EventData::new(full_name, &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
         assert_eq!(decoded, event);
     }
@@ -52,7 +51,7 @@ fn event_codec_rejects_missing_case() {
 fn event_decode_skips_unknown_type() {
     assert!(matches!(
         <v1::SubscriptionEvent as EventDecode>::decode(EventData::new("trogonai.board.subscriptions.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

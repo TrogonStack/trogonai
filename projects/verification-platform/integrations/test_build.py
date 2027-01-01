@@ -85,6 +85,40 @@ class BuildTests(unittest.TestCase):
         with patch.dict(os.environ, {"SSH_AUTH_SOCK": ""}), self.assertRaises(Rejected):
             build.sign(b"unused", {})
 
+    def test_guest_build_packages_and_validates_the_component_in_the_signed_recipe(self):
+        workspace = self.root / "rsworkspace"
+        inputs = {}
+        for name in build_component.INPUTS:
+            path = workspace / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"trusted input")
+            inputs[name] = digest(path.read_bytes())
+        artifact = b"\0asm\r\0\1\0"
+        commands = []
+
+        def invoke(argv, *, cwd, env, **kwargs):
+            self.assertEqual(cwd, workspace)
+            self.assertEqual(env["CARGO_NET_OFFLINE"], "true")
+            if argv[1] in ("-V", "-Vv", "--version"):
+                return argv[0].encode()
+            commands.append(argv)
+            if argv[:2] == ["cargo", "build"]:
+                core = cwd / build_component.CORE
+                core.parent.mkdir(parents=True)
+                core.write_bytes(b"core module")
+            elif argv[:3] == ["wasm-tools", "component", "new"]:
+                self.assertEqual((cwd / argv[3]).read_bytes(), b"core module")
+                (cwd / argv[-1]).write_bytes(artifact)
+            elif argv[:2] == ["wasm-tools", "validate"]:
+                self.assertEqual((cwd / argv[2]).read_bytes(), artifact)
+
+        with patch.object(build_component, "run", side_effect=invoke):
+            binary, tools = build_component.compile_guest(self.root, inputs)
+        self.assertEqual(binary, artifact)
+        self.assertEqual(tools["component"], "wasm-tools")
+        self.assertEqual(commands, build.RECIPE)
+        self.assertEqual(commands[-1], ["wasm-tools", "validate", build_component.COMPONENT])
+
     def test_only_committed_candidate_allowed(self):
         source = self.root / build_component.RESUME
         source.parent.mkdir(parents=True)
@@ -111,7 +145,7 @@ class BuildTests(unittest.TestCase):
         args = SimpleNamespace(output=self.root, checkout=ROOT)
         revision = build_component.git(ROOT, "rev-parse", "HEAD").decode().strip()
         artifact = b"\0asm\r\0\1\0"
-        tools = {"rustc": "rustc test", "component": "cargo component test", "cargo": "cargo test"}
+        tools = {"rustc": "rustc test", "component": "wasm-tools test", "cargo": "cargo test"}
         with builder() as public:
             pin = digest(public.read_bytes())
             key = build.public_key(public, pin)

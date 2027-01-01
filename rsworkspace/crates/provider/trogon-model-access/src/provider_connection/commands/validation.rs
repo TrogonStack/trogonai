@@ -349,7 +349,7 @@ fn validate_configuration_digest_and_bytes(
     digest: Option<&agents_v1alpha1::Digest>,
     bytes: &[u8],
     configuration: &v1alpha1::ProviderConnectionConfiguration,
-) -> Result<(), ProviderConnectionValidationError> {
+) -> Result<Sha256Digest, ProviderConnectionValidationError> {
     if bytes.is_empty() {
         return Err(ProviderConnectionValidationError::MissingConfigurationBytes);
     }
@@ -366,22 +366,24 @@ fn validate_configuration_digest_and_bytes(
     if &decoded != configuration {
         return Err(ProviderConnectionValidationError::ConfigurationProjectionMismatch);
     }
-    Ok(())
+    Ok(digest)
 }
 
-pub(crate) fn validate_binding(binding: &v1alpha1::CredentialBinding) -> Result<(), ProviderConnectionValidationError> {
-    validate_binding_id(binding.id.as_option())?;
+fn validate_binding(
+    binding: &v1alpha1::CredentialBinding,
+) -> Result<(CredentialBindingId, Sha256Digest), ProviderConnectionValidationError> {
+    let id = validate_binding_id(binding.id.as_option())?;
     let configuration = binding
         .configuration
         .as_option()
         .ok_or(ProviderConnectionValidationError::MissingBindingConfiguration)?;
     validate_binding_configuration(configuration)?;
-    validate_binding_digest_and_bytes(
+    let digest = validate_binding_digest_and_bytes(
         binding.configuration_digest.as_option(),
         &binding.configuration_bytes,
         configuration,
     )?;
-    Ok(())
+    Ok((id, digest))
 }
 
 fn validate_binding_configuration(
@@ -468,7 +470,7 @@ fn validate_binding_digest_and_bytes(
     digest: Option<&agents_v1alpha1::Digest>,
     bytes: &[u8],
     configuration: &v1alpha1::CredentialBindingConfiguration,
-) -> Result<(), ProviderConnectionValidationError> {
+) -> Result<Sha256Digest, ProviderConnectionValidationError> {
     if bytes.is_empty() {
         return Err(ProviderConnectionValidationError::MissingBindingConfigurationBytes);
     }
@@ -485,7 +487,7 @@ fn validate_binding_digest_and_bytes(
     if &decoded != configuration {
         return Err(ProviderConnectionValidationError::BindingConfigurationProjectionMismatch);
     }
-    Ok(())
+    Ok(digest)
 }
 
 fn validate_binding_scope(
@@ -539,24 +541,39 @@ fn validate_routing_policy(policy: &v1alpha1::ProviderRoutingPolicy) -> Result<(
     Ok(())
 }
 
-pub(crate) fn validate_state(state: &state_v1::State) -> Result<(), ProviderConnectionValidationError> {
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct RegisteredConnection {
+    pub id: ProviderConnectionId,
+    pub pending: Option<PendingBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PendingBinding {
+    pub id: CredentialBindingId,
+    pub configuration_digest: Sha256Digest,
+    pub binding_digest: Sha256Digest,
+}
+
+pub(super) fn restore_connection(
+    state: &state_v1::State,
+) -> Result<Option<RegisteredConnection>, ProviderConnectionValidationError> {
     match state.state.as_ref() {
         None => Err(ProviderConnectionValidationError::MissingState),
-        Some(state_v1::state::State::Missing(_)) => Ok(()),
-        Some(state_v1::state::State::Present(connection)) => validate_present_connection(connection),
+        Some(state_v1::state::State::Missing(_)) => Ok(None),
+        Some(state_v1::state::State::Present(connection)) => validate_present_connection(connection).map(Some),
     }
 }
 
 fn validate_present_connection(
     connection: &state_v1::ProviderConnection,
-) -> Result<(), ProviderConnectionValidationError> {
-    validate_connection_id(connection.id.as_option())?;
+) -> Result<RegisteredConnection, ProviderConnectionValidationError> {
+    let id = validate_connection_id(connection.id.as_option())?;
     let configuration = connection
         .configuration
         .as_option()
         .ok_or(ProviderConnectionValidationError::MissingConfiguration)?;
     validate_configuration(configuration)?;
-    validate_configuration_digest_and_bytes(
+    let configuration_digest = validate_configuration_digest_and_bytes(
         connection.configuration_digest.as_option(),
         &connection.configuration_bytes,
         configuration,
@@ -584,14 +601,14 @@ fn validate_present_connection(
 
     let mut binding_ids = HashSet::new();
     let mut active_bindings = 0usize;
-    let mut pending_bindings = 0usize;
+    let mut pending_binding = None;
     let mut revoked_bindings = 0usize;
     for binding_state in &connection.bindings {
         let binding = binding_state
             .binding
             .as_option()
             .ok_or(ProviderConnectionValidationError::MissingBinding)?;
-        validate_binding(binding)?;
+        let parsed_binding = validate_binding(binding)?;
         let binding_configuration = binding
             .configuration
             .as_option()
@@ -605,7 +622,7 @@ fn validate_present_connection(
         )?;
         match binding_lifecycle {
             v1alpha1::CredentialBindingLifecycle::Active => active_bindings += 1,
-            v1alpha1::CredentialBindingLifecycle::Pending => pending_bindings += 1,
+            v1alpha1::CredentialBindingLifecycle::Pending => pending_binding = Some(parsed_binding),
             v1alpha1::CredentialBindingLifecycle::Revoked => revoked_bindings += 1,
             v1alpha1::CredentialBindingLifecycle::Draining | v1alpha1::CredentialBindingLifecycle::Unspecified => {}
         }
@@ -625,12 +642,12 @@ fn validate_present_connection(
 
     match lifecycle {
         v1alpha1::ProviderConnectionLifecycle::Pending => {
-            if connection.bindings.len() != 1 || pending_bindings != 1 {
+            if connection.bindings.len() != 1 || pending_binding.is_none() {
                 return Err(ProviderConnectionValidationError::InvalidPendingBindings);
             }
         }
         v1alpha1::ProviderConnectionLifecycle::Active => {
-            if pending_bindings != 0 {
+            if pending_binding.is_some() {
                 return Err(ProviderConnectionValidationError::UnexpectedPendingBinding);
             }
         }
@@ -643,7 +660,14 @@ fn validate_present_connection(
             return Err(ProviderConnectionValidationError::InvalidConnectionLifecycle { value: 0 });
         }
     }
-    Ok(())
+    Ok(RegisteredConnection {
+        id,
+        pending: pending_binding.map(|(id, binding_digest)| PendingBinding {
+            id,
+            configuration_digest,
+            binding_digest,
+        }),
+    })
 }
 
 fn validate_connection_id(

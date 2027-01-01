@@ -19,5 +19,5 @@ trogonai-base-proto = { workspace = true, features = ["chrono"] }
 trogonai-peers-proto = { workspace = true }
 
 [dev-dependencies]
-trogon-decider = { path = "../../decider/trogon-decider", features = ["test-support"] }
+trogon-decider-testing = { workspace = true }
 trogon-decider-runtime = { path = "../../decider/trogon-decider-runtime" }

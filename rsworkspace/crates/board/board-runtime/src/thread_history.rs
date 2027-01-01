@@ -6,7 +6,7 @@ use board_domain::{
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 use trogon_decider::Evolve;
-use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_board_threads_proto::threads::{ConversationActionCase, TaskEventCase, ThreadChangeCase};
 
 use crate::{
@@ -175,7 +175,7 @@ impl Store {
                 break;
             }
             cursor = version;
-            let EventDecodeOutcome::Decoded(event) = record.decode::<ThreadEvent>()? else {
+            let Some(event) = record.decode::<ThreadEvent>()? else {
                 continue;
             };
             state = state.evolve(&event)?;

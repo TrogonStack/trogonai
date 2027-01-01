@@ -85,7 +85,6 @@ impl Journal {
         let mut revision = after;
         for recorded in response.events {
             let event = E::decode(EventData::new(&recorded.event.r#type, &recorded.event.content))?
-                .into_decoded()
                 .ok_or_else(|| anyhow::anyhow!("unknown journal event type {}", recorded.event.r#type))?;
             state = state.evolve(&event)?;
             revision = recorded.stream_position.as_u64();
