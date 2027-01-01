@@ -127,7 +127,7 @@ fn policy_excerpts(environment: &dyn Environment) -> Result<bool, String> {
     match environment.var(HOSTED_POLICY_EXCERPTS_VARIABLE).as_deref() {
         Some("1" | "true") => Ok(true),
         Some("0" | "false") => Ok(false),
-        _ => Err(format!("{HOSTED_POLICY_EXCERPTS_VARIABLE} must be 0 or 1")),
+        _ => Err(format!("{HOSTED_POLICY_EXCERPTS_VARIABLE} must be 0, 1, false or true")),
     }
 }
 

@@ -88,7 +88,7 @@ fn policy_excerpts_opt_in_validates_flag_and_requires_policy_component() {
     assert!(!invalid.status.success());
     assert!(invalid.stdout.is_empty());
     assert!(
-        stderr.contains("TROGONAI_HOSTED_POLICY_EXCERPTS must be 0 or 1"),
+        stderr.contains("TROGONAI_HOSTED_POLICY_EXCERPTS must be 0, 1, false or true"),
         "{stderr}"
     );
     assert!(!stderr.contains("private-secret"), "{stderr}");

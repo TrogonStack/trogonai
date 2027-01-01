@@ -31,15 +31,13 @@ pub struct GatewayRetryPolicy {
     stream_stall_timeout: Duration,
 }
 
-const DEFAULT_ATTEMPT_LIMIT_NONZERO: NonZeroUsize = match NonZeroUsize::new(DEFAULT_ATTEMPT_LIMIT) {
-    Some(limit) => limit,
-    None => NonZeroUsize::MIN,
-};
-
 impl GatewayRetryPolicy {
     /// The policy every gateway route uses unless its host supplies another.
     pub const DEFAULT: Self = Self {
-        attempt_limit: DEFAULT_ATTEMPT_LIMIT_NONZERO,
+        attempt_limit: match NonZeroUsize::new(DEFAULT_ATTEMPT_LIMIT) {
+            Some(limit) => limit,
+            None => NonZeroUsize::MIN,
+        },
         setup_timeout: CONNECTION_SETUP_TIMEOUT,
         base_delay: RETRY_BASE_DELAY,
         retry_after_max: RETRY_AFTER_MAX,

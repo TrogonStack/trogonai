@@ -111,6 +111,8 @@ impl TurnRecord {
                 .iter()
                 .skip_while(|message| matches!(message, Message::System { .. }))
                 .collect();
+            // HostedCall::layout inserts fitted history immediately after the system prefix.
+            // Export the original history so a fitted summary never replaces the persisted exchanges.
             let live = sent_non_system.get(injected_history_len..)?;
             state.transcript = history.iter().chain(live.iter().copied()).cloned().collect();
             let provider_replay = self
