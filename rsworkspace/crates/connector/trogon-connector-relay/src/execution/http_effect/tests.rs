@@ -6,8 +6,8 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
-use trogonai_proto::connections::catalog::v1alpha1::ResponsePolicyId;
-use trogonai_proto::connections::types::v1alpha1::Digest;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest;
+use trogonai_connections_proto::catalog::v1alpha1::ResponsePolicyId;
 
 use crate::acquisition::CredentialMaterial;
 
@@ -15,22 +15,22 @@ use buffa::Message as _;
 use buffa_types::google::protobuf::Timestamp;
 use nkeys::XKey;
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::catalog::v1alpha1::{
-    ApiDestination, CredentialHeader, CredentialInjection, ProxyProfile, ResponsePolicyRef,
-    api_destination::Authentication as ApiDestinationAuthentication, credential_injection::Placement,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, ApiDestinationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName, HttpMethod,
     HttpRequestRule, HttpTransportProfile, ProjectResourceParent, ProxyBinding, ProxyBindingId,
     access_expiry::Evidence as AccessExpiryEvidence,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::catalog::v1alpha1::{
+    ApiDestination, CredentialHeader, CredentialInjection, ProxyProfile, ResponsePolicyRef,
+    api_destination::Authentication as ApiDestinationAuthentication, credential_injection::Placement,
+};
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquiredAccessMetadata, AcquisitionId, AcquisitionRef, BasicCredential, CredentialReply, SealedCredentialReply,
     credential_reply,
 };
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use zeroize::Zeroizing;
 
 use super::*;

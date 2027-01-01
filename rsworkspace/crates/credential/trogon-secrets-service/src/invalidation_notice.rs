@@ -5,7 +5,7 @@ use buffa_types::google::protobuf::Timestamp;
 use trogon_credential_aggregate::{InvalidationReason, credential_project_token};
 use trogon_credential_domain::CredentialKey;
 use trogon_decider_runtime::StreamPosition;
-use trogonai_proto::secrets::exchange::v1alpha1::{CredentialAddress, ReleaseInvalidated, ReleaseInvalidationReason};
+use trogonai_secrets_exchange_proto::v1alpha1::{CredentialAddress, ReleaseInvalidated, ReleaseInvalidationReason};
 
 use super::constants::INVALIDATION_SUBJECT_INFIX;
 use super::{InvalidationSourceError, TenantAccount};

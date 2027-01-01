@@ -1,11 +1,12 @@
 //! Authenticate once per request. A direct login stays revocable while an RPC
 //! is in flight, and a proxy token must still be live when the reply returns.
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::{
     Router,
     extract::{ConnectInfo, Request},
-    http::{HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
@@ -14,13 +15,13 @@ use trogon_dashboard_auth::{
     proxy::{ProxyIdentity, TrustedProxy},
 };
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
-use trogon_oidc::{AuthConfig, BrowserAuth, TokenHeader, TrustedProxyNetworks};
+use trogon_oidc::{AuthConfig, BrowserAuth, RequestCredential, TokenHeader, TrustedProxyNetworks};
 
 use super::constants::SESSION_HEADER;
-use super::{ConsoleError, ConsoleIdentity};
+use super::{ConsoleError, ConsoleIdentity, same_origin};
 
 pub(super) fn bearer_contract(auth: &AuthConfig, origin: &str) -> Result<DashboardAuthentication, ConsoleError> {
-    // One relay serves one authentication mode and accepts one audience.
+    // The relay verifies bearers of one audience, from a proxy or from API clients.
     match (auth.browser(), auth.bearer()) {
         (Some(BrowserAuth::TrustedProxy(proxy)), None) if proxy.token_header == TokenHeader::Authorization => {
             DashboardAuthentication::trusted_proxy(
@@ -31,7 +32,7 @@ pub(super) fn bearer_contract(auth: &AuthConfig, origin: &str) -> Result<Dashboa
                 origin,
             )
         }
-        (None, Some(jwt)) => {
+        (None | Some(BrowserAuth::DirectOidc(_)), Some(jwt)) => {
             let [audience] = jwt.audiences.as_slice() else {
                 return Err(ConsoleError::Configuration);
             };
@@ -57,9 +58,46 @@ pub(super) fn restrict_proxy_peers(router: Router, networks: TrustedProxyNetwork
     }))
 }
 
+/// API bearer tokens accepted beside the Console's own browser sign-in.
+#[derive(Clone)]
+pub(super) struct ApiTokens {
+    methods: Arc<AuthConfig>,
+    verifier: TrustedProxy,
+}
+
+impl ApiTokens {
+    pub(super) fn new(methods: AuthConfig, verifier: TrustedProxy) -> Self {
+        Self {
+            methods: Arc::new(methods),
+            verifier,
+        }
+    }
+
+    fn selects_session(&self, headers: &HeaderMap) -> bool {
+        matches!(
+            self.methods.request_credential(headers, None),
+            Ok(RequestCredential::BrowserSession(_))
+        )
+    }
+
+    /// The sign-in routes act for the cookie's owner, so a caller that names itself with a token is refused there.
+    pub(super) fn guard_session_routes(self, routes: Router) -> Router {
+        routes.layer(middleware::from_fn(move |request: Request, next: Next| {
+            let admitted = self.selects_session(request.headers());
+            async move {
+                if !admitted {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                next.run(request).await
+            }
+        }))
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum Authenticator {
     Direct(ConsoleIdentity),
+    DirectWithTokens(ConsoleIdentity, ApiTokens),
     External(TrustedProxy),
     JwtOnly(TrustedProxy),
 }
@@ -126,18 +164,53 @@ pub(super) async fn external_identity(
     Ok((person, identity))
 }
 
+fn session_person<'a>(
+    sessions: &'a ConsoleIdentity,
+    headers: &'a HeaderMap,
+) -> Result<Authenticated<'a>, AuthenticationError> {
+    Ok(Authenticated {
+        person: sessions
+            .authenticate(headers)
+            .ok_or(AuthenticationError::Unauthorized)?,
+        proof: Proof::Direct(sessions, headers),
+    })
+}
+
+async fn token_person<'a>(
+    verifier: &TrustedProxy,
+    headers: &HeaderMap,
+) -> Result<Authenticated<'a>, AuthenticationError> {
+    // No page gets a session tag here, so one that arrives belongs to an earlier login.
+    let (person, identity) = external_identity(verifier, headers).await?;
+    Ok(Authenticated {
+        person,
+        proof: Proof::JwtOnly(Box::new(identity)),
+    })
+}
+
 impl Authenticator {
+    /// `Origin` protects the cookie a browser attaches on its own. No other site can make a browser attach a token,
+    /// so an API client may leave `Origin` out.
+    pub(super) fn admits_origin(&self, headers: &HeaderMap, origin: &HeaderValue) -> bool {
+        match self {
+            Self::DirectWithTokens(_, tokens) if !headers.contains_key(header::ORIGIN) => {
+                !tokens.selects_session(headers)
+            }
+            _ => same_origin(headers, origin),
+        }
+    }
+
     pub(super) async fn authenticate<'a>(
         &'a self,
         headers: &'a HeaderMap,
     ) -> Result<Authenticated<'a>, AuthenticationError> {
         match self {
-            Self::Direct(sessions) => Ok(Authenticated {
-                person: sessions
-                    .authenticate(headers)
-                    .ok_or(AuthenticationError::Unauthorized)?,
-                proof: Proof::Direct(sessions, headers),
-            }),
+            Self::Direct(sessions) => session_person(sessions, headers),
+            Self::DirectWithTokens(sessions, tokens) => match tokens.methods.request_credential(headers, None) {
+                Ok(RequestCredential::BrowserSession(_)) => session_person(sessions, headers),
+                Ok(RequestCredential::Bearer { .. }) => token_person(&tokens.verifier, headers).await,
+                Ok(RequestCredential::TrustedProxy { .. }) | Err(_) => Err(AuthenticationError::Unauthorized),
+            },
             Self::External(proxy) => {
                 let (person, identity) = external_identity(proxy, headers).await?;
                 Ok(Authenticated {
@@ -145,14 +218,7 @@ impl Authenticator {
                     proof: Proof::External(Box::new(identity)),
                 })
             }
-            Self::JwtOnly(proxy) => {
-                // No page gets a session tag here, so one that arrives belongs to an earlier login.
-                let (person, identity) = external_identity(proxy, headers).await?;
-                Ok(Authenticated {
-                    person,
-                    proof: Proof::JwtOnly(Box::new(identity)),
-                })
-            }
+            Self::JwtOnly(proxy) => token_person(proxy, headers).await,
         }
     }
 }

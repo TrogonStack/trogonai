@@ -2,7 +2,7 @@ use std::time::{Duration, SystemTime};
 
 use trogon_credential_domain::CredentialVersion;
 use trogon_std::SecretString;
-use trogonai_proto::secrets::exchange::v1alpha1::ResolveFailureCategory as Category;
+use trogonai_secrets_exchange_proto::v1alpha1::ResolveFailureCategory as Category;
 
 use super::fake_answer::FakeAnswer;
 

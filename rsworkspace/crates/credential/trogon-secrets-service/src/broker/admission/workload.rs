@@ -4,19 +4,19 @@
 //! the activated grant must agree on the replica and its scope.
 
 use buffa::MessageField;
-use trogonai_policy_proto::connection_permissions::v1alpha1::{ConnectionPermit, WorkloadPurpose};
-use trogonai_proto::connections::audit::v1alpha1::ModelInferenceUse;
-use trogonai_proto::connections::catalog::v1alpha1::{ApiDestination, ProxyProfile, credential_injection};
-use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::ModelInferenceUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionGrantRef, ConnectionUseMode, CredentialRoleName, ProjectResourceParent, ProviderSubjectKind,
     connection_owner, provider_app_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleRef, policy_subject};
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionEvidence, acquisition_method, connector_credential_use};
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::catalog::v1alpha1::{ApiDestination, ProxyProfile, credential_injection};
+use trogonai_connections_proto::grants::v1alpha1::WorkloadHolder;
+use trogonai_credential_broker_proto::v1alpha1::{AcquisitionEvidence, acquisition_method, connector_credential_use};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicyRuleRef, policy_subject};
+use trogonai_policy_proto::connection_permissions::v1alpha1::{ConnectionPermit, WorkloadPurpose};
 
 use super::{AdmissionError, ConnectionObservation, ConnectionStanding, GrantObservation, PermitObservation};
 

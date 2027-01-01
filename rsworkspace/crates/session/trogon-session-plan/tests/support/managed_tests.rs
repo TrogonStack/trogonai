@@ -1,7 +1,7 @@
 use serde_json::json;
 use trogon_session_plan::{ManagedPlanAdmission, ManagedPlanSourceLease, ManagedReadyPlanIdentity};
 use trogon_session_store::{ReadyPlanAdmission, ReadyPlanAuthority};
-use trogonai_proto::session_contracts::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
+use trogonai_session_contracts_proto::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
 
 use super::*;
 

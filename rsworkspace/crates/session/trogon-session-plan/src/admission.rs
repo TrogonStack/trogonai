@@ -17,7 +17,7 @@ use trogon_session_store::{
     ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission,
     SessionAdmissionLease, SessionKey,
 };
-use trogonai_proto::session_contracts::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_session_contracts_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use crate::wire::agent::AgentRevisionRef;
 

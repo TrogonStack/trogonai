@@ -10,10 +10,10 @@ use trogon_session_artifacts::{
     ChunkManifest, ChunkSize, RangeCap, RangeCheckError, RangeError, RangePlan, RangeReadError, RangeRequest,
     TrustedManifest, TrustedManifestError, Verification, check_range, read_range,
 };
-use trogonai_proto::session_contracts::trogonai::session::sessions::artifacts::v1alpha1::{
+use trogonai_session_contracts_proto::trogonai::session::sessions::artifacts::v1alpha1::{
     ArtifactErrorCode, RangeVerifiability, VerificationRequirement,
 };
-use trogonai_proto::session_contracts::trogonai::session::sessions::v1alpha1::StoredArtifact;
+use trogonai_session_contracts_proto::trogonai::session::sessions::v1alpha1::StoredArtifact;
 
 const CHUNK: u64 = 4;
 // Ten bytes in chunks of four: [0, 4), [4, 8), [8, 10).

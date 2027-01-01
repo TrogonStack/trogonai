@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use trogon_decider_nats::record_stream_message;
 use trogon_decider_runtime::EventDecodeOutcome;
 use trogon_secret_store::SecretStoreTokenSetGet;
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationRef, custody_operation_event,
 };
 

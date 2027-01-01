@@ -10,27 +10,27 @@ use trogon_credential_domain::{
 };
 use trogon_secret_store::{SecretMaterial, SecretStoreCorrelatedGet, SecretStoreError};
 use trogon_std::SecretString;
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{AuthorizationRequest, RedirectUri};
-use trogonai_proto::connections::catalog::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ClientAuthenticationMethod, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef, CredentialOperationId,
+    CredentialResourceParent, Digest, Issuer, ProviderAppId, ProviderAppParent, ProviderAppRef, provider_app_parent,
+};
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{AuthorizationRequest, RedirectUri};
+use trogonai_connections_proto::catalog::v1alpha1::{
     AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, OAuthEndpoints, OAuthFixedParameter,
     OAuthProfile, OAuthRequestParameters, PkceRequirement, ScopeNormalization, ScopeOmission, ScopeSeparator,
     o_auth_profile,
 };
-use trogonai_proto::connections::provider_apps::v1alpha1::{
+use trogonai_connections_proto::provider_apps::v1alpha1::{
     GrantClientApp, OAuthClientApp, ProviderAppKind, ProviderAppLifecycle, grant_client_app, provider_app_kind,
 };
-use trogonai_proto::connections::types::v1alpha1::{
-    ClientAuthenticationMethod, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef, CredentialOperationId,
-    CredentialResourceParent, Digest, Issuer, ProviderAppId, ProviderAppParent, ProviderAppRef, provider_app_parent,
-};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef;
-use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::AcquisitionRef;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialSubject, credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use crate::authorization_code_custody::{CodeExchangeProfileSource, ProfileSourceError};
 use crate::broker::admission::{
@@ -63,10 +63,12 @@ fn app_ref() -> ProviderAppRef {
         }),
         resource_parent: MessageField::some(ProviderAppParent {
             scope: Some(provider_app_parent::Scope::Project(Box::new(
-                trogonai_proto::connections::types::v1alpha1::ProjectResourceParent {
-                    project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
-                        value: "project".to_owned(),
-                    }),
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent {
+                    project_id: MessageField::some(
+                        trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId {
+                            value: "project".to_owned(),
+                        },
+                    ),
                 },
             ))),
         }),
@@ -183,9 +185,11 @@ fn release_ref() -> ConnectorReleaseRef {
             value: vec![7; 32],
         }),
         resource_parent: MessageField::some(ConnectorReleaseParent {
-            connector_id: MessageField::some(trogonai_proto::connections::types::v1alpha1::ConnectorId {
-                value: "linear".to_owned(),
-            }),
+            connector_id: MessageField::some(
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId {
+                    value: "linear".to_owned(),
+                },
+            ),
         }),
     }
 }
@@ -276,7 +280,7 @@ fn key_policy_request() -> KeyPolicyRequest {
             value: "operation-1".to_owned(),
         },
         credential_generation: 1,
-        correlation_id: trogonai_proto::connections::types::v1alpha1::AuditCorrelationId {
+        correlation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId {
             value: "audit-1".to_owned(),
         },
     }
@@ -876,7 +880,7 @@ struct FakeReleaseHistory {
 impl ConnectionHistory for FakeReleaseHistory {
     async fn connection(
         &self,
-        _reference: &trogonai_proto::connections::types::v1alpha1::ConnectionRef,
+        _reference: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
     ) -> Result<ConnectionObservation, AdmissionError> {
         Err(AdmissionError::Unavailable)
     }

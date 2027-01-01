@@ -13,7 +13,7 @@ use trogon_credential_domain::{
 };
 use trogon_std::SecretString;
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::secrets::exchange::v1alpha1::SealedAccess;
+use trogonai_secrets_exchange_proto::v1alpha1::SealedAccess;
 
 use crate::{ReleaseDestination, ReleaseRequest, ReleasedValue, RuntimeService, ServiceXkey, TenantAccount};
 

@@ -1,3 +1,4 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
@@ -13,6 +14,14 @@ filegroup(
         "//tests/proto:__pkg__",
         "//tsworkspace/packages/proto:__pkg__",
     ],
+)
+
+# Documentation pages link to this contract, and the docs build fails on a link whose target is not
+# one of its inputs, so the file is copied next to the docs build output.
+copy_to_bin(
+    name = "workflow_management_source",
+    srcs = ["trogonai/workflow_management/v1alpha1/workflow_management.proto"],
+    visibility = ["//docs:__pkg__"],
 )
 
 _WORKSPACE = [
@@ -226,8 +235,6 @@ sh_test(
     ],
 )
 
-_TROGONAI_PROTO = "rsworkspace/crates/platform/trogonai-proto"
-
 # The crates .config/buf/proto-crates.toml lists.
 _RUST_PROTO_CRATES = [
     "rsworkspace/crates/agent-vault/trogonai-agent-vault-proto",
@@ -235,10 +242,16 @@ _RUST_PROTO_CRATES = [
     "rsworkspace/crates/board/trogonai-board-issues-proto",
     "rsworkspace/crates/board/trogonai-board-proto",
     "rsworkspace/crates/board/trogonai-board-threads-proto",
+    "rsworkspace/crates/connections/trogonai-connection-audit-proto",
     "rsworkspace/crates/connections/trogonai-connection-types-proto",
+    "rsworkspace/crates/connections/trogonai-connections-proto",
+    "rsworkspace/crates/credential/trogonai-credential-broker-proto",
+    "rsworkspace/crates/credential/trogonai-secrets-credentials-proto",
+    "rsworkspace/crates/credential/trogonai-secrets-exchange-proto",
     "rsworkspace/crates/files/trogonai-files-proto",
     "rsworkspace/crates/peers/trogonai-peers-proto",
     "rsworkspace/crates/platform/trogonai-base-proto",
+    "rsworkspace/crates/platform/trogonai-domain-options-proto",
     "rsworkspace/crates/platform/trogonai-evaluation-proto",
     "rsworkspace/crates/platform/trogonai-gateway-proto",
     "rsworkspace/crates/platform/trogonai-identity-proto",
@@ -253,7 +266,6 @@ _RUST_PROTO_CRATES = [
     "rsworkspace/crates/scheduler/trogonai-t3code-tasks-proto",
     "rsworkspace/crates/session/trogonai-session-references-proto",
     "rsworkspace/crates/teams/trogonai-teams-proto",
-    _TROGONAI_PROTO,
 ]
 
 # Regenerates the Rust bindings the way `mise run proto:generate` does and
@@ -305,6 +317,8 @@ py_binary(
     srcs = ["run_workspace_script.py"],
 )
 
+_SESSION_CONTRACTS = "rsworkspace/crates/session/trogonai-session-contracts-proto"
+
 sh_test(
     name = "session_proto_generated_test",
     srcs = ["buf_test.sh"],
@@ -312,8 +326,8 @@ sh_test(
         "$(rootpath //.config/bazel:buf)",
         "$(rootpath :buf_cache)",
         "rust-session",
-        _TROGONAI_PROTO + "/src/session_gen",
-        "$(rootpath //%s:Cargo.toml)" % _TROGONAI_PROTO,
+        _SESSION_CONTRACTS + "/src/gen",
+        "$(rootpath //%s:Cargo.toml)" % _SESSION_CONTRACTS,
         "$(rootpath @mise//tools/protoc-gen-buffa)",
         "$(rootpath @mise//tools/protoc-gen-buffa-packaging)",
         "$(rootpath @mise_rust//:bin/rustfmt)",
@@ -328,8 +342,8 @@ sh_test(
         ":buf_cache",
         "//.config/bazel:buf",
         "//.config/buf:buf.session.gen.yaml",
-        "//%s:Cargo.toml" % _TROGONAI_PROTO,
-        "//%s:session_generated" % _TROGONAI_PROTO,
+        "//%s:Cargo.toml" % _SESSION_CONTRACTS,
+        "//%s:generated" % _SESSION_CONTRACTS,
         "//rsworkspace:rustfmt.toml",
         "@mise//tools/protoc-gen-buffa",
         "@mise//tools/protoc-gen-buffa-packaging",

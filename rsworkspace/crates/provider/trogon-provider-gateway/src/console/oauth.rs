@@ -27,13 +27,12 @@ use trogon_connector_control::authorization_attempts::{
     callback_transport::TrustedCallbackEdge,
 };
 use trogon_identity_types::SubjectPrincipal;
-use trogonai_proto::connections::{connections::v1alpha1::ConnectionLifecycle, control::v1alpha1::ConnectionStatus};
+use trogonai_connections_proto::{connections::v1alpha1::ConnectionLifecycle, control::v1alpha1::ConnectionStatus};
 use url::{Url, form_urlencoded};
 
 use super::{
     ConsoleError, ProviderConsole,
     authentication::{Authenticated, AuthenticationError},
-    same_origin,
 };
 
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -206,7 +205,7 @@ fn consent_form<'a>(
 async fn post(app: Arc<ProviderConsole>, request: Request, action: Action) -> axum::response::Result<Response> {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
-    if !same_origin(headers, &app.origin) {
+    if !app.auth.admits_origin(headers, &app.origin) {
         return Err(StatusCode::FORBIDDEN.into());
     }
     let session = app.auth.authenticate(headers).await?;

@@ -3,10 +3,10 @@ use std::future::Future;
 use std::time::SystemTime;
 
 use trogon_credential_domain::RuntimeServiceId;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptRef, Digest, ProviderSubjectKind,
 };
-use trogonai_proto::secrets::exchange::v1alpha1::AttemptRef;
+use trogonai_secrets_exchange_proto::v1alpha1::AttemptRef;
 
 use super::framing::{FingerprintBoundary, IdentityComponentRequirements};
 use super::scope::RegistryScope;
@@ -80,7 +80,7 @@ pub enum AccountIdentityCallerError {
 pub struct AuthorizedAttempt {
     pub tenant: TenantAccount,
     pub attempt_ref: AuthorizationAttemptRef,
-    pub staged_bundle_ref: trogonai_proto::secrets::v1alpha1::SecretVersionRef,
+    pub staged_bundle_ref: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
     pub correlation_id: AuditCorrelationId,
     pub attempt_expires_at: SystemTime,
     pub stage_written_at: SystemTime,

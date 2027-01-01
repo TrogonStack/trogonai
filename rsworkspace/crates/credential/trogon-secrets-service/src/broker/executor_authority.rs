@@ -24,10 +24,10 @@ use std::time::SystemTime;
 
 use sha2::{Digest as _, Sha256};
 use trogon_std::time::{EpochClock, SystemClock};
-use trogonai_proto::connections::types::v1alpha1::{PrincipalId, ProjectResourceParent};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionRecipient, AcquisitionRef};
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{PrincipalId, ProjectResourceParent};
+use trogonai_credential_broker_proto::v1alpha1::{AcquisitionRecipient, AcquisitionRef};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::admission::{AdmissionError, ExecutorRegistration, ExecutorRegistry};
 use super::custody_admission::{CustodyExecutorAuthority, CustodyExecutorQuery, DurableExecutor};

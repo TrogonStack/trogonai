@@ -7,11 +7,11 @@
 use buffa::MessageField;
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
-use trogonai_proto::secrets::broker::state::v1alpha1::{
+use trogonai_credential_broker_proto::state::v1alpha1::{
     SuccessfulAcquisition, acquisition::Phase, successful_acquisition::Reply,
 };
-use trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::AcquisitionFailureReason;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquiredAccessMetadata, AcquisitionAcceptance, AcquisitionAccepted, AcquisitionDispatched, AcquisitionEvidence,
     AcquisitionFailed, AcquisitionFailure, AcquisitionFailureRecord, AcquisitionOutcomeUnknown, AcquisitionRef,
     AcquisitionReplyOutcomeUnknown, AcquisitionReplyPublished, AcquisitionReplyReserved, AcquisitionReplyStatus,
@@ -85,13 +85,13 @@ impl AcquisitionState {
         let acquisition_ref = acquisition.acquisition_ref.as_option()?.clone();
         let custody = match acquisition.phase.as_ref()? {
             Phase::Accepted(_) => acquisition_status::Custody::Pending(
-                trogonai_proto::secrets::broker::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_ACCEPTED.into(),
+                trogonai_credential_broker_proto::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_ACCEPTED.into(),
             ),
             Phase::Dispatched(_) => acquisition_status::Custody::Pending(
-                trogonai_proto::secrets::broker::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_CUSTODY_PENDING.into(),
+                trogonai_credential_broker_proto::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_CUSTODY_PENDING.into(),
             ),
             Phase::OutcomeUnknown(_) => acquisition_status::Custody::Pending(
-                trogonai_proto::secrets::broker::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_CUSTODY_OUTCOME_UNKNOWN.into(),
+                trogonai_credential_broker_proto::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_CUSTODY_OUTCOME_UNKNOWN.into(),
             ),
             Phase::Succeeded(success) => acquisition_status::Custody::Succeeded(Box::new(
                 CompletedAcquisition {
@@ -267,10 +267,10 @@ fn accept(
         .and_then(|use_ref| use_ref.binding.as_ref())
         .ok_or(AcquisitionEvolveError::MissingField)?
     {
-        trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::HttpProxy(binding) => {
+        trogonai_credential_broker_proto::v1alpha1::connector_credential_use::Binding::HttpProxy(binding) => {
             binding.grant_ref.as_option()
         }
-        trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::McpSession(binding) => {
+        trogonai_credential_broker_proto::v1alpha1::connector_credential_use::Binding::McpSession(binding) => {
             binding.grant_ref.as_option()
         }
     };
@@ -286,7 +286,7 @@ fn accept(
     if acquisition_ref.resource_parent.as_option() != Some(grant_parent) {
         return Err(AcquisitionEvolveError::AcceptanceScopeMismatch);
     }
-    if let Some(trogonai_proto::secrets::broker::v1alpha1::acquisition_purpose::Purpose::Replacement(replacement)) =
+    if let Some(trogonai_credential_broker_proto::v1alpha1::acquisition_purpose::Purpose::Replacement(replacement)) =
         acceptance
             .purpose
             .as_option()
@@ -414,10 +414,13 @@ fn evolve_phase(phase: Phase, event: &acquisition_event::Event) -> Result<Phase,
 
 fn required_operation(
     operation: &MessageField<
-        trogonai_proto::connections::types::v1alpha1::CredentialOperationId,
-        buffa::Inline<trogonai_proto::connections::types::v1alpha1::CredentialOperationId>,
+        trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
+        buffa::Inline<trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId>,
     >,
-) -> Result<trogonai_proto::connections::types::v1alpha1::CredentialOperationId, AcquisitionEvolveError> {
+) -> Result<
+    trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
+    AcquisitionEvolveError,
+> {
     operation
         .as_option()
         .cloned()
@@ -425,10 +428,10 @@ fn required_operation(
 }
 
 fn require_same_operation(
-    expected: &trogonai_proto::connections::types::v1alpha1::CredentialOperationId,
+    expected: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
     actual: &MessageField<
-        trogonai_proto::connections::types::v1alpha1::CredentialOperationId,
-        buffa::Inline<trogonai_proto::connections::types::v1alpha1::CredentialOperationId>,
+        trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
+        buffa::Inline<trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId>,
     >,
 ) -> Result<(), AcquisitionEvolveError> {
     if actual.as_option() == Some(expected) {
@@ -447,7 +450,7 @@ fn required_failure(event: &AcquisitionFailed) -> Result<AcquisitionFailureRecor
 }
 
 fn succeed(
-    operation: &trogonai_proto::connections::types::v1alpha1::CredentialOperationId,
+    operation: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
     event: &AcquisitionSucceeded,
 ) -> Result<Phase, AcquisitionEvolveError> {
     require_same_operation(operation, &event.credential_operation_id)?;
@@ -538,7 +541,8 @@ impl Decider for AcceptAcquisition {
 pub struct RecordDispatch {
     pub stream_id: String,
     pub acquisition_ref: AcquisitionRef,
-    pub credential_operation_id: trogonai_proto::connections::types::v1alpha1::CredentialOperationId,
+    pub credential_operation_id:
+        trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
 }
 
 impl Decider for RecordDispatch {
@@ -573,7 +577,8 @@ impl Decider for RecordDispatch {
 pub struct RecordOutcomeUnknown {
     pub stream_id: String,
     pub acquisition_ref: AcquisitionRef,
-    pub credential_operation_id: trogonai_proto::connections::types::v1alpha1::CredentialOperationId,
+    pub credential_operation_id:
+        trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
 }
 
 impl Decider for RecordOutcomeUnknown {
@@ -609,7 +614,8 @@ impl Decider for RecordOutcomeUnknown {
 pub struct RecordSucceeded {
     pub stream_id: String,
     pub acquisition_ref: AcquisitionRef,
-    pub credential_operation_id: trogonai_proto::connections::types::v1alpha1::CredentialOperationId,
+    pub credential_operation_id:
+        trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
     pub access_metadata: AcquiredAccessMetadata,
 }
 

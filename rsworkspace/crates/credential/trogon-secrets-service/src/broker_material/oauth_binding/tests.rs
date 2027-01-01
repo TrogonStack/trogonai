@@ -4,32 +4,32 @@ use std::sync::{Arc, Mutex, PoisonError};
 use buffa::MessageField;
 use trogon_credential_domain::{CredentialOwnerId, CredentialVersion};
 use trogon_secret_store::{TokenSetId, TokenSetLocator, TokenSetRef};
-use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, CredentialRoleDefinition, CredentialRoleKind,
-};
-use trogonai_proto::connections::connections::v1alpha1::{
-    Authentication, AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle, authentication,
-};
-use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionId, ConnectionOwner, ConnectionRef, ConnectorId, ConnectorReleaseId,
     ConnectorReleaseParent, ConnectorReleaseRef, CredentialBinding, CredentialOperationId, CredentialRoleName, Digest,
     ProjectResourceParent, ProviderAppId, ProviderAppParent, ProviderAppRef, ProviderSubjectKind,
     credential_resource_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connections_proto::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, CredentialRoleDefinition, CredentialRoleKind,
+};
+use trogonai_connections_proto::connections::v1alpha1::{
+    Authentication, AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle, authentication,
+};
+use trogonai_connections_proto::provider_apps::v1alpha1::ProviderAppLifecycle;
+use trogonai_credential_broker_proto::custody::v1alpha1::CustodyOperationRef;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionEvidence, AcquisitionId, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef,
     ClientCredentialsAcquisition, ReplaceRejectedAccess, StoredOAuthGrant, acquisition_method, acquisition_purpose,
 };
-use trogonai_proto::secrets::credentials::state::v1alpha1::{Credential, State, UnsettledRefresh, state};
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::state::v1alpha1::{Credential, State, UnsettledRefresh, state};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialConnectionSubject, CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialSubject,
     RefreshTrigger, TokenBundle, credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use crate::broker::admission::{
     AdmissionError, AppObservation, ConnectionHistory, ConnectionObservation, ReleaseObservation,
@@ -104,7 +104,7 @@ fn app_ref() -> ProviderAppRef {
         }),
         resource_parent: MessageField::some(ProviderAppParent {
             scope: Some(
-                trogonai_proto::connections::types::v1alpha1::provider_app_parent::Scope::Project(Box::new(
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::provider_app_parent::Scope::Project(Box::new(
                     project_parent(),
                 )),
             ),
@@ -1021,13 +1021,12 @@ fn missing_tenant_bound_store_authority_fails_closed() {
 fn a_release_definition_change_across_the_resolver_await_is_stale() {
     let connections = FakeConnections::new();
     let mut changed = release();
-    changed
-        .definition
-        .egress_hosts
-        .push(trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost {
+    changed.definition.egress_hosts.push(
+        trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost {
             host: "other.example.invalid".to_owned(),
             port: 443,
-        });
+        },
+    );
     connections.release.push(Ok(changed));
 
     assert_eq!(

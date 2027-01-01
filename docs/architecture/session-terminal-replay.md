@@ -193,8 +193,7 @@ on the event.
 ## Status
 
 Shipped: the three protos above and the two field additions, lint-clean,
-formatted, building, and generating Rust bindings reachable at
-`trogonai_proto::session::sessions::replay_v1alpha1`.
+formatted, and building. No Rust bindings are generated for them yet.
 
 Not shipped: the capturer, the spool-and-seal path, the framing writer, the
 index builder, the renderer, and the replay-artifact byte quota, which belongs

@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex};
 use async_nats::jetstream::{self, kv};
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::v1alpha1::{TokenBundle, TokenEndpointError};
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{TokenBundle, TokenEndpointError};
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use trogon_connector_control::authorization_attempts::{
     AttemptTransition, AuthorizationAttemptStore, AuthorizationCodeExchanger, BeginAuthorization, CallbackBindings,
@@ -292,7 +292,7 @@ impl CallbackExchangeRoutes for TestRoutes {
 
     async fn exchange_origin(
         &self,
-        _attempt: &trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt,
+        _attempt: &trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt,
         response_client_id: Option<&str>,
     ) -> Result<Option<attempts_v1::ExchangeOrigin>, Self::Error> {
         Ok(self.origin.clone().filter(|_| response_client_id.is_none()))

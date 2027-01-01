@@ -8,9 +8,9 @@ use buffa::Message as _;
 use nkeys::XKey;
 use tokio::sync::oneshot;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use super::*;
 use crate::authorization_attempts::callback_gateway::{

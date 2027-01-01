@@ -2,14 +2,14 @@ use crate::broker_material::RefreshProfileError;
 use std::error::Error;
 use std::future::Future;
 
-use trogonai_proto::connections::provider_apps::v1alpha1::{grant_client_app, provider_app_kind};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ClientAuthenticationMethod, CredentialResourceParent, Digest, ProviderAppRef,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_connections_proto::provider_apps::v1alpha1::{grant_client_app, provider_app_kind};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialSubject, credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use crate::broker::custody_admission::CustodyCredentialHistory;
 use crate::broker_credential_history::is_valid_resource_parent;

@@ -18,11 +18,11 @@ use std::future::Future;
 use std::time::SystemTime;
 
 use trogon_connection_audit::{AuditAuthorization, AuditReadError, AuditReadQuery, AuditedFact, ConnectionAuditReader};
-use trogonai_proto::connections::grants::v1alpha1::connection_grant_terms::Holder;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptRef, ConnectionRef, InvocationId, PrincipalId,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_connections_proto::grants::v1alpha1::connection_grant_terms::Holder;
 
 use super::facts::{AdmissionError, AuditedInvocation, InvocationAcknowledgement};
 use super::ports::{ConnectionGrantStateSource, InvocationAuditSource, InvocationQuery};
@@ -108,7 +108,7 @@ pub struct IdentityProbeAuditEvidence {
     pub accepted_at: SystemTime,
 }
 
-use trogonai_proto::connections::audit::v1alpha1::ConnectionAuditFact;
+use trogonai_connection_audit_proto::audit::v1alpha1::ConnectionAuditFact;
 
 /// Reads the accepted identity-probe fact from the protected audit history.
 #[derive(Clone)]

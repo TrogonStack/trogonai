@@ -3,7 +3,7 @@ use std::pin::Pin;
 
 use buffa::MessageField;
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_secrets_exchange_proto::v1alpha1::{
     AttemptRef, CloseStageRequest, CloseStageResponse, GetStagedTokenBundleRequest, GetStagedTokenBundleResponse,
     PromoteTokenBundleRequest, PromoteTokenBundleResponse, ProtectStagePromotionRequest, ProtectStagePromotionResponse,
     ResolveFailure, ResolveFailureCategory, StageClosure, StagedTokenBundle, TokenBundlePromotion, close_stage_request,
@@ -230,8 +230,8 @@ where
 }
 
 type CloseRequest = (
-    trogonai_proto::connections::types::v1alpha1::AuthorizationAttemptRef,
-    trogonai_proto::secrets::v1alpha1::SecretVersionRef,
+    trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
+    trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
     CloseEvidence,
 );
 
@@ -266,4 +266,4 @@ fn close_stage_response_result(closure: StageClosureAck) -> close_stage_response
     }))
 }
 
-use trogonai_proto::secrets::exchange::v1alpha1::close_stage_response;
+use trogonai_secrets_exchange_proto::v1alpha1::close_stage_response;

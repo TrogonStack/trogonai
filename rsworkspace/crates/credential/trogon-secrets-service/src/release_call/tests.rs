@@ -1,8 +1,8 @@
 use buffa::MessageField;
 use nkeys::{KeyPair, XKey};
 use trogon_credential_domain::{InjectionLocation, ReleaseHostError};
-use trogonai_proto::secrets::exchange::v1alpha1::ReleaseLocation;
-use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
+use trogonai_secrets_exchange_proto::v1alpha1::ReleaseLocation;
+use trogonai_secrets_exchange_proto::v1alpha1::release_location::Value;
 
 use super::*;
 use crate::TenantAccount;

@@ -8,17 +8,17 @@
 
 use control_v1::ControlFailureReason as Reason;
 use std::fmt::Write as _;
-use trogonai_proto::google::rpc::Code;
+use trogonai_base_proto::google::rpc::Code;
 
 use std::str::FromStr as _;
 
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::connections::state::v1alpha1::Connection;
-use trogonai_proto::connections::connections::v1alpha1 as connections_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
+use trogonai_connections_proto::connections::v1alpha1 as connections_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
 
 use crate::admin::{AdminContext, AdminError, AdminNamespace, Clock, SystemClock};
 use crate::admin_requests::{
@@ -548,7 +548,7 @@ impl ConnectionControlError {
         }
     }
 
-    pub fn canonical_code(&self) -> trogonai_proto::google::rpc::Code {
+    pub fn canonical_code(&self) -> trogonai_base_proto::google::rpc::Code {
         match self {
             ConnectionControlError::InvalidArgument(_) => Code::INVALID_ARGUMENT,
             ConnectionControlError::ResourceNotAvailable => Code::NOT_FOUND,

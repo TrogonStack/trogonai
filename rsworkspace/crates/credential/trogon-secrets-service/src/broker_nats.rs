@@ -13,9 +13,9 @@ use tokio_util::task::TaskTracker;
 use trogon_credential_domain::AuditCorrelationId;
 use trogon_nats::DottedNatsToken;
 use trogon_proto_preflight::{WireLimitsError, WireSchemaError};
-use trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as WireContentType, ServiceOptions};
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as WireContentType, ServiceOptions};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquireCredentialResponse, AcquisitionFailure, AcquisitionFailureReason, AcquisitionRef,
     AcquisitionStatus, GetCredentialAcquisitionRequest, GetCredentialAcquisitionResponse, SealedCredentialReply,
     acquire_credential_response, acquisition_purpose, connector_credential_use, get_credential_acquisition_response,

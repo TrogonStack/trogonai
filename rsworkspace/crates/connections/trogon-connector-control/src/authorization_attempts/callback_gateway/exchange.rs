@@ -19,9 +19,9 @@ use grpc_nats_micro::{
 };
 use nkeys::XKey;
 use trogon_nats::{DottedNatsToken, NatsToken};
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use super::super::callback::{AuthorizationCodeExchanger, CallbackSealer, SealedCallbackMaterial};
 use super::super::store::AttemptStore;
@@ -393,7 +393,7 @@ where
 
 fn request_matches_attempt(
     request: &exchange_v1::ExchangeAuthorizationCodeRequest,
-    attempt: &trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt,
+    attempt: &trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt,
     parent: &types::ProjectResourceParent,
 ) -> bool {
     let Some(attempt_ref) = request.attempt_ref.as_option() else {

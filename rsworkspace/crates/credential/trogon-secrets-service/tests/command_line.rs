@@ -19,8 +19,8 @@ use trogon_secrets_service::broker::executor_authority::jetstream::{
 };
 use trogon_secrets_service::broker::executor_authority::{ExecutorRegistrationKey, ExecutorRegistrationOwner};
 use trogon_secrets_service::broker::store::{RESTORE_FENCE_BUCKET, RestoreFence};
-use trogonai_proto::connections::types::v1alpha1::PrincipalId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId;
 
 /// What the sealing key seed variable holds when the dump runs. The dump never
 /// reads it, so it need not be a seed, and no output may show it.

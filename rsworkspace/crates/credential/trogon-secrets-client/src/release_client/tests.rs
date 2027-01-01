@@ -11,8 +11,8 @@ use nkeys::error::ErrorKind;
 use trogon_credential_domain::CredentialVersion;
 use trogon_nats::mocks::AdvancedMockNatsClient;
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_secrets_exchange_proto::v1alpha1::release_location::Value;
+use trogonai_secrets_exchange_proto::v1alpha1::{
     ResolveFailure, ResolveFailureCategory as Category, ResolveForReleaseResponse,
 };
 

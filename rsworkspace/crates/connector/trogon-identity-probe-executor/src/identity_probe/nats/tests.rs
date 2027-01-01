@@ -3,7 +3,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use trogon_nats::test_support::{CoreTestServer, confirm_subscribed};
 use trogon_nats::{NatsConfig, NatsTls};
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use super::*;
 

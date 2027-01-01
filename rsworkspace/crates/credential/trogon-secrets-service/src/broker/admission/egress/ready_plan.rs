@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
 use trogon_session_plan::ReadyPlanIdentity;
 use trogon_session_store::{ReadyPlanAuthority, SessionFactCodec, SessionKey, SessionRuntime, wire};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 
 use super::{AdmissionError, SessionEgressContext, SessionEgressContextSource, SessionEgressQuery};
 

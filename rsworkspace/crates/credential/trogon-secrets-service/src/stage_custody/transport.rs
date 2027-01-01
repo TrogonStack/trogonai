@@ -11,8 +11,8 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_nats::DottedNatsToken;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_secrets_exchange_proto::v1alpha1::{
     CloseStageResponse, GetStagedTokenBundleResponse, PromoteTokenBundleResponse, ProtectStagePromotionResponse,
 };
 
@@ -160,28 +160,28 @@ impl EndpointHandler for Refusal {
             match method {
                 StageMethod::GetStagedTokenBundle => content_type.encode(&GetStagedTokenBundleResponse {
                     result: Some(
-                        trogonai_proto::secrets::exchange::v1alpha1::get_staged_token_bundle_response::Result::Failure(
+                        trogonai_secrets_exchange_proto::v1alpha1::get_staged_token_bundle_response::Result::Failure(
                             failure,
                         ),
                     ),
                 }),
                 StageMethod::ProtectStagePromotion => content_type.encode(&ProtectStagePromotionResponse {
                     result: Some(
-                        trogonai_proto::secrets::exchange::v1alpha1::protect_stage_promotion_response::Result::Failure(
+                        trogonai_secrets_exchange_proto::v1alpha1::protect_stage_promotion_response::Result::Failure(
                             failure,
                         ),
                     ),
                 }),
                 StageMethod::PromoteTokenBundle => content_type.encode(&PromoteTokenBundleResponse {
                     result: Some(
-                        trogonai_proto::secrets::exchange::v1alpha1::promote_token_bundle_response::Result::Failure(
+                        trogonai_secrets_exchange_proto::v1alpha1::promote_token_bundle_response::Result::Failure(
                             failure,
                         ),
                     ),
                 }),
                 StageMethod::CloseStage => content_type.encode(&CloseStageResponse {
                     result: Some(
-                        trogonai_proto::secrets::exchange::v1alpha1::close_stage_response::Result::Failure(failure),
+                        trogonai_secrets_exchange_proto::v1alpha1::close_stage_response::Result::Failure(failure),
                     ),
                 }),
             }

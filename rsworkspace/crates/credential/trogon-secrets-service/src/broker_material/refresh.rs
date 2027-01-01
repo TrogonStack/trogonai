@@ -6,16 +6,16 @@ use buffa_types::google::protobuf::Timestamp;
 use tokio::time::{Instant, timeout};
 use trogon_secret_store::{SecretMaterial, SecretStoreTokenSetGet};
 use trogon_std::time::EpochClock;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CredentialOperationId, GrantedAuthority, ProviderScope, ScopeEvidence,
 };
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CredentialRefreshRecoveryInputs, CredentialRefreshRef, CustodyOperationRef, RefreshRequestedScope,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialPurpose, RefreshRejectionReason, RefreshTrigger, TokenBundle,
 };
-use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use crate::broker::ports::{KeyPolicy, KeyPolicyDecision};
 use crate::provider_grants::{
@@ -503,7 +503,7 @@ where
                 RefreshRejection::ProviderRejected { error }
             }
             ProviderGrantError::Refused(ProviderRefusal::InvalidResponse) => RefreshRejection::ProviderRejected {
-                error: trogonai_proto::secrets::credentials::v1alpha1::TokenEndpointError::Other,
+                error: trogonai_secrets_credentials_proto::v1alpha1::TokenEndpointError::Other,
             },
             ProviderGrantError::OutcomeUnknown(_) => {
                 return self.settle_unknown(&selected.secret_ref, &profile.operation_id).await;

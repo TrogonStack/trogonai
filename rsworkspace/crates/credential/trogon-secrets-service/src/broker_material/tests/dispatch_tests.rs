@@ -7,19 +7,19 @@ use tokio::sync::Notify;
 use buffa::{Message, MessageField};
 use sha2::{Digest as _, Sha256};
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, ConnectionId, ConnectionRef, CredentialOperationId, CredentialRoleName, Digest,
     GrantedAuthority, PrincipalId, ProviderAppId, ProviderAppParent, ProviderAppRef, ProviderScope, ScopeEvidence,
     provider_app_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionEvidence, AcquisitionFailureReason, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient,
     AcquisitionRef, CredentialReply, SealedCredentialReply, StoredOAuthGrant, acquisition_method, acquisition_purpose,
     credential_reply,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{RefreshRejectionReason, RefreshTrigger};
+use trogonai_secrets_credentials_proto::v1alpha1::{RefreshRejectionReason, RefreshTrigger};
 
 use crate::broker::ports::{
     CustodyMaterial, CustodyMaterialOutcome, CustodyMaterialRequest, CustodyOperationWriter, KeyPolicy,
@@ -93,7 +93,7 @@ fn request() -> CustodyMaterialRequest {
 
 fn outcome(generation: u64) -> CustodyMaterialOutcome {
     CustodyMaterialOutcome {
-        access_metadata: trogonai_proto::secrets::broker::v1alpha1::AcquiredAccessMetadata {
+        access_metadata: trogonai_credential_broker_proto::v1alpha1::AcquiredAccessMetadata {
             credential_generation: generation,
             provider_expiry: MessageField::some(AccessExpiry::default()),
             valid_until: MessageField::default(),
@@ -346,7 +346,9 @@ async fn custody_refresh_link_requires_complete_facts_before_delegating() {
     };
     let complete = CredentialRefreshRef {
         resource_parent: MessageField::some(Default::default()),
-        secret_ref: MessageField::some(trogonai_proto::secrets::v1alpha1::SecretRef { id: "a".repeat(43) }),
+        secret_ref: MessageField::some(trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef {
+            id: "a".repeat(43),
+        }),
         refresh_operation_id: MessageField::some(CredentialOperationId {
             value: "refresh-op".to_owned(),
         }),
@@ -484,7 +486,7 @@ struct FakeRecipients {
 impl RecipientKeySource for FakeRecipients {
     async fn resolve_recipient(
         &self,
-        _acquisition: &trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef,
+        _acquisition: &trogonai_credential_broker_proto::v1alpha1::AcquisitionRef,
         _recipient: &AcquisitionRecipient,
     ) -> Result<RegisteredRecipient, RecipientError> {
         Ok(RegisteredRecipient {

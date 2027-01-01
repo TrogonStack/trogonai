@@ -15,8 +15,8 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use trogon_aauth_verify::TimeSource;
-use trogonai_proto::connections::catalog::v1alpha1::ProxyProfile;
-use trogonai_proto::connections::types::v1alpha1::{HttpRequestRestrictions, ProxyBinding};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{HttpRequestRestrictions, ProxyBinding};
+use trogonai_connections_proto::catalog::v1alpha1::ProxyProfile;
 
 use super::completion_outbox::CompletionAuditOutbox;
 use super::http_admission::HttpGrantResolver;

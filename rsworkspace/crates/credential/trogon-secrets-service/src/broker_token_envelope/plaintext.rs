@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use buffa_types::google::protobuf::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use trogon_std::SecretString;
-use trogonai_proto::connections::types::v1alpha1::{AccessExpiry, access_expiry::Evidence};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AccessExpiry, access_expiry::Evidence};
 use zeroize::Zeroizing;
 
 use crate::broker_material::{OpenedTokenSet, TokenSetPlaintext, TokenSetSealBinding};

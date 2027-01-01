@@ -210,9 +210,8 @@ source for read-path observability.
 
 Shipped: `projection_freshness.proto` and `read_consistency.proto`, plus
 additive fields on all three request/response pairs, `AnswerSource`, and
-`RebuildProgress` on `ProjectionUnavailableDetail`. Lint-clean, formatted,
-building, and generating Rust bindings reachable at
-`trogonai_proto::session::sessions::queries_v1alpha1`.
+`RebuildProgress` on `ProjectionUnavailableDetail`. Lint-clean, formatted, and
+building. No Rust bindings are generated for them yet.
 
 Not shipped: the projections themselves, watermark tracking, the wait mechanism,
 the replay fallback path, the rebuilder that would report progress, and the

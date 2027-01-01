@@ -21,26 +21,26 @@ use trogon_decider_runtime::InMemoryStore;
 use trogon_nats::mocks::MockNatsClient;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_nats::{NatsAuth, NatsConfig, NatsTls};
-use trogonai_proto::connections::access::v1alpha1::ConnectionProxyFailure;
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::catalog::v1alpha1::{
-    ApiDestination, CredentialInjection, ProxyProfile, ResponsePolicyId, ResponsePolicyRef,
-    api_destination::Authentication as ApiDestinationAuthentication, credential_injection::Placement,
-};
-use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence as AccessExpiryEvidence;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::access_expiry::Evidence as AccessExpiryEvidence;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, ApiDestinationId, AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, ConnectionUseResult,
     CredentialRoleName, Digest, HttpMethod, HttpRequestRestrictions, HttpRequestRule, HttpTransportProfile,
     InvocationId, ProjectResourceParent, ProxyBinding, ProxyBindingId, ProxyBindingRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::access::v1alpha1::ConnectionProxyFailure;
+use trogonai_connections_proto::catalog::v1alpha1::{
+    ApiDestination, CredentialInjection, ProxyProfile, ResponsePolicyId, ResponsePolicyRef,
+    api_destination::Authentication as ApiDestinationAuthentication, credential_injection::Placement,
+};
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionId, AcquisitionPurpose, AcquisitionRef,
     ConnectorCredentialUse, CredentialReply, SealedCredentialReply, acquisition_purpose, connector_credential_use,
     credential_reply,
 };
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::*;

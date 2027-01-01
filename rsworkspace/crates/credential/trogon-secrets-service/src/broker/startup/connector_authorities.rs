@@ -19,11 +19,13 @@ use trogon_nats::{ConnectError, NatsAuth, NatsConfig, NatsSettings};
 use trogon_secret_store::{OpenBaoChildTokens, OpenBaoNameError, OpenBaoPolicyName, OpenBaoTokenRole};
 use trogon_std::ReadFile;
 use trogon_std::env::ReadEnv;
-use trogonai_proto::connections::types::v1alpha1::credential_resource_parent::Scope;
-use trogonai_proto::connections::types::v1alpha1::{CredentialResourceParent, ProjectResourceParent};
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionRecipient, AcquisitionRef};
-use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::credential_resource_parent::Scope;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    CredentialResourceParent, ProjectResourceParent,
+};
+use trogonai_credential_broker_proto::v1alpha1::{AcquisitionRecipient, AcquisitionRef};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
 
 use crate::account_identity::history_authority::{
     AccountIdentityProbeWorkerRegistry, ConnectorAccountIdentityAuthority, ConnectorAccountIdentityHistory,

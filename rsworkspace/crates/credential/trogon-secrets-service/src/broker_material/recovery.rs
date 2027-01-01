@@ -18,11 +18,11 @@ use buffa_types::google::protobuf::Timestamp;
 use trogon_credential_domain::CredentialVersion;
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_secret_store::{SecretMaterial, SecretStoreTokenSetGet, TokenSetRef, TokenSetStoreError};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, CredentialOperationId, GrantedAuthority, ProviderScope, ScopeEvidence,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::TokenBundle;
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::TokenBundle;
 
 use crate::broker_credential_history::CredentialHistoryStore;
 

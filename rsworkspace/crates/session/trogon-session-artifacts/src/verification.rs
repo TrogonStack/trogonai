@@ -1,5 +1,5 @@
 use buffa::EnumValue;
-use trogonai_proto::session_contracts::trogonai::session::sessions::artifacts::v1alpha1::VerificationRequirement;
+use trogonai_session_contracts_proto::trogonai::session::sessions::artifacts::v1alpha1::VerificationRequirement;
 
 /// Whether the caller is willing to receive bytes it cannot check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

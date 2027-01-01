@@ -825,14 +825,15 @@ export function isBoardRequest(target: string) {
 
 // A Board call must come from the Console page itself: one Origin equal to the Console origin, one Host naming
 // the Console, and no Sec-Fetch-Site other than same-origin, so a cross-site page and a same-site page on
-// another origin are both refused. The gateway checks Host independently of the Console listener.
-export function consolePageRequest(origin: string) {
+// another origin are both refused. The gateway checks Host independently of the Console listener. A caller that
+// authenticates with its own token may leave Origin out, because no other site can make a browser attach that token.
+export function consolePageRequest(origin: string, namesItself: (req: IncomingMessage) => boolean = () => false) {
   const { host } = new URL(origin);
   return (req: IncomingMessage) => {
     const site = headerValues(req, 'sec-fetch-site');
+    const origins = headerValues(req, 'origin');
     return (
-      headerValues(req, 'origin')?.length === 1 &&
-      req.headers.origin === origin &&
+      (origins ? origins.length === 1 && origins[0] === origin : namesItself(req)) &&
       matchesHost(req, host) &&
       (site === undefined || (site.length === 1 && site[0] === 'same-origin'))
     );

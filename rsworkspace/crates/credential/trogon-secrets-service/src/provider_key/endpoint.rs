@@ -10,11 +10,11 @@ use grpc_nats_micro::{
 };
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::validate_published_subject;
+use trogonai_base_proto::google::rpc::{Code, Status};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as WireType, ServiceOptions};
 use trogonai_model_access_proto::provider_management::v1alpha1::{
     EnrollApprovedCredentialRequest as Request, EnrollApprovedCredentialResponse as Response,
 };
-use trogonai_proto::google::rpc::{Code, Status};
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as WireType, ServiceOptions};
 
 use super::constants::{METHOD, SERVICE};
 use super::{Error, History, approved};
