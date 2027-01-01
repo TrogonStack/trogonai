@@ -194,7 +194,9 @@ relay:
    primary `board.oidc.audience` it works for any client. In
    `board.oidc.acceptedAudiences`, Board also requires an `azp` equal to the
    audience. If you move the Console client ID to `acceptedAudiences`, check
-   that its ID tokens carry `azp`.
+   that its ID tokens carry `azp`. `apiAudience` does not limit Board calls: a
+   browser ID token sent as a bearer token works there when Board accepts the
+   Console client ID, with the same permissions as its holder has in the browser.
 1. Remove `requiredClaims`, `requiredClaim` and `requireVerifiedEmail`. They
    check the ID token, so an API token would bypass them. Restrict access at the
    issuer instead.

@@ -81,8 +81,8 @@ they cannot be combined with `--api-audience`.
 Each request acts for exactly one person:
 
 - With an `Authorization` header, the token decides, even beside a valid
-  cookie. A token that is malformed, expired or issued for another audience gets
-  `401` and never falls back to the cookie session.
+  cookie. A token that is malformed, expired or refused by the service it
+  reaches gets `401` and never falls back to the cookie session.
 - Without one, the cookie session decides, as before.
 - `/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/session` and
   `/internal/board-credential` belong to the cookie session. They answer `401`
@@ -95,8 +95,11 @@ client leaves it out.
 Outside Helm, set `TROGONAI_CONSOLE_API_TOKENS=true` for the web server and pass
 the flag through the wrapper with `pnpm run serve:relay --api-audience console-api`.
 The web server then forwards the token to the relay, and to Board, which
-verifies it. Sign-in, pages, the Board terminal, Workflows and NATS
-Administration keep requiring the cookie session.
+verifies it against its own audience list. `--api-audience` covers only the
+relay: if Board accepts the client ID as an audience, a browser ID token sent as
+a bearer token gets `401` from the relay but works on Board calls. Sign-in,
+pages, the Board terminal, Workflows and NATS Administration keep requiring the
+cookie session.
 
 In `trusted-proxy` mode, the relay accepts application requests only from
 `127.0.0.1`. It checks the TCP peer address and ignores forwarding headers
