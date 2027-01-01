@@ -148,6 +148,8 @@ const PROGRAMS: &[&str] = &[
        }
        return why;"#,
     // `lsp`, which is a call to the `lsp` tool.
+    r#"return await lsp.hover("src/a.rs", 3, 4);"#,
+    r#"return await lsp.definition("src/a.rs", 3, 0);"#,
     r#"return await lsp.references("src/a.rs", 3, "parse", { occurrence: 2 });"#,
     // Printing, including values JSON cannot spell.
     r#"const cycle = {}; cycle.self = cycle;

@@ -30,7 +30,7 @@ fn carries_note(request: &Value) -> bool {
 }
 
 #[test]
-fn a_selected_model_call_component_reaches_the_parent_turn_and_not_its_subagent() {
+fn a_selected_model_call_component_reaches_the_parent_turn_and_its_subagent() {
     let provider = Provider::new(vec![
         Reply::Tool {
             id: "call_child",
@@ -59,7 +59,38 @@ fn a_selected_model_call_component_reaches_the_parent_turn_and_not_its_subagent(
         .partition(|request| user_texts(request).iter().any(|text| text.contains("Ask a child")));
     assert_eq!((parent.len(), child.len()), (2, 1));
     assert!(carries_note(&parent[0]), "{}", parent[0]);
+    assert!(carries_note(&child[0]), "{}", child[0]);
     assert!(child[0].to_string().contains("Say how many files"), "{}", child[0]);
+    assert!(!child[0].to_string().contains("Ask a child"), "{}", child[0]);
+}
+
+#[test]
+fn an_acp_subagent_without_a_model_call_component_sends_no_plugin_note() {
+    let provider = Provider::new(vec![
+        Reply::Tool {
+            id: "call_child",
+            name: "subagent",
+            arguments: json!({"command": {"create": {
+                "name": "counter", "mode": "one_off", "prompt": "Say how many files the workspace holds."
+            }}}),
+        },
+        Reply::Text("The workspace holds one file."),
+        Reply::Text("The child counted one file."),
+    ]);
+    let profile = Profile::new("model-call-component-acp-child-absent", Some(provider.url()), false);
+    profile.enable_project_context();
+    let workspace = profile.workspace();
+    provider.retain_requests(&profile);
+
+    let mut client = AcpClient::spawn(&profile, &workspace);
+    let session = client.new_session(&workspace);
+    client.prompt(&session, "Ask a child to count the files.");
+
+    let (parent, child): (Vec<_>, Vec<_>) = model_turns(&provider)
+        .into_iter()
+        .partition(|request| user_texts(request).iter().any(|text| text.contains("Ask a child")));
+    assert_eq!((parent.len(), child.len()), (2, 1));
+    assert!(!parent[0].to_string().contains("[model-call-plugin]"), "{}", parent[0]);
     assert!(!child[0].to_string().contains("[model-call-plugin]"), "{}", child[0]);
 }
 
@@ -124,7 +155,7 @@ fn succeeded(output: &Output) {
 }
 
 #[test]
-fn a_selected_model_call_component_reaches_an_ask_turn_and_not_its_subagent() {
+fn a_selected_model_call_component_reaches_an_ask_turn_and_its_subagent() {
     let provider = Provider::new(vec![
         Reply::Tool {
             id: "call_child",
@@ -148,8 +179,9 @@ fn a_selected_model_call_component_reaches_an_ask_turn_and_not_its_subagent() {
         .partition(|request| user_texts(request).iter().any(|text| text.contains("Ask a child")));
     assert_eq!((parent.len(), child.len()), (2, 1));
     assert!(carries_note(&parent[0]), "{}", parent[0]);
+    assert!(carries_note(&child[0]), "{}", child[0]);
     assert!(child[0].to_string().contains("Say how many files"), "{}", child[0]);
-    assert!(!child[0].to_string().contains("[model-call-plugin]"), "{}", child[0]);
+    assert!(!child[0].to_string().contains("Ask a child"), "{}", child[0]);
 }
 
 #[test]
@@ -163,6 +195,33 @@ fn an_ask_run_without_a_model_call_component_sends_no_plugin_note() {
     let requests = model_turns(&provider);
     assert_eq!(requests.len(), 1);
     assert!(!requests[0].to_string().contains("[model-call-plugin]"));
+}
+
+#[test]
+fn an_ask_subagent_without_a_model_call_component_sends_no_plugin_note() {
+    let provider = Provider::new(vec![
+        Reply::Tool {
+            id: "call_child",
+            name: "subagent",
+            arguments: json!({"command": {"create": {
+                "name": "counter", "mode": "one_off", "prompt": "Say how many files the workspace holds."
+            }}}),
+        },
+        Reply::Text("The workspace holds one file."),
+        Reply::Text("The child counted one file."),
+    ]);
+    let profile = Profile::new("model-call-component-ask-child-absent", Some(provider.url()), false);
+    profile.set_setting("permission", json!({"*": "ask", "subagent": "allow"}));
+    provider.retain_requests(&profile);
+
+    succeeded(&ask(&profile, None, "Ask a child to count the files."));
+
+    let (parent, child): (Vec<_>, Vec<_>) = model_turns(&provider)
+        .into_iter()
+        .partition(|request| user_texts(request).iter().any(|text| text.contains("Ask a child")));
+    assert_eq!((parent.len(), child.len()), (2, 1));
+    assert!(!parent[0].to_string().contains("[model-call-plugin]"), "{}", parent[0]);
+    assert!(!child[0].to_string().contains("[model-call-plugin]"), "{}", child[0]);
 }
 
 #[test]

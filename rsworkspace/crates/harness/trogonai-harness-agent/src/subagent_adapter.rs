@@ -1053,7 +1053,7 @@ pub async fn run_with_permission_dispatch(
         context: TraceContext::default(),
         steering: Some(&mut steering_boundary),
         subagent_status_renderer: None,
-        model_call: None,
+        model_call: context.config().model_call.as_deref(),
         adoptions: None,
         history_recovery: None,
     };

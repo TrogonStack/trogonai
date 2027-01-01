@@ -50,10 +50,11 @@ workspace_crate(
         },
         # Keep in step with the allowed imports in `mise run harness:component-hosted-acp`.
         "trogonai-hosted-acp": {
-            "allow_imports": r"^\s*import (wasi:(cli/(stdin|stdout|types)|clocks/(system-clock|monotonic-clock|types)|random/random)|trogonstack:trogonai/(types|hosted-model|hosted-hooks)|trogonstack:trogonai-hook/types)@",
+            "allow_imports": r"^\s*import (wasi:(cli/(stdin|stdout|types)|clocks/(system-clock|monotonic-clock|types)|random/random)|trogonstack:trogonai/(types|hosted-model|hosted-hooks|hosted-policy)|trogonstack:trogonai-hook/types)@",
             "require": [
                 "import trogonstack:trogonai/hosted-model@0.1.0",
                 "import trogonstack:trogonai/hosted-hooks@0.1.0",
+                "import trogonstack:trogonai/hosted-policy@0.1.0",
             ],
         },
         "trogonai-skills-embed": {

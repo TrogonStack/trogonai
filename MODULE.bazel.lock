@@ -1158,7 +1158,7 @@
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-reference-mcp-server/Cargo.toml 026ba57bd334b27f265f09206f8364d53fdd29aa8a2bcdbb6da97a95bd8c347b",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-reference-provider/Cargo.toml fcd437afc4fca009031f7b595bc9ddc16971b4f26dd8e960ac6fc16528578350",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-sdk/Cargo.toml a6336cc4e7d9db4a6d03060614b9506fdc090d10aa25f24f19b2c09221789b02",
-          "FILE:@@//rsworkspace/crates/harness/trogonai-harness-sdk-native/Cargo.toml 2446eddf8df8cd0d49677fe570a8e6c7240615a683b37e5e5a9a3f5d5297a489",
+          "FILE:@@//rsworkspace/crates/harness/trogonai-harness-sdk-native/Cargo.toml d28ac8aa9f8990756e6e95b00c8e98944d764841e17493ba2133fe21659ff994",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-search-tool/Cargo.toml 4995d11bf8c5531d37543cedb2f497315deed1bdc81a51da94391f9166c184fc",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-term/Cargo.toml d51b1ca295be7e956bf0682411ef060b73ca34f2fc5edd6781f56da4b58ebe74",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-tool-trap-fixture/Cargo.toml d724329ce2633d5700ee8495c5cc37d75ec32d89216a0474d2c9e1b63f8f5dda",
