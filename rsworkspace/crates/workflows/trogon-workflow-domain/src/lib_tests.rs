@@ -1,0 +1,145 @@
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::disallowed_methods,
+    reason = "tests call the decider and panic on expectation failures by design"
+)]
+
+use trogon_decider::{Decider, Decision, Evolve, EventDecode, EventEncode, EventType, evaluate_decision};
+
+use super::*;
+
+fn state_with(inputs: &[(&str, &str)]) -> WorkflowState {
+    let mut state = WorkflowState::default();
+    for (name, value) in inputs {
+        state.set_binding((*name).to_owned(), (*value).to_owned());
+    }
+    state
+}
+
+fn step(id: &str, prompt: &str) -> NodeKind {
+    NodeKind::Step {
+        id: id.to_owned(),
+        agent: "writer".to_owned(),
+        prompt: prompt.to_owned(),
+        model: None,
+        effort: None,
+    }
+}
+
+#[test]
+fn entering_a_step_renders_bindings_into_the_prompt() {
+    let state = state_with(&[("task", "ship it"), ("draft.output", "first pass")]);
+    let command = AdvanceWorkflow::enter(step("review", "review {{task}}: {{draft.output}}"));
+    let Decision::Events(events) = AdvanceWorkflow::decide(&state, &command).expect("step enters") else {
+        panic!("expected events");
+    };
+    let events: Vec<WorkflowEvent> = events.into_vec();
+    assert_eq!(
+        events,
+        vec![WorkflowEvent::NodeEntered {
+            node_id: "review".into(),
+            prompt: "review ship it: first pass".into(),
+            agent: "writer".into(),
+            model: None,
+            effort: None,
+        }]
+    );
+}
+
+#[test]
+fn missing_binding_is_rejected_with_a_stable_code() {
+    let state = WorkflowState::default();
+    let error = AdvanceWorkflow::decide(&state, &AdvanceWorkflow::enter(step("review", "{{missing}}")))
+        .expect_err("unbound binding is rejected");
+    assert_eq!(error.code(), "invalid-template");
+    assert!(error.to_string().contains("missing"));
+}
+
+#[test]
+fn recording_output_feeds_previous_output_for_the_next_prompt() {
+    let entered = state_with(&[]);
+    let enter = AdvanceWorkflow::enter(step("draft", "draft it"));
+    let (after_enter, _) = evaluate_decision::<AdvanceWorkflow>(entered, &enter).expect("enter");
+    assert_eq!(after_enter.current, "draft");
+
+    let record = AdvanceWorkflow::record("first pass".into());
+    let (after_record, events) = evaluate_decision::<AdvanceWorkflow>(after_enter, &record).expect("record");
+    assert_eq!(after_record.previous.as_deref(), Some("first pass"));
+    assert_eq!(
+        after_record.resolve("draft.output"),
+        Some("first pass"),
+        "recorded output binds under the entered node id"
+    );
+    let events: Vec<WorkflowEvent> = events.into_vec();
+    assert_eq!(
+        events,
+        vec![WorkflowEvent::NodeOutputRecorded {
+            node_id: "draft".into(),
+            output: "first pass".into(),
+        }]
+    );
+}
+
+#[test]
+fn repeat_advances_until_its_limit() {
+    let mut state = WorkflowState::default();
+    let command = AdvanceWorkflow::enter(NodeKind::Repeat {
+        id: "loop".into(),
+        max_iterations: 2,
+    });
+    let (first, events) = evaluate_decision::<AdvanceWorkflow>(state.clone(), &command).expect("first");
+    let events: Vec<WorkflowEvent> = events.into_vec();
+    assert_eq!(events.len(), 2);
+    state = first;
+    let (second, _) = evaluate_decision::<AdvanceWorkflow>(state.clone(), &command).expect("second");
+    state = second;
+    assert_eq!(state.repeat_count("loop"), 2);
+    let error = AdvanceWorkflow::decide(&state, &command).expect_err("third exceeds the limit");
+    assert_eq!(error.code(), "repeat-limit-exhausted");
+}
+
+#[test]
+fn output_larger_than_budget_is_rejected() {
+    let command = AdvanceWorkflow::record("x".repeat(MAX_BYTES + 1));
+    let error = AdvanceWorkflow::decide(&WorkflowState::default(), &command).expect_err("too large");
+    assert_eq!(error.code(), "output-too-large");
+}
+
+#[test]
+fn events_round_trip_through_the_wire_codec() {
+    let event = WorkflowEvent::NodeEntered {
+        node_id: "draft".into(),
+        prompt: "draft it".into(),
+        agent: "writer".into(),
+        model: Some("m".into()),
+        effort: None,
+    };
+    let payload = event.encode().expect("encode");
+    let type_url = event.event_type().expect("type");
+    let decoded = WorkflowEvent::decode(EventData::new(type_url, &payload))
+        .expect("decode")
+        .into_decoded()
+        .expect("decoded");
+    assert_eq!(decoded, event);
+    let skipped = WorkflowEvent::decode(EventData::new("other.type", &payload)).expect("skipped");
+    assert!(skipped.into_decoded().is_none());
+}
+
+#[test]
+fn evolve_enforces_the_static_step_budget() {
+    let mut state = WorkflowState::default();
+    let event = WorkflowEvent::NodeEntered {
+        node_id: "n".into(),
+        prompt: String::new(),
+        agent: String::new(),
+        model: None,
+        effort: None,
+    };
+    for _ in 0..MAX_STEPS {
+        state = state.evolve(&event).expect("within budget");
+    }
+    let error = state.evolve(&event).expect_err("over budget");
+    assert_eq!(error.code(), "step-budget-exceeded");
+}
