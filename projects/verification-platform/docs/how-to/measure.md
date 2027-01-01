@@ -81,3 +81,65 @@ timing window. Add the elapsed fields within a row for the measured total.
 
 Combined times cannot establish solver-only performance. A capture carries
 no release authority. Hydro stays local, including its build step.
+
+## Reproduce the local baseline
+
+Start with a clean, new checkout of `ad61ceb4f022fdb030df1360d59b32f4cabb445e`.
+Prepare the pinned toolchains and Docker image without building Hydro.
+Check that Cargo configuration and any build manager will give Hydro an
+empty target directory once `CARGO_TARGET_DIR` is unset. If the target is
+populated or you cannot verify its state, use the [mixed capture](#record-a-baseline)
+instead. Never clear a shared cache.
+
+Run this from the repository root. The ignored `.trogonai/` directory keeps
+the checkout clean. Both passes share the manifest and caches. A failed
+cold pass stops the trial before the warm pass.
+
+```sh
+(
+  set -e
+  unset CARGO_TARGET_DIR
+  mkdir -p .trogonai/verification
+  trial=$(mktemp -d "$PWD/.trogonai/verification/trial.XXXXXXXX")
+  export XDG_CACHE_HOME="$trial/cache"
+  mkdir "$XDG_CACHE_HOME"
+  printf 'Trial directory: %s\n' "$trial"
+  runner=projects/verification-platform/baseline.py
+  mise exec -- python3 -B "$runner" init --output "$trial/manifest.json"
+  for state in cold warm; do
+    mise exec -- python3 -B "$runner" run --manifest "$trial/manifest.json" \
+      --cache "$state" --repeats 1 --output "$trial/$state.json"
+  done
+)
+```
+
+The sample manifest records macOS on arm64 and Python 3.14.5. The TLC
+launcher used `-workers auto`. The CPU allocation and actual worker count
+were not recorded. For new trials, record both alongside the manifest.
+
+Cold refers to the checkout's Hydro build and TLC jar cache. The system
+toolchains, Docker image and shared compiler cache were available for both
+passes. The Scheduler extracts into a new directory every time. Other
+compilations shared the host, so these samples demonstrate the timing
+boundaries and coverage only. They cannot establish a speedup.
+
+Times are milliseconds rounded to three decimal places. A blank cell means
+that the producer did not expose that stage independently.
+
+| Pass | Workload | Discovery | Build | Solver | Combined | Overhead | Reporting |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| cold | journal-tlc | 23.404 |  |  | 4172.218 |  | 0.497 |
+| cold | store-lean | 30.257 |  | 3311.330 |  |  | 0.664 |
+| cold | scheduler-proof | 22.121 | 68781.142 | 44452.014 |  | 2579.678 | 80.448 |
+| cold | hydro | 184.033 | 65185.208 |  | 31949.372 |  | 1.185 |
+| warm | journal-tlc | 31.454 |  |  | 4066.522 |  | 0.492 |
+| warm | store-lean | 34.220 |  | 3609.107 |  |  | 0.451 |
+| warm | scheduler-proof | 27.952 | 78987.094 | 39734.773 |  | 3096.322 | 30.952 |
+| warm | hydro | 152.408 | 1798.979 |  | 10534.171 |  | 0.737 |
+
+Both passes succeeded. Guarded visited 41,264 distinct states. RefreshGuard
+violated `AtMostOnce` after 604 and 657 distinct states respectively.
+Parallel exploration can find the counterexample in a different order.
+Both passes reported nine axiom-free store laws, 14 Scheduler theorems and
+four rejected Scheduler mutations. Hydro explored 70 removal, 20 duplicate
+creation and 10 missing schedule orderings. No selected scenario was skipped.
