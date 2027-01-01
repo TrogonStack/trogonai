@@ -19,7 +19,7 @@ use crate::parallel_execution::only_reads;
 use crate::prompt_context::GatewayRequestMessages;
 use crate::prompt_queue::QueuedPrompt;
 use crate::recovery::Strategy;
-use crate::repeated_reads::collapse_repeated_reads;
+use crate::repeated_reads::collapse_repeated_reads_with_policy;
 use crate::request_image_budget::{
     RequestImageLimits, image_block_cut, request_image_count, request_image_sizes, withhold_image_count,
     withhold_images_past_limit, withhold_oldest_images,
@@ -163,7 +163,8 @@ impl AttemptRequest {
                 first_call: &state.first_call_tool_choice,
                 vision: projected.mode(),
             },
-        );
+        )
+        .presented(config.request_policy.tools);
 
         trogonai_harness_gateway::premium_latency::admit(
             config.settings.service_tier,
@@ -187,7 +188,11 @@ impl AttemptRequest {
         let route = projected.route();
         let mode = projected.mode();
         let mut messages = note_attachment_locations(projected.into_messages(), reading);
-        collapse_repeated_reads(&mut messages, |call| only_reads(registry, call));
+        collapse_repeated_reads_with_policy(
+            &mut messages,
+            |call| only_reads(registry, call),
+            config.request_policy.duplicate_reads,
+        );
         for message in &mut messages {
             let Message::Assistant { tool_calls, .. } = message else {
                 continue;
@@ -224,17 +229,21 @@ impl AttemptRequest {
             provider_options: ProviderOptions {
                 responses: config.responses,
                 statuses,
-                prompt_cache_key: config.prompt_cache_key.clone(),
+                prompt_cache_key: config
+                    .prompt_cache_key
+                    .clone()
+                    .filter(|_| !config.request_policy.disable_prompt_caching),
                 tool_errors: config.tool_errors,
                 tool_descriptions: config.tool_descriptions,
                 service_tier: config.settings.service_tier,
                 // The gateway always takes the request. A configured route
                 // takes it only when its protocol places cache breakpoints.
-                prompt_caching: match job.provider {
-                    trogonai_harness_types::ProviderId::Gateway => true,
-                    trogonai_harness_types::ProviderId::Configured(_) => capabilities.features().explicit_caching,
-                    _ => false,
-                },
+                prompt_caching: !config.request_policy.disable_prompt_caching
+                    && match job.provider {
+                        trogonai_harness_types::ProviderId::Gateway => true,
+                        trogonai_harness_types::ProviderId::Configured(_) => capabilities.features().explicit_caching,
+                        _ => false,
+                    },
                 routing: config.settings.routing.for_provider(job.provider),
                 ..capabilities.provider_options(
                     state.length_resend.effort(&config.settings.effort),

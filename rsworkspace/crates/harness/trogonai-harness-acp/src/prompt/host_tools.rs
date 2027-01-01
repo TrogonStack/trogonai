@@ -67,6 +67,22 @@ impl ActiveToolSet {
                 None => handles.cfg.active_tools().clone(),
             };
             if handles.cfg.composed_tools_only {
+                if handles.cfg.composed_subagents
+                    && let Some(provider) = subagent_provider
+                    && let Some(factory) = &connection.subagent_backend_factory
+                    && factory.issue(&handles.session.session_id).is_some()
+                {
+                    super::subagent_registry::register_subagent_tool(&mut registry, provider.clone(), false)
+                        .map_err(|_| ParseError::InvalidHostTool)?;
+                }
+                if handles.cfg.composed_scripts
+                    && handles.host.platform.script_sandbox().is_some()
+                    && let Some(script) = script_tool(&registry, handles)
+                {
+                    registry
+                        .register(Arc::new(script))
+                        .map_err(|_| ParseError::InvalidHostTool)?;
+                }
                 return Ok(Self {
                     registry,
                     native_mcp: None,

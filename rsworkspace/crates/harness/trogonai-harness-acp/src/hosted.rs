@@ -14,7 +14,12 @@ mod failure;
 pub(crate) mod history;
 mod pictures;
 mod policy;
-pub use policy::{HostedPolicy, RecoveryAdvice};
+pub use policy::{
+    COMPACTION_SUMMARY_PREFIX, ExchangeInfo, FitDecision, FitInput, FitPlan, HostedPolicy, MAX_EXCERPT_EXCHANGES,
+    MAX_EXCHANGE_EXCERPT_BYTES, MAX_EXCHANGE_TOOL_NAMES, MAX_POLICY_EXCHANGES, MAX_POLICY_SUMMARY_BYTES,
+    MAX_POLICY_SUMMARY_TOKENS, OverflowDecision, OverflowInput, PolicyCapabilities, RecoveryAdvice, SummaryAction,
+    clamp_exchanges, is_valid_summary_text, sanitize_excerpt,
+};
 pub(crate) mod preflight;
 mod record;
 pub(crate) use record::bound_response;
@@ -366,16 +371,14 @@ impl Requests {
             })
     }
 
-    pub(crate) fn recover_overflow(&self, error: &ProviderError, removable: u32) -> bool {
-        let Ok(mut failure) = self.failure.lock() else {
-            return false;
-        };
+    pub(crate) fn confirmed_opening_overflow_status(&self, error: &ProviderError) -> Option<u16> {
+        let failure = self.failure.lock().ok()?;
         let Some(RequestFailure::Http {
             status: status @ (400 | 413 | 422),
             ..
         }) = *failure
         else {
-            return false;
+            return None;
         };
         let overflow = match error {
             ProviderError::Upstream { status: 413, .. } => true,
@@ -384,17 +387,22 @@ impl Requests {
             }
             _ => false,
         };
-        if !overflow
-            || removable == 0
-            || self
-                .policy
-                .as_ref()
-                .is_some_and(|policy| policy.recover_overflow(status, removable) != RecoveryAdvice::RetryShorter)
-        {
+        overflow.then_some(status)
+    }
+
+    pub(crate) fn clear_opening_overflow(&self, expected_status: u16) -> bool {
+        let Ok(mut failure) = self.failure.lock() else {
             return false;
+        };
+        if matches!(
+            *failure,
+            Some(RequestFailure::Http { status, .. }) if status == expected_status
+        ) {
+            *failure = None;
+            true
+        } else {
+            false
         }
-        *failure = None;
-        true
     }
 }
 

@@ -1,0 +1,53 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Host-selected lifecycle hooks. The guest cannot name a component or grant
+/// one a capability; it only reaches the handlers the host loaded.
+interface host-lifecycle-hooks {
+  use trogonstack:trogonai-hook/types@0.3.0.{
+    registration, session-start-input, session-end-input, turn-start-input,
+    prepare-request-input, prepare-request-action, pre-tool-use-input,
+    pre-tool-use-action, stop-input, stop-action, post-turn-end-input,
+    attention-required-input, handler-error,
+  };
+
+  registrations: async func() -> list<registration>;
+  session-start: async func(handler: u32, input: session-start-input) -> result<_, handler-error>;
+  session-end: async func(handler: u32, input: session-end-input) -> result<_, handler-error>;
+  turn-start: async func(handler: u32, input: turn-start-input) -> result<_, handler-error>;
+  prepare-request: async func(
+    handler: u32,
+    input: prepare-request-input,
+  ) -> result<prepare-request-action, handler-error>;
+  pre-tool-use: async func(
+    handler: u32,
+    input: pre-tool-use-input,
+  ) -> result<pre-tool-use-action, handler-error>;
+  stop: async func(handler: u32, input: stop-input) -> result<stop-action, handler-error>;
+  post-turn-end: async func(handler: u32, input: post-turn-end-input) -> result<_, handler-error>;
+  attention-required: async func(
+    handler: u32,
+    input: attention-required-input,
+  ) -> result<_, handler-error>;
+}
+
+/// Host-selected per-model-call policy. The guest sees only the plugin's
+/// decision and never its component identity.
+interface host-model-call {
+  use trogonstack:trogonai-model-call/types@0.1.0.{
+    before-call-input, call-decision, after-call-input,
+  };
+
+  available: async func() -> bool;
+  before-call: async func(input: before-call-input) -> call-decision;
+  after-call: async func(input: after-call-input) -> option<string>;
+}
+
+/// Host-selected task-contract judgement. The workspace is the
+/// host's current admitted workspace, never one the guest names.
+interface host-contracts {
+  use trogonstack:trogonai-contract/types@0.1.0.{contract, baseline, checker-error, verdict};
+
+  active: async func() -> option<contract>;
+  take-baseline: async func(contract: contract) -> result<baseline, checker-error>;
+  evaluate: async func(contract: contract, baseline: baseline) -> result<verdict, checker-error>;
+}

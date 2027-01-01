@@ -671,3 +671,478 @@ fn hosted_policy_cannot_reuse_a_responses_parent_after_shedding_its_prefix() {
     assert!(compact.proxy.sent().is_empty());
     assert!(policy.offered.lock().unwrap().is_empty());
 }
+
+type FitHandler = Box<dyn Fn(&FitInput) -> FitDecision + Send + Sync>;
+type OverflowHandler = Box<dyn Fn(&OverflowInput) -> OverflowDecision + Send + Sync>;
+
+struct ContextAdvisor {
+    capabilities: PolicyCapabilities,
+    fit: FitHandler,
+    overflow: OverflowHandler,
+    seen_fit: Mutex<Vec<FitInput>>,
+    seen_overflow: Mutex<Vec<OverflowInput>>,
+}
+
+impl ContextAdvisor {
+    fn new(
+        excerpts: bool,
+        fit: impl Fn(&FitInput) -> FitDecision + Send + Sync + 'static,
+        overflow: impl Fn(&OverflowInput) -> OverflowDecision + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            capabilities: PolicyCapabilities {
+                structured_context: true,
+                excerpts,
+            },
+            fit: Box::new(fit),
+            overflow: Box::new(overflow),
+            seen_fit: Mutex::default(),
+            seen_overflow: Mutex::default(),
+        })
+    }
+}
+
+impl HostedPolicy for ContextAdvisor {
+    fn history_budget(&self, _: u64, _: u32) -> Option<u64> {
+        panic!("structured policy should not fall through to legacy history_budget");
+    }
+
+    fn recover_overflow(&self, _: u16, _: u32) -> RecoveryAdvice {
+        panic!("structured policy should not fall through to legacy recover_overflow");
+    }
+
+    fn capabilities(&self) -> PolicyCapabilities {
+        self.capabilities
+    }
+
+    fn plan_fit(&self, input: &FitInput) -> Option<FitDecision> {
+        self.seen_fit.lock().unwrap().push(input.clone());
+        Some((self.fit)(input))
+    }
+
+    fn plan_overflow(&self, input: &OverflowInput) -> Option<OverflowDecision> {
+        self.seen_overflow.lock().unwrap().push(input.clone());
+        Some((self.overflow)(input))
+    }
+}
+
+fn three_exchange_options() -> Value {
+    json!({"version":1,"maxSteps":2,"autoFitContext":true,"exportHistory":true,"history":[
+        {"role":"user","text":"Keep intro"},
+        {"role":"assistant","text":"Intro ok"},
+        {"role":"user","text":"Middle lookup"},
+        {"role":"assistant","toolCalls":[{"id":"mid","name":"lookup","input":{"secret":"arg-secret"}}]},
+        {"role":"tool","toolCallId":"mid","name":"lookup","text":"tool-output-secret","isError":false},
+        {"role":"assistant","text":"Middle done"},
+        {"role":"user","text":"Keep recent"},
+        {"role":"assistant","toolCalls":[{"id":"recent","name":"lookup","input":{"order":2}}]},
+        {"role":"tool","toolCallId":"recent","name":"lookup","text":"Fresh result","isError":false},
+        {"role":"assistant","text":"Recent done\u{0007}\u{202e}!"},
+        {"role":"user","text":"Pending"}
+    ]})
+}
+
+#[test]
+fn hosted_context_policy_selects_non_contiguous_exchanges_preserves_tool_pairs_and_exports_original_history() {
+    let settings = three_exchange_options();
+    let policy = ContextAdvisor::new(
+        false,
+        |_| {
+            FitDecision::Plan(FitPlan {
+                keep_exchanges: vec![0, 2],
+                summary: SummaryAction::Replace("Omitted exchange 1 lookup.".to_owned()),
+            })
+        },
+        |_| OverflowDecision::Stop,
+    );
+    let mut turn = Turn::with_policy(
+        4096,
+        settings.clone(),
+        ScriptedTransport::new().answering(success()),
+        Some(policy.clone()),
+    );
+    turn.approve(1);
+
+    let seen = policy.seen_fit.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].exchanges.len(), 3);
+    assert_eq!(seen[0].exchanges[1].tool_pairs, 1);
+    assert_eq!(seen[0].exchanges[1].tool_names, ["lookup"]);
+    assert!(seen[0].exchanges.iter().all(|exchange| exchange.user_excerpt.is_none()));
+    assert!(
+        seen[0]
+            .exchanges
+            .iter()
+            .all(|exchange| exchange.assistant_excerpt.is_none())
+    );
+
+    let body = turn.body(0);
+    let messages = body["messages"].as_array().unwrap();
+    assert!(
+        messages[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Keep these instructions.")
+    );
+    assert_eq!(
+        messages[1]["content"],
+        format!("{COMPACTION_SUMMARY_PREFIX}Omitted exchange 1 lookup.")
+    );
+    assert_eq!(messages[2]["content"], "Keep intro");
+    assert_eq!(messages[3]["content"], "Intro ok");
+    assert_eq!(messages[4]["content"], "Keep recent");
+    assert_eq!(messages[5]["tool_calls"][0]["id"], "recent");
+    assert_eq!(messages[6]["tool_call_id"], "recent");
+    assert_eq!(messages[7]["content"], "Recent done\u{0007}\u{202e}!");
+    assert_eq!(messages[8]["content"], "Pending");
+    assert_eq!(messages[9]["content"], "Current question");
+    assert!(!body.to_string().contains("Middle lookup"));
+    assert!(!body.to_string().contains("tool-output-secret"));
+
+    let reply = turn.last();
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    let metadata = &reply["result"]["_meta"]["libtrogonai"]["hosted"];
+    assert_eq!(metadata["omittedHistoryMessages"], 4);
+    let exported = metadata["history"].as_array().unwrap();
+    assert_eq!(&exported[..11], settings["history"].as_array().unwrap().as_slice());
+    assert!(!metadata["history"].to_string().contains(COMPACTION_SUMMARY_PREFIX));
+    assert_eq!(exported[11]["text"], "Current question");
+    assert_eq!(exported[12]["text"], "Done.");
+}
+
+#[test]
+fn hosted_context_policy_monotonically_retains_compaction_across_steps_and_forbids_resurrection() {
+    let settings = three_exchange_options();
+    let policy = ContextAdvisor::new(
+        false,
+        |input| {
+            if !input.has_active_summary {
+                FitDecision::Plan(FitPlan {
+                    keep_exchanges: vec![0, 2],
+                    summary: SummaryAction::Replace("Compacted middle.".to_owned()),
+                })
+            } else {
+                assert_eq!(input.already_omitted_exchanges, 1);
+                assert_eq!(input.already_omitted_messages, 4);
+                let ids: Vec<u32> = input.exchanges.iter().map(|exchange| exchange.id).collect();
+                assert_eq!(ids, [0, 2]);
+                FitDecision::Plan(FitPlan {
+                    keep_exchanges: vec![2],
+                    summary: SummaryAction::KeepExisting,
+                })
+            }
+        },
+        |_| OverflowDecision::Stop,
+    );
+    let mut turn = Turn::with_policy(
+        4096,
+        settings.clone(),
+        ScriptedTransport::new().answering(tool_request()).answering(success()),
+        Some(policy),
+    );
+    turn.approve(1);
+    answer_tool(&mut turn);
+    turn.approve(2);
+    assert_eq!(turn.proxy.sent().len(), 2);
+    let second = turn.body(1).to_string();
+    assert!(second.contains("Compacted middle."), "{second}");
+    assert!(
+        !second.contains("Keep intro") && !second.contains("Middle lookup"),
+        "{second}"
+    );
+    assert!(
+        second.contains("Keep recent") && second.contains("Completed"),
+        "{second}"
+    );
+    let metadata = &turn.last()["result"]["_meta"]["libtrogonai"]["hosted"];
+    assert_eq!(metadata["omittedHistoryMessages"], 6);
+    assert_eq!(
+        &metadata["history"].as_array().unwrap()[..11],
+        settings["history"].as_array().unwrap().as_slice()
+    );
+
+    // Attempting to resurrect an exchange omitted on step 1 fails closed before transport.
+    let resurrect = ContextAdvisor::new(
+        false,
+        |input| {
+            if !input.has_active_summary {
+                FitDecision::Plan(FitPlan {
+                    keep_exchanges: vec![0, 2],
+                    summary: SummaryAction::Replace("Compacted middle.".to_owned()),
+                })
+            } else {
+                FitDecision::Plan(FitPlan {
+                    keep_exchanges: vec![1, 2],
+                    summary: SummaryAction::KeepExisting,
+                })
+            }
+        },
+        |_| OverflowDecision::Stop,
+    );
+    let mut denied = Turn::with_policy(
+        4096,
+        settings,
+        ScriptedTransport::new().answering(tool_request()).answering(success()),
+        Some(resurrect),
+    );
+    denied.approve(1);
+    answer_tool(&mut denied);
+    denied.approve(2);
+    assert_eq!(denied.proxy.sent().len(), 1);
+    assert!(!denied.has_approval());
+    assert_eq!(denied.last()["result"]["stopReason"], "refusal");
+}
+
+#[test]
+fn hosted_context_policy_enforces_summary_bounds_and_rejects_invalid_plans() {
+    let invalid_plans = [
+        FitPlan {
+            keep_exchanges: vec![0, 0],
+            summary: SummaryAction::None,
+        },
+        FitPlan {
+            keep_exchanges: vec![1, 0],
+            summary: SummaryAction::None,
+        },
+        FitPlan {
+            keep_exchanges: vec![99],
+            summary: SummaryAction::None,
+        },
+        FitPlan {
+            keep_exchanges: vec![0, 1],
+            summary: SummaryAction::Replace("No exchange omitted.".to_owned()),
+        },
+        FitPlan {
+            keep_exchanges: vec![1],
+            summary: SummaryAction::KeepExisting,
+        },
+        FitPlan {
+            keep_exchanges: vec![1],
+            summary: SummaryAction::Replace("   \n\t ".to_owned()),
+        },
+        FitPlan {
+            keep_exchanges: vec![1],
+            summary: SummaryAction::Replace("a".repeat(MAX_POLICY_SUMMARY_BYTES + 1)),
+        },
+        FitPlan {
+            keep_exchanges: vec![1],
+            summary: SummaryAction::Replace("bad\x00summary".to_owned()),
+        },
+        FitPlan {
+            keep_exchanges: vec![1],
+            summary: SummaryAction::Replace("bad\u{202e}bidi".to_owned()),
+        },
+    ];
+    for plan in invalid_plans {
+        let candidate = plan.clone();
+        let policy = ContextAdvisor::new(
+            false,
+            move |_| FitDecision::Plan(candidate.clone()),
+            |_| OverflowDecision::Stop,
+        );
+        let mut turn = Turn::with_policy(4096, options(), ScriptedTransport::new(), Some(policy));
+        turn.approve(1);
+        assert!(turn.proxy.sent().is_empty(), "plan should refuse: {plan:?}");
+        assert!(!turn.has_approval());
+        assert_eq!(turn.last()["result"]["stopReason"], "refusal", "{plan:?}");
+    }
+
+    // Keeping an exchange that exceeds the available budget also fails closed.
+    let mut oversized = options();
+    oversized["history"][0]["text"] = json!("huge ".repeat(5000));
+    let policy = ContextAdvisor::new(
+        false,
+        |_| {
+            FitDecision::Plan(FitPlan {
+                keep_exchanges: vec![0],
+                summary: SummaryAction::None,
+            })
+        },
+        |_| OverflowDecision::Stop,
+    );
+    let mut over_budget = Turn::with_policy(4096, oversized, ScriptedTransport::new(), Some(policy));
+    over_budget.approve(1);
+    assert!(over_budget.proxy.sent().is_empty());
+    assert!(!over_budget.has_approval());
+    assert_eq!(over_budget.last()["result"]["stopReason"], "refusal");
+}
+
+#[test]
+fn hosted_context_policy_only_extracts_excerpts_when_opted_in_and_never_leaks_tool_bodies() {
+    let settings = three_exchange_options();
+    let policy = ContextAdvisor::new(true, |_| FitDecision::Builtin, |_| OverflowDecision::Stop);
+    let mut turn = Turn::with_policy(
+        4096,
+        settings,
+        ScriptedTransport::new().answering(success()),
+        Some(policy.clone()),
+    );
+    turn.approve(1);
+
+    let seen = policy.seen_fit.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    let middle = &seen[0].exchanges[1];
+    assert_eq!(middle.user_excerpt.as_deref(), Some("Middle lookup"));
+    assert_eq!(middle.assistant_excerpt.as_deref(), Some("Middle done"));
+    let recent = &seen[0].exchanges[2];
+    assert_eq!(recent.assistant_excerpt.as_deref(), Some("Recent done!"));
+    let serialized = format!("{:?}", seen[0].exchanges);
+    assert!(!serialized.contains("Keep these instructions."));
+    assert!(!serialized.contains("arg-secret"));
+    assert!(!serialized.contains("tool-output-secret"));
+}
+
+#[test]
+fn hosted_context_policy_overflow_retry_plan_and_drop_all_summary_require_fresh_approval_and_strict_reduction() {
+    let retry_plan = ContextAdvisor::new(
+        false,
+        |_| FitDecision::Builtin,
+        |input| {
+            assert_eq!(input.status, 413);
+            OverflowDecision::RetryPlan(FitPlan {
+                keep_exchanges: vec![1],
+                summary: SummaryAction::Replace("Compacted exchange 0.".to_owned()),
+            })
+        },
+    );
+    let mut partial = Turn::with_policy(
+        4096,
+        options(),
+        ScriptedTransport::new()
+            .answering(ScriptedReply::new(413))
+            .answering(success()),
+        Some(retry_plan),
+    );
+    let first_id = partial.approve(1);
+    assert_eq!(partial.proxy.sent().len(), 1);
+    let retry_id = partial.approve(2);
+    assert_ne!(first_id, retry_id);
+    assert_eq!(partial.proxy.sent().len(), 2);
+    let retry_body = partial.body(1);
+    let retry_text = retry_body.to_string();
+    assert!(retry_text.contains("Compacted exchange 0."), "{retry_text}");
+    assert!(!retry_text.contains("Old question"), "{retry_text}");
+    assert!(retry_text.contains("Latest lookup") && retry_text.contains("check") && retry_text.contains("Located"));
+    let metadata = &partial.last()["result"]["_meta"]["libtrogonai"]["hosted"];
+    assert_eq!(metadata["omittedHistoryMessages"], 2);
+    assert_eq!(metadata["history"][0]["text"], "Old question");
+
+    let drop_all = ContextAdvisor::new(
+        false,
+        |_| FitDecision::Builtin,
+        |_| OverflowDecision::DropAll(SummaryAction::Replace("Dropped prior history.".to_owned())),
+    );
+    let mut dropped = Turn::with_policy(
+        4096,
+        options(),
+        ScriptedTransport::new().answering(overflow()).answering(success()),
+        Some(drop_all),
+    );
+    dropped.approve(1);
+    dropped.approve(2);
+    assert_eq!(dropped.proxy.sent().len(), 2);
+    let body = dropped.body(1).to_string();
+    assert!(body.contains("Dropped prior history."), "{body}");
+    assert!(
+        !body.contains("Old question") && !body.contains("Latest lookup"),
+        "{body}"
+    );
+    let metadata = &dropped.last()["result"]["_meta"]["libtrogonai"]["hosted"];
+    assert_eq!(metadata["omittedHistoryMessages"], 6);
+    assert_eq!(metadata["history"][0]["text"], "Old question");
+
+    // Non-shrinking overflow plans (keeping all exchanges or growing total tokens via summary) fail closed.
+    for bad in [
+        OverflowDecision::RetryPlan(FitPlan {
+            keep_exchanges: vec![0, 1],
+            summary: SummaryAction::None,
+        }),
+        OverflowDecision::RetryPlan(FitPlan {
+            keep_exchanges: vec![1],
+            summary: SummaryAction::Replace("word ".repeat(400)),
+        }),
+        OverflowDecision::DropAll(SummaryAction::Replace("word ".repeat(600))),
+    ] {
+        let decision = bad.clone();
+        let policy = ContextAdvisor::new(false, |_| FitDecision::Builtin, move |_| decision.clone());
+        let mut stopped = Turn::with_policy(
+            4096,
+            options(),
+            ScriptedTransport::new().answering(overflow()).answering(success()),
+            Some(policy),
+        );
+        stopped.approve(1);
+        assert_eq!(stopped.proxy.sent().len(), 1, "should stop: {bad:?}");
+        assert_eq!(stopped.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
+    }
+}
+
+#[test]
+fn hosted_context_policy_compaction_cannot_reuse_a_responses_parent_checkpoint() {
+    let mut settings = options();
+    settings["jsonResponses"] = json!(true);
+    settings["responseScope"] = json!("turn");
+    settings["history"] = json!([]);
+    let script = || {
+        ScriptedTransport::new().answering(ScriptedReply::json(
+            r#"{"id":"resp_ok","status":"completed","store":true,"output":[{"type":"message","role":"assistant","id":"msg_ok","content":[{"type":"output_text","text":"Done."}]}]}"#,
+        ))
+    };
+    let mut opening = Turn::start(4096, settings.clone(), script());
+    opening.answer(
+        "_libtrogonai/before_model_call",
+        1,
+        json!({"messages":[],"responses":{"store":true,"expiresAt":4102444800_u64}}),
+    );
+    let metadata = &opening.last()["result"]["_meta"]["libtrogonai"]["hosted"];
+    settings["history"] = metadata["history"].clone();
+    let grant = json!({"messages":[],"responses":{"store":false,"parent":metadata["responseCheckpoint"]}});
+
+    let policy = ContextAdvisor::new(
+        false,
+        |_| {
+            FitDecision::Plan(FitPlan {
+                keep_exchanges: vec![],
+                summary: SummaryAction::Replace("Compacted prior turn.".to_owned()),
+            })
+        },
+        |_| OverflowDecision::Stop,
+    );
+    let mut compacted = Turn::with_policy(4096, settings, script(), Some(policy));
+    compacted.answer("_libtrogonai/before_model_call", 1, grant);
+    assert_eq!(compacted.last()["error"]["data"]["code"], "PROVIDER_INVALID_REQUEST");
+    assert!(compacted.proxy.sent().is_empty());
+}
+
+#[test]
+fn hosted_legacy_policy_short_circuits_structured_context_calls() {
+    struct StrictLegacy;
+    impl HostedPolicy for StrictLegacy {
+        fn history_budget(&self, available: u64, _: u32) -> Option<u64> {
+            Some(available)
+        }
+
+        fn recover_overflow(&self, _: u16, _: u32) -> RecoveryAdvice {
+            RecoveryAdvice::RetryShorter
+        }
+
+        fn plan_fit(&self, _: &FitInput) -> Option<FitDecision> {
+            panic!("legacy policy must not invoke plan_fit");
+        }
+
+        fn plan_overflow(&self, _: &OverflowInput) -> Option<OverflowDecision> {
+            panic!("legacy policy must not invoke plan_overflow");
+        }
+    }
+
+    let mut turn = Turn::with_policy(
+        4096,
+        options(),
+        ScriptedTransport::new().answering(overflow()).answering(success()),
+        Some(Arc::new(StrictLegacy)),
+    );
+    turn.approve(1);
+    turn.approve(2);
+    assert_eq!(turn.proxy.sent().len(), 2);
+    assert_eq!(turn.last()["result"]["stopReason"], "end_turn");
+}

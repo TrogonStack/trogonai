@@ -1590,3 +1590,31 @@ fn a_recovery_note_stays_out_of_the_tool_result_on_every_route() {
     // The Responses encoder is private to the gateway; its own tests cover
     // a note placed after a tool result.
 }
+
+#[test]
+fn presentation_policy_orders_offered_tools_and_can_only_disable_cache_markers() {
+    let mut config = a_config();
+    let job = a_job();
+    let state = a_state(&config, &job);
+    let mut first = a_read_file_tool();
+    first.name = ToolName::new("alpha").expect("tool name");
+    let offered = vec![a_read_file_tool(), first];
+    let ordinary = a_request_offering(&config, &job, &state, an_opening(None), offered.clone());
+    assert_eq!(ordinary.exposure().tools(), offered);
+    assert!(ordinary.provider_options().prompt_caching);
+    config.request_policy.disable_prompt_caching = true;
+    config.request_policy.tools = config
+        .request_policy
+        .tools
+        .with_order(crate::tool_schema_advertisement::ToolSchemaOrder::CanonicalName);
+    let request = a_request_offering(
+        &config,
+        &job,
+        &state,
+        an_opening(Some(LastWord::StepLimitWrapUp)),
+        offered.clone(),
+    );
+    assert!(!request.provider_options().prompt_caching);
+    assert_eq!(request.exposure().tools(), &[offered[1].clone(), offered[0].clone()]);
+    assert_eq!(request.exposure().choice(), &ToolChoice::None);
+}

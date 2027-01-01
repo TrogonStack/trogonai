@@ -17,6 +17,11 @@ use trogonai_harness_host::memory::{FixedClock, FixedTimer, MemoryFileSystem, Of
 use trogonai_harness_host::{
     CancelToken, Capabilities, Entropy, Host, MapEnvironment, NoSecretStore, NoUrlOpener, Tracer,
 };
+use trogonai_harness_sdk::capabilities::mcp::{self, call_result, runtime as catalog};
+use trogonai_harness_sdk::capabilities::{
+    ApprovalContext, ApprovalDecisionPolicy, ApprovalPolicyDecision, SubagentBackendFactory, SubagentBackendFamily,
+    language_services, script_sandbox,
+};
 use trogonai_harness_sdk::context::{
     ContextProvider, ContextTurnId, InitialContextInput, ProviderContext, StaticContextInput, TransientContextInput,
 };
@@ -215,7 +220,15 @@ fn default_sdk_profile_preserves_read_only_opt_out_defaults() {
             assert!(
                 !request.tools.iter().any(|tool| matches!(
                     tool.name.as_str(),
-                    "web_search" | "skill" | "shell" | "write_file" | "edit_file"
+                    "web_search"
+                        | "skill"
+                        | "shell"
+                        | "write_file"
+                        | "edit_file"
+                        | "lsp"
+                        | "run_script"
+                        | "mcp_select_tool"
+                        | "subagent"
                 )),
                 "default SDK profile must not advertise opted-out or mutation tools"
             );
@@ -1256,5 +1269,257 @@ fn opted_in_search_provider_supports_allowed_denied_and_ask_governance() {
             }
         );
         assert_eq!(ask_search.executions.load(Ordering::SeqCst), expected_execs);
+    }
+}
+
+#[derive(Debug, Default)]
+struct RefusedChildren {
+    sessions: Mutex<Vec<trogonai_harness_sdk::SessionId>>,
+}
+
+impl SubagentBackendFactory for RefusedChildren {
+    fn issue(&self, session: &trogonai_harness_sdk::SessionId) -> Option<Rc<dyn SubagentBackendFamily>> {
+        self.sessions.lock().unwrap().push(session.clone());
+        None
+    }
+}
+
+#[derive(Default)]
+struct ScriptService {
+    programs: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl script_sandbox::ScriptSandbox for ScriptService {
+    async fn start(
+        &self,
+        program: &str,
+        _: script_sandbox::ScriptLimits,
+        _: script_sandbox::ScriptInputs,
+        _: CancelToken,
+    ) -> Result<script_sandbox::ScriptStep, script_sandbox::ScriptStartError> {
+        self.programs.lock().unwrap().push(program.to_owned());
+        Ok(script_sandbox::ScriptStep::Finished {
+            result: "42".to_owned(),
+            console: Default::default(),
+        })
+    }
+}
+
+#[derive(Default)]
+struct ServiceTurn {
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl StreamProvider for ServiceTurn {
+    async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
+        let advertised = |name| request.tools.iter().any(|tool| tool.name.as_str() == name);
+        assert!(advertised("lsp") && advertised("run_script"));
+        assert!(advertised("mcp_select_tool"));
+        for absent in ["write_file", "shell", "subagent"] {
+            assert!(!advertised(absent), "{absent}");
+        }
+        let (name, args) = match self.calls.fetch_add(1, Ordering::SeqCst) {
+            0 => ("lsp", r#"{"operation":"workspace_symbols","query":"widget"}"#),
+            1 => {
+                let (text, status) = tool_result_for(&request, "lsp");
+                assert_eq!(status, ToolStatus::Success, "{text}");
+                ("run_script", r#"{"code":"return 42;"}"#)
+            }
+            2 => {
+                let (text, status) = tool_result_for(&request, "run_script");
+                assert_eq!(status, ToolStatus::Success, "{text}");
+                assert!(text.contains("42"));
+                ("mcp_select_tool", r#"{"name":"mcp_docs_lookup"}"#)
+            }
+            3 => {
+                let (text, status) = tool_result_for(&request, "mcp_select_tool");
+                assert_eq!(status, ToolStatus::Success, "{text}");
+                ("mcp_docs_lookup", "{}")
+            }
+            4 => {
+                let (text, status) = tool_result_for(&request, "mcp_docs_lookup");
+                assert_eq!(status, ToolStatus::Success, "{text}");
+                assert!(text.contains("from the broker"), "{text}");
+                return Ok(final_text_stream("controlled"));
+            }
+            _ => panic!("unexpected extra model call"),
+        };
+        Ok(tool_call_stream(ToolCall::local(
+            ToolCallId::new(name).unwrap(),
+            ToolName::new(name).unwrap(),
+            args.to_owned(),
+        )))
+    }
+
+    async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
+        Ok(vec![ModelId::new("gpt-4").unwrap()])
+    }
+}
+
+#[derive(Default)]
+struct ReviewServices {
+    reviewed_script: AtomicBool,
+}
+
+impl ApprovalDecisionPolicy for ReviewServices {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.tool_name.as_str() == "run_script" {
+            self.reviewed_script.store(true, Ordering::SeqCst);
+            return ApprovalPolicyDecision::Revalidate;
+        }
+        ApprovalPolicyDecision::Accept
+    }
+}
+
+#[test]
+fn host_services_answer_real_calls_without_admitting_a_refused_child_or_file_writes() {
+    let services = Arc::new(language_services::ScriptedLanguageServices::new().navigating(
+        language_services::Navigation::Symbols {
+            symbols: Vec::new(),
+            outside_workspace: 0,
+        },
+    ));
+    let sandbox = Arc::new(ScriptService::default());
+    let review = Arc::new(ReviewServices::default());
+    let broker = Arc::new(SelectedDocument::default());
+    let backend = Rc::new(RefusedChildren::default());
+    let profile = HostProfile::volatile_read_only(
+        PathBuf::from("/workspace"),
+        MemoryHostFactory::volatile(workspace_files()),
+    )
+    .unwrap()
+    .with_subagent_backend(backend.clone())
+    .with_mcp_broker(broker.clone())
+    .with_approval_policy(review.clone())
+    .with_script_sandbox(sandbox.clone())
+    .with_language_services(services.clone(), Duration::from_secs(1))
+    .unwrap()
+    .with_permission_rules(
+        PermissionMode::Auto,
+        PermissionRuleSet::new(
+            ["run_script", "mcp_select_tool", "mcp_docs_lookup"]
+                .into_iter()
+                .map(|name| PermissionRule::new(name, "*", PermissionAction::Allow))
+                .collect(),
+        ),
+    )
+    .unwrap();
+    let system = System::builder()
+        .host(profile)
+        .model(ModelId::new("gpt-4").unwrap())
+        .provider(Arc::new(ServiceTurn::default()))
+        .build()
+        .unwrap();
+    let session = block_bounded(system.open()).unwrap();
+    let (_, result) = drain_run(
+        block_bounded(session.start(Prompt::identified(RequestId::new("services").unwrap(), "use services"))).unwrap(),
+    );
+    assert_eq!(result.text, "controlled");
+    let sessions = backend.sessions.lock().unwrap();
+    assert!(!sessions.is_empty());
+    assert!(sessions.iter().all(|id| id == session.id()));
+    assert_eq!(services.queries().len(), 1);
+    assert!(review.reviewed_script.load(Ordering::SeqCst));
+    assert_eq!(broker.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(*sandbox.programs.lock().unwrap(), ["return 42;"]);
+}
+
+#[derive(Default)]
+struct SelectedDocument {
+    calls: AtomicUsize,
+}
+
+#[async_trait(?Send)]
+impl catalog::DynamicToolCatalog for SelectedDocument {
+    async fn search(
+        &self,
+        _: &str,
+        _: usize,
+        _: catalog::Access<'_>,
+        _: Option<&CancelToken>,
+    ) -> Result<catalog::SearchResult, catalog::RuntimeError> {
+        panic!("the tool is selected by name")
+    }
+    async fn schema_for(
+        &self,
+        name: &str,
+        _: catalog::Access<'_>,
+        _: Option<&CancelToken>,
+    ) -> Result<Option<catalog::ToolSchemaResult>, catalog::RuntimeError> {
+        assert_eq!(name, "mcp_docs_lookup");
+        Ok(Some(catalog::ToolSchemaResult::Selected(catalog::SchemaPayload {
+            model_output: serde_json::json!({"name": name, "description": "lookup", "parameters": {"type": "object", "properties": {}}}).to_string(),
+            notice: None, binding: None,
+        })))
+    }
+}
+
+#[async_trait(?Send)]
+impl catalog::DynamicToolAdmission for SelectedDocument {
+    async fn has(&self, name: &str, _: catalog::Access<'_>) -> bool {
+        name == "mcp_docs_lookup"
+    }
+    async fn validate(
+        &self,
+        name: &str,
+        _: &str,
+        _: catalog::Access<'_>,
+    ) -> Result<catalog::ValidationResult, catalog::RuntimeError> {
+        assert_eq!(name, "mcp_docs_lookup");
+        Ok(catalog::ValidationResult::Valid)
+    }
+}
+
+#[async_trait(?Send)]
+impl catalog::DynamicToolCaller for SelectedDocument {
+    async fn call(&self, _: &str, _: &str) -> Result<Option<call_result::CallResult>, catalog::RuntimeError> {
+        panic!("the SDK must forward cancellation")
+    }
+}
+
+#[async_trait(?Send)]
+impl catalog::DynamicToolDirectory for SelectedDocument {
+    async fn servers(&self, _: catalog::Access<'_>) -> Result<Vec<catalog::DirectoryServer>, catalog::RuntimeError> {
+        Ok(Vec::new())
+    }
+    async fn search(
+        &self,
+        _: catalog::DirectorySearch<'_>,
+        _: catalog::Access<'_>,
+    ) -> Result<Vec<catalog::DirectoryTool>, catalog::RuntimeError> {
+        Ok(Vec::new())
+    }
+    async fn describe(
+        &self,
+        _: &str,
+        _: catalog::Access<'_>,
+    ) -> Result<Option<catalog::DirectoryTool>, catalog::RuntimeError> {
+        Ok(None)
+    }
+}
+
+#[async_trait(?Send)]
+impl mcp::AcpMcpBroker for SelectedDocument {
+    async fn call_cancellable(
+        &self,
+        name: &str,
+        arguments: &str,
+        _: catalog::CallMeta<'_>,
+        cancel: &CancelToken,
+        _: &mut dyn for<'a> FnMut(&'a str),
+        _: Option<&dyn mcp::EngineRequestObserver>,
+    ) -> Result<Option<call_result::CallResult>, catalog::RuntimeError> {
+        assert!(!cancel.is_cancelled());
+        assert_eq!((name, arguments), ("mcp_docs_lookup", "{}"));
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(Some(call_result::CallResult {
+            durable_text: None,
+            model_output: "from the broker".to_owned(),
+            images: Vec::new(),
+            status: call_result::CallStatus::Success,
+            input_required: None,
+        }))
     }
 }

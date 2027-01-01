@@ -1083,12 +1083,45 @@ impl GatewayRequestMessages {
         current_user_message: Message,
         within_turn_suffix: &[Message],
     ) -> Self {
+        Self::project_request(
+            stable_prefix,
+            ephemeral_overlay,
+            durable_history,
+            current_user_message,
+            within_turn_suffix,
+            false,
+        )
+    }
+
+    pub(crate) fn project_request(
+        stable_prefix: &[Message],
+        ephemeral_overlay: &[Message],
+        durable_history: &[Message],
+        current_user_message: Message,
+        within_turn_suffix: &[Message],
+        omit_superseded_context: bool,
+    ) -> Self {
         let (notes, overlay): (Vec<_>, Vec<_>) = ephemeral_overlay
             .iter()
             .cloned()
             .partition(|message| matches!(message, Message::ContextNote { .. }));
         let mut suffix = notes;
         suffix.extend_from_slice(within_turn_suffix);
+        if omit_superseded_context {
+            let is_snapshot = |message: &Message| {
+                matches!(message, Message::ContextNote { note }
+                if matches!(note.kind, trogonai_harness_types::context_note::ContextNoteKind::RuntimeContext(_))
+                    && note.sources.is_empty())
+            };
+            if let Some(last) = suffix.iter().rposition(is_snapshot) {
+                let mut index = 0;
+                suffix.retain(|message| {
+                    let keep = index >= last || !is_snapshot(message);
+                    index += 1;
+                    keep
+                });
+            }
+        }
         let ephemeral_overlay = overlay.as_slice();
         let within_turn_suffix = suffix.as_slice();
         let current = stable_prefix.len() + ephemeral_overlay.len() + durable_history.len();

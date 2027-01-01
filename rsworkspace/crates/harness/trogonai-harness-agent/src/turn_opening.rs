@@ -161,7 +161,9 @@ impl TurnOpening {
                 _ => None,
             })
             .unwrap_or_else(|| frozen.clone());
-        let mut stable_prefix = config.preamble.stable_prefix();
+        let mut stable_prefix = config
+            .preamble
+            .ordered_prefix(config.request_policy.skills_before_guidance);
         stable_prefix.extend(frozen.fixed.iter().chain(&frozen.current).cloned().map(Message::system));
         if !frozen.fixed.is_empty() || !frozen.current.is_empty() {
             if !within_turn_suffix

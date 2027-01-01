@@ -11,6 +11,7 @@
 )]
 
 mod canonical;
+pub mod capabilities;
 mod composition;
 mod constants;
 mod observations;
@@ -215,6 +216,18 @@ impl CanonicalSessions {
 
 /// Opens capabilities only; this does not replace the session engine.
 pub trait LocalHostFactory {
+    /// Registers staged write tools confined to the canonical workspace.
+    /// A host must explicitly implement this grant.
+    fn register_file_writes(
+        &self,
+        _tools: &mut trogonai_harness_tooling::Registry,
+        _workspace: &Path,
+        _clock: Arc<dyn Clock>,
+        _tracer: Arc<trogonai_harness_host::Tracer>,
+    ) -> Result<(), Error> {
+        Err(Error::NotImplemented("workspace file writes"))
+    }
+
     /// Opens the host services required by the selected profile.
     fn open(&self) -> Result<HostCapabilities, Error>;
 
@@ -250,9 +263,10 @@ pub trait LocalHostFactory {
     }
 }
 
-/// An explicitly selected read-only workspace capability profile.
+/// A workspace profile that starts read-only.
 #[derive(Clone)]
 pub struct HostProfile {
+    services: capabilities::Services,
     workspace: PathBuf,
     factory: Rc<dyn LocalHostFactory>,
     canonical_sessions: bool,
@@ -276,6 +290,7 @@ impl HostProfile {
         Ok(Self {
             workspace,
             factory,
+            services: capabilities::Services::default(),
             permission_mode: PermissionMode::Auto,
             permission_rules: None,
             canonical_sessions: false,

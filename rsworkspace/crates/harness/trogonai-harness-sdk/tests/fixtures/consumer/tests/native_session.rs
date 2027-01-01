@@ -235,6 +235,8 @@ const SECURITY_PROMPT: &str = "Exercise the selected tool once and report the co
 #[derive(Clone, Copy)]
 enum SecurityExpectation {
     ReadProof,
+    WriteProof,
+    WriteRefusal,
     Refused,
 }
 
@@ -262,12 +264,18 @@ impl SecurityProvider {
 impl StreamProvider for SecurityProvider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         assert!(request.tools.iter().any(|tool| tool.name.as_str() == "read_file"));
+        assert_eq!(
+            request.tools.iter().any(|tool| tool.name.as_str() == "write_file"),
+            matches!(
+                self.expected,
+                SecurityExpectation::WriteProof | SecurityExpectation::WriteRefusal
+            )
+        );
         assert!(
             !request
                 .tools
                 .iter()
-                .any(|tool| matches!(tool.name.as_str(), "write_file" | "edit_file" | "shell")),
-            "read-only native profile must not advertise mutation or process tools"
+                .any(|tool| matches!(tool.name.as_str(), "edit_file" | "shell"))
         );
         let index = {
             let mut requests = self.requests.lock().unwrap();
@@ -327,7 +335,10 @@ impl StreamProvider for SecurityProvider {
                             "normal within-workspace read must remain usable"
                         );
                     }
-                    SecurityExpectation::Refused => {
+                    SecurityExpectation::WriteProof => {
+                        assert_eq!(results[0].1, ToolStatus::Success, "{}", results[0].0)
+                    }
+                    SecurityExpectation::WriteRefusal | SecurityExpectation::Refused => {
                         assert!(
                             matches!(results[0].1, ToolStatus::Error | ToolStatus::Denied),
                             "a forced boundary crossing cannot be reported as a successful tool result"
@@ -574,4 +585,49 @@ fn native_read_only_profile_refuses_forced_unadvertised_write_and_shell_calls() 
         format!("{SENTINEL}\n")
     );
     assert_eq!(std::fs::read_dir(&workspace.0).unwrap().count(), 1);
+}
+
+#[test]
+fn explicit_workspace_write_is_staged_and_cannot_escape_the_root() {
+    let workspace = Workspace::new();
+    let outside = OutsideScope::new(&workspace);
+    for (path, expected) in [
+        (PathBuf::from("new.txt"), SecurityExpectation::WriteProof),
+        (outside.file.clone(), SecurityExpectation::WriteRefusal),
+    ] {
+        let provider = Arc::new(SecurityProvider::new(
+            "write_file",
+            serde_json::json!({"path":path,"content":"written"}).to_string(),
+            expected,
+        ));
+        let host = LocalHost::read_only(&workspace.0)
+            .unwrap()
+            .profile()
+            .unwrap()
+            .with_file_writes()
+            .with_permission_rules(
+                trogonai::PermissionMode::Auto,
+                trogonai::PermissionRuleSet::new(vec![trogonai::PermissionRule::new(
+                    "write_file",
+                    "*",
+                    trogonai::PermissionAction::Allow,
+                )]),
+            )
+            .unwrap();
+        let system = System::builder()
+            .host(host)
+            .model(ModelId::new("gpt-4").unwrap())
+            .provider(provider)
+            .build()
+            .unwrap();
+        let session = bounded_public(system.open()).unwrap();
+        let run = bounded_public(session.start(Prompt::identified(
+            RequestId::new("write-once").unwrap(),
+            SECURITY_PROMPT,
+        )))
+        .unwrap();
+        assert_eq!(bounded_public(run.finish()).unwrap().text, "security-control-complete");
+        outside.unchanged();
+    }
+    assert_eq!(std::fs::read_to_string(workspace.0.join("new.txt")).unwrap(), "written");
 }

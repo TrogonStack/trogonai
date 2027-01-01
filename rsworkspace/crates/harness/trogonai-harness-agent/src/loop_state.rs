@@ -1215,12 +1215,13 @@ impl TurnLoopState {
         input: StepRequestInput<'_>,
         tracer: &Tracer,
     ) -> GatewayRequestMessages {
-        let request = GatewayRequestMessages::build(
+        let request = GatewayRequestMessages::project_request(
             input.stable_prefix,
             overlay.messages(),
             self.compacted.history(input.durable_history),
             self.compacted.task(input.current_user_message).clone(),
             &self.compacted.suffix(input.within_turn_suffix),
+            config.request_policy.omit_superseded_context,
         );
         self.last_gateway_message_count = request.messages().len();
         trace_step_begin(

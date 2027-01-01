@@ -44,7 +44,7 @@ use trogonai_harness_permissions::auto_review::ReviewTiming;
 use trogonai_harness_permissions::{FileTargetPreparer, SessionGrants, WorkspaceTargets};
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
 use trogonai_harness_tooling::{
-    AutomaticReview, CallJudgement, CommandHost, HookRuntimeView, HostSandboxDefault, OutputLimit, Registry,
+    AutomaticReview, CallJudgement, CommandHost, HostSandboxDefault, OutputLimit, Registry,
 };
 use trogonai_harness_tools::lsp::{ReportStyle, render_report};
 use trogonai_harness_types::{
@@ -337,6 +337,7 @@ impl ActiveAgent {
             let mut config = RuntimeConfig::new(GatewayTarget::new(ChatUrl::default(), 0), running_cancel.clone());
             config.workspace_root = Some(root.clone());
             config.settings = job.agent_settings.clone();
+            config.contract = runtime.contract_slot.clone();
             let mut accounting = TurnAccounting {
                 clock: runtime.clock.as_ref(),
                 origin: Default::default(),
@@ -372,7 +373,7 @@ impl ActiveAgent {
                 capabilities,
             };
             let subagent_status_renderer = TerminalSubagentStatusRenderer { catalog: &catalog };
-            let view = HookRuntimeView::empty();
+            let view = runtime.lifecycle_view.clone();
             let scope = Scope::interactive(&runtime.workspace_root);
             let describer = presentation::Describer::new(&turn.registry, &runtime.workspace_root);
             let seams = TurnRunSeams {
@@ -424,7 +425,7 @@ impl ActiveAgent {
                 steering: None,
                 subagent_status_renderer: children_available
                     .then_some(&subagent_status_renderer as &dyn trogonai_harness_types::SubagentStatusRenderer),
-                model_call: None,
+                model_call: runtime.model_call_hook.as_deref(),
                 adoptions: None,
                 history_recovery: None,
             };

@@ -13,6 +13,8 @@ use trogonai_harness_tooling::{CallJudgement, prepare_file_mutation_call, run_co
 use trogonai_harness_types::chat::{ArgumentIntegrity, Provenance};
 use trogonai_harness_types::{ToolCall, ToolName};
 
+use crate::repeated_reads::DuplicateReadPolicy;
+
 /// One entry a call is about.
 ///
 /// The path is the resolved one the permission boundary would be asked about, not the one the
@@ -302,6 +304,15 @@ pub enum PrepareError {
 /// The questions only the surrounding loop can answer about a call.
 #[async_trait(?Send)]
 pub trait CallClassifier {
+    /// The duplicate-read policy for this call.
+    ///
+    /// The default preserves the existing behavior and lets an idempotent classifier skip a call
+    /// it has already seen. A host that cannot prove a read is safe to replay can disable that
+    /// skip and leave the call to run normally.
+    fn duplicate_read_policy(&self, _call: &ToolCall) -> DuplicateReadPolicy {
+        DuplicateReadPolicy::DEFAULT
+    }
+
     /// Whether this call was already made and would change nothing.
     async fn idempotent(&self, call: &ToolCall) -> Result<Option<CallbackTerminal>, ClassifierError> {
         let _ = call;
@@ -380,8 +391,14 @@ pub async fn prepare_ready_call(call: &ToolCall, config: &PreparationConfig<'_>)
         return unregistered(call, config).await;
     };
 
+    let duplicate_read_policy = config.classifiers.duplicate_read_policy(call);
+    let idempotent = if duplicate_read_policy.allows_idempotent_skip() {
+        config.classifiers.idempotent(call).await?
+    } else {
+        None
+    };
     for (kind, answer) in [
-        (TerminalKind::IdempotentSkip, config.classifiers.idempotent(call).await?),
+        (TerminalKind::IdempotentSkip, idempotent),
         (
             TerminalKind::ValidationFailure,
             config.classifiers.validation(call).await?,

@@ -16,6 +16,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::StreamExt;
+use futures_util::future::{Either, select};
+use futures_util::pin_mut;
 use serde_json::Value;
 use trogonai_harness_auth::{ApiKeyValidator, ApiKeyVerdict};
 use trogonai_harness_contracts::provider::{
@@ -39,8 +41,8 @@ use crate::model_catalog::{
     failure_for_http_status,
 };
 use crate::retry::{
-    SetupAction, SetupEpoch, SetupOutcome, SetupSnapshot, SetupTiming, decide_setup, is_retryable_status,
-    retry_after_seconds, retry_backoff_delay, retry_delay_for_response,
+    GatewayRetryPolicy, SetupAction, SetupEpoch, SetupOutcome, SetupSnapshot, SetupTiming, decide_setup,
+    is_retryable_status, retry_after_seconds,
 };
 use crate::stall::{StallWindow, StreamStallWatch};
 use crate::stream::StreamDecoder;
@@ -58,10 +60,9 @@ pub(crate) use constants::{TEAM_HEADER, USER_AGENT};
 /// What one turn may spend on getting its request out.
 #[derive(Clone)]
 pub struct Attempts {
-    limit: NonZeroUsize,
+    policy: GatewayRetryPolicy,
     clock: Arc<dyn Clock>,
     timer: Arc<dyn Timer>,
-    timing: SetupTiming,
     cancel: CancelToken,
 }
 
@@ -69,8 +70,7 @@ impl fmt::Debug for Attempts {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Attempts")
-            .field("limit", &self.limit)
-            .field("timing", &self.timing)
+            .field("policy", &self.policy)
             .field("cancel", &self.cancel)
             .finish_non_exhaustive()
     }
@@ -81,10 +81,9 @@ impl Attempts {
     #[must_use]
     pub fn new(limit: NonZeroUsize, clock: Arc<dyn Clock>, timer: Arc<dyn Timer>) -> Self {
         Self {
-            limit,
+            policy: GatewayRetryPolicy::DEFAULT.with_attempt_limit(limit),
             clock,
             timer,
-            timing: SetupTiming::default(),
             cancel: CancelToken::new(),
         }
     }
@@ -92,7 +91,15 @@ impl Attempts {
     /// Gives every attempt together `timeout` rather than the usual budget.
     #[must_use]
     pub fn within(mut self, timeout: Duration) -> Self {
-        self.timing = SetupTiming { timeout };
+        self.policy = self.policy.with_setup_timeout(timeout);
+        self
+    }
+
+    /// Runs under `policy`, which keeps its own attempt ceiling and deadlines.
+    #[must_use]
+    pub fn under(mut self, policy: GatewayRetryPolicy) -> Self {
+        let current = self.policy;
+        self.policy = current.retain_stricter_bounds(policy);
         self
     }
 
@@ -381,8 +388,12 @@ impl<T: HttpTransport> GatewayProvider<T> {
             return Err(refusal(response, &authorization).await);
         }
         let stall_watch = self.attempts.as_ref().map(|attempts| {
-            StallWindow::for_agent_stream(Arc::clone(&attempts.clock), Arc::clone(&attempts.timer))
-                .watch(attempts.cancel.clone())
+            StallWindow::for_agent_stream_with_policy(
+                attempts.policy,
+                Arc::clone(&attempts.clock),
+                Arc::clone(&attempts.timer),
+            )
+            .watch(attempts.cancel.clone())
         });
         Ok(decode(
             response.body,
@@ -392,6 +403,25 @@ impl<T: HttpTransport> GatewayProvider<T> {
             completion,
             authorization,
         ))
+    }
+}
+
+async fn wait_for_retry(attempts: &Attempts, deadline: Duration, delay: Duration) -> Result<(), HttpError> {
+    if attempts.cancel.is_cancelled() {
+        return Err(HttpError::Cancelled);
+    }
+    let now = attempts.clock.elapsed();
+    let remaining = deadline.saturating_sub(now);
+    let wait = delay.min(remaining);
+    if wait.is_zero() {
+        return Ok(());
+    }
+    let sleep = attempts.timer.sleep(wait);
+    let cancelled = attempts.cancel.cancelled();
+    pin_mut!(sleep, cancelled);
+    match select(cancelled, sleep).await {
+        Either::Left(_) => Err(HttpError::Cancelled),
+        Either::Right(_) => Ok(()),
     }
 }
 
@@ -414,12 +444,20 @@ impl<T: HttpTransport> GatewayProvider<T> {
                 .await;
         };
 
-        let epoch = SetupEpoch::starting_at(attempts.clock.elapsed(), attempts.timing);
-        let limit = attempts.limit.get();
+        let epoch = SetupEpoch::starting_at(
+            attempts.clock.elapsed(),
+            SetupTiming {
+                timeout: attempts.policy.setup_timeout(),
+            },
+        );
+        let limit = attempts.policy.attempt_limit();
         let mut attempt = 0;
         loop {
             if attempts.cancel.is_cancelled() {
                 return Err(HttpError::Cancelled);
+            }
+            if attempt > 0 && attempts.clock.elapsed() >= epoch.deadline {
+                return Err(HttpError::Timeout);
             }
             attempt += 1;
             let sent = self
@@ -454,14 +492,15 @@ impl<T: HttpTransport> GatewayProvider<T> {
                         && !response.is_success()
                         && is_retryable_status(HttpStatus::new(response.status))
                     {
-                        let wait = retry_delay_for_response(&response.headers, attempt - 1);
-                        attempts.timer.sleep(wait).await;
+                        let wait = attempts.policy.delay_for_response(&response.headers, attempt - 1);
+                        wait_for_retry(attempts, epoch.deadline, wait).await?;
                         continue;
                     }
                     return Ok(response);
                 }
                 SetupAction::Retry => {
-                    attempts.timer.sleep(retry_backoff_delay(attempt - 1)).await;
+                    let delay = attempts.policy.backoff_delay(attempt - 1);
+                    wait_for_retry(attempts, epoch.deadline, delay).await?;
                 }
                 SetupAction::Fail(error) => return Err(error),
                 SetupAction::Cancelled => return Err(HttpError::Cancelled),

@@ -1233,6 +1233,12 @@ impl StepToolExposure {
         }
     }
 
+    pub(crate) fn presented(mut self, policy: crate::tool_schema_advertisement::ToolAdvertisementPolicy) -> Self {
+        policy.apply_static_tools(&mut self.tools);
+        policy.apply_dynamic_tools(&mut self.dynamic);
+        self
+    }
+
     /// The tools this request advertises.
     #[must_use]
     pub fn tools(&self) -> &[ToolSpec] {

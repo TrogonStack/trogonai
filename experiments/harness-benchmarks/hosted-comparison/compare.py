@@ -423,6 +423,8 @@ def run_process(args, server, name, history, prompt):
                 return cancelled and output == "O" and server.cancelled.wait(2) and trial["closed"]
             if trial["case"] in ("disconnect", "refused"):
                 return not stopped and output != ANSWER
+            if args.live_port and stopped:
+                trial["answer_matches"] = output == ANSWER
             return stopped and output == ANSWER
         finally:
             timer.cancel()
@@ -465,6 +467,8 @@ def trial(args, name, case, history, prompt, initial, index):
         row["failure"] = state["route_failure"]
     elif not row["matched"]:
         row.setdefault("failure", "workload_mismatch" if row["attempts"] else "no_request")
+    elif state.get("answer_matches") is False:
+        row["failure"] = "answer_mismatch"
     elif not ok:
         row.setdefault("failure", "unexpected_outcome")
     row["passed"] = "failure" not in row
@@ -560,6 +564,22 @@ def summarize(runs):
                 by_case=by_case)
 
 
+def paired_results(rows, names):
+    """Only compare timing on trials where all launchers returned the expected answer."""
+    pairs = {}
+    for row in rows:
+        key = (row["round"], row["client"], row["case"], row["workload_sha256"])
+        group = pairs.setdefault(key, {})
+        if row["harness"] in group:
+            raise ValueError("duplicate harness in paired workload")
+        group[row["harness"]] = row
+    complete = [group for group in pairs.values() if group.keys() == set(names)]
+    correct = [group for group in complete if all(row["passed"] for row in group.values())]
+    return {name: dict(matched=len(complete), all_correct=len(correct),
+                       first_text=distribution([group[name] for group in correct], "first_text_ms"))
+            for name in names}
+
+
 def run_trials(args, names):
     faults = [("refused", [], "Return OK."), ("disconnect", [], "Return OK."), ("cancel", [], "Return OK.")]
     nonce = secrets.randbelow(10**12) if args.live_port else None
@@ -604,6 +624,24 @@ def run_trials(args, names):
                         yield row
 
 
+def digest(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def release_checks(args, agent_hash, component_hash):
+    # ELF64 little-endian e_machine distinguishes a native launcher from one
+    # that binfmt_misc would silently start through an emulator.
+    with args.agent.open("rb") as executable:
+        header = executable.read(20)
+    machine = {"x86_64": 62, "aarch64": 183}[args.native_release]
+    return dict(native_machine=platform.machine() == args.native_release,
+                native_agent=header[:6] == b"\x7fELF\x02\x01" and len(header) == 20
+                and int.from_bytes(header[18:20], "little") == machine,
+                agent_digest_matches=agent_hash == args.expected_agent,
+                component_digest_matches=component_hash == args.expected_component)
+
+
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("agent", type=Path)
@@ -613,6 +651,9 @@ def main():
     parser.add_argument("--embedded", action="store_true", help="also run the bundled hosted guest")
     parser.add_argument("--verify-supervisor", action="store_true")
     parser.add_argument("--isolated-image", help="require the Linux container isolation checks")
+    parser.add_argument("--native-release", choices=("x86_64", "aarch64"))
+    parser.add_argument("--expected-agent")
+    parser.add_argument("--expected-component")
     parser.add_argument("--require-usage", action="store_true", help="fail closed on missing cache or price evidence")
     parser.add_argument("--model", default="sample")
     parser.add_argument("--concurrency", type=int, default=1)
@@ -622,6 +663,12 @@ def main():
     parser.add_argument("--max-live-requests", type=int, help="explicit cap for the entire live run")
     parser.add_argument("--prices", nargs=3, type=float, metavar=("INPUT", "CACHED", "OUTPUT"))
     args = parser.parse_args()
+    if args.native_release:
+        if (not args.isolated_image or not args.verify_supervisor or args.baseline_agent
+                or bool(args.embedded) == bool(args.component)):
+            parser.error("a native release requires an isolated worker, one guest and supervisor verification")
+    elif args.expected_agent is not None or args.expected_component is not None:
+        parser.error("expected digests require --native-release")
     if args.isolated_image:
         if args.live_port is not None:
             parser.error("isolated workers cannot use a live route")
@@ -663,9 +710,14 @@ def main():
     elif args.max_live_requests is not None:
         parser.error("--max-live-requests needs --live-port")
 
-    def digest(path):
-        with path.open("rb") as file:
-            return hashlib.file_digest(file, "sha256").hexdigest()
+    agent_hash = digest(args.agent)
+    component_hash = digest(args.component) if args.component else None
+    if args.native_release:
+        checks = release_checks(args, agent_hash, component_hash)
+        print(json.dumps(dict(case="release", machine=args.native_release,
+                              checks=checks, passed=all(checks.values()))), flush=True)
+        if not all(checks.values()):
+            return 1
 
     node = None
     if args.pi_root:
@@ -678,19 +730,25 @@ def main():
                           planned_live_requests=planned if args.live_port else 0, max_live_requests=args.max_live_requests,
                           output_limit=OUTPUT_LIMIT, harnesses=names, driver_sha256=digest(Path(__file__)),
                           pi_driver_sha256=digest(HERE / "pi.mjs") if args.pi_root else None,
-                          model=args.model, rounds=args.rounds, agent_sha256=digest(args.agent),
+                          model=args.model, rounds=args.rounds, agent_sha256=agent_hash,
                           baseline_sha256=digest(args.baseline_agent) if args.baseline_agent else None,
-                          component_sha256=digest(args.component) if args.component else None)), flush=True)
+                          component_sha256=component_hash)), flush=True)
     startup_ok = not args.verify_supervisor or verify_supervisor(args)
-    if args.live_port and not startup_ok:
+    if (args.live_port or args.native_release) and not startup_ok:
         return 1
     rows = list(run_trials(args, names))
+    paired = paired_results(rows, names) if args.live_port and len(names) > 1 else None
     for name in names:
         runs = [r for r in rows if r["harness"] == name]
-        print(json.dumps(dict(harness=name, **summarize(runs))))
+        report = summarize(runs)
+        if paired:
+            report["paired"] = paired[name]
+        print(json.dumps(dict(harness=name, **report)))
     usage_ok = not args.require_usage or (len(rows) == planned and all(
         row.get("priced_usd") is not None and row.get("cached_tokens") is not None
         and row.get("dispatches") == 1 for row in rows))
+    if paired and paired[names[0]]["matched"] * len(names) != planned:
+        usage_ok = False
     clean = all(row.get("remaining_processes_after_batch", 0) == 0 for row in rows)
     return int(not startup_ok or not usage_ok or not clean or not all(row["passed"] for row in rows))
 

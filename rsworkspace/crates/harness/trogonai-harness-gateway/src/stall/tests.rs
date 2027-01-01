@@ -120,6 +120,21 @@ fn a_silent_stream_after_output_stalls_once_as_served() {
 }
 
 #[test]
+fn a_custom_stream_stall_timeout_is_honored() {
+    let clock = FixedClock::new();
+    let timer = FixedTimer::on(clock.clone());
+    let policy = GatewayRetryPolicy::DEFAULT.with_stream_stall_timeout(Duration::from_secs(1));
+    let mut watch = StallWindow::for_agent_stream_with_policy(policy, Arc::new(clock.clone()), Arc::new(timer))
+        .watch(CancelToken::new());
+    let mut body: ResponseBody = Box::pin(stream::pending());
+
+    let outcome = block_on(watch.next_chunk(&mut body));
+
+    assert!(matches!(outcome, Err(HttpError::StreamStalled)));
+    assert_eq!(clock.elapsed(), Duration::from_secs(1));
+}
+
+#[test]
 fn progress_restarts_the_stall_window() {
     let clock = FixedClock::new();
     let mut watch = watch(&clock, &CancelToken::new());

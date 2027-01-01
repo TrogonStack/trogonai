@@ -37,6 +37,9 @@ wasmtime::component::bindgen!({
         "trogonstack:trogonai/script-runs": crate::core::trogonstack::trogonai::script_runs,
         "trogonstack:trogonai-provider/types": crate::core::trogonstack::trogonai_provider::types,
         "trogonstack:trogonai-provider/host-provider": crate::core::trogonstack::trogonai_provider::host_provider,
+        "trogonstack:trogonai/host-lifecycle-hooks": crate::core::trogonstack::trogonai::host_lifecycle_hooks,
+        "trogonstack:trogonai/host-model-call": crate::core::trogonstack::trogonai::host_model_call,
+        "trogonstack:trogonai/host-contracts": crate::core::trogonstack::trogonai::host_contracts,
     },
     require_store_data_send: true,
 });

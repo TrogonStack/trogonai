@@ -115,6 +115,7 @@ pub fn build_agent_config<Transport>(
     if handles.connection.borrow().hosted.is_some() {
         config.tool_descriptions = trogonai_harness_contracts::provider::ToolDescriptions::Complete;
     }
+    config.request_policy = handles.cfg.request_policy;
     config.history = handles.cfg.history_strategy;
     config.turn_tokens = settings.turn_tokens;
     config.session_tokens = handles.connection.borrow().session_tokens;

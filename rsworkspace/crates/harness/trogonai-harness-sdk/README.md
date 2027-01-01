@@ -320,7 +320,7 @@ was undone. Reusing an identical request identity returns retained terminal
 metadata without another provider call; its answer text is empty in this
 initial replay contract. Changing that identity's input is a conflict.
 
-The native profile registers `read_file`, `list_files`, `glob_files` and
+The default native profile registers `read_file`, `list_files`, `glob_files` and
 `grep_files` and grants no process, network or secret services. The provider
 implementation has whatever authority the application gives it separately. Static outside-path and
 symlink reads and forced write/shell calls have public denial tests. Concurrent
@@ -338,6 +338,27 @@ completed canonical baseline. The encoded-state native writer used by this
 facade refuses new image-checkpoint inputs that contain only a saved image
 handle without inline images. Detached work, explicit suspension and managed
 execution adapters remain outside this profile.
+
+## Grant a service to a session
+
+Start with `LocalHost::read_only(workspace)?.profile()?` or a custom
+`HostProfile`. Select each service separately before calling
+`System::builder().host(profile)`. The caller owns the service lifetimes.
+
+| Method | Authority |
+| --- | --- |
+| `with_subagent_backend` | Ask a factory for persistence scoped to the parent session. A refusal leaves the child tool unavailable. |
+| `with_mcp_broker` | Search, select and invoke tools through a host broker. The SDK opens no native MCP transports. |
+| `with_language_services` | Query the supplied language server with a positive deadline. |
+| `with_script_sandbox` | Run programs in the provided engine when a callable tool or broker exists. Each nested call still passes through admission. |
+| `with_file_writes` | Request staged mutations from the factory. The native adapter supplies only the workspace-scoped `write_file` component. An unavailable component fails session creation. |
+| `with_request_policy` | Control duplicate read folding, tool and prompt order, schema keys, dynamic tool limits, stale context and cache suppression. This grants no execution rights. |
+
+The permission mode and rules still apply to each admitted service.
+Use `with_approval_policy` to require revalidation or human escalation
+after admission. The policy cannot override a denial.
+Giving a profile a language service or a script engine does not enable
+workspace writes, shell execution or native server discovery.
 
 ## Exercise the external consumer
 

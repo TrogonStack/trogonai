@@ -1,6 +1,6 @@
 use trogonai_harness_types::{Message, ToolCall, ToolCallId, ToolName, ToolStatus};
 
-use super::collapse_repeated_reads;
+use super::{DuplicateReadPolicy, collapse_repeated_reads, collapse_repeated_reads_with_policy};
 
 fn call(id: &str, name: &str, arguments: &str) -> ToolCall {
     ToolCall::local(
@@ -142,4 +142,89 @@ fn the_same_read_in_separate_steps_is_kept_in_each() {
     collapse_repeated_reads(&mut messages, reads);
 
     assert_eq!(messages, before);
+}
+
+#[test]
+fn a_host_can_disable_duplicate_read_coalescing() {
+    let mut messages = vec![
+        Message::assistant(None, vec![call("a", "get_iban", "{}"), call("b", "get_iban", "{}")]),
+        result("a", "get_iban", "DE89"),
+        result("b", "get_iban", "DE89"),
+    ];
+    let before = messages.clone();
+
+    collapse_repeated_reads_with_policy(&mut messages, reads, DuplicateReadPolicy::DEFAULT.without_coalescing());
+
+    assert_eq!(messages, before);
+}
+
+#[test]
+fn a_host_can_require_more_than_two_identical_reads_before_folding() {
+    let policy = DuplicateReadPolicy::DEFAULT.with_minimum_copies(3);
+    let pair = vec![
+        Message::assistant(None, vec![call("a", "get_iban", "{}"), call("b", "get_iban", "{}")]),
+        result("a", "get_iban", "DE89"),
+        result("b", "get_iban", "DE89"),
+    ];
+    let mut two_copies = pair.clone();
+    collapse_repeated_reads_with_policy(&mut two_copies, reads, policy);
+    assert_eq!(two_copies, pair, "two copies are below the configured threshold");
+
+    let mut three_copies = vec![
+        Message::assistant(
+            None,
+            vec![
+                call("a", "get_iban", "{}"),
+                call("b", "get_iban", "{}"),
+                call("c", "get_iban", "{}"),
+            ],
+        ),
+        result("a", "get_iban", "DE89"),
+        result("b", "get_iban", "DE89"),
+        result("c", "get_iban", "DE89"),
+    ];
+    collapse_repeated_reads_with_policy(&mut three_copies, reads, policy);
+    assert_eq!(call_ids(&three_copies), ["a"]);
+    assert_eq!(result_ids(&three_copies), ["a"]);
+    assert!(content_of(&three_copies, "a").contains("asked 3 times"));
+}
+
+#[test]
+fn an_uncertain_replay_is_not_folded_even_when_the_arguments_match() {
+    let mut messages = vec![
+        Message::assistant(None, vec![call("a", "read_inbox", "{}"), call("b", "read_inbox", "{}")]),
+        result("a", "read_inbox", "one"),
+        result("b", "read_inbox", "one"),
+    ];
+    let before = messages.clone();
+    let idempotent = |call: &ToolCall| call.name.as_str() != "read_inbox";
+
+    collapse_repeated_reads_with_policy(&mut messages, idempotent, DuplicateReadPolicy::DEFAULT);
+
+    assert_eq!(messages, before);
+}
+
+#[test]
+fn a_copy_with_a_missing_answer_is_not_counted_toward_the_threshold() {
+    let mut messages = vec![
+        Message::assistant(
+            None,
+            vec![
+                call("a", "get_iban", "{}"),
+                call("b", "get_iban", "{}"),
+                call("c", "get_iban", "{}"),
+            ],
+        ),
+        result("a", "get_iban", "DE89"),
+        result("b", "get_iban", "DE89"),
+    ];
+    let before = messages.clone();
+
+    collapse_repeated_reads_with_policy(
+        &mut messages,
+        reads,
+        DuplicateReadPolicy::DEFAULT.with_minimum_copies(3),
+    );
+
+    assert_eq!(messages, before, "the unanswered copy keeps the group below three");
 }

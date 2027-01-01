@@ -48,3 +48,14 @@ if grep -qE 'SKIPP?ED|[1-9][0-9]* ignored' "$log"; then
   echo "release terminal scenarios were skipped" >&2
   exit 1
 fi
+
+# The release job has a native Linux x86-64 runner. Keep timing data out of
+# emulated runs, and reuse the exact optimized binary that the tests loaded.
+if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
+  bazel build --config=ci -c opt --remote_download_outputs=toplevel \
+    //rsworkspace/crates/harness/trogonai-harness-cli:trogonai-agent
+  agent="bazel-bin/rsworkspace/crates/harness/trogonai-harness-cli/trogonai-agent"
+  python3 -B experiments/harness-benchmarks/hosted-comparison/compare.py \
+    "$agent" --embedded --verify-supervisor --rounds 3 --timeout 30 \
+    | tee "$health/hosted-linux-x86_64.jsonl"
+fi

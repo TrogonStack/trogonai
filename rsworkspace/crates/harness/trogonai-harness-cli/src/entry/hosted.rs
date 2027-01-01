@@ -29,8 +29,8 @@ use trogonai_harness_types::Credential;
 use trogonai_harness_wasmtime_host::hosted::{HostedGuest, HostedLimits, HostedModel, HostedPolicyComponent};
 
 use super::constants::{
-    HOSTED_COMPONENT_VARIABLE, HOSTED_FUEL_VARIABLE, HOSTED_GUEST, HOSTED_POLICY_VARIABLE, HOSTED_PROXY_KEY_VARIABLE,
-    HOSTED_TIMEOUT_VARIABLE,
+    HOSTED_COMPONENT_VARIABLE, HOSTED_FUEL_VARIABLE, HOSTED_GUEST, HOSTED_POLICY_EXCERPTS_VARIABLE,
+    HOSTED_POLICY_VARIABLE, HOSTED_PROXY_KEY_VARIABLE, HOSTED_TIMEOUT_VARIABLE,
 };
 use super::{AcpStandardStreams, NativeAcpStreams};
 use crate::hook_component_selection;
@@ -66,11 +66,21 @@ fn serve() -> Result<(), String> {
         let path = ProcessEnvironment
             .var(HOSTED_POLICY_VARIABLE)
             .ok_or(HOSTED_POLICY_VARIABLE)?;
-        Some(
-            HostedPolicyComponent::load(Path::new(&path))
-                .map_err(|reason| format!("{HOSTED_POLICY_VARIABLE}: {reason}"))?,
-        )
+        let excerpts = policy_excerpts(&ProcessEnvironment)?;
+        let component = HostedPolicyComponent::load(Path::new(&path))
+            .map_err(|reason| format!("{HOSTED_POLICY_VARIABLE}: {reason}"))?;
+        if excerpts && !component.is_context_policy() {
+            return Err(format!(
+                "{HOSTED_POLICY_EXCERPTS_VARIABLE} requires a hosted-context-policy component"
+            ));
+        }
+        Some(component.with_excerpts(excerpts))
     } else {
+        if ProcessEnvironment.contains(HOSTED_POLICY_EXCERPTS_VARIABLE) {
+            return Err(format!(
+                "{HOSTED_POLICY_EXCERPTS_VARIABLE} requires {HOSTED_POLICY_VARIABLE}"
+            ));
+        }
         None
     };
     if ProcessEnvironment.contains(HOSTED_COMPONENT_VARIABLE) {
@@ -108,6 +118,17 @@ fn serve() -> Result<(), String> {
     // Shutdown can still fire an event, so the component outlives it.
     drop(hooks);
     Ok(())
+}
+
+fn policy_excerpts(environment: &dyn Environment) -> Result<bool, String> {
+    if !environment.contains(HOSTED_POLICY_EXCERPTS_VARIABLE) {
+        return Ok(false);
+    }
+    match environment.var(HOSTED_POLICY_EXCERPTS_VARIABLE).as_deref() {
+        Some("1" | "true") => Ok(true),
+        Some("0" | "false") => Ok(false),
+        _ => Err(format!("{HOSTED_POLICY_EXCERPTS_VARIABLE} must be 0 or 1")),
+    }
 }
 
 fn component_limits(environment: &dyn Environment) -> Result<HostedLimits, String> {

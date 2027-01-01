@@ -64,6 +64,37 @@ fn both_launch_paths_refuse_relative_policy_paths_before_reading_a_turn() {
 }
 
 #[test]
+fn policy_excerpts_opt_in_validates_flag_and_requires_policy_component() {
+    let home = tempfile::tempdir().expect("home");
+    let missing_policy = command(Path::new("/hosted.wasm"), home.path(), 9)
+        .env_remove("TROGONAI_HOSTED_COMPONENT")
+        .env("TROGONAI_HOSTED_POLICY_EXCERPTS", "1")
+        .output()
+        .expect("launch");
+    assert!(!missing_policy.status.success());
+    assert!(missing_policy.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&missing_policy.stderr)
+            .contains("TROGONAI_HOSTED_POLICY_EXCERPTS requires TROGONAI_HOSTED_POLICY_COMPONENT")
+    );
+
+    let invalid = command(Path::new("/hosted.wasm"), home.path(), 9)
+        .env_remove("TROGONAI_HOSTED_COMPONENT")
+        .env("TROGONAI_HOSTED_POLICY_COMPONENT", "/missing-policy.wasm")
+        .env("TROGONAI_HOSTED_POLICY_EXCERPTS", "private-secret")
+        .output()
+        .expect("launch");
+    let stderr = String::from_utf8_lossy(&invalid.stderr);
+    assert!(!invalid.status.success());
+    assert!(invalid.stdout.is_empty());
+    assert!(
+        stderr.contains("TROGONAI_HOSTED_POLICY_EXCERPTS must be 0 or 1"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("private-secret"), "{stderr}");
+}
+
+#[test]
 fn a_component_launch_validates_hook_selection_before_startup() {
     let home = tempfile::tempdir().expect("home");
     let ended = command(Path::new("/hosted.wasm"), home.path(), 9)

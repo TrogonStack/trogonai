@@ -59,7 +59,10 @@ for artifact in "$@"; do
     \"$name\": \"$(sha256_of "$artifact")\""
 done
 
-cat >"$out" <<EOF
+# A concurrent test must see a complete record, even if metadata collection fails.
+pending=$(mktemp "$out_dir/.provenance.XXXXXXXX")
+trap 'rm -f "$pending"' EXIT
+cat >"$pending" <<EOF
 {
   "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "commit": "$commit",
@@ -75,7 +78,7 @@ cat >"$out" <<EOF
 }
 EOF
 
-python3 - "$out" <<'PY'
+python3 - "$pending" <<'PY'
 import hashlib
 import json
 import os
@@ -169,4 +172,6 @@ for named in record["artifacts"]:
 record_path.write_text(json.dumps(record, indent=2) + "\n")
 PY
 
+mv -f "$pending" "$out"
+trap - EXIT
 echo "Provenance: $out"

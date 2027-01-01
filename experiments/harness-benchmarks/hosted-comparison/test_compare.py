@@ -4,11 +4,12 @@ import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
-from compare import main, run_trials, summarize, TrialServer, extends, matches_workload, totals, usage_total, verify_supervisor, INSTRUCTIONS
+from compare import digest, main, paired_results, run_trials, summarize, TrialServer, extends, matches_workload, totals, usage_total, verify_supervisor, INSTRUCTIONS
 
 
 class EvidenceTests(unittest.TestCase):
@@ -63,6 +64,32 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(main(), 1)
             run.assert_not_called()
 
+    def test_release_rejects_emulation_or_wrong_artifacts_before_exec(self):
+        with tempfile.TemporaryDirectory() as directory:
+            agent = Path(directory) / "agent"
+            guest = Path(directory) / "guest"
+            agent.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00")
+            guest.write_bytes(b"guest")
+            for machine, actual, agent_hash, guest_hash, valid in [
+                ("x86_64", "x86_64", digest(agent), digest(guest), True),
+                ("x86_64", "aarch64", digest(agent), digest(guest), False),
+                ("aarch64", "aarch64", digest(agent), digest(guest), False),
+                ("x86_64", "x86_64", "0" * 64, digest(guest), False),
+                ("x86_64", "x86_64", digest(agent), "0" * 64, False),
+            ]:
+                with (self.subTest(machine=machine, actual=actual, valid=valid),
+                      patch("sys.argv", ["compare", str(agent), "--isolated-image", "image",
+                                         "--component", str(guest), "--verify-supervisor",
+                                         "--native-release", machine, "--expected-agent", agent_hash,
+                                         "--expected-component", guest_hash]),
+                      patch("compare.isolated_worker", return_value={"loopback_only": True}),
+                      patch("compare.platform.machine", return_value=actual),
+                      patch("compare.verify_supervisor", return_value=False) as supervisor,
+                      patch("compare.run_trials") as run, patch("builtins.print")):
+                    self.assertEqual(main(), 1)
+                    self.assertEqual(supervisor.called, valid)
+                    run.assert_not_called()
+
     def test_surviving_process_fails_the_run_even_if_the_answer_is_correct(self):
         with (patch("sys.argv", ["compare", __file__, "--isolated-image", "image", "--rounds", "1"]),
               patch("compare.isolated_worker", return_value={"loopback_only": True}),
@@ -71,6 +98,19 @@ class EvidenceTests(unittest.TestCase):
                     passed=True, round=0), None)), patch("builtins.print")):
             self.assertEqual(main(), 1)
 
+    def test_paired_latency_excludes_an_unmatched_or_failed_peer(self):
+        names = ["native", "pi", "embedded"]
+        rows = [dict(harness=name, round=index, client=0, case="initial", workload_sha256="shared",
+                     first_text_ms=10 + index, passed=True) for name in names for index in range(3)]
+        rows[1]["passed"] = False
+        rows[2]["workload_sha256"] = "different"
+        result = paired_results(rows, names)
+        self.assertEqual(result["pi"]["matched"], 2)
+        self.assertEqual(result["pi"]["all_correct"], 1)
+        self.assertEqual(result["pi"]["first_text"]["median_ms"], 10)
+        with self.assertRaisesRegex(ValueError, "duplicate harness"):
+            paired_results(rows + [rows[0]], names)
+
     def test_live_gate_fails_if_the_proxy_omits_usage_even_when_the_answer_passes(self):
         with (patch("sys.argv", ["compare", __file__, "--model", "test", "--live-port", "8080",
                                 "--prices", "4", "2", "6", "--require-usage", "--rounds", "1",
@@ -78,8 +118,9 @@ class EvidenceTests(unittest.TestCase):
               patch.dict(os.environ, BENCHMARK_PROXY_KEY="fixture"),
               patch("compare.subprocess.check_output", return_value="node"),
               patch("compare.shutil.which", return_value="node"),
-              patch("compare.run_trials", return_value=[dict(case="initial", harness="native",
-                    passed=True, round=0, batch_seconds=1, dispatches=1, usage_missing=True)] * 12), patch("builtins.print")):
+              patch("compare.run_trials", return_value=[dict(case=case, harness=name, workload_sha256=case,
+                    passed=True, round=0, client=0, batch_seconds=1, dispatches=1, usage_missing=True)
+                    for name in ("native", "pi", "embedded") for case in ("initial", "extended", "edited", "trimmed")]), patch("builtins.print")):
             self.assertEqual(main(), 1)
 
     def test_supervisor_requires_a_timely_exit_without_output(self):

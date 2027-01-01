@@ -25,6 +25,8 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use futures_util::future::Either;
 use trogonai_harness_agent::context_contract::Registry as ContextRegistry;
+use trogonai_harness_agent::contract_gate::ContractSlot;
+use trogonai_harness_agent::model_call_hook::ModelCallHook;
 use trogonai_harness_agent::parallel_execution::ToolRunError;
 use trogonai_harness_agent::run_command_tool::{WorkspaceExecuteError, WorkspaceExecutor};
 use trogonai_harness_agent::startup_skills::LoadedSkills;
@@ -298,12 +300,15 @@ async fn run_component(startup: Startup) -> Result<(), TerminalRunError> {
         || "/workspace".to_owned(),
         |workspace| workspace.info.root.display().to_string(),
     );
-    let runtime = Rc::new(wit_bindgen::rt::async_support::block_on(Runtime::load(
-        clock,
-        workspace_root,
-        startup.launch.model.clone(),
-        startup.launch.permission_mode,
-    )));
+    let runtime = Rc::new(
+        wit_bindgen::rt::async_support::block_on(Runtime::load(
+            clock,
+            workspace_root,
+            startup.launch.model.clone(),
+            startup.launch.permission_mode,
+        ))
+        .map_err(|_| TerminalRunError::Failed)?,
+    );
     *runtime.self_handle.borrow_mut() = Rc::downgrade(&runtime);
     let provider = host_provider::provider();
     let credits = NoCredits;
@@ -1335,6 +1340,9 @@ struct Runtime {
     journal_granted: bool,
     mcp: Option<Arc<trogonai_harness_guest_backend::terminal_backend::WitMcpBroker>>,
     scripts: Option<Arc<dyn trogonai_harness_host::script_sandbox::ScriptSandbox>>,
+    lifecycle_view: HookRuntimeView,
+    model_call_hook: Option<Arc<dyn ModelCallHook>>,
+    contract_slot: ContractSlot,
 }
 
 impl Runtime {
@@ -1343,7 +1351,7 @@ impl Runtime {
         workspace_root: String,
         requested_model: Option<ModelId>,
         requested_permission_mode: Option<trogonai_harness_contracts::PermissionMode>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let model_override = requested_model.clone();
         let initial_model = initial_model(
             requested_model,
@@ -1380,7 +1388,19 @@ impl Runtime {
         let scripts = (mcp.is_some() || language.is_some())
             .then(|| trogonai_harness_guest_backend::terminal_backend::script_sandbox())
             .flatten();
-        Self {
+        let lifecycle_view =
+            trogonai_harness_guest_backend::host_policies::lifecycle_view(Arc::new(Tracer::new(clock.clone()))).await?;
+        let model_call_hook = trogonai_harness_guest_backend::host_policies::model_call_hook().await;
+        let contract_slot = match trogonai_harness_guest_backend::host_policies::bound_contract().await? {
+            Some((terms, checker)) => {
+                let active = trogonai_harness_agent::contract_gate::ActiveContract::activate(terms, checker)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                ContractSlot::holding(Arc::new(active))
+            }
+            None => ContractSlot::default(),
+        };
+        Ok(Self {
             self_handle: RefCell::new(std::rc::Weak::new()),
             interaction: Arc::new(interaction::Interaction::new(Arc::new(Tracer::new(clock.clone())))),
             host_definitions,
@@ -1404,12 +1424,15 @@ impl Runtime {
             rendering: RefCell::new(rendering::Rendering::default()),
             mcp,
             scripts,
+            lifecycle_view,
+            model_call_hook,
+            contract_slot,
             session_state: RefCell::new(RuntimeSessionState {
                 persistence,
                 session: SessionRuntime::new(trogonai_harness_core::app::MAX_PROMPT_HISTORY),
                 usage: trogonai_harness_types::ProviderUsage::default(),
             }),
-        }
+        })
     }
 
     fn has_host_tool(&self, name: &ToolName) -> bool {

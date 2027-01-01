@@ -201,18 +201,35 @@ impl HostedGuest {
         })
     }
 
-    /// Requires the guest to import both decisions before a turn can start.
+    /// Requires the guest to import the matching policy interface before a turn can start.
     ///
     /// # Errors
     /// Refuses older guests that cannot consult the selected policy.
     pub fn with_policy(mut self, policy: HostedPolicyComponent) -> anyhow::Result<Self> {
-        require_bridge(
-            self.component.engine(),
-            &self.component,
-            constants::HOSTED_POLICY,
-            "hosted policy",
-            &["history-budget", "recover-overflow"],
-        )?;
+        if policy.is_context_policy() {
+            require_bridge(
+                self.component.engine(),
+                &self.component,
+                constants::HOSTED_CONTEXT_POLICY,
+                "hosted context policy",
+                &["plan-fit", "plan-overflow"],
+            )?;
+            require_bridge(
+                self.component.engine(),
+                &self.component,
+                constants::HOSTED_POLICY_CONFIG,
+                "hosted policy config",
+                &["capabilities"],
+            )?;
+        } else {
+            require_bridge(
+                self.component.engine(),
+                &self.component,
+                constants::HOSTED_POLICY,
+                "hosted policy",
+                &["history-budget", "recover-overflow"],
+            )?;
+        }
         self.policy = Some(Arc::new(policy));
         Ok(self)
     }
@@ -356,5 +373,13 @@ fn linker(engine: &Engine) -> anyhow::Result<Linker<HostedState>> {
     bindings::trogonstack::trogonai::hosted_policy::add_to_linker::<_, HasSelf<HostedState>>(&mut linker, |state| {
         state
     })?;
+    bindings::trogonstack::trogonai::hosted_context_policy::add_to_linker::<_, HasSelf<HostedState>>(
+        &mut linker,
+        |state| state,
+    )?;
+    bindings::trogonstack::trogonai::hosted_policy_config::add_to_linker::<_, HasSelf<HostedState>>(
+        &mut linker,
+        |state| state,
+    )?;
     Ok(linker)
 }

@@ -93,23 +93,26 @@ impl TurnRecord {
         Some(messages)
     }
 
-    pub(crate) fn answered(&self, report: &ModelCallReport<'_>, omitted: &[Message]) -> Option<Vec<String>> {
-        if !self.export && !self.usage && !self.track && omitted.is_empty() {
+    pub(crate) fn answered(
+        &self,
+        report: &ModelCallReport<'_>,
+        history: &[Message],
+        injected_history_len: usize,
+        omitted_history_messages: usize,
+    ) -> Option<Vec<String>> {
+        if !self.export && !self.usage && !self.track && omitted_history_messages == 0 {
             return Some(Vec::new());
         }
         let mut state = self.progress.lock().ok()?;
-        state.omitted_history_messages = omitted.len();
+        state.omitted_history_messages = omitted_history_messages;
         if self.export {
-            state.transcript = omitted
+            let sent_non_system: Vec<&Message> = report
+                .sent
                 .iter()
-                .chain(
-                    report
-                        .sent
-                        .iter()
-                        .skip_while(|message| matches!(message, Message::System { .. })),
-                )
-                .cloned()
+                .skip_while(|message| matches!(message, Message::System { .. }))
                 .collect();
+            let live = sent_non_system.get(injected_history_len..)?;
+            state.transcript = history.iter().chain(live.iter().copied()).cloned().collect();
             let provider_replay = self
                 .responses_route
                 .as_ref()

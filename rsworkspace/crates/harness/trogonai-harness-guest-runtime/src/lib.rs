@@ -97,6 +97,7 @@ mod durable_worker;
 #[cfg(feature = "embed")]
 mod embedding;
 mod embedding_journal;
+pub mod host_policies;
 mod host_provider;
 mod language_services;
 mod mcp_broker;
@@ -196,6 +197,10 @@ async fn create_runtime_in_environment(
     let timer: Arc<dyn Timer> = Arc::new(WasiTimer);
     let entropy: Arc<dyn Entropy> = Arc::new(WasiEntropy);
     let tracer = Arc::new(Tracer::new(Arc::clone(&clock)));
+    let lifecycle_view = host_policies::lifecycle_view(Arc::clone(&tracer))
+        .await
+        .map_err(|_| RuntimeError::InvalidConfiguration)?;
+    let model_call_hook = host_policies::model_call_hook().await;
     let transport = WasiHttpTransport;
     let resolved_credential = ResolvedCredential::unresolved();
     let gateway_provider = GatewayProvider::new(transport, resolved_credential.clone());
@@ -297,6 +302,19 @@ async fn create_runtime_in_environment(
     .with_workspace_root_override(workspace_root.clone())
     .with_stream_provider(stream_provider)
     .with_model_catalog(host_provider::model_catalog());
+    let contract_checker = match host_policies::bound_contract()
+        .await
+        .map_err(|_| RuntimeError::InvalidConfiguration)?
+    {
+        Some((contract, checker)) => {
+            cfg.host_contract = Some(contract);
+            Some(checker)
+        }
+        None => None,
+    };
+    if let Some(hook) = model_call_hook {
+        cfg = cfg.with_model_call_hook(hook);
+    }
     if let Some(home) = workspace.map(|info| PathBuf::from(info.home)) {
         cfg = cfg.with_home_override(home);
     }
@@ -356,9 +374,9 @@ async fn create_runtime_in_environment(
         login_shell: None,
         usage_ledger: None,
         language: languages.then(language_services::opener),
-        // The core world imports no contract checker yet, so a contract is
-        // refused here as unavailable rather than held to nothing.
-        contract_checker: None,
+        contract_checker: contract_checker.map(|checker| {
+            Rc::new(move |_workspace_root| Some(checker.clone())) as trogonai_harness_acp::server::ContractCheckerOpener
+        }),
         telemetry: telemetry_sink::host_sink(),
     };
     let output = Arc::new(PendingOutput::default());
@@ -370,6 +388,7 @@ async fn create_runtime_in_environment(
     )
     // The host that instantiated this component is its only ACP peer.
     .with_libtrogonai_capabilities();
+    state.connection.borrow_mut().lifecycle_view = lifecycle_view;
     if let Some(broker) = mcp_broker {
         state = state.with_mcp_broker(broker);
     }

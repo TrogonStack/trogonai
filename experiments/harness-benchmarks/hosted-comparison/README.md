@@ -89,6 +89,13 @@ the available prices. Missing or ambiguous usage leaves the total unknown.
 With `--require-usage`, incomplete price or cache data fails the run. Check
 `failures`, `timeouts` and `duplicate_attempts` alongside latency.
 
+The live report groups rows by round, client, case and normalized workload
+digest. `paired.matched` counts complete groups. `paired.first_text` uses
+only groups where every launcher passed, so a failure in one launcher
+cannot improve its timing by removing a slow prompt from its sample alone.
+`answer_mismatch` means the model completed normally with text other than
+the exact expected answer. It still fails the run and counts toward cost.
+
 ## Verify the Linux worker
 
 Use a Linux x86-64 agent, Docker and an existing `python:3.14-slim-bookworm`
@@ -106,6 +113,23 @@ experiments/harness-benchmarks/hosted-comparison/linux-worker \
   rsworkspace/target/x86_64-unknown-linux-gnu/release/trogonai-agent \
   rsworkspace/target/components/trogonai-hosted-acp.wasm
 ```
+
+Use `--verify-release` to check the mounted files *before* executing the
+launcher. Export `TROGONAI_HOSTED_EXPECTED_AGENT_SHA256` from the verified
+release manifest and, for an external guest, export
+`TROGONAI_HOSTED_EXPECTED_COMPONENT_SHA256` from the same manifest.
+The runner checks the Docker daemon architecture, the container machine
+type and the launcher ELF architecture. A mismatch, missing digest, or
+failed supervisor check stops the run before the first trial.
+
+```sh
+WORKER_PLATFORM=linux/amd64 ./linux-worker "$AGENT" embedded --verify-release --rounds 3
+```
+
+The full CI release binary job also records three rounds of native and
+embedded timings on Linux x86-64 with the optimized Bazel launcher.
+That job exercises the protocol on the runner. The isolated container
+checks the separate network and filesystem restrictions.
 
 The container verifies a release in isolation. Deployment validation also
 requires the actual worker image, network policy, approved model route and

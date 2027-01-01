@@ -4,6 +4,7 @@ wasmtime::component::bindgen!({
     path: "../../../wit",
     world: "core",
     with: {
+        "trogonstack:trogonai-hook/types": crate::component_roles::hook::types,
         "wasi:cli": wasmtime_wasi::p3::bindings::cli,
         "wasi:clocks": wasmtime_wasi::p3::bindings::clocks,
         "wasi:random": wasmtime_wasi::p3::bindings::random,

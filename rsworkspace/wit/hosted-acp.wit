@@ -72,6 +72,8 @@ world hosted-acp {
   import hosted-model;
   import hosted-hooks;
   import hosted-policy;
+  import hosted-context-policy;
+  import hosted-policy-config;
 
   export core-lifecycle;
 }

@@ -17,3 +17,137 @@ interface hosted-policy {
 world hosted-policy-plugin {
   export hosted-policy;
 }
+
+/// Structured exchange selection, bounded compaction and opening overflow advice
+/// for opt-in hosted auto-fit. The host keeps tool-pair integrity, trailing
+/// unanswered user messages, live turn state, approvals and transcript export.
+interface hosted-context-policy {
+  /// One complete, removable exchange in chronological order. Tool calls and
+  /// their results stay inside one exchange and cannot be split.
+  record exchange-info {
+    /// Stable chronological exchange identifier within the supplied history.
+    id: u32,
+    /// Number of messages in this exchange.
+    message-count: u32,
+    /// Host-estimated token cost of this exchange.
+    estimated-tokens: u64,
+    /// Complete tool call and result pairs inside this exchange.
+    tool-pairs: u32,
+    /// Whether any tool result in this exchange failed, was denied or cancelled.
+    has-tool-error: bool,
+    /// Whether any message in this exchange carries inline images.
+    has-images: bool,
+    /// Distinct tool names called in this exchange, capped by the host.
+    tool-names: list<string>,
+    /// Bounded UTF-8 user text prefix when launcher excerpts are enabled.
+    user-excerpt: option<string>,
+    /// Bounded UTF-8 assistant text prefix when launcher excerpts are enabled.
+    assistant-excerpt: option<string>,
+  }
+
+  /// Inputs for fitting removable history before a model request.
+  record fit-input {
+    /// Host token budget remaining for removable exchanges and any summary.
+    available-tokens: u64,
+    /// Maximum UTF-8 bytes allowed for a compaction summary.
+    max-summary-bytes: u32,
+    /// Maximum estimated tokens allowed for a compaction summary.
+    max-summary-tokens: u64,
+    /// Active complete exchanges eligible for selection, oldest first.
+    exchanges: list<exchange-info>,
+    /// Exchanges already omitted earlier in this turn.
+    already-omitted-exchanges: u32,
+    /// Supplied history messages already omitted earlier in this turn.
+    already-omitted-messages: u32,
+    /// Whether a bounded summary from an earlier step is currently carried.
+    has-active-summary: bool,
+  }
+
+  /// Bounded summary to replace omitted exchanges.
+  variant summary-action {
+    /// Omit selected exchanges without a summary message.
+    none,
+    /// Keep the previously accepted bounded summary when still valid.
+    keep-existing,
+    /// Insert or replace the bounded summary with this text. Must be non-blank,
+    /// within byte and token ceilings, and used only when exchanges are omitted.
+    replace(string),
+  }
+
+  /// Selection of complete exchanges and optional bounded summary for one call.
+  record fit-plan {
+    /// Strictly increasing IDs from the offered active exchanges to keep.
+    keep-exchanges: list<u32>,
+    /// Summary action for omitted exchanges.
+    summary: summary-action,
+  }
+
+  /// Decision for fitting history before transport.
+  variant fit-decision {
+    /// Defer to built-in fitting (or a legacy `hosted-policy` plugin).
+    builtin,
+    /// Refuse this model call before transport.
+    refuse,
+    /// Apply built-in suffix fitting within this budget ceiling.
+    budget(u64),
+    /// Apply an explicit selection of complete exchanges and optional summary.
+    plan(fit-plan),
+  }
+
+  /// Choose which active exchanges to keep and whether to attach a bounded summary.
+  plan-fit: func(input: fit-input) -> fit-decision;
+
+  /// Inputs for a confirmed opening overflow (HTTP 400, 413 or 422) with removable history.
+  record overflow-input {
+    /// Confirmed HTTP status (400, 413 or 422).
+    status: u16,
+    /// Maximum UTF-8 bytes allowed for a compaction summary on retry.
+    max-summary-bytes: u32,
+    /// Maximum estimated tokens allowed for a compaction summary on retry.
+    max-summary-tokens: u64,
+    /// Active complete exchanges that were sent in the overflowing opening request.
+    exchanges: list<exchange-info>,
+    /// Exchanges already omitted before the opening request.
+    already-omitted-exchanges: u32,
+    /// Supplied history messages already omitted before the opening request.
+    already-omitted-messages: u32,
+    /// Whether a bounded summary was carried in the opening request.
+    has-active-summary: bool,
+  }
+
+  /// Decision for the single eligible opening overflow retry.
+  /// Any retry still requires a fresh `_libtrogonai/before_model_call` approval
+  /// and must strictly reduce both active exchanges and estimated history tokens.
+  variant overflow-decision {
+    /// Defer to built-in overflow recovery (or a legacy `hosted-policy` plugin).
+    builtin,
+    /// Surface the original provider error.
+    stop,
+    /// Drop all remaining active exchanges and ask for fresh approval.
+    drop-all(summary-action),
+    /// Keep a strict subset of active exchanges and ask for fresh approval.
+    retry-plan(fit-plan),
+  }
+
+  /// Decide whether and how to retry a confirmed opening overflow once.
+  plan-overflow: func(input: overflow-input) -> overflow-decision;
+}
+
+world hosted-context-policy-plugin {
+  export hosted-context-policy;
+}
+
+/// Host-selected policy capabilities queried by the `hosted-acp` guest.
+/// Lets the guest skip exchange metadata and excerpt extraction when no
+/// structured context policy or excerpt opt-in is configured.
+interface hosted-policy-config {
+  record policy-capabilities {
+    /// Whether a `hosted-context-policy` component is loaded.
+    structured-context: bool,
+    /// Whether the launcher opted into bounded user/assistant excerpts.
+    excerpts: bool,
+  }
+
+  /// Returns the active launcher policy capabilities for this turn.
+  capabilities: func() -> policy-capabilities;
+}

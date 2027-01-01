@@ -1149,6 +1149,22 @@ fn maybe_sent() -> HttpError {
     }
 }
 
+/// A transport that withdraws the request after its first send.
+#[derive(Clone)]
+struct CancelAfterFirst {
+    cancel: CancelToken,
+    asked: Arc<Mutex<usize>>,
+}
+
+#[async_trait]
+impl HttpTransport for CancelAfterFirst {
+    async fn send(&self, _request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        *self.asked.lock().expect("no panicking test") += 1;
+        self.cancel.cancel();
+        Err(unsent())
+    }
+}
+
 /// A ladder of `limit` attempts whose only clock is the one it moves.
 fn ladder(limit: usize) -> (FixedClock, Attempts) {
     let clock = FixedClock::new();
@@ -1297,6 +1313,64 @@ fn a_ladder_that_ran_out_of_time_reports_that_rather_than_the_answer() {
 
     assert!(matches!(refused, ProviderError::Transport { ref message, .. } if message.contains("in time")));
     assert_eq!(transport.asked(), 1);
+}
+
+#[test]
+fn a_policy_cannot_loosen_a_stricter_attempt_limit_or_deadline() {
+    let (_clock, attempts) = ladder(2);
+    let attempts = attempts.within(Duration::from_secs(1)).under(
+        GatewayRetryPolicy::DEFAULT
+            .with_attempt_limit(NonZeroUsize::new(5).expect("a limit of at least one attempt"))
+            .with_setup_timeout(Duration::from_secs(10)),
+    );
+
+    assert_eq!(attempts.policy.attempt_limit(), 2);
+    assert_eq!(attempts.policy.setup_timeout(), Duration::from_secs(1));
+}
+
+#[test]
+fn a_very_large_retry_wait_is_cut_to_the_remaining_setup_budget() {
+    let transport = Sequenced::of(vec![Answer::Failing(unsent), Answer::Failing(unsent)]);
+    let (clock, attempts) = ladder(3);
+    let attempts = attempts
+        .within(Duration::from_secs(1))
+        .under(GatewayRetryPolicy::DEFAULT.with_base_delay(Duration::from_secs(60)));
+    let provider = GatewayProvider::new(transport.clone(), credential()).retrying(attempts);
+
+    let refused = block_on(provider.stream(a_turn()))
+        .err()
+        .expect("a wait longer than the setup budget");
+
+    assert!(matches!(refused, ProviderError::Transport { ref message, .. } if message.contains("in time")));
+    assert_eq!(clock.elapsed(), Duration::from_secs(1));
+    assert_eq!(transport.asked(), 1);
+}
+
+#[test]
+fn a_very_long_retry_wait_is_cancellable() {
+    let clock = FixedClock::new();
+    let timer = FixedTimer::on(clock.clone());
+    let cancel = CancelToken::new();
+    let attempts = Attempts::new(
+        NonZeroUsize::new(2).expect("a limit of at least one attempt"),
+        Arc::new(clock.clone()) as Arc<dyn Clock>,
+        Arc::new(timer) as Arc<dyn Timer>,
+    )
+    .under(GatewayRetryPolicy::DEFAULT.with_base_delay(Duration::from_secs(60)))
+    .stopped_by(cancel.clone());
+    let transport = CancelAfterFirst {
+        cancel,
+        asked: Arc::new(Mutex::new(0)),
+    };
+    let provider = GatewayProvider::new(transport.clone(), credential()).retrying(attempts);
+
+    let stopped = block_on(provider.stream(a_turn()))
+        .err()
+        .expect("a caller who withdrew during the wait");
+
+    assert!(matches!(stopped, ProviderError::Cancelled));
+    assert_eq!(clock.elapsed(), Duration::ZERO);
+    assert_eq!(*transport.asked.lock().expect("no panicking test"), 1);
 }
 
 #[test]

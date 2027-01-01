@@ -3,6 +3,8 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::repeated_reads::DuplicateReadPolicy;
+
 use trogonai_harness_contracts::mutation::MutationInput;
 use trogonai_harness_contracts::{
     CallPresentation, FileMutationTool, HostToolConcurrency, HostToolEffect, HostToolExecutionPolicy,
@@ -181,10 +183,15 @@ struct Answers {
     availability: Option<CallbackTerminal>,
     stop_policy: Option<CallbackTerminal>,
     deferred: bool,
+    duplicate_read_policy: DuplicateReadPolicy,
 }
 
 #[async_trait(?Send)]
 impl CallClassifier for Answers {
+    fn duplicate_read_policy(&self, _call: &ToolCall) -> DuplicateReadPolicy {
+        self.duplicate_read_policy
+    }
+
     async fn idempotent(&self, _call: &ToolCall) -> Result<Option<CallbackTerminal>, ClassifierError> {
         Ok(self.idempotent.clone())
     }
@@ -471,6 +478,26 @@ fn the_first_question_a_loop_answers_is_the_one_that_ends_the_call() {
             model_output: Some("already read".to_owned()),
             status: ToolStatus::Success,
         })
+    );
+}
+
+#[test]
+fn a_host_policy_can_refuse_an_idempotent_skip_for_an_uncertain_replay() {
+    let asked = call("read_file", &serde_json::json!({ "path": "note.txt" }));
+    let answers = Answers {
+        idempotent: Some(CallbackTerminal::succeeded("already read")),
+        duplicate_read_policy: DuplicateReadPolicy::DEFAULT.with_idempotent_skip(false),
+        ..Answers::default()
+    };
+
+    let preparation = configured(&workspace(), &[], &answers, &CancelToken::new(), |config| {
+        block_on(prepare_ready_call(&asked, config))
+    })
+    .expect("the call is classified");
+
+    assert!(
+        matches!(preparation, Preparation::Candidate(_)),
+        "a refused idempotent skip leaves the call to run: {preparation:?}"
     );
 }
 

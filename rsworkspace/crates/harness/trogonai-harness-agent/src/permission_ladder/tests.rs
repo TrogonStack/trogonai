@@ -4,16 +4,19 @@ use std::sync::Arc;
 use trogonai_harness_contracts::DenialReason;
 use trogonai_harness_contracts::mutation::MutationInput;
 use trogonai_harness_contracts::{
-    FileMutationTool, PermissionMode, PermissionTarget, ToolContext, ToolError, ToolRisk, ToolSpec,
+    FileMutationTool, PermissionAction, PermissionMode, PermissionTarget, ToolContext, ToolError, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_host::trace::Tracer;
+use trogonai_harness_permissions::approval_policy::{
+    ApprovalContext, ApprovalDecisionPolicy, ApprovalOrigin, ApprovalPolicyDecision,
+};
 use trogonai_harness_permissions::auto_review::AutomaticReviewer;
 use trogonai_harness_permissions::classification::{Decision, Rationale, ReviewRequest, Risk, Verdict};
 use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::mutation::FileTargetPreparer;
-use trogonai_harness_permissions::rule::PermissionRuleSet;
+use trogonai_harness_permissions::rule::{PermissionRule, PermissionRuleSet};
 use trogonai_harness_permissions::session_state::SessionPermissions;
 use trogonai_harness_permissions::target::WorkspaceTargets;
 use trogonai_harness_tooling::command_admission::HumanApprovalProvenance;
@@ -208,6 +211,17 @@ impl Bench {
         reviewer: Option<&dyn AutomaticReviewer>,
         body: impl FnOnce(&TurnCallPermission<'_>) -> T,
     ) -> T {
+        self.with_policy(mode, reviewer, None, body)
+    }
+
+    /// The same seam, with optional automatic review and approval policy.
+    fn with_policy<T>(
+        &self,
+        mode: PermissionMode,
+        reviewer: Option<&dyn AutomaticReviewer>,
+        policy: Option<&dyn ApprovalDecisionPolicy>,
+        body: impl FnOnce(&TurnCallPermission<'_>) -> T,
+    ) -> T {
         let command = CommandHost {
             workspace_root: &self.root,
             resolver: &self.resolver,
@@ -238,6 +252,10 @@ impl Bench {
             &self.tracer,
             trogonai_harness_host::trace::TraceContext::default(),
         );
+        let seam = match policy {
+            Some(policy) => seam.with_approval_policy(policy),
+            None => seam,
+        };
         body(&seam)
     }
 }
@@ -274,6 +292,93 @@ impl AutomaticReviewer for Reviewing {
     }
 }
 
+/// A reviewer that answers from a scripted sequence, counting every question.
+struct SequenceReviewing {
+    decisions: std::sync::Mutex<std::collections::VecDeque<Option<Decision>>>,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl SequenceReviewing {
+    fn new(decisions: impl IntoIterator<Item = Option<Decision>>) -> Self {
+        Self {
+            decisions: std::sync::Mutex::new(decisions.into_iter().collect()),
+            asked: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl AutomaticReviewer for SequenceReviewing {
+    async fn review<'a>(&self, _request: &ReviewRequest<'a>) -> Option<Verdict> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let decision = self
+            .decisions
+            .lock()
+            .expect("uncontended in a test")
+            .pop_front()
+            .flatten()?;
+        Some(Verdict {
+            risk: Risk::Low,
+            decision,
+            rationale: Rationale::parse("scripted review").expect("a rationale"),
+        })
+    }
+}
+
+/// Escalates admitted effects that can change state, leaving read-only calls alone.
+struct EscalateRiskyEffects;
+
+impl ApprovalDecisionPolicy for EscalateRiskyEffects {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.tool_risk.is_some_and(|risk| !risk.is_auto_approvable()) {
+            ApprovalPolicyDecision::Escalate
+        } else {
+            ApprovalPolicyDecision::Accept
+        }
+    }
+}
+
+/// Revalidates an admission that came from an automatic review.
+struct RevalidateAutomaticReview;
+
+impl ApprovalDecisionPolicy for RevalidateAutomaticReview {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.origin == ApprovalOrigin::AutomaticReview && !context.revalidated {
+            ApprovalPolicyDecision::Revalidate
+        } else {
+            ApprovalPolicyDecision::Accept
+        }
+    }
+}
+
+/// Revalidates every admitted decision once.
+struct RevalidateAll;
+
+impl ApprovalDecisionPolicy for RevalidateAll {
+    fn decide(&self, _context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        ApprovalPolicyDecision::Revalidate
+    }
+}
+
+/// Escalates a risky effect admitted by a configured rule.
+struct EscalateConfiguredRule;
+
+impl ApprovalDecisionPolicy for EscalateConfiguredRule {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.origin == ApprovalOrigin::ConfiguredRule
+            && context.tool_risk.is_some_and(|risk| !risk.is_auto_approvable())
+        {
+            ApprovalPolicyDecision::Escalate
+        } else {
+            ApprovalPolicyDecision::Accept
+        }
+    }
+}
+
 /// A `memory` save: a real tool that needs approval and does not only read,
 /// so in automatic mode nothing but a reviewer or a person settles it.
 fn a_memory_save() -> ToolCall {
@@ -291,6 +396,16 @@ struct Decided {
 /// What `call` is decided as in automatic mode, with `reviewer` asked
 /// against the turn that requested it when `reviewed` is set.
 fn decided_in_auto(reviewer: &Reviewing, call: &ToolCall, reviewed: bool) -> Decided {
+    decided_in_auto_with_policy(reviewer, None, call, reviewed)
+}
+
+/// What `call` is decided as with an automatic reviewer and an optional approval policy.
+fn decided_in_auto_with_policy(
+    reviewer: &dyn AutomaticReviewer,
+    policy: Option<&dyn ApprovalDecisionPolicy>,
+    call: &ToolCall,
+    reviewed: bool,
+) -> Decided {
     let model = trogonai_harness_types::ModelId::new("openai/gpt-5").expect("a model id");
     let pending = trogonai_harness_types::Message::Assistant {
         content: None,
@@ -307,7 +422,7 @@ fn decided_in_auto(reviewer: &Reviewing, call: &ToolCall, reviewed: bool) -> Dec
     .for_call(call)
     .expect("the pending message asked for the call");
     let bench = Bench::new();
-    bench.with_reviewed_seam(PermissionMode::Auto, Some(reviewer), |seam| {
+    bench.with_policy(PermissionMode::Auto, Some(reviewer), policy, |seam| {
         let unchanged = CallChange::none();
         futures_executor::block_on(seam.decide(call, &unchanged, None, None, reviewed.then_some(turn)))
             .map(|outcome| Decided {
@@ -617,5 +732,131 @@ fn a_change_to_a_file_is_decided_rather_than_failing_the_turn() {
             ),
             "an admitted change carries the authority the write is committed under"
         );
+    });
+}
+
+#[test]
+fn a_policy_escalates_a_risky_admission_but_not_a_read_only_one() {
+    let bench = Bench::new();
+    bench.with_policy(PermissionMode::Yolo, None, Some(&EscalateRiskyEffects), |seam| {
+        let unchanged = CallChange::none();
+        let read = futures_executor::block_on(seam.decide(
+            &a_call("read_file", r#"{"path":"/w/a"}"#),
+            &unchanged,
+            None,
+            None,
+            None,
+        ))
+        .expect("the ladder answers about a read");
+        assert!(!read.is_denied(), "a read-only effect is not escalated");
+
+        let write = futures_executor::block_on(seam.decide(&a_memory_save(), &unchanged, None, None, None))
+            .expect("the ladder answers about a write");
+        assert_eq!(
+            write.denial_reason(),
+            Some(DenialReason::PermissionRequired),
+            "the policy narrows an admitted irreversible effect"
+        );
+        assert!(
+            write.execution_authority().is_none(),
+            "an escalated decision carries no execution authority"
+        );
+    });
+}
+
+#[test]
+fn an_approval_policy_cannot_override_a_host_deny() {
+    let mut bench = Bench::new();
+    bench.rules = PermissionRuleSet::new(vec![PermissionRule::new("*", "*", PermissionAction::Deny)]);
+    let reviewer = Reviewing::answering(Some(Decision::Clear));
+    let call = a_memory_save();
+    let model = trogonai_harness_types::ModelId::new("openai/gpt-5").expect("a model id");
+    let pending = trogonai_harness_types::Message::Assistant {
+        content: None,
+        tool_calls: vec![call.clone()],
+        provider_replay: None,
+        standalone_response: false,
+    };
+    let turn = crate::review_turn::StepReviewTurn {
+        root: crate::review_turn::tests::ROOT,
+        model: &model,
+        messages: std::slice::from_ref(&pending),
+    }
+    .for_call(&call)
+    .expect("the pending message asked for the call");
+
+    bench.with_policy(
+        PermissionMode::Auto,
+        Some(&reviewer),
+        Some(&EscalateRiskyEffects),
+        |seam| {
+            let unchanged = CallChange::none();
+            let outcome = futures_executor::block_on(seam.decide(&call, &unchanged, None, None, Some(turn)))
+                .expect("the ladder always answers");
+            assert_eq!(outcome.denial_reason(), Some(DenialReason::PolicyDenied));
+            assert_eq!(reviewer.asked(), 0, "the host deny stops before review or policy");
+        },
+    );
+}
+
+#[test]
+fn a_policy_revalidates_an_automatic_review_and_a_later_caution_refuses() {
+    let reviewer = SequenceReviewing::new([Some(Decision::Clear), Some(Decision::Caution)]);
+
+    let decided = decided_in_auto_with_policy(&reviewer, Some(&RevalidateAutomaticReview), &a_memory_save(), true);
+
+    assert_eq!(decided.denial, Some(DenialReason::PermissionRequired));
+    assert_eq!(decided.verdict, Some(Decision::Caution));
+    assert_eq!(reviewer.asked(), 2, "revalidation asks the reviewer again");
+}
+
+#[test]
+fn a_policy_revalidation_keeps_a_clear_decision_after_reasking() {
+    let reviewer = SequenceReviewing::new([Some(Decision::Clear), Some(Decision::Clear)]);
+
+    let decided = decided_in_auto_with_policy(&reviewer, Some(&RevalidateAutomaticReview), &a_memory_save(), true);
+
+    assert_eq!(decided.denial, None);
+    assert_eq!(decided.verdict, Some(Decision::Clear));
+    assert_eq!(reviewer.asked(), 2);
+}
+
+#[test]
+fn a_policy_revalidation_keeps_an_admitted_file_mutation() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .expect("a write to a file inside the workspace prepares");
+    let change = CallChange::of(Some(Box::new(prepared)));
+
+    bench.with_policy(PermissionMode::Yolo, None, Some(&RevalidateAll), |seam| {
+        let outcome = futures_executor::block_on(seam.decide(&call, &change, None, None, None))
+            .expect("the revalidation answers about the prepared change");
+
+        assert!(!outcome.is_denied());
+        assert!(matches!(
+            outcome.execution_authority(),
+            Some(ToolExecutionAuthority::FileMutation(_))
+        ));
+    });
+}
+
+#[test]
+fn a_policy_sees_a_rule_admitted_risky_effect_and_can_escalate_it() {
+    let mut bench = Bench::new();
+    bench.rules = PermissionRuleSet::new(vec![PermissionRule::new("memory", "*", PermissionAction::Allow)]);
+
+    bench.with_policy(PermissionMode::Ask, None, Some(&EscalateConfiguredRule), |seam| {
+        let unchanged = CallChange::none();
+        let outcome = futures_executor::block_on(seam.decide(&a_memory_save(), &unchanged, None, None, None))
+            .expect("the ladder answers about the rule-admitted call");
+
+        assert_eq!(outcome.denial_reason(), Some(DenialReason::PermissionRequired));
+        assert!(outcome.execution_authority().is_none());
     });
 }

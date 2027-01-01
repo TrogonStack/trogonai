@@ -28,7 +28,7 @@ Run from `rsworkspace/` with the repository toolchain (the `harness:` mise tasks
 | --- | --- |
 | `mise run harness:wit-check` | WIT validation |
 | `mise run github:workflows:ci-cargo:hosted-acp-tests` | After building the components, run the hosted ACP v1, v2, history and parallel-read scenarios against a scripted proxy through the native launcher and the guest. Exercise launch refusal and lifecycle hooks on both paths. Verify that a hook cannot rewrite a tool call and that a continuation needs another model approval. These checks do not measure provider cache hits. |
-| `cargo test -p trogonai-harness-wasmtime-host --test hosted_acp` | Exercise the built hosted guest with a recording transport. Check credential custody, tool callbacks, transport failures and refusal of a guest that requests network access. Exercise a reduced history budget, a vetoed retry and a shorter retry with fresh approval. Reject policy imports and excess budgets. |
+| `cargo test -p trogonai-harness-wasmtime-host --test hosted_acp` | Exercise the built hosted guest with a recording transport. Check credential custody, tool callbacks, transport failures and refusal of a guest that requests network access. Exercise a reduced history budget, a vetoed retry and a shorter retry with fresh approval. Reject policy imports and excess budgets. Test exchange selection, summary limits, excerpt opt-in and one shorter retry through the built guest. |
 | `cargo test -p trogonai-harness-wasmtime-host --test headless_mode` | Check native flag admission, errors for unavailable components and an offline model turn with both a script sandbox and language component loaded. The turn alone does not prove a language server ran. |
 | `cargo test -p trogonai-harness-wasmtime-host --test skills_embed` | Check the opt-in skills grant, UTF-8 paging, permission denial and revocation through the host adapter and the built guest. |
 | `cargo test -p trogonai-harness-wasmtime-host --test guest_services_component` | Drive the terminal guest against a scripted MCP broker. Check paging, repeated cursors, refusal and an unavailable server. |
@@ -181,16 +181,21 @@ question selection and decline, cancellation, and stale-preview refusal.
 
 `terminal_mcp_component::turns_tests` runs the built terminal with a native
 session store and a scripted provider. One test starts a child and checks that
-the parent receives exactly one successful result before it answers. The other
-runs `lsp.hover` with a line and column through djs and the LSP component.
+the parent receives exactly one successful result before it answers. For a
+sensitive read, the embedding client records the decision with
+`ApplicationClient::answer_approval` before it sends the key to the guest.
+Approval runs the read once. A denial or a key without a host answer runs
+nothing. Cancellation releases the child and invalidates the pending offer.
+The next child needs its own approval.
+
+A separate test runs `lsp.hover` with a line and column through djs and the LSP component.
 A Python language server fixture returns the symbol at that position. The test
 checks that the provider receives the symbol and that no MCP tool is offered.
 
 `acp_component` and `typed_embedding` separately exercise native-backed child
 completion, parent continuation and sensitive-child Allow, Always, Deny and cancel
 outcomes. The typed surface also covers ordinary child
-create/configure/message/resume and completion replay. The terminal completion
-test does not exercise sensitive tool approvals.
+create/configure/message/resume and completion replay.
 
 Live external-service checks are not automated. Provider streaming is covered
 offline by recorded HTTP fixtures (see the [HTTP recording

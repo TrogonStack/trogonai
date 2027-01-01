@@ -12,14 +12,21 @@ use std::sync::{Mutex, PoisonError};
 use trogonai_harness_permissions::classification::ReviewTurnContext;
 
 use async_trait::async_trait;
-use trogonai_harness_contracts::PermissionMode;
+use trogonai_harness_contracts::{DenialReason, PermissionMode, RuleDecision};
 use trogonai_harness_host::trace::{TraceContext, Tracer};
+use trogonai_harness_permissions::approval_policy::{
+    ApprovalContext, ApprovalDecisionPolicy, ApprovalOrigin, ApprovalPolicyDecision,
+};
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::rule::PermissionRuleSet;
+use trogonai_harness_permissions::rule_match::rule_decision_for;
 use trogonai_harness_permissions::session_state::SessionPermissions;
 use trogonai_harness_permissions::suggestion::GrantBreadth;
 use trogonai_harness_permissions::target::{CallTarget, TargetKind};
-use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome};
+use trogonai_harness_tooling::command_admission::{
+    CommandExecutionAuthority, HumanApprovalProvenance, PermissionOutcome, PermissionRequirement,
+    ShellAuthorizationSource, ToolExecutionAuthority,
+};
 use trogonai_harness_tooling::mutation_permission::AnsweredChange;
 use trogonai_harness_tooling::tool_admission::CallPermissionIdentity;
 use trogonai_harness_tooling::{
@@ -69,6 +76,8 @@ pub struct TurnCallPermission<'a> {
     pub tracer: &'a Tracer,
     /// What that record is filed under.
     pub trace_context: TraceContext,
+    /// An optional host policy that can narrow an admitted decision.
+    approval_policy: Option<&'a dyn ApprovalDecisionPolicy>,
 }
 
 impl<'a> TurnCallPermission<'a> {
@@ -100,7 +109,18 @@ impl<'a> TurnCallPermission<'a> {
             propagation,
             tracer,
             trace_context,
+            approval_policy: None,
         }
+    }
+
+    /// Narrows admitted decisions with a host policy, when one is supplied.
+    ///
+    /// The policy is consulted only after the ladder admits a call. It can require a fresh
+    /// revalidation or a human escalation, and it cannot turn a refusal into an admission.
+    #[must_use]
+    pub fn with_approval_policy(mut self, policy: &'a dyn ApprovalDecisionPolicy) -> Self {
+        self.approval_policy = Some(policy);
+        self
     }
 
     /// A snapshot of what this turn has kept so far.
@@ -138,6 +158,83 @@ impl<'a> TurnCallPermission<'a> {
         let mut widened = self.grants.lock().unwrap_or_else(PoisonError::into_inner).clone();
         apply_initial_session_grants(&mut widened, self.propagation, &identity, target.as_str(), &breadth).await;
         *self.grants.lock().unwrap_or_else(PoisonError::into_inner) = widened;
+    }
+}
+
+/// How the ladder admitted a call, for a host approval policy.
+fn approval_origin(
+    admission: &ResolvedAdmission<'_>,
+    call: &ToolCall,
+    arguments: &serde_json::Value,
+    target: Option<&CallTarget>,
+    outcome: &PermissionOutcome<'_>,
+) -> ApprovalOrigin {
+    let PermissionOutcome::Admitted {
+        authority,
+        human_approval,
+        auto_review,
+        ..
+    } = outcome
+    else {
+        return ApprovalOrigin::Unknown;
+    };
+    match human_approval {
+        HumanApprovalProvenance::Once => return ApprovalOrigin::HumanOnce,
+        HumanApprovalProvenance::Always => return ApprovalOrigin::HumanAlways,
+        HumanApprovalProvenance::None => {}
+    }
+    if let ToolExecutionAuthority::RunCommand(CommandExecutionAuthority::ShellAllowed { source, .. }) = authority {
+        return match source {
+            ShellAuthorizationSource::ConfiguredRule => ApprovalOrigin::ConfiguredRule,
+            ShellAuthorizationSource::SessionState | ShellAuthorizationSource::SessionGrant => {
+                ApprovalOrigin::RememberedDecision
+            }
+            ShellAuthorizationSource::InteractiveOnce => ApprovalOrigin::HumanOnce,
+            ShellAuthorizationSource::InteractiveAlways => ApprovalOrigin::HumanAlways,
+            ShellAuthorizationSource::AutoMode => ApprovalOrigin::AutomaticMode,
+            ShellAuthorizationSource::AutoClassifier => ApprovalOrigin::AutomaticReview,
+            ShellAuthorizationSource::Yolo => ApprovalOrigin::Yolo,
+            ShellAuthorizationSource::JsHost => ApprovalOrigin::HostAuthority,
+        };
+    }
+    if matches!(
+        authority,
+        ToolExecutionAuthority::RunCommand(CommandExecutionAuthority::DirectOnly(_))
+    ) {
+        return ApprovalOrigin::BuiltIn;
+    }
+    if auto_review.is_some() {
+        return ApprovalOrigin::AutomaticReview;
+    }
+    if admission.mode != PermissionMode::Yolo
+        && let (Some(tool), Some(target)) = (admission.judgement.registry.get(&call.name), target)
+    {
+        let identity = CallPermissionIdentity::of(admission.judgement.registry, &call.name, arguments);
+        let kind = TargetKind::from(identity.target());
+        let spec = tool.spec();
+        if rule_decision_for(admission.rules, admission.scope.primary(), spec, target, kind) == RuleDecision::Allow {
+            return ApprovalOrigin::ConfiguredRule;
+        }
+        if admission.grants.allows(spec, target.as_str()) {
+            return ApprovalOrigin::RememberedDecision;
+        }
+    }
+    match admission.mode {
+        PermissionMode::Auto => ApprovalOrigin::AutomaticMode,
+        PermissionMode::Ask => ApprovalOrigin::ConfiguredRule,
+        PermissionMode::Yolo => ApprovalOrigin::Yolo,
+    }
+}
+
+/// Keeps the feedback from the admitted outcome when a revalidation returned none.
+fn restore_feedback<'mutation>(
+    outcome: PermissionOutcome<'mutation>,
+    feedback: Option<String>,
+) -> PermissionOutcome<'mutation> {
+    if outcome.feedback().is_none() && feedback.is_some() {
+        outcome.with_feedback(feedback)
+    } else {
+        outcome
     }
 }
 
@@ -213,6 +310,102 @@ impl CallPermission for TurnCallPermission<'_> {
 }
 
 impl TurnCallPermission<'_> {
+    /// Applies an optional host policy to an admitted decision.
+    ///
+    /// Revalidation re-reads the current rules, grants, session state, and exact authority. It
+    /// never executes the tool or replays an effect, and any refusal from the re-read stands.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per input the revalidation needs to re-read the same call"
+    )]
+    async fn apply_approval_policy<'grant>(
+        &'grant self,
+        admission: &ResolvedAdmission<'_>,
+        call: &ToolCall,
+        arguments: &serde_json::Value,
+        target: Option<&CallTarget>,
+        change: &'grant CallChange,
+        review: Option<ReviewTurnContext<'_>>,
+        revalidated: bool,
+        prompt: Option<(&dyn trogonai_harness_permissions::prompter::Prompter, u64)>,
+        outcome: PermissionOutcome<'grant>,
+    ) -> Result<PermissionOutcome<'grant>, PermissionRequestFailedError> {
+        if outcome.is_denied() {
+            return Ok(outcome);
+        }
+        let Some(policy) = self.approval_policy else {
+            return Ok(outcome);
+        };
+        let origin = approval_origin(admission, call, arguments, target, &outcome);
+        let tool_risk = admission
+            .judgement
+            .registry
+            .get(&call.name)
+            .map(|tool| tool.spec().risk);
+        let decision = policy.decide(&ApprovalContext {
+            tool_name: &call.name,
+            tool_risk,
+            origin,
+            mode: admission.mode,
+            review: outcome.auto_review(),
+            revalidated,
+        });
+        let decision = match (decision, revalidated) {
+            (ApprovalPolicyDecision::Revalidate, true) => ApprovalPolicyDecision::Accept,
+            (decision, _) => decision,
+        };
+        let (authority, human_approval, feedback, auto_review) = match outcome {
+            PermissionOutcome::Admitted {
+                authority,
+                human_approval,
+                feedback,
+                auto_review,
+            } => (authority, human_approval, feedback, auto_review),
+            refused => return Ok(refused),
+        };
+        match decision {
+            ApprovalPolicyDecision::Accept => Ok(PermissionOutcome::Admitted {
+                authority,
+                human_approval,
+                feedback,
+                auto_review,
+            }),
+            ApprovalPolicyDecision::Escalate => Ok(PermissionOutcome::Refused {
+                denial: DenialReason::PermissionRequired,
+                requirement: Some(PermissionRequirement::ApprovalRequired),
+                tool_failure: None,
+                feedback,
+                auto_review,
+                rule: None,
+            }),
+            ApprovalPolicyDecision::Revalidate => {
+                if let Some(prepared) = change.prepared() {
+                    let answered = AnsweredChange {
+                        authority: &authority,
+                        human_approval,
+                    };
+                    let refreshed =
+                        trogonai_harness_tooling::mutation_permission::prepared_file_mutation_permission_asking(
+                            admission,
+                            call,
+                            prepared.clone(),
+                            change.held(),
+                            review,
+                            Some(&answered),
+                            prompt,
+                        )
+                        .await
+                        .map_err(|error| PermissionRequestFailedError::Unavailable(error.to_string()))?;
+                    return Ok(restore_feedback(refreshed, feedback));
+                }
+                let refreshed = revalidate_live_action(admission, call, arguments, review, &authority, human_approval)
+                    .await
+                    .map_err(map_revalidation_failure)?;
+                Ok(restore_feedback(refreshed, feedback))
+            }
+        }
+    }
+
     /// Decides a mutation while retaining its exact authorization through an interactive answer.
     pub async fn decide_asking<'grant>(
         &'grant self,
@@ -296,8 +489,9 @@ impl TurnCallPermission<'_> {
             target_class,
         };
         let outcome = request_tool_permission_traced(&trace, async {
-            if let Some(prepared) = change.prepared() {
-                return trogonai_harness_tooling::mutation_permission::prepared_file_mutation_permission_asking(
+            let revalidated = revalidation.is_some();
+            let decided = if let Some(prepared) = change.prepared() {
+                trogonai_harness_tooling::mutation_permission::prepared_file_mutation_permission_asking(
                     &admission,
                     call,
                     prepared.clone(),
@@ -307,20 +501,33 @@ impl TurnCallPermission<'_> {
                     prompt,
                 )
                 .await
-                .map_err(|error| PermissionRequestFailedError::Unavailable(error.to_string()));
-            }
-            match revalidation {
-                Some(LivePermissionRevalidation::Action {
-                    authority,
-                    human_approval,
-                }) => revalidate_live_action(&admission, call, &arguments, review, authority, *human_approval)
-                    .await
-                    .map_err(map_revalidation_failure),
-                None => admission
-                    .outcome(call, &arguments, review)
-                    .await
-                    .map_err(map_resolution_failure),
-            }
+                .map_err(|error| PermissionRequestFailedError::Unavailable(error.to_string()))?
+            } else {
+                match revalidation {
+                    Some(LivePermissionRevalidation::Action {
+                        authority,
+                        human_approval,
+                    }) => revalidate_live_action(&admission, call, &arguments, review, authority, *human_approval)
+                        .await
+                        .map_err(map_revalidation_failure)?,
+                    None => admission
+                        .outcome(call, &arguments, review)
+                        .await
+                        .map_err(map_resolution_failure)?,
+                }
+            };
+            self.apply_approval_policy(
+                &admission,
+                call,
+                &arguments,
+                target.as_ref().ok(),
+                change,
+                review,
+                revalidated,
+                prompt,
+                decided,
+            )
+            .await
         })
         .await?;
         if live.is_none() && revalidation.is_none() && outcome.human_approval() == HumanApprovalProvenance::Always {
