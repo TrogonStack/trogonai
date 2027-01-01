@@ -4,15 +4,15 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::time::Duration;
 
-use trogonai_proto::connections::catalog::v1alpha1::{
-    ApiDestination, ProxyLimits, api_destination::Authentication as ApiDestinationAuthentication,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ApiDestinationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName, HttpMethod, HttpRequestRestrictions,
     HttpRequestRule, HttpTransportProfile, ProjectResourceParent, ProxyBinding, ProxyBindingId,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::catalog::v1alpha1::{
+    ApiDestination, ProxyLimits, api_destination::Authentication as ApiDestinationAuthentication,
+};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 

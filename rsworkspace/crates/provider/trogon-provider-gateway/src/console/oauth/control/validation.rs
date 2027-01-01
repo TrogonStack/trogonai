@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
-use trogonai_proto::connections::authorization_attempts::v1alpha1::AuthorizationAttemptPhase;
-use trogonai_proto::connections::connections::v1alpha1::ConnectionLifecycle;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::AuthorizationAttemptPhase;
+use trogonai_connections_proto::connections::v1alpha1::ConnectionLifecycle;
 
 use super::{
     ConnectionResourceName, ConsentAction, ConsentMutationKey, Control, ControlAction, Error, Started, Url,

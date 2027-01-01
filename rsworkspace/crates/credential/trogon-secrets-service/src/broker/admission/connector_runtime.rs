@@ -8,14 +8,14 @@ use sha2::{Digest as _, Sha256};
 use trogon_connector_control::connection_grants::ConnectionGrantReader;
 use trogon_connector_control::connection_permissions::ConnectionPermissionReader;
 use trogon_connector_control::runtime::ConnectorRuntime;
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::catalog::v1alpha1::ConnectorDefinition;
-use trogonai_proto::connections::connections::v1alpha1::ConnectionConfiguration;
-use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionGrantRef, ConnectionRef, ConnectorReleaseRef, Digest, ProviderAppRef,
 };
-use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef;
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_connections_proto::catalog::v1alpha1::ConnectorDefinition;
+use trogonai_connections_proto::connections::v1alpha1::ConnectionConfiguration;
+use trogonai_connections_proto::provider_apps::state::v1alpha1::ProviderApp;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef;
 
 use super::facts::{
     AdmissionError, AppObservation, ConnectionGrantRecord, ConnectionObservation, ConnectionPermissionRecord,
@@ -235,7 +235,7 @@ impl ConnectionHistory for ConnectorRuntimeHistory {
 }
 
 fn verify_configuration(
-    committed: &trogonai_proto::connections::connections::v1alpha1::CommittedConfiguration,
+    committed: &trogonai_connections_proto::connections::v1alpha1::CommittedConfiguration,
     reference: &ConnectionRef,
 ) -> Result<(), AdmissionError> {
     if committed.configuration_digest.as_option() != reference.configuration_digest.as_option() {
@@ -255,7 +255,7 @@ fn verify_configuration(
 }
 
 fn verify_definition(
-    release: &trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease,
+    release: &trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease,
 ) -> Result<(), AdmissionError> {
     let digest = release
         .definition_digest

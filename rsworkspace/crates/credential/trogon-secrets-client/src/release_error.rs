@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use grpc_nats_micro::client::RequestError;
 use grpc_nats_micro::{ReplyError, ServiceError, ServiceErrorCode};
-use trogonai_proto::secrets::exchange::v1alpha1::{ResolveFailure, ResolveFailureCategory as Category};
+use trogonai_secrets_exchange_proto::v1alpha1::{ResolveFailure, ResolveFailureCategory as Category};
 
 use super::{InvalidReleaseResponseError, ReleaseSubjectError, UnsealError};
 

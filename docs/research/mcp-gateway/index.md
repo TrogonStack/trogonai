@@ -7,8 +7,9 @@ this repository has already decided or still owes. Where a conclusion here
 differs from an accepted record in the [ADR index](../../adr/index.md), the
 ADR is authoritative.
 
-Read the [TrogonAI gateway gap assessment](./gaps.md) for implementation
-priorities and acceptance tests for the first managed route.
+Start with the [delivery roadmap](./roadmap.md) for decisions, dependencies
+and release gates. The [gap assessment](./gaps.md) links each proposed
+change to the implementation that motivated it.
 
 The [publication proposal](./tool-publication.md) covers who can expose a
 reviewed tool. [Catalog drift](./catalog-drift.md) covers what happens when

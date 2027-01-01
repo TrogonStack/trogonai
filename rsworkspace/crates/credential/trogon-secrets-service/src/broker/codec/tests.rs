@@ -1,14 +1,16 @@
 use buffa::MessageField;
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, CredentialOperationId, ProjectResourceParent};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, CredentialOperationId, ProjectResourceParent,
+};
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CustodyOperationClaimed, CustodyOperationRef, custody_operation_event,
 };
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionAccepted, AcquisitionId, AcquisitionRef, acquisition_event,
 };
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 

@@ -29,13 +29,15 @@ use trogon_model_access::provider_connection::{
 };
 use trogon_provider_gateway::llm::telemetry::Stage;
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::connections::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ConnectionResourceName, ProjectResourceParent, connection_owner::Owner,
+};
+use trogonai_connections_proto::{
     connections::{state::v1alpha1::Connection, v1alpha1::ConnectionLifecycle},
     control::v1alpha1 as rpc,
     grants::v1alpha1 as grants,
-    types::v1alpha1::{ConnectionResourceName, ProjectResourceParent, connection_owner::Owner},
 };
-use trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess;
+use trogonai_credential_broker_proto::v1alpha1::ReplaceRejectedAccess;
 use uuid::Uuid;
 
 mod constants;
@@ -665,7 +667,7 @@ impl Issuer {
             }
             Access::Issue { deadline } => {
                 let suffix = if existing.is_none() { self.boot } else { None }.unwrap_or_else(Uuid::new_v4);
-                let id = trogonai_proto::connections::types::v1alpha1::ConnectionGrantId {
+                let id = trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId {
                     value: route.endpoint.grant_id(Some(suffix)),
                 };
                 Box::pin(issuance.issue(id.clone(), deadline)).await?;

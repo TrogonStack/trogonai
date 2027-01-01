@@ -6,7 +6,7 @@
 
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_std::time::EpochClock;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquisitionFailure, AcquisitionStatus, GetCredentialAcquisitionRequest,
     SealedCredentialReply,
 };
@@ -37,12 +37,12 @@ impl OriginalReplyPublisher for TransportReplyPublisher<'_, '_> {
             Ok(()) => Ok(()),
             Err(CredentialReplyPublishError::InvalidCredential) => Err(
                 ReplyPublishError::NotSent(
-                    trogonai_proto::secrets::broker::v1alpha1::ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_RESULT_UNAVAILABLE,
+                    trogonai_credential_broker_proto::v1alpha1::ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_RESULT_UNAVAILABLE,
                 ),
             ),
             Err(CredentialReplyPublishError::AlreadyAttempted) => Err(
                 ReplyPublishError::NotSent(
-                    trogonai_proto::secrets::broker::v1alpha1::ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_TRANSPORT_NOT_SENT,
+                    trogonai_credential_broker_proto::v1alpha1::ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_TRANSPORT_NOT_SENT,
                 ),
             ),
             Err(CredentialReplyPublishError::OutcomeUnknown) => Err(ReplyPublishError::OutcomeUnknown),

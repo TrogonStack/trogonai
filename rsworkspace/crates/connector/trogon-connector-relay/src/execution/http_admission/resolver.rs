@@ -1,9 +1,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
-use trogonai_proto::connections::types::v1alpha1::Digest;
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadPrincipal;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest;
+use trogonai_connections_proto::access::v1alpha1::ProxyRequestContext;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadPrincipal;
 
 use super::super::journaled_http::AdmittedHttpBinding;
 use super::attested_key::{AttestedConfirmationKey, AttestedKeyError};

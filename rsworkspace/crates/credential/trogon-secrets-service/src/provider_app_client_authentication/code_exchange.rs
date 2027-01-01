@@ -1,12 +1,12 @@
 use std::future::Future;
 
-use trogonai_proto::connections::authorization_attempts::v1alpha1::AuthorizationRequest;
-use trogonai_proto::connections::catalog::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{ConnectorReleaseRef, ProviderAppRef};
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::AuthorizationRequest;
+use trogonai_connections_proto::catalog::v1alpha1::{
     AuthenticationMethod, ConnectorReleaseStanding, OAuthProfile, PkceRequirement, ScopeOmission, o_auth_profile,
 };
-use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
-use trogonai_proto::connections::types::v1alpha1::{ConnectorReleaseRef, ProviderAppRef};
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::provider_apps::v1alpha1::ProviderAppLifecycle;
 
 use crate::authorization_code_custody::{CodeExchangeProfileSource, ProfileSourceError, ReviewedCodeExchangeProfile};
 use crate::broker::admission::{AdmissionError, ConnectionHistory};

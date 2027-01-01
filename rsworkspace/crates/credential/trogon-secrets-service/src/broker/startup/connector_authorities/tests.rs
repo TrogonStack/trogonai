@@ -14,13 +14,13 @@ use trogon_key_management_openbao::{PublicEgress, SystemDnsResolver};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::env::InMemoryEnv;
 use trogon_std::fs::MemFs;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, ConnectionId, ConnectionRef, InvocationId, PrincipalId,
     ProjectResourceParent, ProviderAccountClaimId, credential_resource_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::AcquisitionId;
+use trogonai_credential_broker_proto::v1alpha1::AcquisitionId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::super::{NativeConnectorExchangeInputs, NativeConnectorExchangeRoute};
 use super::*;
@@ -78,13 +78,13 @@ use trogon_session_plan::{
     AgentRevisionStreamId, provision_agent_revision_history_stream, wire::agent,
 };
 use trogon_std::SecretString;
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
-use trogonai_proto::connections::types::v1alpha1::ProviderSubjectKind;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderSubjectKind;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptId, AuthorizationAttemptRef, ProviderAppId, ProviderAppParent, ProviderAppRef,
     provider_app_parent,
 };
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
 
 const GRANTS: &str = "CONNECTOR_GRANTS_TEST";
 const PERMITS: &str = "CONNECTOR_PERMITS_TEST";
@@ -510,7 +510,7 @@ async fn verify_attempt_bound_stage_context(
     tenant: TenantAccount,
     parent: ProjectResourceParent,
     caller: &crate::stage_custody::StageCaller,
-    attempt: &trogonai_proto::connections::types::v1alpha1::AuthorizationAttemptRef,
+    attempt: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
 ) {
     let (identity, write_context) = startup
         .open_attempt_bound_stage_write_context(tenant, parent)

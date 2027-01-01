@@ -9,10 +9,12 @@ use trogon_key_management::{KeyPurpose, KeyRef, TenantId};
 use trogon_key_management_openbao::ExecuteHttp;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::SecretString;
-use trogonai_proto::connections::types::v1alpha1::{AccessExpiry, AuditCorrelationId, access_expiry::Evidence};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::credentials::v1alpha1::CredentialPurpose;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AccessExpiry, AuditCorrelationId, access_expiry::Evidence,
+};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::CredentialPurpose;
 use zeroize::Zeroizing;
 
 use crate::broker_material::{

@@ -11,8 +11,8 @@ use std::future::Future;
 use std::num::NonZeroU32;
 
 use trogon_key_management::KeyRef;
-use trogonai_proto::connections::types::v1alpha1::AuditCorrelationId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId;
 
 use crate::broker_material::TokenSetSealBinding;
 

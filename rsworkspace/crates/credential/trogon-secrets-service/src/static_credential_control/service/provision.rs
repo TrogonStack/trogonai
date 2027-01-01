@@ -1,9 +1,11 @@
 use buffa::MessageField;
-use trogonai_proto::connections::control::v1alpha1::{ControlFailureReason, ControlRequestPhase, ControlRequestRecord};
-use trogonai_proto::connections::types::v1alpha1::ConnectionResourceName;
-use trogonai_proto::connections::types::v1alpha1::{ConnectionId, ConnectionOwner, connection_owner};
-use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ConnectionId, ConnectionOwner, connection_owner,
+};
+use trogonai_connections_proto::control::v1alpha1::{ControlFailureReason, ControlRequestPhase, ControlRequestRecord};
+use trogonai_credential_broker_proto::v1alpha1::StaticCredentialKind;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
 
 use super::{
     PreparedRequest, QualificationStep, StaticControlDependencyProvider, StaticControlError,
@@ -135,7 +137,7 @@ where
         }
         let owner_record = ConnectionOwner {
             owner: Some(connection_owner::Owner::Project(Box::new(
-                trogonai_proto::connections::types::v1alpha1::ProjectOwner {
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectOwner {
                     project_id: prepared.admitted.project.project_id.clone(),
                 },
             ))),

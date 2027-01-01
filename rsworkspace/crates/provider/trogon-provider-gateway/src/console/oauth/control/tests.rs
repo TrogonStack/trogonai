@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use trogonai_proto::connections::connections::v1alpha1::ConnectionLifecycle;
+use trogonai_connections_proto::connections::v1alpha1::ConnectionLifecycle;
 
 use super::*;
 

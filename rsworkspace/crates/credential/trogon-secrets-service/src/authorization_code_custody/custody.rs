@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use trogonai_proto::connections::types::v1alpha1::AuthorizationAttemptRef;
-use trogonai_proto::secrets::credentials::v1alpha1::TokenEndpointError;
-use trogonai_proto::secrets::exchange::v1alpha1::ExchangeFailureReason;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef;
+use trogonai_secrets_credentials_proto::v1alpha1::TokenEndpointError;
+use trogonai_secrets_exchange_proto::v1alpha1::ExchangeFailureReason;
 
 use crate::capsule::{CapsuleError, CapsuleScope};
 use crate::provider_grants::{ProviderGrantError, ProviderRefusal};
@@ -136,7 +136,7 @@ where
     pub async fn exchange(
         &self,
         caller: &ExchangeCaller,
-        request: trogonai_proto::secrets::exchange::v1alpha1::ExchangeAuthorizationCodeRequest,
+        request: trogonai_secrets_exchange_proto::v1alpha1::ExchangeAuthorizationCodeRequest,
     ) -> ExchangeOutcome {
         let admitted = match self.admission.admit(caller, &request).await {
             Ok(admitted) => admitted,

@@ -4,10 +4,16 @@ rsworkspace/crates/board/trogonai-board-coordination-proto/src/gen/** linguist-g
 rsworkspace/crates/board/trogonai-board-issues-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/board/trogonai-board-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/board/trogonai-board-threads-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/connections/trogonai-connection-audit-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/connections/trogonai-connection-types-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/connections/trogonai-connections-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/credential/trogonai-credential-broker-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/credential/trogonai-secrets-credentials-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/credential/trogonai-secrets-exchange-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/files/trogonai-files-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/peers/trogonai-peers-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/platform/trogonai-base-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/platform/trogonai-domain-options-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/platform/trogonai-evaluation-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/platform/trogonai-gateway-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/platform/trogonai-identity-proto/src/gen/** linguist-generated=true
@@ -20,10 +26,9 @@ rsworkspace/crates/policy/trogonai-project-memberships-proto/src/gen/** linguist
 rsworkspace/crates/provider/trogonai-model-access-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/scheduler/trogonai-scheduler-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/scheduler/trogonai-t3code-tasks-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/session/trogonai-session-contracts-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/session/trogonai-session-references-proto/src/gen/** linguist-generated=true
 rsworkspace/crates/teams/trogonai-teams-proto/src/gen/** linguist-generated=true
-rsworkspace/crates/platform/trogonai-proto/src/gen/** linguist-generated=true
-rsworkspace/crates/platform/trogonai-proto/src/session_gen/** linguist-generated=true
 rsworkspace/crates/platform/trogon-semconv/src/gen/** linguist-generated=true
 tsworkspace/packages/proto/src/gen/**/*_pb.ts linguist-generated=true whitespace=-blank-at-eof
 rsworkspace/crates/sandbox/trogon-sandbox-substrate-worker/src/proto/substrate.ateapi.v1.rs linguist-generated=true

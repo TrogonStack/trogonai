@@ -22,8 +22,8 @@ use std::future::Future;
 
 use trogon_secret_store::SecretStoreTokenSetGet;
 use trogon_std::time::EpochClock;
-use trogonai_proto::connections::types::v1alpha1::GrantedAuthority;
-use trogonai_proto::secrets::broker::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority;
+use trogonai_credential_broker_proto::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
 
 use crate::broker::ports::{
     CustodyMaterial, CustodyMaterialOutcome, CustodyMaterialRequest, CustodyOperationWriter, KeyPolicy,
@@ -299,7 +299,7 @@ where
     fn refusal(
         &self,
         error: &Self::Error,
-    ) -> Option<trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason> {
+    ) -> Option<trogonai_credential_broker_proto::v1alpha1::AcquisitionFailureReason> {
         match error {
             AdmittedOAuthMaterialError::RefreshOutcomeUnknown => None,
             AdmittedOAuthMaterialError::Material(error) => self.read.refusal(error),
@@ -441,7 +441,7 @@ where
     fn refusal(
         &self,
         error: &Self::Error,
-    ) -> Option<trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason> {
+    ) -> Option<trogonai_credential_broker_proto::v1alpha1::AcquisitionFailureReason> {
         broker_refusal(error)
     }
 
@@ -463,7 +463,7 @@ where
             &self.key_policy,
             &key_request,
             &request,
-            trogonai_proto::secrets::broker::v1alpha1::credential_reply::Credential::AccessCredential(
+            trogonai_credential_broker_proto::v1alpha1::credential_reply::Credential::AccessCredential(
                 tokens.access_token.as_str().as_bytes().to_vec(),
             ),
             tokens.access_expiry,

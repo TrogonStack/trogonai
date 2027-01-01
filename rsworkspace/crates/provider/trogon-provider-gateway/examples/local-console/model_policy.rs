@@ -20,12 +20,12 @@ use trogon_policy_eval::{
     Action, AgentId, Chain, Effective, EnforcementMode, Evaluator, InMemoryPolicyView, ModelCeiling, ModelId, Phase,
     PolicySnapshot, Request, StalenessBudget, Subject,
 };
-use trogonai_policy_proto::model_ceilings::v1alpha1::{
-    ModelCeilingCleared, ModelCeilingPolicy, ModelCeilingSet, ModelMatcher, SetModelCeiling, model_matcher,
-};
-use trogonai_proto::{
+use trogonai_identity_proto::trogonai::{
     agents::agents::v1alpha1 as agents,
     policy::subjects::v1alpha1::{PolicySubject, policy_subject},
+};
+use trogonai_policy_proto::model_ceilings::v1alpha1::{
+    ModelCeilingCleared, ModelCeilingPolicy, ModelCeilingSet, ModelMatcher, SetModelCeiling, model_matcher,
 };
 
 #[derive(Clone)]

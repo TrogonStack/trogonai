@@ -1,14 +1,14 @@
 use std::future::Future;
 use std::time::SystemTime;
 
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptRef, ConnectorReleaseRef, Issuer,
 };
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_exchange_proto::v1alpha1::{
     AccountIdentityReceipt, FingerprintAccountIdentityRequest, ResolveForTrustedUseRequest, SealedAccess,
 };
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
 
 use super::profile::IdentityQuery;
 use trogon_connector_control::authorization_attempts::{AccountIdentity, IdentityError, IdentityProbeRequest};

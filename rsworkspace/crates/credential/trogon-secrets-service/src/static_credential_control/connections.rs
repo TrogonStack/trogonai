@@ -1,10 +1,10 @@
 use std::future::Future;
 
-use trogonai_proto::connections::connections::v1alpha1::AuthorizationRecord;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionId, ConnectionOwner, ConnectorReleaseRef, CredentialBinding, CredentialRoleName, ProjectResourceParent,
 };
-use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
+use trogonai_connections_proto::connections::v1alpha1::AuthorizationRecord;
+use trogonai_credential_broker_proto::v1alpha1::StaticCredentialKind;
 
 use super::{ReviewedStaticRelease, StaticConnectionPortError, StaticReservationKey, UnavailableStaticAuthority};
 
@@ -16,7 +16,7 @@ pub struct ExistingStaticConnection {
     pub role: CredentialRoleName,
     pub release: ReviewedStaticRelease,
     pub owner: ConnectionOwner,
-    pub configuration: trogonai_proto::connections::connections::v1alpha1::CommittedConfiguration,
+    pub configuration: trogonai_connections_proto::connections::v1alpha1::CommittedConfiguration,
     pub authorization: AuthorizationRecord,
 }
 
@@ -39,7 +39,7 @@ pub struct ActivateStaticConnection {
     pub connection_id: ConnectionId,
     pub parent: ProjectResourceParent,
     pub revision: u64,
-    pub configuration: trogonai_proto::connections::connections::v1alpha1::CommittedConfiguration,
+    pub configuration: trogonai_connections_proto::connections::v1alpha1::CommittedConfiguration,
     pub authorization: AuthorizationRecord,
 }
 

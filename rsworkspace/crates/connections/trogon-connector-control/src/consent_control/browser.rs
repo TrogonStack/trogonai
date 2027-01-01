@@ -10,9 +10,9 @@ use async_nats::jetstream::kv;
 use async_trait::async_trait;
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts;
-use trogonai_proto::connections::control::v1alpha1 as control;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts;
+use trogonai_connections_proto::control::v1alpha1 as control;
 
 use crate::admin::{AdminContext, AdminNamespace};
 use crate::authorization_attempts::{

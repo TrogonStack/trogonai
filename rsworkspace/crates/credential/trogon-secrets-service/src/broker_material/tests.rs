@@ -10,21 +10,21 @@ use trogon_secret_store::{
     TokenSetLocator, TokenSetRef, TokenSetStoreError,
 };
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, ConnectionRef, CredentialBinding, CredentialOperationId, CredentialRoleName,
     Digest as TypesDigest, GrantedAuthority, PrincipalId, ProjectResourceParent, ProviderScope, ScopeEvidence,
     access_expiry::Evidence,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
-use trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
+use trogonai_credential_broker_proto::v1alpha1::ReplaceRejectedAccess;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionEvidence, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef, CredentialReply,
     SealedCredentialReply, acquisition_purpose, credential_reply,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialPurpose, RefreshTrigger, TokenBundle};
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialPurpose, RefreshTrigger, TokenBundle};
 
 use crate::broker::ports::{CustodyMaterial, CustodyMaterialRequest, KeyPolicy, KeyPolicyDecision, KeyPolicyRequest};
 use crate::provider_grants::{
@@ -326,7 +326,7 @@ impl FakeRecipients {
 impl RecipientKeySource for FakeRecipients {
     async fn resolve_recipient(
         &self,
-        _acquisition: &trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef,
+        _acquisition: &trogonai_credential_broker_proto::v1alpha1::AcquisitionRef,
         _recipient: &AcquisitionRecipient,
     ) -> Result<RegisteredRecipient, RecipientError> {
         Ok(RegisteredRecipient {

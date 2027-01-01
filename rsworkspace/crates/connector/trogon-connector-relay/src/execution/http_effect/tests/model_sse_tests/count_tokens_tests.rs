@@ -1,5 +1,7 @@
 use super::*;
-use trogonai_proto::connections::types::v1alpha1::{HttpMethod, HttpRequestRestrictions, HttpRequestRule};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    HttpMethod, HttpRequestRestrictions, HttpRequestRule,
+};
 
 const PATH: &str = "/v1/messages/count_tokens";
 const HEADERS: &[(&str, &str)] = &[("accept", "application/json"), ("anthropic-version", "2023-06-01")];

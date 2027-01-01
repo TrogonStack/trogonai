@@ -3,7 +3,7 @@ use trogon_connection_audit::relay_journal::{
     JetStreamRelayJournal, RelayInvocationKey, RelayJournal, RestoreFence, jetstream_journal,
 };
 use trogon_decider_nats::require_protected_history;
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, ConnectionGrantRef};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, ConnectionGrantRef};
 
 use super::{
     AdmissionError, ConnectionCorrelationEvidence, CorrelationProof, InvocationAcknowledgement, InvocationQuery,

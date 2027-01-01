@@ -6,11 +6,11 @@ use buffa_types::google::protobuf::Timestamp;
 use trogon_credential_domain::AuditCorrelationId;
 use trogon_secret_store::{SecretMaterial, SecretStoreTokenSetGet};
 use trogon_std::time::EpochClock;
-use trogonai_proto::connections::types::v1alpha1::AccessExpiry;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AccessExpiry;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquiredAccessMetadata, AcquisitionFailureReason, CredentialReply, acquisition_purpose, credential_reply,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::CredentialPurpose;
+use trogonai_secrets_credentials_proto::v1alpha1::CredentialPurpose;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::broker::ports::{

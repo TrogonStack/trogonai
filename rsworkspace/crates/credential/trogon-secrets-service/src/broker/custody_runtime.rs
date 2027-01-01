@@ -10,10 +10,10 @@ use buffa::MessageField;
 use trogon_decider_runtime::{
     CommandExecution, EventDecodeOutcome, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
 };
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationReceipt, CustodyOperationRef, CustodyRequestFailure, LiveCustodyResult,
 };
-use trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason;
+use trogonai_credential_broker_proto::v1alpha1::AcquisitionFailureReason;
 
 use super::codec::CustodyOperationEventEnvelope;
 use super::custody::{

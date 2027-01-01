@@ -17,8 +17,8 @@ use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secrets_client::{FakeOutcome, FakeSecretsService, ReleaseClient, ReleaseClientConfig, RuntimeService};
 use trogon_std::{SecretString, time::SystemClock};
-use trogonai_proto::agents::agents::v1alpha1::Digest;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
 
 use super::super::PROVIDER_VALIDATION_SUBJECTS;
 use super::*;

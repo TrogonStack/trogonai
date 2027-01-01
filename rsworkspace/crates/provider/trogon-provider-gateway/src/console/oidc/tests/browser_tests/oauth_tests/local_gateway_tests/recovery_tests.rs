@@ -1,7 +1,7 @@
 //! Bind recovery to the exact signed invocation and its verified broker reply.
 //! Never retain the credential or accept a replacement request from the browser.
 use trogon_provider_gateway::llm::telemetry::{Stage, StageSpan};
-use trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess;
+use trogonai_credential_broker_proto::v1alpha1::ReplaceRejectedAccess;
 use uuid::Uuid;
 
 use super::observation_tests::{Observation, Pending};

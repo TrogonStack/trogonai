@@ -35,12 +35,12 @@ use trogon_secrets_service::{
 };
 use trogon_std::SecretString;
 use trogon_std::time::FixedEpochClock;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_gateway_proto::credentials::state_v1::CredentialStateSnapshot;
-use trogonai_proto::connections::types::v1alpha1::AuditCorrelationId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
-use trogonai_proto::secrets::exchange::v1alpha1::resolve_for_release_response::Result as Outcome;
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_secrets_exchange_proto::v1alpha1::release_location::Value;
+use trogonai_secrets_exchange_proto::v1alpha1::resolve_for_release_response::Result as Outcome;
+use trogonai_secrets_exchange_proto::v1alpha1::{
     CredentialAddress, ReleaseLocation, RequesterXkey, ResolveFailureCategory, ResolveForReleaseRequest,
     ResolveForReleaseResponse,
 };

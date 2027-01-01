@@ -6,25 +6,29 @@
 
 use std::time::SystemTime;
 
-use trogonai_policy_proto::connection_permissions::state::v1alpha1::InitializedConnectionPermission;
-use trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionPermissionPolicy;
-use trogonai_proto::connections::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
-use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, DelegatedUse, GrantedUse, ModelInferenceUse};
-use trogonai_proto::connections::catalog::v1alpha1::{ConnectorDefinition, ConnectorReleaseStanding};
-use trogonai_proto::connections::connections::v1alpha1::{
-    AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle,
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::{
+    ConnectionAuditFact, DelegatedUse, GrantedUse, ModelInferenceUse,
 };
-use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
-use trogonai_proto::connections::grants::v1alpha1::{ConnectionGrantLifecycle, ConnectionGrantTerms};
-use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionId, ConnectionOwner, ConnectionRef, ConnectorReleaseRef, CredentialBinding, CredentialRoleName, Digest,
     ProjectResourceParent, ProviderAccount, ProviderAccountClaimId, ProviderAccountFingerprint, ProviderAppRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadPrincipal;
-use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressHost, EgressPermissionPolicy};
-use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
+    EgressHost, EgressPermissionPolicy,
+};
+use trogonai_connections_proto::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
+use trogonai_connections_proto::catalog::v1alpha1::{ConnectorDefinition, ConnectorReleaseStanding};
+use trogonai_connections_proto::connections::v1alpha1::{
+    AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle,
+};
+use trogonai_connections_proto::grants::state::v1alpha1::ConnectionGrant;
+use trogonai_connections_proto::grants::v1alpha1::{ConnectionGrantLifecycle, ConnectionGrantTerms};
+use trogonai_connections_proto::provider_apps::v1alpha1::ProviderAppLifecycle;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadPrincipal;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef;
+use trogonai_policy_proto::connection_permissions::state::v1alpha1::InitializedConnectionPermission;
+use trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionPermissionPolicy;
 use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 /// Why admission could not produce authority.
@@ -47,8 +51,8 @@ pub struct InvocationAcknowledgement {
     pub event_id: String,
     pub stream: String,
     pub sequence: u64,
-    pub invocation_id: trogonai_proto::connections::types::v1alpha1::InvocationId,
-    pub correlation_id: trogonai_proto::connections::types::v1alpha1::AuditCorrelationId,
+    pub invocation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+    pub correlation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
 }
 
 /// Which audit fact was observed for the invocation.
@@ -70,7 +74,9 @@ pub enum InvocationUse {
 }
 
 impl InvocationUse {
-    pub(super) fn grant_ref(&self) -> Option<&trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef> {
+    pub(super) fn grant_ref(
+        &self,
+    ) -> Option<&trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef> {
         match self {
             Self::Session(session) => session.grant_ref.as_option(),
             Self::Workload(workload) => workload.grant_ref.as_option(),
@@ -84,24 +90,25 @@ pub struct InvocationEvidence {
     pub kind: InvocationFactKind,
     pub acknowledgement: InvocationAcknowledgement,
     pub tenant_id: NodeId,
-    pub invocation_id: trogonai_proto::connections::types::v1alpha1::InvocationId,
-    pub correlation_id: trogonai_proto::connections::types::v1alpha1::AuditCorrelationId,
+    pub invocation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+    pub correlation_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
     pub accepted_at: SystemTime,
     pub authorized_use: InvocationUse,
     pub connection_ref: ConnectionRef,
-    pub mode: trogonai_proto::connections::types::v1alpha1::ConnectionUseMode,
+    pub mode: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
     pub authorization_generation: u64,
     pub permit_ref: PolicyRuleRef,
     pub delegation: Option<DelegatedUse>,
-    pub proxy_binding_id: Option<trogonai_proto::connections::types::v1alpha1::ProxyBindingId>,
-    pub mcp_binding_id: Option<trogonai_proto::connections::types::v1alpha1::McpBindingId>,
+    pub proxy_binding_id:
+        Option<trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingId>,
+    pub mcp_binding_id: Option<trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId>,
 }
 
 /// The authenticated executor's current service registration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExecutorRegistration {
     pub tenant_id: NodeId,
-    pub principal_id: trogonai_proto::connections::types::v1alpha1::PrincipalId,
+    pub principal_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
     pub registration_revision: u64,
     pub recovery_fence: u64,
     pub reply_key_sha256: Vec<u8>,
@@ -116,7 +123,7 @@ pub struct ExecutorRegistration {
 /// One ConnectionGrant stream's current state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GrantObservation {
-    pub grant_ref: trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef,
+    pub grant_ref: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
     pub terms: ConnectionGrantTerms,
     pub lifecycle: ConnectionGrantLifecycle,
     pub stream_revision: u64,
@@ -165,7 +172,7 @@ pub struct AuditedInvocation {
 /// One ConnectionGrant stream's present state, read from its owner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectionGrantRecord {
-    pub grant_ref: trogonai_proto::connections::types::v1alpha1::ConnectionGrantRef,
+    pub grant_ref: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
     pub grant: ConnectionGrant,
     pub stream_revision: u64,
 }
@@ -294,5 +301,5 @@ pub(crate) struct ObservedFacts {
 pub(crate) struct DerivedUse {
     pub(crate) role: CredentialRoleName,
     pub(crate) destination: EgressHost,
-    pub(crate) method: trogonai_proto::secrets::broker::v1alpha1::AcquisitionMethod,
+    pub(crate) method: trogonai_credential_broker_proto::v1alpha1::AcquisitionMethod,
 }

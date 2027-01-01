@@ -6,11 +6,13 @@ use std::time::Duration;
 
 use nkeys::XKey;
 use trogon_std::{EpochClock, SecretString};
-use trogonai_proto::connections::catalog::v1alpha1::ScopeOmission;
-use trogonai_proto::connections::types::v1alpha1::{AuthorizationAttemptRef, ConnectorReleaseRef, ProviderAppRef};
-use trogonai_proto::secrets::credentials::v1alpha1::{TokenBundle, TokenEndpointError};
-use trogonai_proto::secrets::exchange::v1alpha1::ExchangeFailureReason;
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuthorizationAttemptRef, ConnectorReleaseRef, ProviderAppRef,
+};
+use trogonai_connections_proto::catalog::v1alpha1::ScopeOmission;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{TokenBundle, TokenEndpointError};
+use trogonai_secrets_exchange_proto::v1alpha1::ExchangeFailureReason;
 
 use crate::broker::admission::UnavailableFacts;
 use crate::capsule::{

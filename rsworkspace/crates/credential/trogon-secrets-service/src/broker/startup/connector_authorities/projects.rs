@@ -11,8 +11,10 @@ use trogon_decider_nats::{
 };
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_identity_types::SubjectPrincipalId;
-use trogonai_proto::connections::types::v1alpha1::{ProjectResourceParent, connection_owner::Owner};
-use trogonai_proto::projects::projects::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ProjectResourceParent, connection_owner::Owner,
+};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::{
     ProjectAccessPreset, ProjectEvent, ProjectId, project_event::Event,
 };
 

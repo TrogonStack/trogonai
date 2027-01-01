@@ -2,8 +2,7 @@ use axum::response::{IntoResponse, Response};
 use trogon_connector_control::authorization_attempts::callback_gateway::CallbackQuery;
 
 use super::{
-    Arc, AuthenticationError, HeaderMap, ProviderConsole, Request, State, StatusCode, finish_callback, header,
-    same_origin, to_bytes,
+    Arc, AuthenticationError, HeaderMap, ProviderConsole, Request, State, StatusCode, finish_callback, header, to_bytes,
 };
 
 fn plain_text(headers: &HeaderMap) -> bool {
@@ -60,7 +59,10 @@ pub(in crate::console) async fn manual_callback(
 ) -> axum::response::Result<Response> {
     let (parts, body) = request.into_parts();
     let neutral = StatusCode::BAD_REQUEST;
-    if !same_origin(&parts.headers, &app.origin) || parts.uri.query().is_some() || !plain_text(&parts.headers) {
+    if !app.auth.admits_origin(&parts.headers, &app.origin)
+        || parts.uri.query().is_some()
+        || !plain_text(&parts.headers)
+    {
         return Err(neutral.into());
     }
     let session = app
