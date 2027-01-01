@@ -37,7 +37,7 @@ use trogon_connector_control::authorization_attempts::{
     AccountIdentity, IdentityError, IdentityProbeRequest, NatsSecretExchangeClient, ProbedIdentity,
     post_exchange_correlation,
 };
-use trogon_nats::test_support::{CoreTestServer, JetStreamTestServer};
+use trogon_nats::test_support::{CoreTestServer, JetStreamTestServer, confirm_subscribed};
 use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
 
 const NOW_SECONDS: i64 = 1_800_000_000;
@@ -1181,7 +1181,7 @@ async fn nats_composition_runs_the_probe_on_the_worker_route_with_pinned_custody
         ))
         .await
         .expect("fingerprint subscription");
-    subscriber.flush().await.expect("flush subscriptions");
+    confirm_subscribed(&subscriber).await.expect("confirm subscriptions");
     let resolve_task = tokio::spawn({
         let subscriber = subscriber.clone();
         async move {
