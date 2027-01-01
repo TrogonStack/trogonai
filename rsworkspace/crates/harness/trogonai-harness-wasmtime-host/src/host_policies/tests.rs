@@ -2,16 +2,20 @@
 mod artifacts;
 
 use super::*;
+use crate::component_roles::hook::MultiplexerGrant;
 use crate::core::trogonstack::trogonai::workspace::{CommandPermission, WorkspaceInfo};
 use crate::{NativeCapabilityOptions, NativeHostPolicy};
-use artifacts::required_component;
+use artifacts::{required_component, required_test_component};
 use host_contracts::HostWithStore as _;
 use host_lifecycle_hooks::HostWithStore as _;
 use host_model_call::HostWithStore as _;
+use serde_json::{Value, json};
 use trogonai_harness_host::model_call_plugin::fixture;
+use trogonai_harness_host::{LineSocket, LineSocketError};
 use trogonai_harness_host_native::contract_approver::ContractApproverComponent;
 use trogonai_harness_host_native::contract_checker::ContractCheckerComponent;
 use trogonai_harness_host_native::model_call_component::ModelCallComponent;
+use trogonai_harness_tooling::herdr::Endpoint;
 use trogonai_harness_types::contract::{CheckReport, PathChange};
 use wasmtime::Store;
 
@@ -124,7 +128,21 @@ async fn the_model_bridge_sends_only_the_outline_and_aborts_on_traps_or_excerpts
                 replaced: true,
                 reply_tool_calls: 0,
             };
-            assert_eq!(Bridge::after_call(accessor, after).await.as_deref(), Some("replaced"));
+            assert_eq!(
+                Bridge::after_call(accessor, after.clone()).await.as_deref(),
+                Some("replaced")
+            );
+            let trapped = model_call::AfterCallInput {
+                call: before(5).call,
+                ..after
+            };
+            assert!(Bridge::after_call(accessor, trapped).await.is_none());
+            accessor.with(|mut access| access.get().model_call = None);
+            assert!(!Bridge::available(accessor).await);
+            assert!(matches!(
+                Bridge::before_call(accessor, before(10)).await,
+                model_call::CallDecision::Abort
+            ));
         })
         .await?;
     Ok(())
@@ -196,6 +214,22 @@ async fn only_the_approved_command_can_fetch_the_pinned_baseline() -> anyhow::Re
         Err(CheckerError::Failed(reason)) if reason.contains("unapproved"))
     );
     assert!(store.data().contract_binding.is_none());
+    store
+        .run_concurrent(async |accessor| {
+            assert!(Bridge::active(accessor).await.is_none());
+            assert!(matches!(
+                Bridge::take_baseline(accessor, contract_out(&contract)).await,
+                Err(contract::CheckerError::Failed(reason)) if reason.contains("no host-bound contract")
+            ));
+        })
+        .await?;
+    let unavailable = ContractApproverComponent::from_bytes(wat::parse_str("(component)")?)?;
+    let mut state = store.into_data().with_contract_approver_component(unavailable);
+    assert!(matches!(
+        state.bind_host_contract(contract).await,
+        Err(CheckerError::Failed(reason)) if reason.contains("did not answer")
+    ));
+    assert!(state.contract_binding.is_none());
     Ok(())
 }
 
@@ -315,19 +349,31 @@ async fn the_lifecycle_bridge_only_dispatches_registered_events() -> anyhow::Res
             invocation: invocation.clone(), model: "local/model".into(), system_prompt: "system".into(), turn_guidance: "guide".into(),
         };
         assert!(Bridge::prepare_request(accessor, 1, request.clone()).await.is_err());
+        let rejected = hook::PrepareRequestInput { turn_guidance: "fail".into(), ..request.clone() };
+        assert!(matches!(Bridge::prepare_request(accessor, 0, rejected).await,
+            Err(hook::HandlerError::Failed(reason)) if reason == "host lifecycle hook failed"));
         assert!(matches!(Bridge::prepare_request(accessor, 0, request).await,
             Ok(hook::PrepareRequestAction::Replace(instructions)) if instructions.system_prompt.as_deref() == Some("system +first")));
         let tool = hook::PreToolUseInput {
             invocation: invocation.clone(), step: 1, call_id: "id".into(), tool: "block".into(), arguments_json: "{}".into(),
         };
+        let rejected = hook::PreToolUseInput { tool: "fail".into(), ..tool.clone() };
+        assert!(matches!(Bridge::pre_tool_use(accessor, 0, rejected).await,
+            Err(hook::HandlerError::Failed(reason)) if reason == "host lifecycle hook failed"));
         assert!(matches!(Bridge::pre_tool_use(accessor, 0, tool).await,
             Ok(hook::PreToolUseAction::Block(reason)) if reason == "reference block"));
         let stop = hook::StopInput {
             invocation: invocation.clone(), step: 1, assistant_text: "continue".into(),
             provider_disposition: hook::Disposition::Completed, can_continue: true,
         };
+        let rejected = hook::StopInput { assistant_text: "fail".into(), ..stop.clone() };
+        assert!(matches!(Bridge::stop(accessor, 0, rejected).await,
+            Err(hook::HandlerError::Failed(reason)) if reason == "host lifecycle hook failed"));
         assert!(matches!(Bridge::stop(accessor, 0, stop).await,
             Ok(hook::StopAction::ContinueOnce(context)) if context == "first context"));
+        let question = hook::AttentionRequiredInput { invocation: invocation.clone(), kind: hook::AttentionKind::Question };
+        assert!(matches!(Bridge::attention_required(accessor, 0, question).await,
+            Err(hook::HandlerError::Failed(reason)) if reason == "host lifecycle hook failed"));
         let attention = hook::AttentionRequiredInput { invocation: invocation.clone(), kind: hook::AttentionKind::Permission };
         assert!(Bridge::attention_required(accessor, 0, attention).await.is_ok());
         let end = hook::PostTurnEndInput {
@@ -336,5 +382,107 @@ async fn the_lifecycle_bridge_only_dispatches_registered_events() -> anyhow::Res
         assert!(matches!(Bridge::post_turn_end(accessor, 0, end).await,
             Err(hook::HandlerError::Failed(reason)) if reason == "host lifecycle hook failed"));
     }).await?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct StatusReports {
+    lines: std::sync::Mutex<Vec<Value>>,
+}
+
+#[async_trait::async_trait]
+impl LineSocket for StatusReports {
+    async fn exchange(&self, path: &std::path::Path, line: &str, _: Duration) -> Result<(), LineSocketError> {
+        assert_eq!(path, std::path::Path::new("/status.sock"));
+        self.lines.lock().unwrap().push(serde_json::from_str(line).unwrap());
+        Ok(())
+    }
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires the built status hook")]
+#[tokio::test]
+async fn a_status_hook_reports_session_and_turn_boundaries_only_with_a_grant() -> anyhow::Result<()> {
+    let engine = crate::engine()?;
+    let path = required_test_component("trogonai-reference-hook-status.wasm");
+    let reports = Arc::new(StatusReports::default());
+    let endpoint = Endpoint::new(None, Some("/status.sock"), Some("w1:p1")).unwrap();
+    let grant = MultiplexerGrant::new(endpoint, Arc::clone(&reports) as Arc<dyn LineSocket>);
+    for selected in [None, Some(grant)] {
+        let granted = selected.is_some();
+        let hook = HookComponent::load(&engine, &path, Default::default(), CancelToken::new(), selected).await?;
+        let state = HostState::denied().with_lifecycle_hooks(HostLifecycleHooks::new(vec![hook])?);
+        let mut store = Store::new(&engine, state);
+        store.run_concurrent(async |accessor| {
+            let registrations = Bridge::registrations(accessor).await;
+            assert_eq!(registrations[0].name, "reference-status");
+            let invocation = |turn| hook::Invocation {
+                scope: hook::Scope {
+                    kind: hook::ScopeKind::Interactive,
+                    workspace_root: "/workspace".into(),
+                    session: Some("held".into()),
+                },
+                turn,
+            };
+            let start = hook::SessionStartInput { invocation: invocation(None), resumable: true };
+            let turn = hook::TurnStartInput { invocation: invocation(Some(7)) };
+            let end = hook::SessionEndInput { invocation: invocation(None) };
+            assert!(Bridge::session_start(accessor, 1, start.clone()).await.is_err());
+            let answers = [
+                Bridge::session_start(accessor, 0, start).await,
+                Bridge::turn_start(accessor, 0, turn).await,
+                Bridge::session_end(accessor, 0, end).await,
+            ];
+            for answer in answers {
+                if granted {
+                    answer.expect("the status observer was granted the recording socket");
+                } else {
+                    assert!(matches!(answer, Err(hook::HandlerError::Failed(reason)) if reason == "host lifecycle hook failed"));
+                }
+            }
+        }).await?;
+        if !granted {
+            assert!(reports.lines.lock().unwrap().is_empty());
+        }
+    }
+    assert_eq!(
+        *reports.lines.lock().unwrap(),
+        [
+            json!({"event":"session-start", "session":"held", "turn":null, "resumable":true}),
+            json!({"event":"turn-start", "session":"held", "turn":7, "resumable":null}),
+            json!({"event":"session-end", "session":"held", "turn":null, "resumable":null}),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_checker_or_workspace_means_no_contract_or_baseline() -> anyhow::Result<()> {
+    let contract = approved_contract()?;
+    let mut state = HostState::denied();
+    assert!(matches!(
+        state.bind_host_contract(contract.clone()).await,
+        Err(CheckerError::Failed(reason)) if reason.contains("no contract checker")
+    ));
+    let mut store = Store::new(&crate::engine()?, state);
+    store
+        .run_concurrent(async |accessor| {
+            let request = contract_out(&contract);
+            assert!(matches!(
+                Bridge::evaluate(accessor, request.clone(), baseline_out(Baseline::default())).await,
+                Err(contract::CheckerError::Failed(reason)) if reason.contains("no contract checker")
+            ));
+            assert!(matches!(
+                Bridge::take_baseline(accessor, request).await,
+                Err(contract::CheckerError::Failed(reason)) if reason.contains("no workspace")
+            ));
+        })
+        .await?;
+    let checker = ContractCheckerComponent::from_bytes(wat::parse_str("(component)")?)?;
+    let mut state = store.into_data().with_contract_checker_component(checker);
+    assert!(matches!(
+        state.bind_host_contract(contract).await,
+        Err(CheckerError::Failed(reason)) if reason.contains("no workspace")
+    ));
+    assert!(state.contract_binding.is_none());
     Ok(())
 }

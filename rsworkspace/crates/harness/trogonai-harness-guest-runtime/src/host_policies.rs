@@ -546,6 +546,9 @@ fn contracts_keep_their_command_boundaries_and_reject_invalid_host_terms() {
     assert_eq!(terms.checks[0].args, ["two words", "--strict"]);
     assert_eq!(terms.checks[0].timeout_millis, 7000);
     assert_eq!(contract_in(contract_out(&contract)).unwrap(), contract);
+    terms.protected[0].clear();
+    assert!(matches!(contract_in(terms), Err(CheckerError::Failed(_))));
+    let mut terms = contract_out(&contract);
     terms.max_attempts = 0;
     assert!(matches!(contract_in(terms), Err(CheckerError::Failed(_))));
     let mut terms = contract_out(&contract);
@@ -594,6 +597,11 @@ fn a_checker_verdict_preserves_outcomes_and_rejects_invalid_check_ids() {
             },
         ),
     ];
+    let unnamed = contract::CheckReport {
+        id: String::new(),
+        outcome: contract::CheckOutcome::Passed,
+    };
+    assert!(verdict(contract::Verdict::Unmet(vec![unnamed])).is_err());
     let mut checks = Vec::new();
     let mut reports = Vec::new();
     for (index, (wire, outcome)) in outcomes.into_iter().enumerate() {
@@ -654,6 +662,14 @@ fn hook_invocations_keep_their_surface_and_require_a_numbered_child() {
     let hook = HostHook::new(2, "observer".into()).unwrap();
     assert_eq!(native_hook::Hook::name(&hook).as_str(), "observer");
     assert!(HostHook::new(1, String::new()).is_err());
+    #[cfg(unix)]
+    {
+        let path = std::path::Path::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&[0xff]));
+        let request = native_hook::Invocation::new(native_hook::Scope::ask(path));
+        assert!(
+            matches!(invocation(request), Err(native_hook::HandlerError::Failed { message }) if message.contains("non-UTF8"))
+        );
+    }
     let child = native_hook::Scope::subagent("root");
     assert!(invocation(native_hook::Invocation::new(child.clone())).is_err());
     let request = native_hook::Invocation::new(child.numbered(7)).in_turn(trogonai_harness_types::TurnId::new(6));
@@ -667,6 +683,46 @@ fn hook_invocations_keep_their_surface_and_require_a_numbered_child() {
     assert!(matches!(
         kind(native_hook::Scope::interactive("root")),
         hook::ScopeKind::Interactive
+    ));
+}
+
+#[test]
+fn lifecycle_observers_can_distinguish_provider_dispositions_from_turn_outcomes() {
+    assert!(matches!(
+        disposition(Disposition::Completed),
+        hook::Disposition::Completed
+    ));
+    assert!(matches!(
+        disposition(Disposition::LengthLimited),
+        hook::Disposition::LengthLimited
+    ));
+    assert!(matches!(
+        disposition(Disposition::Interrupted),
+        hook::Disposition::Interrupted
+    ));
+    assert!(matches!(
+        disposition(Disposition::ProviderFailure),
+        hook::Disposition::ProviderFailure
+    ));
+    assert!(matches!(
+        disposition(Disposition::InvalidCompletion),
+        hook::Disposition::InvalidCompletion
+    ));
+    assert!(matches!(
+        presentation(TurnPresentationOutcome::Completed),
+        hook::TurnPresentationOutcome::Completed
+    ));
+    assert!(matches!(
+        presentation(TurnPresentationOutcome::Failed),
+        hook::TurnPresentationOutcome::Failed
+    ));
+    assert!(matches!(
+        presentation(TurnPresentationOutcome::Paused),
+        hook::TurnPresentationOutcome::Paused
+    ));
+    assert!(matches!(
+        presentation(TurnPresentationOutcome::Interrupted),
+        hook::TurnPresentationOutcome::Interrupted
     ));
 }
 

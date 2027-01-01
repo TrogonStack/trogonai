@@ -505,6 +505,36 @@ fn the_context_bridge_preserves_plan_ids_and_stops_on_invalid_guest_decisions() 
             bridge_context::OverflowDecision::Builtin
         )
     ));
+    let builtin = policy_fixture::context_policy("", "i32.const 0", "i32.const 0");
+    state.policy = Some(super::Arc::new(builtin));
+    assert!(matches!(
+        decisions(&mut state),
+        (
+            bridge_context::FitDecision::Builtin,
+            bridge_context::OverflowDecision::Builtin
+        )
+    ));
+    let oversized = vec![fit.exchanges[0].clone(); MAX_POLICY_EXCHANGES + 1];
+    assert!(matches!(
+        bridge_context::Host::plan_fit(
+            &mut state,
+            bridge_context::FitInput {
+                exchanges: oversized.clone(),
+                ..fit.clone()
+            }
+        ),
+        bridge_context::FitDecision::Refuse
+    ));
+    assert!(matches!(
+        bridge_context::Host::plan_overflow(
+            &mut state,
+            bridge_context::OverflowInput {
+                exchanges: oversized,
+                ..overflow.clone()
+            }
+        ),
+        bridge_context::OverflowDecision::Stop
+    ));
     // The canonical ABI places the plan payload at byte 8 for fit and byte 4 for overflow.
     let plan = policy_fixture::context_policy(
         r#"(data (i32.const 128) "\04\00\00\00") (data (i32.const 160) "prior")"#,
@@ -542,8 +572,21 @@ fn the_context_bridge_preserves_plan_ids_and_stops_on_invalid_guest_decisions() 
             bridge_context::OverflowDecision::DropAll(bridge_context::SummaryAction::None)
         )
     ));
+    let oversized_summary = format!(
+        "(i32.store8 (i32.const 0) (i32.const 2)) (i32.store8 (i32.const 4) (i32.const 2))
+         (i32.store (i32.const 8) (i32.const 16384)) (i32.store (i32.const 12) (i32.const {})) i32.const 0",
+        MAX_POLICY_SUMMARY_BYTES + 1,
+    );
     for (fit_body, overflow_body) in [
         ("unreachable", "unreachable"),
+        (
+            "(i32.store8 (i32.const 0) (i32.const 1)) i32.const 0",
+            "(i32.store8 (i32.const 0) (i32.const 1)) i32.const 0",
+        ),
+        (
+            "(i32.store8 (i32.const 0) (i32.const 3)) (i32.store (i32.const 12) (i32.const 2)) i32.const 0",
+            oversized_summary.as_str(),
+        ),
         (
             "(i32.store8 (i32.const 0) (i32.const 2)) (i64.store (i32.const 8) (i64.const 257)) i32.const 0",
             "(i32.store8 (i32.const 0) (i32.const 3)) (i32.store (i32.const 8) (i32.const 2)) i32.const 0",
