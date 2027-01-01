@@ -8,14 +8,16 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa::Message as _;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_session_plan::ManagedReadyPlanIdentity;
-use trogonai_proto::connections::grants::state::v1alpha1::ConnectionGrant;
-use trogonai_proto::connections::grants::v1alpha1::{
-    ConnectionGrantAudience, ConnectionGrantLifecycle, connection_grant_terms::Holder,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionRef, ConnectionUseMode, HttpTransportProfile, ProxyBinding,
 };
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, policy_subject::Subject};
+use trogonai_connections_proto::grants::state::v1alpha1::ConnectionGrant;
+use trogonai_connections_proto::grants::v1alpha1::{
+    ConnectionGrantAudience, ConnectionGrantLifecycle, connection_grant_terms::Holder,
+};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{
+    PolicyRuleKind, PolicyRuleRef, policy_subject::Subject,
+};
 
 use super::{OAuthRelay, SessionRouteError};
 

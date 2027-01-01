@@ -512,7 +512,8 @@ async fn catch_up_rebuilds_read_model_after_a_multi_event_append() {
         .filter_map(|event| event.decode::<v1::ScheduleEvent>().unwrap().into_decoded())
         .find_map(|event| match event.event {
             Some(ScheduleEventCase::ScheduleOccurrenceScheduled(scheduled)) => Some(
-                trogonai_proto::convert::datetime_from_timestamp(scheduled.occurrence_at.as_option().unwrap()).unwrap(),
+                trogonai_base_proto::convert::datetime_from_timestamp(scheduled.occurrence_at.as_option().unwrap())
+                    .unwrap(),
             ),
             _ => None,
         })

@@ -4,7 +4,7 @@ use buffa::{Message as _, MessageName as _};
 use trogon_proto_preflight::{
     WireLimits, WireLimitsError, WireMessageDescriptor, WirePreflightError, WireSchemaError, WireSchemaPool, preflight,
 };
-use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
+use trogonai_connections_proto::access::v1alpha1::ProxyRequestContext;
 
 use super::error::HttpProofError;
 

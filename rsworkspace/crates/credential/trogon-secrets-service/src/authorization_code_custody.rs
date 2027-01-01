@@ -12,7 +12,7 @@
 //! a replay, a lost response, or a crash after the claim has no send right and
 //! recovers by reading the stage, never by calling the provider again.
 //!
-//! [`ExchangeAuthorizationCode`]: trogonai_proto::secrets::exchange::v1alpha1::ExchangeAuthorizationCodeRequest
+//! [`ExchangeAuthorizationCode`]: trogonai_secrets_exchange_proto::v1alpha1::ExchangeAuthorizationCodeRequest
 
 mod admission;
 mod custody;

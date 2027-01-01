@@ -4,7 +4,7 @@ use buffa::MessageField;
 use chrono::{DateTime, Utc};
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use trogon_decider_runtime::{HeaderName, Headers, StreamPosition};
-use trogonai_proto::scheduler::schedules::v1;
+use trogonai_scheduler_proto::v1;
 
 use super::super::testkit::{
     InMemoryExecution, InMemoryKv, MemoryEventStore, command_id, foreign_stream_event, malformed_stream_event,
@@ -166,10 +166,10 @@ fn occurrence_recorded(id: &str, occurrence_sequence: u64, occurrence_at: &str) 
                 expired: None,
                 schedule_id: schedule_id(id).to_string(),
                 occurrence_sequence: Some(occurrence_sequence),
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
                     &DateTime::parse_from_rfc3339(occurrence_at).unwrap().with_timezone(&Utc),
                 )),
-                recorded_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&recorded_at())),
+                recorded_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&recorded_at())),
             }
             .into(),
         ),
@@ -182,10 +182,10 @@ fn occurrence_scheduled(id: &str, occurrence_at: &str) -> v1::ScheduleEvent {
             v1::ScheduleOccurrenceScheduled {
                 schedule_id: schedule_id(id).to_string(),
                 occurrence_sequence: Some(2),
-                occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(
+                occurrence_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
                     &DateTime::parse_from_rfc3339(occurrence_at).unwrap().with_timezone(&Utc),
                 )),
-                scheduled_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&recorded_at())),
+                scheduled_at: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&recorded_at())),
             }
             .into(),
         ),

@@ -12,8 +12,8 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use trogon_identity_types::SubjectPrincipal;
-use trogonai_proto::rex::v1::ProjectionState as ProjectionStateProto;
-use trogonai_proto::rex::v1::*;
+use trogonai_rex_proto::v1::ProjectionState as ProjectionStateProto;
+use trogonai_rex_proto::v1::*;
 
 use crate::authorizer::{AuthorizationRequest, Authorizer, Decision};
 use crate::constants::{DEFAULT_SCREEN_PAGE_BYTES, MAX_INPUT_BYTES};
@@ -51,7 +51,7 @@ macro_rules! dispatch {
                     let response = invocation.$operation(request).await?;
                     $content_type.encode(&response).map_err(|_| {
                         fault::fault(
-                            trogonai_proto::google::rpc::Code::INTERNAL,
+                            trogonai_base_proto::google::rpc::Code::INTERNAL,
                             "HOST_INTERNAL",
                             "The adapter could not encode the response.",
                             [],
@@ -394,7 +394,7 @@ impl Invocation<'_> {
         // Rex chooses its own undo period. Reject a custom duration before closing the block.
         if request.undoable_for_secs.unwrap_or_default() > 0 {
             return Err(fault::fault(
-                trogonai_proto::google::rpc::Code::UNIMPLEMENTED,
+                trogonai_base_proto::google::rpc::Code::UNIMPLEMENTED,
                 "REX_METHOD_UNSUPPORTED",
                 "Rex cannot honor a custom block undo duration.",
                 [("field", "undoable_for_secs".to_owned())],
@@ -616,7 +616,7 @@ impl Invocation<'_> {
     async fn call_rex(&self, method: &'static str, arguments: impl Serialize) -> Result<Value, ServiceFault> {
         let method = RexMethod::new(method).map_err(|_| {
             fault::fault(
-                trogonai_proto::google::rpc::Code::INTERNAL,
+                trogonai_base_proto::google::rpc::Code::INTERNAL,
                 "HOST_INTERNAL",
                 "The adapter built an invalid Rex method name.",
                 [],
@@ -780,7 +780,7 @@ impl Invocation<'_> {
             && host_id != self.endpoint.config.host_alias.as_str()
         {
             return Err(fault::fault(
-                trogonai_proto::google::rpc::Code::NOT_FOUND,
+                trogonai_base_proto::google::rpc::Code::NOT_FOUND,
                 "HOST_NOT_FOUND",
                 "This adapter does not serve the addressed host.",
                 [],
@@ -813,7 +813,7 @@ fn snapshot_freshness(page: &SnapshotPage) -> ProjectionFreshness {
 fn validate_input(text: &str) -> Result<(), ServiceFault> {
     if text.len() > MAX_INPUT_BYTES {
         return Err(fault::fault(
-            trogonai_proto::google::rpc::Code::RESOURCE_EXHAUSTED,
+            trogonai_base_proto::google::rpc::Code::RESOURCE_EXHAUSTED,
             "REX_LIMIT_REACHED",
             "The input request exceeds the adapter limit.",
             [],

@@ -4,13 +4,13 @@
 //! close (ADR#0119, section 4).
 
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
-use trogonai_proto::agent_vault::v1alpha1;
+use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::VaultState;
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{ItemId, ItemKind, PrincipalId, ProjectId, VariableName, VaultId};
 
-fn vault_event(payload: impl Into<trogonai_proto::agent_vault::AgentVaultEventCase>) -> v1alpha1::AgentVaultEvent {
+fn vault_event(payload: impl Into<trogonai_agent_vault_proto::AgentVaultEventCase>) -> v1alpha1::AgentVaultEvent {
     v1alpha1::AgentVaultEvent {
         event: Some(payload.into()),
     }
@@ -29,7 +29,7 @@ pub struct OpenAgentVault {
 impl OpenAgentVault {
     pub fn new(project_id: ProjectId, owner: PrincipalId) -> Self {
         Self {
-            vault_id: VaultId::for_owner(&project_id, &owner),
+            vault_id: VaultId::derive(&project_id, &owner),
             project_id,
             owner,
         }
@@ -77,6 +77,7 @@ impl Decider for OpenAgentVault {
             vault_id: command.vault_id.to_proto().into(),
             project_id: command.project_id.to_proto().into(),
             owner_principal_id: command.owner.to_proto().into(),
+            identity_version: Some(VaultId::IDENTITY_VERSION.into()),
         })))
     }
 }

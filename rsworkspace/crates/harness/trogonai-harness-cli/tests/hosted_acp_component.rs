@@ -8,6 +8,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[path = "support/agent_binary.rs"]
 mod agent_binary;
@@ -34,7 +35,32 @@ fn command(component: &Path, home: &Path, port: u16) -> Command {
             .to_string(),
         )
         .env("TROGONAI_HOSTED_PROXY_KEY", "secret-proxy-key");
+    // Without it a coverage build writes its profile into the home under test.
+    if let Some(profile) = SystemEnv.var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
     command
+}
+
+#[test]
+fn both_launch_paths_refuse_relative_policy_paths_before_reading_a_turn() {
+    let home = tempfile::tempdir().expect("home");
+    for native in [true, false] {
+        let mut launch = command(Path::new("/hosted.wasm"), home.path(), 9);
+        if native {
+            launch.env_remove("TROGONAI_HOSTED_COMPONENT");
+        }
+        let ended = launch
+            .env("TROGONAI_HOSTED_POLICY_COMPONENT", "relative.wasm")
+            .output()
+            .expect("launch");
+        assert!(!ended.status.success());
+        assert!(ended.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&ended.stderr)
+                .contains("TROGONAI_HOSTED_POLICY_COMPONENT: expected an absolute component path")
+        );
+    }
 }
 
 #[test]

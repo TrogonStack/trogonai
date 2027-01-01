@@ -2,7 +2,7 @@
 
 use buffa::Enumeration as _;
 use thiserror::Error;
-use trogonai_proto::google::rpc::Code;
+use trogonai_base_proto::google::rpc::Code;
 
 use crate::service_error_code_input::ServiceErrorCodeInput;
 

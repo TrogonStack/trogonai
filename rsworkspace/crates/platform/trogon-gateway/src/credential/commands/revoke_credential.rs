@@ -1,7 +1,7 @@
 use trogon_credential_aggregate::proto::{active_credential_ref, decode_message_field, revoked_to_proto};
 use trogon_credential_domain::{CredentialKey, CredentialRef};
 use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, state_v1, v1};
+use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, state_v1, v1};
 
 use super::state::{CredentialDecideError, ensure_recorded_ref};
 

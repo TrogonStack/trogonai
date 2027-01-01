@@ -5,26 +5,26 @@ use buffa_types::google::protobuf::Timestamp;
 use sha2::{Digest as _, Sha256};
 use trogon_credential_domain::AuditCorrelationId;
 use trogon_std::EpochClock;
-use trogonai_proto::connections::connections::v1alpha1::{
-    ApiCredentialAuthentication, Authentication, BasicAuthentication, CommittedConfiguration, ConnectionConfiguration,
-    authentication,
-};
-use trogonai_proto::connections::control::v1alpha1::{
-    ControlAction, ControlFailure, ControlFailureReason, ControlMutation, ControlRequestId, ControlRequestPhase,
-    ControlRequestRecord,
-};
-use trogonai_proto::connections::resources::v1alpha1::ConnectionResourceName;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionId, ConnectionOwner, ConnectionRef, ConnectorReleaseRef, CredentialBinding, CredentialOperationId,
     CredentialRoleName, Digest, ProjectResourceParent, ProviderSubjectKind, ProvisioningRef,
 };
-use trogonai_proto::secrets::broker::material::v1alpha1::{
+use trogonai_connections_proto::connections::v1alpha1::{
+    ApiCredentialAuthentication, Authentication, BasicAuthentication, CommittedConfiguration, ConnectionConfiguration,
+    authentication,
+};
+use trogonai_connections_proto::control::v1alpha1::{
+    ControlAction, ControlFailure, ControlFailureReason, ControlMutation, ControlRequestId, ControlRequestPhase,
+    ControlRequestRecord,
+};
+use trogonai_credential_broker_proto::material::v1alpha1::{
     ProvisionStaticConnectionRequest, ProvisionStaticConnectionResponse, ReplaceStaticCredentialRequest,
     ReplaceStaticCredentialResponse, StaticCandidateReservation, static_candidate_reservation,
     static_credential_submission,
 };
-use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_credential_broker_proto::v1alpha1::StaticCredentialKind;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
 
 use super::reservation::{ReservationProof, candidate_secret_ref};
 use super::{
@@ -442,7 +442,7 @@ struct PreparedRequest {
 }
 
 struct QualifiedAuthorization {
-    authorization: trogonai_proto::connections::connections::v1alpha1::AuthorizationRecord,
+    authorization: trogonai_connections_proto::connections::v1alpha1::AuthorizationRecord,
 }
 
 enum QualificationStep {

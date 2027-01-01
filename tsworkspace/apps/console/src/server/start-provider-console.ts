@@ -36,7 +36,10 @@ async function start() {
   refuseScheduler(process.env);
   const defaultOrigin = 'https://localhost:8443';
   const origin = development ? defaultOrigin : (process.env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin);
-  const { authMode, relayPort, natsAdministrationPort, port, host, proxyCAFile } = consoleListener(origin, process.env);
+  const { authMode, apiTokens, relayPort, natsAdministrationPort, port, host, proxyCAFile } = consoleListener(
+    origin,
+    process.env,
+  );
   if (features.has('nats-administration') && natsAdministrationPort === undefined) {
     throw new RelayStartupError('Set TROGONAI_NATS_ADMINISTRATION_PORT when nats-administration is enabled.');
   }
@@ -50,6 +53,7 @@ async function start() {
     relayPort,
     natsAdministrationPort,
     authMode,
+    apiTokens,
     proxyCAFile,
     boardUpstream: board,
     boardNats,

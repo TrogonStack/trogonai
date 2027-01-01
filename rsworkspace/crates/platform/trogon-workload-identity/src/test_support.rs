@@ -46,6 +46,13 @@ impl TestCa {
         params.not_after = time::OffsetDateTime::now_utc() + time::Duration::try_from(lifetime).expect("CA lifetime");
         Self(CertifiedIssuer::self_signed(params, KeyPair::generate().expect("CA key")).expect("CA"))
     }
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            fallible_new,
+            reason = "it self-signs fixed parameters with a key it just generated, so no caller input can make it fail"
+        )
+    )]
     pub fn new() -> Self {
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);

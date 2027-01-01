@@ -15,10 +15,12 @@ use async_trait::async_trait;
 use tokio::time::Instant;
 use trogon_connector_relay::SignedRelayRequest;
 use trogon_connector_relay::{RelayConfirmationKey, RelayFetch, RelayFetchClient, RelayFetchResponse, RelayTransport};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ConnectionGrantRef, InvocationId, ProxyBindingId,
+};
 use trogonai_harness_contracts::provider::EventStream;
 use trogonai_harness_host::http::ResponseBody;
 use trogonai_harness_types::ProviderCompletion;
-use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, InvocationId, ProxyBindingId};
 
 use super::super::{
     NativeReply, NativeRequest,

@@ -8,28 +8,20 @@ use std::time::{Duration, Instant};
 use trogonai_harness_host::Environment;
 use trogonai_harness_host_native::ProcessEnvironment;
 
-use super::constants::{HOSTED_COMPONENT_VARIABLE, HOSTED_PROCESS_DEFAULT_MS, HOSTED_PROCESS_TIMEOUT};
+use super::constants::{
+    HOSTED_COMPONENT_VARIABLE, HOSTED_POLICY_VARIABLE, HOSTED_PROCESS_DEFAULT_MS, HOSTED_PROCESS_TIMEOUT,
+};
 use crate::hook_component_selection::hosted::HOSTED_VARIABLE;
 use crate::surface::run::write_real_stderr;
 
 /// Run only in the dedicated CLI process. Expiry terminates the entire process with status 124.
 pub fn run() -> ExitCode {
-    let environment = ProcessEnvironment;
-    let millis = if environment.contains(HOSTED_PROCESS_TIMEOUT) {
-        let Some(value) = environment
-            .var(HOSTED_PROCESS_TIMEOUT)
-            .filter(|raw| raw.bytes().all(|byte| byte.is_ascii_digit()))
-            .and_then(|raw| raw.parse::<NonZeroU64>().ok())
-        else {
-            return invalid_timeout();
-        };
-        value.get()
-    } else if environment.contains(HOSTED_COMPONENT_VARIABLE) || environment.contains(HOSTED_VARIABLE) {
-        HOSTED_PROCESS_DEFAULT_MS
-    } else {
-        return super::hosted::run();
+    let timeout = match process_timeout(&ProcessEnvironment) {
+        Ok(Some(timeout)) => timeout,
+        Ok(None) => return super::hosted::run(),
+        Err(()) => return invalid_timeout(),
     };
-    let Some(deadline) = Instant::now().checked_add(Duration::from_millis(millis)) else {
+    let Some(deadline) = Instant::now().checked_add(timeout) else {
         return invalid_timeout();
     };
     let (running, stopped) = mpsc::sync_channel::<()>(0);
@@ -57,9 +49,27 @@ pub fn run() -> ExitCode {
     result
 }
 
+fn process_timeout(environment: &dyn Environment) -> Result<Option<Duration>, ()> {
+    if environment.contains(HOSTED_PROCESS_TIMEOUT) {
+        return environment
+            .var(HOSTED_PROCESS_TIMEOUT)
+            .filter(|raw| raw.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|raw| raw.parse::<NonZeroU64>().ok())
+            .map(|millis| Some(Duration::from_millis(millis.get())))
+            .ok_or(());
+    }
+    let loads_component = [HOSTED_COMPONENT_VARIABLE, HOSTED_VARIABLE, HOSTED_POLICY_VARIABLE]
+        .iter()
+        .any(|name| environment.contains(name));
+    Ok(loads_component.then_some(Duration::from_millis(HOSTED_PROCESS_DEFAULT_MS)))
+}
+
 fn invalid_timeout() -> ExitCode {
     let _ = write_real_stderr(&format!(
         "hosted-acp: {HOSTED_PROCESS_TIMEOUT} must be a positive, representable duration in milliseconds\n"
     ));
     ExitCode::FAILURE
 }
+
+#[cfg(test)]
+mod tests;

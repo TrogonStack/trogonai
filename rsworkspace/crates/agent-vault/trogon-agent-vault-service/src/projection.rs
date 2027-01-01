@@ -17,7 +17,7 @@ use trogon_agent_vault_domain::read_models::{
     VaultUseGrantList, VaultUseTodo,
 };
 use trogon_decider::EventType;
-use trogonai_proto::agent_vault::{
+use trogonai_agent_vault_proto::{
     AgentVaultEventCase, VaultItemEventCase, VaultUseAttemptEventCase, VaultUseGrantEventCase, v1alpha1,
 };
 

@@ -455,7 +455,7 @@ fn connector_receipt_replay_rejects_forged_identity_and_content_mutation() {
     let mut cmd = command(ThreadAction::RecordConnectorDelivery {
         message: "thr_1".into(),
         delivery: ConnectorDelivery {
-            owner: trogonai_proto::board::v1::PrincipalId {
+            owner: trogonai_board_proto::v1::PrincipalId {
                 value: "connector".into(),
             }
             .into(),
@@ -501,7 +501,7 @@ fn delivered_copy_reads_a_recorded_slack_copy_from_any_connector_owner() {
     let mut cmd = command(ThreadAction::RecordConnectorDelivery {
         message: "thr_1".into(),
         delivery: ConnectorDelivery {
-            owner: trogonai_proto::board::v1::PrincipalId {
+            owner: trogonai_board_proto::v1::PrincipalId {
                 value: "connector".into(),
             }
             .into(),
@@ -808,7 +808,7 @@ fn visible_event_hides_where_attachment_bytes_live() {
             file_import_id: "import".into(),
             attempt: 1,
             claim_check: AttachmentClaimCheck(ClaimCheck {
-                storage_ref: trogonai_proto::files::types_v1alpha1::StorageLocator {
+                storage_ref: trogonai_identity_proto::trogonai::files::types::v1alpha1::StorageLocator {
                     value: "secret-object".into(),
                 }
                 .into(),

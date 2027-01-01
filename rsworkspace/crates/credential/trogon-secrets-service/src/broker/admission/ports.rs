@@ -7,14 +7,14 @@
 
 use std::future::Future;
 
-use trogonai_proto::connections::grants::v1alpha1::ConnectionGrantTerms;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, ConnectionOwner, ConnectionRef, ConnectorReleaseRef, InvocationId,
     ProviderAccount, ProviderAccountClaimId, ProviderAppRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::grants::v1alpha1::ConnectionGrantTerms;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef;
 
 use super::facts::{
     AccountClaimObservation, AccountClaimQuery, AdmissionError, AppObservation, AuditedInvocation,
@@ -100,7 +100,7 @@ pub trait ConnectionGrantStateSource: Send + Sync {
 pub trait PermitHistory: Send + Sync {
     fn permit(
         &self,
-        reference: &trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef,
+        reference: &trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
     ) -> impl Future<Output = Result<PermitObservation, AdmissionError>> + Send;
 }
 

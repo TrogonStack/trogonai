@@ -10,7 +10,7 @@ use trogon_peer_nats::{
     PeerRpcApplication, PeerRpcClient, PeerRpcClientError, PeerTenant, serve_peer_rpc,
 };
 use trogon_peer_service::{PeerService, test_support::Fixture};
-use trogonai_proto::peers::v1alpha1 as v1;
+use trogonai_peers_proto::v1alpha1 as v1;
 
 #[tokio::test]
 async fn rpc_backend_heartbeat_updates_only_the_authenticated_attachment_and_preserves_typed_faults() -> TestResult {

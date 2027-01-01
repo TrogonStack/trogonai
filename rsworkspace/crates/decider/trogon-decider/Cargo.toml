@@ -22,6 +22,7 @@ unwrap_used = "deny"
 
 [dependencies]
 thiserror = { workspace = true }
+trogon-decider-codec = { workspace = true }
 
 [dev-dependencies]
 trybuild = "1"

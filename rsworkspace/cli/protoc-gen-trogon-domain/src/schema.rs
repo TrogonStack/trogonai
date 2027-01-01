@@ -12,7 +12,7 @@ use buffa_descriptor::generated::{
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use trogonai_proto::domain_codegen::options::{self, message_options::Model};
+use trogonai_domain_options_proto::options::{self, message_options::Model};
 
 use crate::{
     context::{Aggregate, Output},
@@ -20,7 +20,7 @@ use crate::{
     models::{self, Payload},
 };
 
-fn inputs(request: &CodeGeneratorRequest) -> impl Iterator<Item = &FileDescriptorProto> + Clone {
+pub(super) fn inputs(request: &CodeGeneratorRequest) -> impl Iterator<Item = &FileDescriptorProto> + Clone {
     request
         .proto_file
         .iter()

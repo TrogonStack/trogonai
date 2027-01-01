@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId};
 use trogon_decider_nats::require_protected_history;
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use self::constants::MAX_TENANT_ENTRIES;
 use super::authentication::executable_authentication;
@@ -363,7 +363,7 @@ fn subject(tenant: &TenantAccount, reference: &str) -> Result<String, CustodyInv
 }
 
 fn digest(
-    value: Option<&trogonai_proto::agents::agents::v1alpha1::Digest>,
+    value: Option<&trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest>,
 ) -> Result<Sha256Digest, CustodyInventoryError> {
     Sha256Digest::from_digest(value.ok_or(CustodyInventoryError::Denied)?).map_err(|_| CustodyInventoryError::Denied)
 }

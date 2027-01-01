@@ -17,8 +17,8 @@ use trogon_secrets_client::{
 };
 use trogon_std::SecretString;
 use trogon_std::time::FixedEpochClock;
-use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_exchange_proto::v1alpha1::release_location::Value;
 use v1alpha1::ProviderProtocol as Protocol;
 use v1alpha1::credential_binding_configuration::Authentication;
 use v1alpha1::gateway_authentication::Mode;

@@ -14,7 +14,7 @@ exclude = [
 [workspace.metadata.dylint]
 libraries = [
   { path = "dylints/trogonai_dylint" },
-  { git = "https://github.com/TrogonStack/rusty-monorepo", tag = "trogon_dylint_lints@v0.5.0", pattern = "crates/trogon_dylint_lints" },
+  { git = "https://github.com/TrogonStack/rusty-monorepo", tag = "trogon_dylint_lints@v0.5.1", pattern = "crates/trogon_dylint_lints" },
 ]
 
 [workspace.lints.rust]
@@ -63,6 +63,7 @@ trogon-agent-vault-domain = { path = "crates/agent-vault/trogon-agent-vault-doma
 trogon-agent-vault-service = { path = "crates/agent-vault/trogon-agent-vault-service" }
 trogon-audit = { path = "crates/platform/trogon-audit" }
 trogon-decider = { path = "crates/decider/trogon-decider" }
+trogon-decider-codec = { path = "crates/decider/trogon-decider-codec" }
 trogon-decider-nats = { path = "crates/decider/trogon-decider-nats" }
 trogon-decider-nats-server = { path = "crates/decider/trogon-decider-nats-server" }
 trogon-decider-wit = { path = "crates/decider/trogon-decider-wit" }
@@ -143,7 +144,36 @@ trogon-sandbox-volumes = { path = "crates/sandbox/trogon-sandbox-volumes" }
 trogon-sandbox-windows-fence = { path = "crates/sandbox/trogon-sandbox-windows-fence" }
 trogon-sandbox-ws-gateway = { path = "crates/sandbox/trogon-sandbox-ws-gateway" }
 trogon-std = { path = "crates/platform/trogon-std" }
-trogonai-proto = { path = "crates/platform/trogonai-proto" }
+trogonai-agent-vault-proto = { path = "crates/agent-vault/trogonai-agent-vault-proto" }
+trogonai-base-proto = { path = "crates/platform/trogonai-base-proto" }
+trogonai-board-coordination-proto = { path = "crates/board/trogonai-board-coordination-proto" }
+trogonai-board-issues-proto = { path = "crates/board/trogonai-board-issues-proto" }
+trogonai-board-proto = { path = "crates/board/trogonai-board-proto" }
+trogonai-board-threads-proto = { path = "crates/board/trogonai-board-threads-proto" }
+trogonai-connection-audit-proto = { path = "crates/connections/trogonai-connection-audit-proto" }
+trogonai-connection-types-proto = { path = "crates/connections/trogonai-connection-types-proto" }
+trogonai-connections-proto = { path = "crates/connections/trogonai-connections-proto" }
+trogonai-credential-broker-proto = { path = "crates/credential/trogonai-credential-broker-proto" }
+trogonai-domain-options-proto = { path = "crates/platform/trogonai-domain-options-proto" }
+trogonai-evaluation-proto = { path = "crates/platform/trogonai-evaluation-proto" }
+trogonai-files-proto = { path = "crates/files/trogonai-files-proto" }
+trogonai-gateway-proto = { path = "crates/platform/trogonai-gateway-proto" }
+trogonai-identity-proto = { path = "crates/platform/trogonai-identity-proto" }
+trogonai-key-custody-proto = { path = "crates/platform/trogonai-key-custody-proto" }
+trogonai-model-access-proto = { path = "crates/provider/trogonai-model-access-proto" }
+trogonai-nats-administration-proto = { path = "crates/platform/trogonai-nats-administration-proto" }
+trogonai-peers-proto = { path = "crates/peers/trogonai-peers-proto" }
+trogonai-platform-audit-proto = { path = "crates/platform/trogonai-platform-audit-proto" }
+trogonai-policy-proto = { path = "crates/policy/trogonai-policy-proto" }
+trogonai-project-memberships-proto = { path = "crates/policy/trogonai-project-memberships-proto" }
+trogonai-rex-proto = { path = "crates/platform/trogonai-rex-proto" }
+trogonai-scheduler-proto = { path = "crates/scheduler/trogonai-scheduler-proto" }
+trogonai-secrets-credentials-proto = { path = "crates/credential/trogonai-secrets-credentials-proto" }
+trogonai-secrets-exchange-proto = { path = "crates/credential/trogonai-secrets-exchange-proto" }
+trogonai-session-contracts-proto = { path = "crates/session/trogonai-session-contracts-proto" }
+trogonai-session-references-proto = { path = "crates/session/trogonai-session-references-proto" }
+trogonai-t3code-tasks-proto = { path = "crates/scheduler/trogonai-t3code-tasks-proto" }
+trogonai-teams-proto = { path = "crates/teams/trogonai-teams-proto" }
 trogon-egress-proxy = { path = "crates/platform/trogon-egress-proxy" }
 trogon-workload-identity = { path = "crates/platform/trogon-workload-identity" }
 trogon-workload-registration = { path = "crates/platform/trogon-workload-registration" }

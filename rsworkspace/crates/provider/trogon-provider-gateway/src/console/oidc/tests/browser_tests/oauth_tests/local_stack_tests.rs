@@ -12,8 +12,10 @@ use trogon_connector_control::{
     runtime::KvAdminRequests,
 };
 use trogon_std::env::{ReadEnv as _, SystemEnv};
-use trogonai_proto::connections::control::v1alpha1 as rpc;
-use trogonai_proto::connections::types::v1alpha1::{ProjectResourceParent, connection_owner::Owner};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ProjectResourceParent, connection_owner::Owner,
+};
+use trogonai_connections_proto::control::v1alpha1 as rpc;
 
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -561,7 +563,7 @@ async fn exercise(live: bool) {
             gateway.restart().await;
         }
 
-        let app = router(stack.console(https, gateway.port).await, stack.relay());
+        let app = router(stack.console(https, gateway.port).await, None, stack.relay());
         let (web, serving) = serve(app, https).await;
         assert_eq!(web.prompt(&previous, &id).await.status(), StatusCode::UNAUTHORIZED);
         let owner = web.login(issuer, "owner.example").await;

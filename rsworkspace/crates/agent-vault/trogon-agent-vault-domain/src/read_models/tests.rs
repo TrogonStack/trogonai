@@ -3,7 +3,7 @@ use crate::domain::{ItemKind, UseFailureReason, UseKind};
 use crate::item::{CardStage, ItemLifecycle};
 use crate::test_support::*;
 
-fn items(events: impl IntoIterator<Item = trogonai_proto::agent_vault::v1alpha1::VaultItemEvent>) -> VaultItemList {
+fn items(events: impl IntoIterator<Item = trogonai_agent_vault_proto::v1alpha1::VaultItemEvent>) -> VaultItemList {
     let mut list = VaultItemList::default();
     for event in events {
         list.apply(&event).unwrap();
@@ -99,7 +99,7 @@ fn an_impossible_item_event_is_reported() {
     let mut list = VaultItemList::default();
     assert!(matches!(list.apply(&activated(&item(1))), Err(ReadModelError::Item(_))));
     assert_eq!(
-        list.apply(&trogonai_proto::agent_vault::v1alpha1::VaultItemEvent::default())
+        list.apply(&trogonai_agent_vault_proto::v1alpha1::VaultItemEvent::default())
             .unwrap_err(),
         ReadModelError::MissingId
     );

@@ -10,6 +10,7 @@ import "trogonai/connections/connections/state/v1alpha1/state.proto";
 import "trogonai/connections/grants/state/v1alpha1/state.proto";
 import "trogonai/connections/provider_apps/state/v1alpha1/state.proto";
 import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/connections/types/v1alpha1/connection_resource_name.proto";
 import "trogonai/policy/connection_permissions/state/v1alpha1/state.proto";
 import "trogonai/secrets/credentials/state/v1alpha1/state.proto";
 
@@ -53,7 +54,7 @@ message ConnectionResource {
     message: "resource name and folded state must have the same parent and identity"
     expression: "this.resource.resource_parent == this.state.resource_parent && this.resource.connection_id == this.state.id"
   };
-  ConnectionResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
   trogonai.connections.connections.state.v1alpha1.Connection state = 2 [features.field_presence = LEGACY_REQUIRED];
   uint64 stream_revision = 3 [
     features.field_presence = LEGACY_REQUIRED,

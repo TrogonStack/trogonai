@@ -12,8 +12,8 @@ use buffa::Message as _;
 use support::{Harness, PROJECT, agent, person};
 use tracing_subscriber::fmt::MakeWriter;
 use trogon_agent_vault_service::wire;
-use trogonai_proto::agent_vault::service_v1alpha1 as proto;
-use trogonai_proto::agent_vault::{AgentVaultQueryCase, AgentVaultRequestCase};
+use trogonai_agent_vault_proto::service_v1alpha1 as proto;
+use trogonai_agent_vault_proto::{AgentVaultQueryCase, AgentVaultRequestCase};
 
 const PASSWORD: &str = "pw-canary-7f3a91c2";
 const ENV_VALUE: &str = "env-canary-5be0d4a8";

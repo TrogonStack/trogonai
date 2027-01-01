@@ -22,9 +22,9 @@ use trogon_key_custody::{
     AdmissionView, AuthoritativeRegistrationReader, DefaultKeyRouter, DefaultKeyRoutingError, KeyCustodyProjection,
 };
 use trogon_key_management::{KeyAdmissionView, KeyOperationError, KeyPurpose, KeyRef, KeyUsage, TenantId};
-use trogonai_proto::connections::types::v1alpha1::AuditCorrelationId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use crate::broker_material::TokenSetSealBinding;
 

@@ -6,10 +6,10 @@
 //! reference with the provider's own access.
 
 use sha2::{Digest, Sha256};
-use trogonai_proto::board::threads::v1::{
+use trogonai_board_threads_proto::threads::v1::{
     __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
 };
-use trogonai_proto::files::types_v1alpha1::{
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::{
     __buffa::oneof::provider_file_ref::Kind, DeclaredFile, ProviderFileRef, ProviderLocation,
 };
 

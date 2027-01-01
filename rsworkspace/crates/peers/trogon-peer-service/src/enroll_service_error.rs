@@ -4,7 +4,7 @@ use crate::execution_error::ExecutionError;
 use crate::history_error::HistoryError;
 use trogon_decider_runtime::{CommandError, PrincipalIdError};
 use trogon_peer::{AttachError, EnrollError, EvolveError, PeerValueError};
-use trogonai_proto::peers::{PeerEventPayloadError, v1alpha1};
+use trogonai_peers_proto::{PeerEventPayloadError, v1alpha1};
 
 use crate::EnrollmentField;
 

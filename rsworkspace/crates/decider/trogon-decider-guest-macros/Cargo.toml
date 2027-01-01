@@ -31,5 +31,5 @@ thiserror = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-guest-sdk = { workspace = true }
 trogon-scheduler-domain = { path = "../../scheduler/trogon-scheduler-domain" }
-trogonai-proto = { path = "../../platform/trogonai-proto", default-features = false, features = ["schedules"] }
+trogonai-scheduler-proto = { workspace = true }
 wit-bindgen = { workspace = true }

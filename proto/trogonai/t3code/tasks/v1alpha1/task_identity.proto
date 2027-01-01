@@ -1,0 +1,21 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_identity_version.proto";
+
+// How a task is named (ADR#0529748013). Assigned by the service when the task is
+// created and never changed. The owner is the scope a key is unique in.
+message TaskIdentity {
+  // Names the task in every command, event and subject.
+  string id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.prefix = "tsk_"
+  ];
+  // T3 Code's own name for the task, which id was derived from. A UUIDv5 cannot
+  // be reversed.
+  string key = 2 [features.field_presence = LEGACY_REQUIRED];
+  // The rule that derived id from key.
+  TaskIdentityVersion version = 3 [features.field_presence = LEGACY_REQUIRED];
+}

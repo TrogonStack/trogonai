@@ -10,8 +10,8 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use trogon_nats::DottedNatsToken;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
-use trogonai_proto::secrets::exchange::v1alpha1::{ResolveForTrustedUseResponse, resolve_for_trusted_use_response};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_secrets_exchange_proto::v1alpha1::{ResolveForTrustedUseResponse, resolve_for_trusted_use_response};
 
 use super::{
     MAX_STAGED_PROBE_REQUEST_BYTES, StagedProbeAccessError, StagedProbeAccessService, StagedProbeAuthority,

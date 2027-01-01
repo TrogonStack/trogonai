@@ -14,9 +14,11 @@ buffa = { workspace = true }
 thiserror = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
-trogonai-proto = { workspace = true, features = ["evaluation"] }
+trogonai-evaluation-proto = { workspace = true }
+trogonai-identity-proto = { workspace = true }
 
 [dev-dependencies]
 chrono = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
+trogonai-session-references-proto = { workspace = true }
 uuid = { workspace = true }

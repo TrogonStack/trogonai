@@ -3,8 +3,8 @@ use std::time::{Duration, SystemTime};
 use buffa::Message as _;
 use buffa_types::google::protobuf::Timestamp;
 use grpc_nats_micro::ContentType;
-use trogonai_proto::secrets::exchange::v1alpha1::resolve_for_release_response::Result as Outcome;
-use trogonai_proto::secrets::exchange::v1alpha1::{ResolveFailureCategory, ResolveForReleaseResponse};
+use trogonai_secrets_exchange_proto::v1alpha1::resolve_for_release_response::Result as Outcome;
+use trogonai_secrets_exchange_proto::v1alpha1::{ResolveFailureCategory, ResolveForReleaseResponse};
 
 use super::*;
 use crate::SealedValue;

@@ -20,7 +20,7 @@ use trogon_webhooks::{
     AuthenticationMode, ConfigurationRevision, EndpointId, EndpointRegistration, EndpointStatus, ProjectId,
     TimestampTolerance, WebhookBodySize,
 };
-use trogonai_proto::gateway::credentials::v1;
+use trogonai_gateway_proto::credentials::v1;
 
 use crate::credential::commands::state::CredentialState;
 use crate::credential_runtime_projection::{

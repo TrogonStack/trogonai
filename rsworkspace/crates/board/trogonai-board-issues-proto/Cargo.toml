@@ -1,0 +1,22 @@
+[package]
+name = "trogonai-board-issues-proto"
+version = "0.1.0"
+edition = "2024"
+description = "Generated board issue protobuf types and their event and snapshot codecs"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+trogon-decider-codec = { workspace = true, features = ["persistence", "protobuf"] }
+trogonai-board-proto = { workspace = true }
+
+[dev-dependencies]
+trogon-decider-runtime = { workspace = true }

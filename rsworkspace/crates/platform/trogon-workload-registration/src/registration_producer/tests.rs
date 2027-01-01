@@ -11,7 +11,9 @@ use trogon_audit::{AuditName, AuditWriter, MemorySink, Stamper, WriterConfig, Wr
 use trogon_nats::NatsToken;
 use trogon_nats::test_support::TlsJetStreamCluster;
 use trogon_std::{SystemClock, UuidV7Generator};
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, RegistrationSnapshot, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    RegistrationBinding, RegistrationSnapshot, WorkloadRole,
+};
 
 use crate::{
     ApprovedRegistration, ProducerConfig, ProducerStatus, RegistrationProducer, RegistrationRole, StreamProfile,

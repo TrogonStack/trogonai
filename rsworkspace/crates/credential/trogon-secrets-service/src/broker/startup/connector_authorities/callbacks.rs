@@ -11,11 +11,11 @@ use trogon_key_management::TenantId;
 use trogon_service_config::SecretReference;
 use trogon_std::env::ReadEnv;
 use trogon_std::{ReadFile, SecretString};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     PlatformResourceParent, ProjectResourceParent, ProviderAppId, ProviderAppParent, ProviderAppRef,
     provider_app_parent,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use zeroize::Zeroizing;
 
 use crate::account_identity::history_authority::{

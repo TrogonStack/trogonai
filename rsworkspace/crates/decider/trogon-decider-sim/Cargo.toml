@@ -29,7 +29,7 @@ trogon-decider-guest-sdk = { workspace = true, optional = true }
 trogon-decider-wasm-runtime = { workspace = true }
 trogon-decider-wit = { workspace = true, features = ["host"] }
 trogon-std = { workspace = true }
-trogonai-proto = { path = "../../platform/trogonai-proto", default-features = false, features = ["schedules"] }
+trogonai-scheduler-proto = { workspace = true }
 wasmparser = { workspace = true }
 wasmtime = { workspace = true, features = ["anyhow", "component-model", "runtime", "cranelift"] }
 
@@ -39,6 +39,7 @@ buffa-types = { workspace = true }
 trogon-decider-test = { path = "../../../cli/trogon-decider-test" }
 trogon-decider-wit = { workspace = true, features = ["host"] }
 trogon-scheduler-domain = { path = "../../scheduler/trogon-scheduler-domain" }
+trogonai-base-proto = { workspace = true }
 wat = { workspace = true }
 
 [[test]]

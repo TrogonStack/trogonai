@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use futures::future::BoxFuture;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use uuid::Uuid;
 
 use super::super::callback::{

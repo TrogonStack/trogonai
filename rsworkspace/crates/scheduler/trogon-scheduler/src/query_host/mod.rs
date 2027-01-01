@@ -11,9 +11,9 @@ use trogon_decider_nats_server::{
     TenantPosition,
 };
 use trogon_decider_runtime::CommandPrincipal;
-use trogonai_proto::convert::{DurationConversionError, timestamp_from_datetime};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
-use trogonai_proto::scheduler::schedules::queries_v1::{
+use trogonai_base_proto::convert::{DurationConversionError, timestamp_from_datetime};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_scheduler_proto::queries_v1::{
     GetScheduleRequest, GetScheduleResponse, ListSchedulesRequest, ListSchedulesResponse, ScheduleSummary,
 };
 

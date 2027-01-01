@@ -1,8 +1,10 @@
 exports_files(
     [
         "buf.domain.gen.yaml",
+        "buf.domain-ids.gen.yaml",
         "buf.gen.yaml",
         "buf.session.gen.yaml",
+        "proto-crates.toml",
     ],
     visibility = ["//visibility:public"],
 )

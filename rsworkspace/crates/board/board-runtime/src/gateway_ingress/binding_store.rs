@@ -21,7 +21,7 @@ use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, EventDecodeOutcome,
     FrequencySnapshot, Headers, ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
 };
-use trogonai_proto::board::gateway_ingress::{GatewayIngressEventCase, state_v1, v1};
+use trogonai_board_coordination_proto::gateway_ingress::{GatewayIngressEventCase, state_v1, v1};
 
 use crate::access::{AccessError, Caller};
 use crate::clock::clock_ms;

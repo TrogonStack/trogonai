@@ -10,7 +10,7 @@ use bytes::Bytes;
 use futures::StreamExt as _;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
 
 use crate::failure::FillFailure;
 use crate::worker::TrustedFillWorker;
@@ -98,7 +98,7 @@ async fn answer(nats: &Client, worker: &TrustedFillWorker, message: async_nats::
         Err(_) => {
             let failure = FillFailure::InvalidRequest("undecodable payload".to_owned());
             proto::TrustedFillReply {
-                outcome: Some(trogonai_proto::agent_vault::TrustedFillReplyCase::Failed(Box::new(
+                outcome: Some(trogonai_agent_vault_proto::TrustedFillReplyCase::Failed(Box::new(
                     proto::TrustedFillFailed {
                         reason: failure.reason().to_proto(),
                     },

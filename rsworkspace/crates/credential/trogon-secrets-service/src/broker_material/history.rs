@@ -11,9 +11,9 @@ use std::future::Future;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use trogon_decider_runtime::{StreamAppend, StreamRead};
-use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
 
 use crate::broker_credential_history::{CredentialHistoryStore, CredentialHistoryStoreError};
 

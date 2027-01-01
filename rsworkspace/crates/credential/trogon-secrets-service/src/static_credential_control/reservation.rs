@@ -13,11 +13,11 @@ use trogon_decider_nats::{
 };
 use trogon_decider_runtime::{StreamAppend, StreamPosition, StreamRead};
 
-use trogonai_proto::connections::control::v1alpha1::ControlRequestRecord;
-use trogonai_proto::connections::types::v1alpha1::PrincipalId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::material::v1alpha1::StaticCandidateReservation;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId;
+use trogonai_connections_proto::control::v1alpha1::ControlRequestRecord;
+use trogonai_credential_broker_proto::material::v1alpha1::StaticCandidateReservation;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
 
 use super::{PrivateMaterialCommitment, StaticAction};
 

@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use trogonai_proto::secrets::broker::v1alpha1::AcquireCredentialRequest;
+use trogonai_credential_broker_proto::v1alpha1::AcquireCredentialRequest;
 
 use crate::acquisition::{AcquisitionOutcome, BrokerAcquisitionClient};
 

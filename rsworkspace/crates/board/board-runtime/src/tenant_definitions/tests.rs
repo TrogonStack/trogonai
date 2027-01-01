@@ -5,7 +5,7 @@ use board_domain::board::{AccessContext, Principal};
 use board_domain::tenant_definitions::DefinitionKind;
 use buffa::Message;
 use trogon_decider_runtime::{SnapshotPayloadEncode, SnapshotType, StreamPosition, snapshot::EncodedSnapshot};
-use trogonai_proto::tenants::state_v1;
+use trogonai_board_coordination_proto::tenants::state_v1;
 
 const PROBLEM_ID: &str = "def_00000000000000000000000001";
 

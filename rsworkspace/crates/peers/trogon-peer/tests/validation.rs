@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use buffa::MessageField;
+use buffa::{EnumValue, MessageField};
 use buffa_types::google::protobuf::Timestamp;
 use chrono::{DateTime, TimeZone, Utc};
 use trogon_decider::testing::TestCase;
@@ -9,8 +9,8 @@ use trogon_peer::{
     CallerId, CollaborationRef, ConnectorId, Enroll, EnrollError, EnrollmentIdentity, EvolveError, InstallationId,
     NativeSessionId, PeerDisplayName, PeerValueError, TenantId, TrustedPeerOwner,
 };
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
 
 fn identity(tenant: &str, caller: &str, installation: &str, session: &str) -> EnrollmentIdentity {
     EnrollmentIdentity::new(
@@ -33,6 +33,7 @@ fn enrollment() -> proto::PeerEnrollment {
         enrolled_at: MessageField::some(timestamp_from_datetime(
             &Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap(),
         )),
+        identity_version: Some(proto::PeerIdentityVersion::PEER_IDENTITY_VERSION_V1.into()),
     }
 }
 
@@ -637,4 +638,24 @@ fn enrollment_rejects_time_before_the_protobuf_epoch_range_even_if_lease_fits() 
         .given_no_history()
         .when(command(now))
         .then_error(EnrollError::LeaseDeadlineOverflow);
+}
+
+#[test]
+fn enrollment_replay_reads_an_absent_identity_version_as_v1_and_refuses_unknown_ones() {
+    let recorded = |identity_version| {
+        evolve(
+            initial_state(),
+            &enrolled(proto::PeerEnrollment {
+                identity_version,
+                ..enrollment()
+            }),
+        )
+    };
+    assert!(recorded(None).is_ok());
+    for unknown in [
+        proto::PeerIdentityVersion::PEER_IDENTITY_VERSION_UNSPECIFIED.into(),
+        EnumValue::from(99),
+    ] {
+        assert_eq!(recorded(Some(unknown)), Err(EvolveError::UnknownIdentityVersion));
+    }
 }

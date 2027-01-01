@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use buffa::Message;
 use trogon_workload_identity::constants::{MAX_BINDINGS, MAX_REGISTRATION_LIFETIME, MAX_ROOTS};
-use trogonai_proto::platform::workload_identity::v1alpha1::RegistrationSnapshot;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::RegistrationSnapshot;
 
 use crate::registration_timestamp::RegistrationTimestamp;
 use crate::scoped_registration_binding::ScopedRegistrationBinding;

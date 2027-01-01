@@ -7,9 +7,10 @@ session cookie. Board verifies the token and checks project permissions
 on each request.
 
 The Console chart installs the web server and its relay from one image.
-Deploy Board, NATS and your identity provider separately. The chart requires
-an authenticating proxy for hosted sign-in. If your organization runs one,
-follow [Use a trusted proxy](#use-a-trusted-proxy) before upgrading.
+Deploy Board, NATS and your identity provider separately. Hosted sign-in
+goes through an authenticating proxy or directly to your identity provider.
+The values below use a proxy. If your organization runs one, follow
+[Use a trusted proxy](#use-a-trusted-proxy) before upgrading.
 
 ## Prepare Board and the OIDC client
 
@@ -67,7 +68,9 @@ relay:
   For mutual TLS instead, omit the credentials Secret and set
   `natsTLS.existingSecret` to a Secret with `ca.crt`, `tls.crt` and `tls.key`.
 - `relay.oidc.proxyAudience` is the audience the authenticating proxy places in
-  the forwarded token. The chart no longer accepts `clientId` here.
+  the forwarded token. For direct sign-in without a proxy, set
+  `relay.oidc.clientId` to the public client ID instead. The chart accepts
+  exactly one of the two.
 - `console.board.upstreamUrl` enables Board alongside Provider settings.
   Hosted sign-in leaves the sandbox terminal off. It never grants
   a shared sandbox key to everyone who can sign in.
@@ -143,9 +146,9 @@ release. The existing claim retains the run history.
 
 The relay verifies the forwarded token's signature, issuer, audience, subject
 and expiry. Apply group, authentication-method and verified-email restrictions
-at the authenticating proxy. The Console values no longer accept
-`requiredClaims`, `requiredClaim`, `requireVerifiedEmail` or `clientId` under
-`relay.oidc`.
+at the authenticating proxy. With `proxyAudience`, the chart refuses
+`requiredClaims`, `requiredClaim` and `requireVerifiedEmail` under
+`relay.oidc`. They check the ID token of a direct sign-in.
 
 ### Example with Keycloak
 
@@ -163,6 +166,55 @@ relay:
     issuer: https://identity.example.com/realms/trogonai
     proxyAudience: console
 ```
+
+### Optionally accept API tokens
+
+A Console with direct sign-in can also serve scripts and other API clients that
+send their own bearer token. Set `relay.oidc.apiAudience` beside
+`relay.oidc.clientId`. It is off by default and does not work with
+`proxyAudience`.
+
+If your values set `proxyAudience`, switch to direct sign-in first. Replace
+`relay.oidc.proxyAudience` with `relay.oidc.clientId`, remove
+`console.tls.proxyCASecret` and `console.board.terminalUpstreamUrl`, and route
+the public hostname to the Console instead of the proxy.
+
+```yaml
+relay:
+  oidc:
+    issuer: https://identity.example.com
+    clientId: console
+    apiAudience: console-api
+```
+
+1. Configure the issuer to add this audience to access tokens for your API
+   clients, and only to those. It must differ from the client ID. The token must
+   name a person.
+1. Make Board accept the audience. Board verifies every token itself. As the
+   primary `board.oidc.audience` it works for any client. In
+   `board.oidc.acceptedAudiences`, Board also requires an `azp` equal to the
+   audience. If you move the Console client ID to `acceptedAudiences`, check
+   that its ID tokens carry `azp`. `apiAudience` does not limit Board calls: a
+   browser ID token sent as a bearer token works there when Board accepts the
+   Console client ID, with the same permissions as its holder has in the browser.
+1. Remove `requiredClaims`, `requiredClaim` and `requireVerifiedEmail`. They
+   check the ID token, so an API token would bypass them. Restrict access at the
+   issuer instead.
+
+```sh
+curl https://console.example.com/trogonai.board.v1alpha1.BoardService/ListBoards \
+  --header "Authorization: Bearer ${CONSOLE_API_TOKEN}" \
+  --header 'Content-Type: application/json' \
+  --header 'Connect-Protocol-Version: 1' \
+  --data '{}'
+```
+
+Each request acts for one person. A request with an `Authorization` header acts
+for the token's holder, even if it also carries a session cookie. An invalid
+token gets `401` and never falls back to the cookie. API clients do not send
+`Origin` or `TrogonAI-Session`. Tokens reach Provider settings and Board calls.
+Sign-in, pages, Workflows and NATS Administration still require the browser
+session.
 
 ### Optionally route Board RPCs over NATS
 

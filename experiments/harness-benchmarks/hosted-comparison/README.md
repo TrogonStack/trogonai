@@ -54,22 +54,40 @@ assigns a price or simulates cached tokens.
 
 ## Measure real usage
 
-Use an authorized local Chat Completions proxy that accepts streaming requests
-at `/v1/chat/completions`. Supply its credential through `BENCHMARK_PROXY_KEY`.
-Only the driver forwards it. Add `--live-port PORT --model MODEL` to run
-the four text cases against that proxy. Each condition makes four requests per
-client per round. Live trials vary an equal-length sample label at the start of each
-long prompt by condition, client and round. Each row records the label as
-`workload_seed`. This avoids sharing long prefixes. The short trimmed prompt
-is identical. Use isolated, equivalent cache namespaces
-when the provider shares caches between clients. Account for warm-up and
-cross-client cache hits before interpreting differences.
+Use an authorized loopback Chat Completions proxy that streams replies at
+`/v1/chat/completions`. Set `BENCHMARK_PROXY_KEY` in the driver's environment.
+The driver keeps the key out of each child process. Use the provider's model
+identifier and its prices in USD per million input, cached input and output
+tokens.
 
-Pass `--prices INPUT CACHED OUTPUT` as USD per million tokens from the rate
-card for that model. The driver uses the provider's prompt, cached and
-completion counts. Missing usage or cache evidence leaves the aggregate price
-unknown. Cost per successful turn includes charges from failed attempts when
-all requests report usage. It is an estimate at the supplied rates.
+Every live run requires `--max-live-requests`. The driver rejects the whole
+schedule before launch if it exceeds the cap. Multiply four text cases by
+the number of launchers, clients and rounds. This example permits 36 requests
+across native ACP, Pi and embedded WASM. Check the dollar budget separately.
+
+```sh
+python3 experiments/harness-benchmarks/hosted-comparison/compare.py \
+  "$AGENT" --pi-root "$PI_ROOT" --embedded \
+  --live-port "$PORT" --model "$MODEL" --timeout 60 \
+  --rounds 3 --concurrency 1 --max-live-requests 36 --require-usage \
+  --prices "$INPUT_RATE" "$CACHED_RATE" "$OUTPUT_RATE"
+```
+
+The driver checks each request against the expected model, messages, streaming
+settings and output limit. It forwards at most one request per trial. The
+launch order rotates each round. Match trials on round, client, case and
+`workload_sha256`. The hash normalizes the launch slot in the sample label.
+`request_sha256` identifies the exact bytes sent to the proxy. The long
+prompts use fixed-width labels to separate caches. The short trimmed prompt
+is identical across clients. Use isolated cache namespaces when the provider
+shares caches, and account for warm-up before interpreting cache reads.
+
+A stream must identify the selected model. A missing or conflicting model
+leaves the price unknown. The driver includes reported charges for failed
+attempts when it calculates cost per success. `known_subtotal_usd` sums only
+the available prices. Missing or ambiguous usage leaves the total unknown.
+With `--require-usage`, incomplete price or cache data fails the run. Check
+`failures`, `timeouts` and `duplicate_attempts` alongside latency.
 
 ## Verify the Linux worker
 
@@ -93,22 +111,49 @@ The container verifies a release in isolation. Deployment validation also
 requires the actual worker image, network policy, approved model route and
 supervisor. Never treat emulated Linux timings as production measurements.
 
+## Check the isolated container
+
+Use `--preflight` separately from benchmark options. It needs a local
+`node:26-slim` image for the target architecture, or a `WORKER_IMAGE` with
+Node at `/usr/local/bin/node`. It opens a temporary loopback listener and
+checks for a kernel network-unreachable result under `--network none`.
+It reads the mounted artifacts without starting the agent or calling a model.
+
+```sh
+./linux-worker "$AGENT" embedded --preflight
+./linux-worker "$AGENT" "$GUEST" --preflight
+```
+
+By default the launcher computes SHA-256 digests on the host to verify that
+the container sees the same files. Supply the expected digests from a trusted
+release manifest to verify the artifacts independently. The digest variables
+below override the host values. To require the Docker test locally, run
+`TROGONAI_HOSTED_DOCKER_TEST=1 node --test test_preflight.mjs`.
+
 ## Check an existing worker
 
-Run the preflight under the same account, filesystem and environment as the
-worker. The command sends the probe source to Node on standard input.
+Run the probe with the worker account, filesystem and environment. Set
+`TROGONAI_HOSTED_EXPECTED_AGENT_SHA256` to the lowercase SHA-256 digest of
+the executable from the release manifest. If `TROGONAI_HOSTED_COMPONENT`
+selects an external guest, use an absolute path and set
+`TROGONAI_HOSTED_EXPECTED_COMPONENT_SHA256` to the guest digest. Leave that
+digest unset for the embedded guest and native execution.
 
 ```sh
 node --input-type=module < worker-preflight.mjs
 ```
 
-Check each replica. A nonzero status means a prerequisite failed. Compare
-`agent_sha256` with the digest of the intended release binary. The probe
-checks for Linux, a non-root account, an executable on PATH, a single
-loopback model route, the presence of the proxy key and a reachable TCP
-listener. An explicitly selected external guest must be a readable file.
-The probe sends no HTTP request or credential. A successful TCP handshake
-does not verify model access, guest compatibility or the network policy.
+Check each replica. The probe requires Linux, a non-root account, matching
+artifacts, one loopback model route, a proxy key and a reachable listener.
+It sends no HTTP request or credential. A nonzero exit status signals a
+failed prerequisite. Inspect `failures` for individual reasons.
+
+By default `checks.egress_denied` is null. In an isolated environment set
+`TROGONAI_HOSTED_VERIFY_EGRESS=1` to attempt a TCP connection to the reserved
+documentation address `192.0.2.1:443`. Only `ENETUNREACH` passes. A timeout
+or refusal is inconclusive and fails the check. This result only covers
+that destination. A successful preflight leaves model access, guest
+execution and the full network policy to be tested separately.
 
 Use a disposable replica with the same image, service account, network
 policy, resource limits and supervisor before sending a trial. Check the
@@ -167,4 +212,6 @@ repeated starts and concurrency, not the lifetime of a resident process.
   lacks cost or cache data. The isolated runner accepts no live proxy.
 
 Run `python3 -B -m unittest` and `node --test test_preflight.mjs` here to
-check accounting and the preflight without a provider.
+check accounting and the preflight without a provider. Set `COMPARE_AGENT`
+to a launcher with the embedded guest and `COMPARE_PI_ROOT` to the Pi
+installation to include the binary tests against the local fixture server.

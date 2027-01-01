@@ -1,5 +1,5 @@
 use crate::rpc_operation::PeerRpcOperation;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 pub trait PeerRpcBackend:
     PeerRpcOperation<proto::EnrollRequest, Response = proto::EnrollResponse>

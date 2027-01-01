@@ -6,7 +6,7 @@
 use buffa::{EnumValue, MessageField};
 use serde::Deserialize;
 use serde_json::Value;
-use trogonai_proto::rex::v1::{
+use trogonai_rex_proto::v1::{
     BlockPlacement, BlockSummary, LayoutState, SessionView, SplitDirection, SplitView, WindowView, layout_state,
 };
 
@@ -100,7 +100,7 @@ fn window_view(value: &Value, session_id: &str, host_id: &str) -> Option<WindowV
                                 .collect()
                         })
                         .unwrap_or_default();
-                    Some(trogonai_proto::rex::v1::LayerView {
+                    Some(trogonai_rex_proto::v1::LayerView {
                         layer_id: Some(layer_id),
                         kind: string(layer, "kind"),
                         bounds: f64_values(layer, "bounds"),

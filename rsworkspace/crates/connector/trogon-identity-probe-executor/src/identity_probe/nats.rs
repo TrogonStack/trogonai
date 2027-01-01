@@ -15,7 +15,7 @@ use grpc_nats_micro::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use trogon_nats::{ConnectError, DottedNatsToken, NatsConfig, NatsToken, connect_with_inbox_prefix};
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use super::ports::{IdentityCustody, StagedAccessResolver};
 use trogon_connector_control::authorization_attempts::{CustodyRouteError, IdentityError};

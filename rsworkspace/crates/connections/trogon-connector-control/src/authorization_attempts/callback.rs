@@ -9,17 +9,17 @@
 
 use attempts_v1::ProviderOauthError as Error;
 use exchange_v1::__buffa::oneof::exchange_authorization_code_response::Result as ExchangeResult;
-use trogonai_proto::secrets::credentials::v1alpha1::TokenEndpointError as TokenError;
+use trogonai_secrets_credentials_proto::v1alpha1::TokenEndpointError as TokenError;
 
 use std::sync::Arc;
 
 use trogon_decider::DecisionError;
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use super::decider::{AttemptTransition, AuthorizationAttemptCommandError};
 use super::store::{AttemptStore, AuthorizationAttemptStoreError};
@@ -990,7 +990,7 @@ fn normalize_provider_error(raw: &str) -> attempts_v1::ProviderOauthError {
 }
 
 fn map_token_endpoint_error(
-    error: Option<trogonai_proto::secrets::credentials::v1alpha1::TokenEndpointError>,
+    error: Option<trogonai_secrets_credentials_proto::v1alpha1::TokenEndpointError>,
 ) -> attempts_v1::ProviderOauthError {
     match error.unwrap_or(TokenError::Other) {
         TokenError::InvalidRequest => attempts_v1::ProviderOauthError::InvalidRequest,

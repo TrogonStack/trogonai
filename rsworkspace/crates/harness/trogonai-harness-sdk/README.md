@@ -265,6 +265,53 @@ are refused.
 without taking the runtime's mutable state lock. Calling `cancel()` releases
 a live permission wait and prevents a late answer from authorizing the tool.
 
+## Opt-in policy services and capability grants
+
+Default profiles stay read-only and opt out of hooks, model-call plugins, task
+contracts, project context providers, and web search. Attach any of these
+explicitly on `HostProfile` (or on `trogonai_native::LocalHost` before calling
+`profile()`):
+
+- **Lifecycle hooks (`trogonai::hooks`):** Build a `HookRuntime`, register
+  handlers, freeze it into a `HookRuntimeView`, and pass it to
+  `with_lifecycle_hooks`. Direct SDK turns run `TurnStart`, `PrepareRequest`,
+  `PreToolUse`, `Stop`, and `PostTurnEnd`. `PreToolUse` fails closed on handler
+  errors and runs before workspace and permission checks, so rewritten
+  arguments remain subject to host authority. For a native `status-hook` WASM
+  component, load it explicitly via `trogonai_native::LocalHooks` (with
+  `None` for no multiplexer grant).
+- **Per-model-call policy (`trogonai::model_call`):** Pass an
+  `Arc<dyn ModelCallHook>` to `with_model_call_hook` or a bounded
+  `ModelCallPlugin` to `with_model_call_plugin`. `ModelCallPlugin::new`
+  withholds conversation excerpts unless you opt in with `.with_excerpts()`.
+  A `before_call` error or invalid append aborts dispatch to the provider.
+  An `after_call` error or invalid notice suppresses only the plugin notice.
+  The turn continues. For a native
+  `model-call-plugin` WASM component, load it via
+  `trogonai_native::LocalModelCall::load_component_file` or
+  `load_component_bytes` and wrap it with `LocalModelCall::plugin`.
+  Cross-turn adopted-transcript persistence is inactive in SDK sessions because
+  the SDK uses `WasmSessionBackend` without a writable native `SessionLog`.
+- **Task contracts and checkers (`trogonai::contract`):** Attach a checker via
+  `with_contract_checker` or `with_contract_checker_opener` alongside a
+  `TaskContract` via `with_task_contract`. Building a `System` with a
+  `TaskContract` and no checker fails closed with
+  `Error::MissingConfiguration("contract_checker")`; an opener returning `None`
+  or a failing baseline check fails closed before calling the provider.
+  Canonical `System::reopen` with an active `TaskContract` fails closed with
+  `Error::NotImplemented` because `WasmSessionBackend` does not persist or
+  restore `TaskContractRecord` across process reopen. For a native
+  `contract-checker` WASM component, load it via
+  `trogonai_native::LocalContractChecker` (passing no extra environment
+  variables by default).
+- **Project context (`trogonai::context`):** Pass an
+  `Arc<dyn ContextProvider>` to `with_context_provider`. Default profiles keep
+  `EmptyContextProvider` and never probe disk instruction files.
+- **Host web search (`trogonai::search`):** Pass an
+  `Arc<dyn SearchProvider>` to `with_search_provider` to admit `web_search`
+  under the profile's permission mode and rules. Default profiles omit
+  `web_search` and refuse forced calls.
+
 ## Ownership and limits
 
 One session admits one active run. Dropping an active run cancels and releases

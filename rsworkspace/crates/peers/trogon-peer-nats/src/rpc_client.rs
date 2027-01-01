@@ -1,6 +1,6 @@
 use crate::{peer_method::PeerMethod, peer_requester::PeerRequester, rpc_client_error::PeerRpcClientError};
 use grpc_nats_micro::ContentType;
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 #[derive(Clone)]
 pub struct PeerRpcClient {
     requester: PeerRequester,

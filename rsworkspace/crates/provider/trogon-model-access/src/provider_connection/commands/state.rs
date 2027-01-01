@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use buffa::EnumValue;
 use trogon_decider::{Evolve, StateSnapshot};
-use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
+use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::domain::{CredentialBindingId, ProviderConnectionId, ProviderValidationId};
 use super::validation::{ProviderConnectionValidationError, validate_registration, validate_state};

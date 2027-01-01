@@ -4,7 +4,7 @@ import json
 from llbc import Crate, IDENTIFIER, NONE, PROTO, Value, some
 
 COMMANDS = "trogon_scheduler_domain::commands"
-CODEC = "trogonai_proto::scheduler::schedules::codec"
+CODEC = "trogonai_scheduler_proto::codec"
 STATES = {
     "Missing": "STATE_VALUE_MISSING", "Enabled": "STATE_VALUE_PRESENT_ENABLED",
     "Disabled": "STATE_VALUE_PRESENT_DISABLED", "Deleted": "STATE_VALUE_DELETED",

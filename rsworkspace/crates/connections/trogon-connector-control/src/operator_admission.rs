@@ -25,8 +25,8 @@ use buffa::Enumeration as _;
 use grpc_nats_micro::{RequestMetadata, ServiceFault};
 use trogon_identity_types::{PrincipalId, PrincipalKind, SubjectPrincipal, SubjectPrincipalError};
 use trogon_nats::{DottedNatsToken, NatsToken, SubjectTokenViolationError};
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::google::rpc::{Code, Status};
+use trogonai_base_proto::google::rpc::{Code, Status};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 
 use crate::admin::{AdminAction, AdminAuthorizer, AdminContext, AdminError, AdminNamespace, AdminParent};
 use crate::authorization_attempts::{ConsentAction, ConsentContext, ConsentError};

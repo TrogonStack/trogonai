@@ -23,8 +23,8 @@ use rex_nats::subjects::{AdapterMethod, BlockKey, HostAlias, SessionKey, Subject
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::test_support::{CoreTestServer, confirm_subscribed};
 use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
-use trogonai_proto::google::rpc::{Code, ErrorInfo};
-use trogonai_proto::rex::v1::*;
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo};
+use trogonai_rex_proto::v1::*;
 
 const SESSION_KEY: &str = "8f4c6d4e-2d0f-4b0d-9a1b-6e4df3ef6d01";
 const WINDOW_KEY: &str = "3173db30-c5f2-4c89-b344-d9a4fd7db621";
@@ -520,7 +520,7 @@ async fn every_rpc_routes_on_its_declared_subject_form() {
             direction: Some(SplitDirection::Horizontal.into()),
             side: Some(SplitSide::After.into()),
             layout: buffa::MessageField::some(LayoutNode {
-                node: Some(trogonai_proto::rex::v1::__buffa::oneof::layout_node::Node::Block(
+                node: Some(trogonai_rex_proto::v1::__buffa::oneof::layout_node::Node::Block(
                     Box::new(BlockSpec {
                         flavor: Some("com.superlogical.terminal.shell".to_owned()),
                         ..BlockSpec::default()
@@ -622,7 +622,7 @@ async fn every_rpc_routes_on_its_declared_subject_form() {
             block_id: Some(BLOCK_ID.to_owned()),
             keys: vec![
                 KeyStroke {
-                    key: Some(trogonai_proto::rex::v1::key_stroke::Key::Character("c".to_owned())),
+                    key: Some(trogonai_rex_proto::v1::key_stroke::Key::Character("c".to_owned())),
                     mods: Modifiers {
                         ctrl: Some(true),
                         ..Modifiers::default()
@@ -631,7 +631,7 @@ async fn every_rpc_routes_on_its_declared_subject_form() {
                     action: Some(KeyAction::PRESS.into()),
                 },
                 KeyStroke {
-                    key: Some(trogonai_proto::rex::v1::key_stroke::Key::Named(
+                    key: Some(trogonai_rex_proto::v1::key_stroke::Key::Named(
                         NamedKey::KEY_ENTER.into(),
                     )),
                     action: Some(KeyAction::PRESS_RELEASE.into()),
@@ -1988,7 +1988,7 @@ async fn round3_send_keys_stops_on_reconnect_after_first_key() {
     let principal = "agent.build-agent";
     let client = connect(&server, principal).await;
     let key = KeyStroke {
-        key: Some(trogonai_proto::rex::v1::key_stroke::Key::Named(
+        key: Some(trogonai_rex_proto::v1::key_stroke::Key::Named(
             NamedKey::KEY_ENTER.into(),
         )),
         ..KeyStroke::default()

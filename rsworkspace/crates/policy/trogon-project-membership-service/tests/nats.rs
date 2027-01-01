@@ -20,9 +20,9 @@ use trogon_project_membership_service::projector::{MembershipProjector, membersh
 use trogon_project_membership_service::service::MembershipService;
 use trogon_project_membership_service::subjects::MembershipSubjects;
 use trogon_project_membership_service::{host, serve, topology};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
-use trogonai_proto::project_memberships::service_v1alpha1 as proto;
-use trogonai_proto::project_memberships::{ProjectMembershipRequestCase, v1alpha1};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_project_memberships_proto::service_v1alpha1 as proto;
+use trogonai_project_memberships_proto::{ProjectMembershipRequestCase, v1alpha1};
 
 const WAIT: Duration = Duration::from_secs(20);
 const PROJECT: &str = "proj.1";

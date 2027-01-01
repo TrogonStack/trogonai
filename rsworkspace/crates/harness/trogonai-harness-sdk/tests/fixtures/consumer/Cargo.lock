@@ -2565,6 +2565,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "rustix",
+ "thiserror 2.0.21",
  "trogonai-harness-host",
  "trogonai-harness-host-native",
  "trogonai-harness-sdk",

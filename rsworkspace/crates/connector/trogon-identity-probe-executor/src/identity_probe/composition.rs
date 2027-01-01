@@ -9,9 +9,11 @@ use trogon_connector_control::authorization_attempts::{
     AccountIdentity, IdentityError, IdentityProbeRequest, NatsAccountIdentityReceipts, NatsSecretExchangeClient,
     ProbedIdentity,
 };
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, AuthorizationAttemptRef};
-use trogonai_proto::secrets::exchange::v1alpha1::AccountIdentityReceipt;
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, AuthorizationAttemptRef,
+};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_exchange_proto::v1alpha1::AccountIdentityReceipt;
 
 use super::executor::IdentityProbeExecutor;
 use super::nats::NatsIdentityProbeExchange;

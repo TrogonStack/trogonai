@@ -1,7 +1,7 @@
 use std::fmt;
 
 use trogon_peer_nats::{PeerRpcClient, PeerRpcClientError};
-use trogonai_proto::peers::v1alpha1 as v1;
+use trogonai_peers_proto::v1alpha1 as v1;
 
 use crate::backend::{
     AcknowledgePeerBatch, DetachPeer, EnrollPeer, HeartbeatPeer, PreparePeerBatch, ReadPeerMessageStatus,

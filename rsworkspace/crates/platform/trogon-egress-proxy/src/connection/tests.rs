@@ -21,7 +21,7 @@ use trogon_nats::NatsToken;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::time::SystemClock;
 use trogon_std::uuid::UuidV7Generator;
-use trogonai_proto::platform::audit::v1::AuditRecord;
+use trogonai_platform_audit_proto::v1::AuditRecord;
 
 use super::*;
 use crate::agent_id::AgentId;

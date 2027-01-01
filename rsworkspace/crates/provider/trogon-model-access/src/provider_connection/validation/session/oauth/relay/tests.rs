@@ -11,12 +11,12 @@ use trogon_connector_relay::{
     SignedRelayRequest,
 };
 use trogon_decider_runtime::InMemoryStore;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ApiDestinationId, ConnectionGrantId, CredentialRoleName, Digest, HttpTransportProfile, ProjectResourceParent,
     ProxyBinding,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 use uuid::Uuid;

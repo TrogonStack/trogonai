@@ -1,0 +1,33 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_created.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_disabled.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_enabled.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_occurrence_skipped.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_removed.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_run_finished.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_run_started.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_thread_bound.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_timer_status_recorded.proto";
+import "trogonai/t3code/tasks/v1alpha1/task_updated.proto";
+
+// Every event of one owner's task stream. An unknown event rejects replay.
+message TaskEvent {
+  oneof event {
+    option (buf.validate.oneof).required = true;
+
+    TaskCreated task_created = 1;
+    TaskUpdated task_updated = 2;
+    TaskEnabled task_enabled = 3;
+    TaskDisabled task_disabled = 4;
+    TaskRemoved task_removed = 5;
+    TaskThreadBound task_thread_bound = 6;
+    TaskRunStarted task_run_started = 7;
+    TaskRunFinished task_run_finished = 8;
+    TaskOccurrenceSkipped task_occurrence_skipped = 9;
+    TaskTimerStatusRecorded task_timer_status_recorded = 10;
+  }
+}

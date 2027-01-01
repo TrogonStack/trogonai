@@ -7,37 +7,37 @@ use sha2::Sha256;
 use trogon_credential_domain::{CredentialOwnerId, CredentialVersion};
 use trogon_secret_store::{TokenSetId, TokenSetLocator, TokenSetRef};
 use trogon_std::{NowV7, SecretString};
-use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, CredentialRoleDefinition, CredentialRoleKind,
-    OAuthEndpoints, OAuthFixedParameter, OAuthProfile, OAuthRequestParameters, PkceRequirement, RefreshBehaviour,
-    ScopeNormalization, ScopeOmission, ScopeSeparator, o_auth_profile,
-};
-use trogonai_proto::connections::connections::v1alpha1::{
-    Authentication, AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle, McpOAuthAuthorization,
-    authentication,
-};
-use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
-use trogonai_proto::connections::provider_apps::v1alpha1::{
-    AuthorizationServerDiscovery, ClientIdMetadataDocumentApp, OAuthClientApp, ProviderAppKind, ProviderAppLifecycle,
-    ProviderAppOrigin, provider_app_kind,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, CanonicalResourceUri, ClientAuthenticationMethod, ConnectionId, ConnectionOwner, ConnectionRef,
     ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef, CredentialBinding,
     CredentialOperationId, CredentialRoleName, Digest, DiscoverySnapshot, GrantedAuthority, Issuer,
     McpSpecificationRevision, ProjectResourceParent, ProviderAppId, ProviderAppParent, ProviderAppRef, ProviderScope,
     ProviderSubjectKind, ScopeEvidence, provider_app_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, CredentialRoleDefinition, CredentialRoleKind,
+    OAuthEndpoints, OAuthFixedParameter, OAuthProfile, OAuthRequestParameters, PkceRequirement, RefreshBehaviour,
+    ScopeNormalization, ScopeOmission, ScopeSeparator, o_auth_profile,
+};
+use trogonai_connections_proto::connections::v1alpha1::{
+    Authentication, AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle, McpOAuthAuthorization,
+    authentication,
+};
+use trogonai_connections_proto::provider_apps::state::v1alpha1::ProviderApp;
+use trogonai_connections_proto::provider_apps::v1alpha1::{
+    AuthorizationServerDiscovery, ClientIdMetadataDocumentApp, OAuthClientApp, ProviderAppKind, ProviderAppLifecycle,
+    ProviderAppOrigin, provider_app_kind,
+};
+use trogonai_credential_broker_proto::custody::v1alpha1::CustodyOperationRef;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionEvidence, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef, StoredOAuthGrant,
     acquisition_method, acquisition_purpose,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
 use uuid::Uuid;
 
 use crate::broker::admission::{AdmissionError, AppObservation, ConnectionObservation, ReleaseObservation};
@@ -1364,7 +1364,7 @@ fn client_credentials_request() -> CustodyMaterialRequest {
     let mut request = request();
     request.acceptance.method = MessageField::some(AcquisitionMethod {
         method: Some(acquisition_method::Method::ClientCredentials(Box::new(
-            trogonai_proto::secrets::broker::v1alpha1::ClientCredentialsAcquisition {
+            trogonai_credential_broker_proto::v1alpha1::ClientCredentialsAcquisition {
                 provider_app_ref: MessageField::some(app_ref()),
             },
         ))),
@@ -1389,7 +1389,7 @@ fn client_credentials_release() -> ReleaseObservation {
         authentication_method: AuthenticationMethod::ClientCredentials.into(),
     }];
     release.definition.client_credentials =
-        MessageField::some(trogonai_proto::connections::catalog::v1alpha1::GrantAccessTarget {
+        MessageField::some(trogonai_connections_proto::catalog::v1alpha1::GrantAccessTarget {
             expected_recipient: "https://api.example.invalid".to_owned(),
             resources: vec![CanonicalResourceUri {
                 value: "https://api.example.invalid".to_owned(),
@@ -1407,7 +1407,7 @@ fn grant_client_facts() -> RefreshAppFacts {
     let mut app = app_facts();
     app.kind = Some(ProviderAppKind {
         kind: Some(provider_app_kind::Kind::GrantClient(Box::new(
-            trogonai_proto::connections::provider_apps::v1alpha1::GrantClientApp {
+            trogonai_connections_proto::provider_apps::v1alpha1::GrantClientApp {
                 client_id: "machine".to_owned(),
                 issuer: MessageField::some(Issuer {
                     value: ISSUER.to_owned(),

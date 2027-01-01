@@ -1,7 +1,7 @@
 //! Conversions between pull watcher values and their stored protobuf form.
 
 use buffa::MessageField;
-use trogonai_proto::board::pull_watchers::{InboxChangeCase, MatchChangeCase, PullWatcherEventCase, v1};
+use trogonai_board_coordination_proto::pull_watchers::{InboxChangeCase, MatchChangeCase, PullWatcherEventCase, v1};
 
 use super::{
     PullWatcherEvolveError,

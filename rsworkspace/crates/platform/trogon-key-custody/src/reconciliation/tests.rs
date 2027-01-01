@@ -8,7 +8,7 @@ use crate::projection::{
 use crate::repository::{KeyCustodyRepository, RepositoryRegistrationReader, apply_events};
 use crate::test_support::{binding_validation, connected_validation, openbao_locator, tenant_configuration};
 use trogon_decider_runtime::InMemoryStore;
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 async fn authoritative_fixture() -> (KeyCustodyRepository<InMemoryStore>, InMemoryProjection) {
     let repository = KeyCustodyRepository::new(InMemoryStore::new());

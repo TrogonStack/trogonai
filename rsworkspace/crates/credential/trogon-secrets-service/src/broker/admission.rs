@@ -99,30 +99,28 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_std::time::{EpochClock, SystemClock};
-use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorReleaseStanding, CredentialRoleKind, user_exchange_profile,
-};
-use trogonai_proto::connections::connections::v1alpha1::{ConnectionLifecycle, authentication, user_exchange_grant};
-use trogonai_proto::connections::grants::v1alpha1::{
-    ConnectionGrantAudience, ConnectionGrantLifecycle, connection_grant_terms,
-};
-use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, ConnectionUseMode, CredentialBinding, CredentialRoleName,
     HttpTransportProfile, InvocationId, McpExecutorProfile, ProxyBinding, ProxyBindingId,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{
-    ConnectionCeiling, ConnectionPermit, connection_target,
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{EgressHost, egress_destination};
+use trogonai_connections_proto::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorReleaseStanding, CredentialRoleKind, user_exchange_profile,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressHost, egress_destination};
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connections_proto::connections::v1alpha1::{ConnectionLifecycle, authentication, user_exchange_grant};
+use trogonai_connections_proto::grants::v1alpha1::{
+    ConnectionGrantAudience, ConnectionGrantLifecycle, connection_grant_terms,
+};
+use trogonai_connections_proto::provider_apps::v1alpha1::ProviderAppLifecycle;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquisitionEvidence, AcquisitionMethod, AcquisitionRecipient, AppInstallationAcquisition,
     ClientCredentialsAcquisition, LinkedSubjectGrant, StaticCredentialAcquisition, StaticCredentialKind,
     StoredOAuthGrant, UserExchangeProtocol, UserTokenExchange, acquisition_method, acquisition_purpose,
     user_token_exchange,
 };
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
+use trogonai_policy_proto::connection_permissions::v1alpha1::{ConnectionCeiling, ConnectionPermit, connection_target};
 
 use super::ports::{AdmissionContext, AdmissionLease, AdmittedAcquisition, BrokerAdmission};
 use facts::{DerivedUse, ObservedFacts};
@@ -422,17 +420,19 @@ where
 }
 
 pub(super) fn use_target(
-    use_ref: &trogonai_proto::secrets::broker::v1alpha1::ConnectorCredentialUse,
+    use_ref: &trogonai_credential_broker_proto::v1alpha1::ConnectorCredentialUse,
 ) -> Result<(ConnectionUseMode, &ConnectionGrantRef), AdmissionError> {
     match use_ref.binding.as_ref() {
-        Some(trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::HttpProxy(binding)) => Ok((
-            ConnectionUseMode::HttpProxy,
-            binding
-                .grant_ref
-                .as_option()
-                .ok_or(AdmissionError::Denied("grant reference"))?,
-        )),
-        Some(trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::McpSession(grant)) => Ok((
+        Some(trogonai_credential_broker_proto::v1alpha1::connector_credential_use::Binding::HttpProxy(binding)) => {
+            Ok((
+                ConnectionUseMode::HttpProxy,
+                binding
+                    .grant_ref
+                    .as_option()
+                    .ok_or(AdmissionError::Denied("grant reference"))?,
+            ))
+        }
+        Some(trogonai_credential_broker_proto::v1alpha1::connector_credential_use::Binding::McpSession(grant)) => Ok((
             ConnectionUseMode::McpSession,
             grant
                 .grant_ref
@@ -450,7 +450,7 @@ fn validate_invocation(
     invocation: &InvocationId,
     correlation: &AuditCorrelationId,
     mode: ConnectionUseMode,
-    use_ref: &trogonai_proto::secrets::broker::v1alpha1::ConnectorCredentialUse,
+    use_ref: &trogonai_credential_broker_proto::v1alpha1::ConnectorCredentialUse,
 ) -> Result<(), AdmissionError> {
     if evidence.kind != InvocationFactKind::Accepted {
         return Err(AdmissionError::Denied("invocation not accepted"));
@@ -477,7 +477,7 @@ fn validate_invocation(
     match mode {
         ConnectionUseMode::HttpProxy => {
             let requested = match use_ref.binding.as_ref() {
-                Some(trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::HttpProxy(
+                Some(trogonai_credential_broker_proto::v1alpha1::connector_credential_use::Binding::HttpProxy(
                     binding,
                 )) => binding.binding_id.as_option(),
                 _ => None,
@@ -487,7 +487,7 @@ fn validate_invocation(
             }
         }
         ConnectionUseMode::McpSession => {
-            let Some(trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::McpSession(mcp)) =
+            let Some(trogonai_credential_broker_proto::v1alpha1::connector_credential_use::Binding::McpSession(mcp)) =
                 use_ref.binding.as_ref()
             else {
                 return Err(AdmissionError::Denied("invocation binding"));
@@ -640,7 +640,7 @@ fn validate_standing(standing: &ConnectionStanding, grant: &GrantObservation) ->
 
 fn derive_use(
     mode: ConnectionUseMode,
-    use_ref: &trogonai_proto::secrets::broker::v1alpha1::ConnectorCredentialUse,
+    use_ref: &trogonai_credential_broker_proto::v1alpha1::ConnectorCredentialUse,
     grant: &GrantObservation,
     standing: &ConnectionStanding,
 ) -> Result<DerivedUse, AdmissionError> {
@@ -658,7 +658,7 @@ fn derive_use(
                 return Err(AdmissionError::Denied("http authentication"));
             }
             let use_binding = match use_ref.binding.as_ref() {
-                Some(trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::HttpProxy(
+                Some(trogonai_credential_broker_proto::v1alpha1::connector_credential_use::Binding::HttpProxy(
                     binding,
                 )) => binding,
                 _ => return Err(AdmissionError::Denied("http binding")),
@@ -699,7 +699,7 @@ fn derive_use(
             if api.upstream.as_option() != Some(&destination)
                 || !matches!(
                     api.authentication.as_ref(),
-                    Some(trogonai_proto::connections::catalog::v1alpha1::api_destination::Authentication::CredentialRole(candidate)) if candidate.as_ref() == &role
+                    Some(trogonai_connections_proto::catalog::v1alpha1::api_destination::Authentication::CredentialRole(candidate)) if candidate.as_ref() == &role
                 )
                 || !release.definition.egress_hosts.iter().any(|host| host == &destination)
             {
@@ -717,7 +717,7 @@ fn derive_use(
         }
         ConnectionUseMode::McpSession => {
             let mcp = match use_ref.binding.as_ref() {
-                Some(trogonai_proto::secrets::broker::v1alpha1::connector_credential_use::Binding::McpSession(
+                Some(trogonai_credential_broker_proto::v1alpha1::connector_credential_use::Binding::McpSession(
                     grant,
                 )) => grant,
                 _ => return Err(AdmissionError::Denied("mcp binding")),
@@ -870,9 +870,9 @@ fn derive_method(
 }
 
 fn derive_user_exchange(
-    exchange: &trogonai_proto::connections::connections::v1alpha1::UserExchangeGrant,
+    exchange: &trogonai_connections_proto::connections::v1alpha1::UserExchangeGrant,
     standing: &ConnectionStanding,
-    role_definition: &trogonai_proto::connections::catalog::v1alpha1::CredentialRoleDefinition,
+    role_definition: &trogonai_connections_proto::catalog::v1alpha1::CredentialRoleDefinition,
     binding: &CredentialBinding,
 ) -> Result<AcquisitionMethod, AdmissionError> {
     let connection = &standing.connection;
@@ -1072,7 +1072,9 @@ fn permit_admits(
         return Err(AdmissionError::Denied("session permit"));
     }
     if let Some(person) = connection.owner.owner.as_ref().and_then(|owner| match owner {
-        trogonai_proto::connections::types::v1alpha1::connection_owner::Owner::Person(person) => Some(person),
+        trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::connection_owner::Owner::Person(
+            person,
+        ) => Some(person),
         _ => None,
     }) {
         let delegation = evidence
@@ -1225,7 +1227,7 @@ pub(super) fn request_from_acceptance(
 }
 
 fn require_role_kind(
-    role: &trogonai_proto::connections::catalog::v1alpha1::CredentialRoleDefinition,
+    role: &trogonai_connections_proto::catalog::v1alpha1::CredentialRoleDefinition,
     expected: CredentialRoleKind,
 ) -> Result<(), AdmissionError> {
     if role.kind.as_known() != Some(expected) {
@@ -1249,7 +1251,7 @@ fn authentication_method(method: &authentication::Method) -> AuthenticationMetho
 }
 
 fn mcp_destination(
-    mcp: &trogonai_proto::connections::connections::v1alpha1::McpOAuthAuthorization,
+    mcp: &trogonai_connections_proto::connections::v1alpha1::McpOAuthAuthorization,
 ) -> Result<EgressHost, AdmissionError> {
     let uri = mcp
         .resource_uri
@@ -1276,8 +1278,8 @@ fn mcp_destination(
 }
 
 fn scope_subset(
-    actual: &[trogonai_proto::connections::types::v1alpha1::ProviderScope],
-    allowed: &[trogonai_proto::connections::types::v1alpha1::ProviderScope],
+    actual: &[trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope],
+    allowed: &[trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope],
 ) -> bool {
     actual.iter().all(|scope| allowed.contains(scope))
 }

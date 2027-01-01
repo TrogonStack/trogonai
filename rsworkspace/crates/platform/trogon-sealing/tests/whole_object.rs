@@ -12,7 +12,7 @@ use trogon_sealing::{
     SealingContext, SealingUnits, SeriesId, Share, ShareWrap, ShareWraps, StoredSubject, StreamName, WrappedDek,
     WrappingAlgorithm, derive_data_key, derive_keys,
 };
-use trogonai_proto::sealing::v1::SealedContent;
+use trogonai_key_custody_proto::sealing::v1::SealedContent;
 
 const TENANT: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX";
 const OTHER_TENANT: &str = "AZYXWVUTSRQPONMLKJIHGFEDCBA765432ZYXWVUTSRQPONMLKJIHGFED";

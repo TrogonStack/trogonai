@@ -4,8 +4,8 @@
 //! the Connector control histories lives in `connector_runtime` behind the
 //! `connector-authority` feature.
 
-use trogonai_proto::connections::connections::v1alpha1::{authentication, user_exchange_grant};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connections_proto::connections::v1alpha1::{authentication, user_exchange_grant};
 
 use super::facts::{AdmissionError, ConnectionObservation, ConnectionStanding, LinkedGrantStanding};
 use super::ports::{ConnectionHistory, ConnectionStandingSource, OwnerQuery, OwnerStandingSource};
@@ -30,7 +30,7 @@ where
     async fn standing(
         &self,
         tenant_id: &NodeId,
-        reference: &trogonai_proto::connections::types::v1alpha1::ConnectionRef,
+        reference: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
     ) -> Result<ConnectionStanding, AdmissionError> {
         let connection = self.history.connection(reference).await?;
         let release_ref = connection

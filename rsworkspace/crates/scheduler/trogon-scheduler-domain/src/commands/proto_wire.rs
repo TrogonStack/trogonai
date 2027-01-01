@@ -2,12 +2,12 @@
 
 mod generated;
 
-use trogonai_proto::content::v1alpha1 as content_v1alpha1;
-use trogonai_proto::convert::{
+use trogonai_base_proto::convert::{
     DurationConversionError as EncodeError, TimestampConversionError, datetime_from_timestamp, duration_from_std,
     std_from_duration,
 };
-use trogonai_proto::scheduler::schedules::{state_v1 as state_wire, v1};
+use trogonai_base_proto::trogon::content::v1alpha1 as content_v1alpha1;
+use trogonai_scheduler_proto::{state_v1 as state_wire, v1};
 use v1 as wire;
 
 use super::domain::{
@@ -33,7 +33,7 @@ pub enum CommandWireError {
     #[error("invalid ttl duration: {0}")]
     InvalidTtl(#[from] super::domain::TtlDurationError),
     #[error("invalid catch-up window: {0}")]
-    InvalidCatchupWindow(#[from] trogonai_proto::convert::DurationConversionError),
+    InvalidCatchupWindow(#[from] trogonai_base_proto::convert::DurationConversionError),
     #[error("invalid every duration: {0}")]
     InvalidEvery(#[from] super::domain::EveryDurationError),
     #[error("invalid every starts_at: {0}")]
@@ -53,7 +53,7 @@ pub enum CommandWireError {
     #[error("invalid timestamp: {0}")]
     InvalidTimestamp(#[from] TimestampConversionError),
     #[error("invalid duration")]
-    InvalidDuration(#[from] trogonai_proto::convert::StdDurationConversionError),
+    InvalidDuration(#[from] trogonai_base_proto::convert::StdDurationConversionError),
     #[error("message content is not valid utf-8: {0}")]
     InvalidMessageContentUtf8(#[from] std::str::Utf8Error),
 }
@@ -144,7 +144,7 @@ fn schedule_from_proto(schedule: &v1::Schedule) -> Result<Schedule, CommandWireE
     }
 }
 
-fn timezone_id_from_proto(timezone: Option<&trogonai_proto::google::r#type::TimeZone>) -> Option<String> {
+fn timezone_id_from_proto(timezone: Option<&trogonai_base_proto::google::r#type::TimeZone>) -> Option<String> {
     timezone.map(|value| value.id.clone()).filter(|id| !id.is_empty())
 }
 

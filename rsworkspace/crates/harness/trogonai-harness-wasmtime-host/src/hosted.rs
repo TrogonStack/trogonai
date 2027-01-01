@@ -15,6 +15,7 @@ mod constants;
 mod hooks;
 mod limits;
 mod model;
+mod policy;
 mod streams;
 
 use std::path::Path;
@@ -24,7 +25,8 @@ use anyhow::Context as _;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Instant;
 use trogonai_harness_tool_roles::{EmbeddedComponent, load_component_bytes, load_embedded_component, metered_engine};
-use wasmtime::component::{HasSelf, Linker, ResourceTable};
+use wasmtime::component::types::ComponentItem;
+use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView};
 use wasmtime_wasi::clocks::{WasiClocks, WasiClocksView};
@@ -37,6 +39,7 @@ use admission::Admission;
 pub use hooks::HostedHook;
 pub use limits::HostedLimits;
 pub use model::{HostedModel, UnusableCredentialError};
+pub use policy::HostedPolicyComponent;
 use streams::{ClientInput, ClientOutput};
 
 #[allow(missing_docs)]
@@ -49,6 +52,7 @@ struct HostedState {
     limits: StoreLimits,
     model: Arc<HostedModel>,
     hook: Option<HostedHook>,
+    policy: Option<Arc<HostedPolicyComponent>>,
     admission: Arc<Admission>,
     deadline: Instant,
 }
@@ -157,7 +161,10 @@ pub async fn run_hosted_with_hook(
 
 /// Prepared code shared by independent hosted connections. Each call to
 /// [`Self::serve`] creates its own store, approvals, model route and deadline.
-pub struct HostedGuest(wasmtime::component::Component);
+pub struct HostedGuest {
+    component: Component,
+    policy: Option<Arc<HostedPolicyComponent>>,
+}
 
 impl HostedGuest {
     /// Load a guest from a trusted release build using the metered engine.
@@ -166,7 +173,10 @@ impl HostedGuest {
     /// Returns an error for a malformed guest or forbidden imports.
     pub fn embedded(guest: &EmbeddedComponent<'_>) -> anyhow::Result<Self> {
         let engine = metered_engine()?;
-        Ok(Self(load_embedded_component(&engine, guest)?))
+        Ok(Self {
+            component: load_embedded_component(&engine, guest)?,
+            policy: None,
+        })
     }
 
     /// Read the selected file once. Only identical Wasm can use release code.
@@ -185,11 +195,26 @@ impl HostedGuest {
             return Self::embedded(guest);
         }
         let engine = metered_engine()?;
-        Ok(Self(load_component_bytes(
-            &engine,
-            &path.display().to_string(),
-            &bytes,
-        )?))
+        Ok(Self {
+            component: load_component_bytes(&engine, &path.display().to_string(), &bytes)?,
+            policy: None,
+        })
+    }
+
+    /// Requires the guest to import both decisions before a turn can start.
+    ///
+    /// # Errors
+    /// Refuses older guests that cannot consult the selected policy.
+    pub fn with_policy(mut self, policy: HostedPolicyComponent) -> anyhow::Result<Self> {
+        require_bridge(
+            self.component.engine(),
+            &self.component,
+            constants::HOSTED_POLICY,
+            "hosted policy",
+            &["history-budget", "recover-overflow"],
+        )?;
+        self.policy = Some(Arc::new(policy));
+        Ok(self)
     }
 
     /// Run a single connection over this process's standard streams.
@@ -227,10 +252,16 @@ impl HostedGuest {
         limits: HostedLimits,
         hook: Option<HostedHook>,
     ) -> anyhow::Result<()> {
-        let component = &self.0;
+        let component = &self.component;
         let engine = component.engine();
         if hook.is_some() {
-            hooks::require_bridge(engine, component)?;
+            require_bridge(
+                engine,
+                component,
+                constants::HOSTED_HOOKS,
+                "lifecycle hooks",
+                &constants::HOOK_METHODS,
+            )?;
         }
         let linker = linker(engine)?;
         let admission = Arc::new(Admission::default());
@@ -244,6 +275,7 @@ impl HostedGuest {
             limits: ResourceBudget::default().store_limits(),
             model: Arc::new(model),
             hook,
+            policy: self.policy.clone(),
             admission,
             deadline,
         };
@@ -282,6 +314,29 @@ impl HostedGuest {
     }
 }
 
+fn require_bridge(
+    engine: &Engine,
+    component: &Component,
+    name: &str,
+    description: &str,
+    methods: &[&str],
+) -> anyhow::Result<()> {
+    let world = component.component_type();
+    let Some(ComponentItem::ComponentInstance(interface)) = world.get_import(engine, name).map(|item| item.ty) else {
+        anyhow::bail!("the hosted guest does not import {description}");
+    };
+    for method in methods {
+        anyhow::ensure!(
+            matches!(
+                interface.get_export(engine, method).map(|item| item.ty),
+                Some(ComponentItem::ComponentFunc(_))
+            ),
+            "missing {name} import: {method}"
+        );
+    }
+    Ok(())
+}
+
 /// Links the `hosted-acp` world and nothing else, so a component that asks for
 /// a network, a filesystem, the environment or any agent service cannot start.
 fn linker(engine: &Engine) -> anyhow::Result<Linker<HostedState>> {
@@ -296,6 +351,9 @@ fn linker(engine: &Engine) -> anyhow::Result<Linker<HostedState>> {
         state
     })?;
     bindings::trogonstack::trogonai::hosted_hooks::add_to_linker::<_, HasSelf<HostedState>>(&mut linker, |state| {
+        state
+    })?;
+    bindings::trogonstack::trogonai::hosted_policy::add_to_linker::<_, HasSelf<HostedState>>(&mut linker, |state| {
         state
     })?;
     Ok(linker)

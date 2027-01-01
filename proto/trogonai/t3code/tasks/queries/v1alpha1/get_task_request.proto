@@ -1,0 +1,14 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.queries.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+message GetTaskRequest {
+  oneof task {
+    option (buf.validate.oneof).required = true;
+    string task_id = 1 [(buf.validate.field).string.prefix = "tsk_"];
+    // The key the task was created with.
+    string task_key = 2;
+  }
+}

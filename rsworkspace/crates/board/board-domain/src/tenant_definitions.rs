@@ -15,7 +15,7 @@ use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
 };
-use trogonai_proto::tenants::{TenantDefinitionsEventCase, state_v1, v1};
+use trogonai_board_coordination_proto::tenants::{TenantDefinitionsEventCase, state_v1, v1};
 use v1::__buffa::oneof::definition::Kind as DefinitionKindProto;
 use v1::__buffa::oneof::field_kind::Kind as FieldKindProto;
 
@@ -167,7 +167,7 @@ impl SnapshotPayloadEncode for TenantDefinitionsState {
 #[derive(Debug, thiserror::Error)]
 pub enum TenantSnapshotDecodeError {
     #[error(transparent)]
-    Protobuf(#[from] trogonai_proto::tenants::TenantDefinitionsStateSnapshotPayloadError),
+    Protobuf(#[from] trogonai_board_coordination_proto::tenants::TenantDefinitionsStateSnapshotPayloadError),
     #[error(transparent)]
     Catalog(#[from] IssueError),
 }

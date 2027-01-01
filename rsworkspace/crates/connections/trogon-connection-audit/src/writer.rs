@@ -7,7 +7,7 @@ use async_nats::jetstream::{self};
 use buffa::Message;
 use bytes::Bytes;
 use trogon_nats::jetstream::{PublishOutcome, publish_event};
-use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, connection_audit_fact};
+use trogonai_connection_audit_proto::audit::v1alpha1::{ConnectionAuditFact, connection_audit_fact};
 
 use crate::key::{AuditAuthorization, AuditFactKey, AuditFactKeyError};
 use crate::reader::ConnectionAuditReader;

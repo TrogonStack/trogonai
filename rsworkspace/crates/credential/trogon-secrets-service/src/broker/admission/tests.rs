@@ -1,45 +1,47 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
-use trogonai_proto::connections::types::v1alpha1::McpBindingId;
-use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId;
+use trogonai_secrets_exchange_proto::v1alpha1::McpGrantRef;
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::catalog::v1alpha1::{
-    ApiDestination, AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, CredentialRoleDefinition,
-    CredentialRoleKind, ProxyProfile, api_destination,
-};
-use trogonai_proto::connections::connections::v1alpha1::{
-    Authentication, AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle, authentication,
-};
-use trogonai_proto::connections::grants::v1alpha1::{
-    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms, SessionAttemptHolder,
-    connection_grant_terms,
-};
-use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorityCeiling, ConnectionGrantId, ConnectionGrantRef, ConnectionId, ConnectionOwner,
     ConnectionRef, ConnectionUseMode, ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef,
     CredentialBinding, CredentialRoleName, Digest, GrantedAuthority, HttpTransportProfile, InvocationId,
     ProjectResourceParent, ProviderAppId, ProviderAppParent, ProviderAppRef, ProviderScope, ProxyBinding,
     ProxyBindingId, ScopeEvidence, connection_owner,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
+    EgressDestination, EgressHost, EgressPermissionPolicy, egress_destination,
+};
+use trogonai_connections_proto::catalog::v1alpha1::{
+    ApiDestination, AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, CredentialRoleDefinition,
+    CredentialRoleKind, ProxyProfile, api_destination,
+};
+use trogonai_connections_proto::connections::v1alpha1::{
+    Authentication, AuthorizationRecord, ConnectionConfiguration, ConnectionLifecycle, authentication,
+};
+use trogonai_connections_proto::grants::v1alpha1::{
+    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms, SessionAttemptHolder,
+    connection_grant_terms,
+};
+use trogonai_connections_proto::provider_apps::v1alpha1::ProviderAppLifecycle;
+use trogonai_credential_broker_proto::v1alpha1::{
+    AcquireCredentialRequest, AcquisitionPurpose, ConnectorCredentialUse, acquisition_purpose, connector_credential_use,
+};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{
+    PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject,
+};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_policy_proto::connection_permissions::v1alpha1::{
     ConnectionCeiling, ConnectionPermissionPolicy, ConnectionPermit, ConnectionTarget, ConnectionsUnder,
     connection_target,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::{
-    EgressDestination, EgressHost, EgressPermissionPolicy, egress_destination,
-};
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquireCredentialRequest, AcquisitionPurpose, ConnectorCredentialUse, acquisition_purpose, connector_credential_use,
-};
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::*;
 use crate::broker::ports::BrokerAdmission;
@@ -213,7 +215,7 @@ fn app_ref() -> ProviderAppRef {
         }),
         resource_parent: MessageField::some(ProviderAppParent {
             scope: Some(
-                trogonai_proto::connections::types::v1alpha1::provider_app_parent::Scope::Project(Box::new(project(
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::provider_app_parent::Scope::Project(Box::new(project(
                     CUSTODY,
                 ))),
             ),
@@ -242,7 +244,7 @@ pub(crate) fn request() -> AcquireCredentialRequest {
     AcquireCredentialRequest {
         r#use: MessageField::some(ConnectorCredentialUse {
             binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
-                trogonai_proto::connections::types::v1alpha1::ProxyBindingRef {
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef {
                     grant_ref: MessageField::some(grant_ref()),
                     binding_id: MessageField::some(ProxyBindingId {
                         value: BINDING.to_owned(),
@@ -262,11 +264,11 @@ pub(crate) fn request() -> AcquireCredentialRequest {
     }
 }
 
-fn acquisition_ref(tenant_id: NodeId) -> trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef {
-    trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef {
+fn acquisition_ref(tenant_id: NodeId) -> trogonai_credential_broker_proto::v1alpha1::AcquisitionRef {
+    trogonai_credential_broker_proto::v1alpha1::AcquisitionRef {
         tenant_id: MessageField::some(tenant_id),
         resource_parent: MessageField::some(project(PROJECT)),
-        acquisition_id: MessageField::some(trogonai_proto::secrets::broker::v1alpha1::AcquisitionId {
+        acquisition_id: MessageField::some(trogonai_credential_broker_proto::v1alpha1::AcquisitionId {
             sha256: vec![7; 32],
         }),
     }
@@ -294,9 +296,11 @@ pub(crate) fn fixture() -> FakeState {
         relay_origin: "https://relay.example".to_owned(),
         upstream: MessageField::some(destination.clone()),
         credential_role: MessageField::some(role.clone()),
-        api_destination_id: MessageField::some(trogonai_proto::connections::types::v1alpha1::ApiDestinationId {
-            value: "linear-api".to_owned(),
-        }),
+        api_destination_id: MessageField::some(
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ApiDestinationId {
+                value: "linear-api".to_owned(),
+            },
+        ),
         transport_profile: HttpTransportProfile::FiniteBufferedHttpsV1.into(),
     };
     let grant = GrantObservation {
@@ -371,7 +375,7 @@ pub(crate) fn fixture() -> FakeState {
     };
     let executor = ExecutorRegistration {
         tenant_id: node("tenant-node"),
-        principal_id: trogonai_proto::connections::types::v1alpha1::PrincipalId {
+        principal_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId {
             value: RUNTIME_SERVICE.to_owned(),
         },
         registration_revision: 1,
@@ -390,9 +394,11 @@ pub(crate) fn fixture() -> FakeState {
         egress_hosts: vec![destination.clone()],
         proxy: MessageField::some(ProxyProfile {
             api_destinations: vec![ApiDestination {
-                id: MessageField::some(trogonai_proto::connections::types::v1alpha1::ApiDestinationId {
-                    value: "linear-api".to_owned(),
-                }),
+                id: MessageField::some(
+                    trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ApiDestinationId {
+                        value: "linear-api".to_owned(),
+                    },
+                ),
                 upstream: MessageField::some(destination.clone()),
                 default_for_authentication: true,
                 authentication: Some(api_destination::Authentication::CredentialRole(Box::new(role.clone()))),
@@ -410,7 +416,9 @@ pub(crate) fn fixture() -> FakeState {
                 contract_version: "1".to_owned(),
                 connector_release_ref: connection.connector_release_ref.clone(),
                 provider_app_ref: MessageField::some(app.clone()),
-                actor_subject_kind: trogonai_proto::connections::types::v1alpha1::ProviderSubjectKind::User.into(),
+                actor_subject_kind:
+                    trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderSubjectKind::User
+                        .into(),
                 requested_scopes: vec![scope("read")],
                 authentication: MessageField::some(Authentication {
                     method: Some(authentication::Method::OauthAuthorizationGrant(Box::default())),
@@ -433,7 +441,7 @@ pub(crate) fn fixture() -> FakeState {
             },
             owner: ConnectionOwner {
                 owner: Some(connection_owner::Owner::Project(Box::new(
-                    trogonai_proto::connections::types::v1alpha1::ProjectOwner {
+                    trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectOwner {
                         project_id: MessageField::some(ProjectId {
                             value: CUSTODY.to_owned(),
                         }),
@@ -483,10 +491,10 @@ pub(crate) fn fixture() -> FakeState {
                     }),
                     scopes: vec![scope("read")],
                     http_requests: MessageField::some(
-                        trogonai_proto::connections::types::v1alpha1::HttpRequestRestrictions {
-                            rules: vec![trogonai_proto::connections::types::v1alpha1::HttpRequestRule {
+                        trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions {
+                            rules: vec![trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRule {
                                 host: MessageField::some(destination.clone()),
-                                methods: vec![trogonai_proto::connections::types::v1alpha1::HttpMethod::Get.into()],
+                                methods: vec![trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpMethod::Get.into()],
                                 path_prefix: "/".to_owned(),
                             }],
                         },
@@ -535,10 +543,10 @@ async fn a_new_invocation_is_not_evidence_of_prior_credential_rejection() {
     let mut request = request();
     let mut original = context.acquisition_ref().clone();
     original.acquisition_id =
-        MessageField::some(trogonai_proto::secrets::broker::v1alpha1::AcquisitionId { sha256: vec![1; 32] });
+        MessageField::some(trogonai_credential_broker_proto::v1alpha1::AcquisitionId { sha256: vec![1; 32] });
     request.purpose = MessageField::some(AcquisitionPurpose {
         purpose: Some(acquisition_purpose::Purpose::Replacement(Box::new(
-            trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess {
+            trogonai_credential_broker_proto::v1alpha1::ReplaceRejectedAccess {
                 original_acquisition_ref: MessageField::some(original),
                 rejected_credential_generation: 1,
             },
@@ -672,7 +680,7 @@ async fn request_fields_cannot_override_the_acknowledged_invocation() {
     let mut other_grant = request();
     other_grant.r#use = MessageField::some(ConnectorCredentialUse {
         binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
-            trogonai_proto::connections::types::v1alpha1::ProxyBindingRef {
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef {
                 grant_ref: MessageField::some(ConnectionGrantRef {
                     grant_id: MessageField::some(ConnectionGrantId {
                         value: "grant-2".to_owned(),
@@ -690,7 +698,7 @@ async fn request_fields_cannot_override_the_acknowledged_invocation() {
     let mut other_binding = request();
     other_binding.r#use = MessageField::some(ConnectorCredentialUse {
         binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
-            trogonai_proto::connections::types::v1alpha1::ProxyBindingRef {
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef {
                 grant_ref: MessageField::some(grant_ref()),
                 binding_id: MessageField::some(ProxyBindingId {
                     value: "binding-2".to_owned(),

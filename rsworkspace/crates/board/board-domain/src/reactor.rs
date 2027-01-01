@@ -17,7 +17,7 @@ mod values;
 
 pub use command::{FailStep, IssueCommand, SettleStep};
 pub use state::{ReactorSnapshotError, ReactorState};
-pub use trogonai_proto::board::reactors::{ReactorEventCase, state_v1, v1};
+pub use trogonai_board_coordination_proto::reactors::{ReactorEventCase, state_v1, v1};
 pub use values::{Lane, Pending, Retry, StepCommand, StepOutcome};
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]

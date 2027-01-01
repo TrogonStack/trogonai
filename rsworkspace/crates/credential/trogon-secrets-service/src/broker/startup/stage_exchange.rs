@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use trogon_connector_control::authorization_attempts::AuthorizationAttemptStore;
 use trogon_std::ReadFile;
-use trogonai_proto::connections::types::v1alpha1::ProjectResourceParent;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent;
 
 use crate::TenantAccount;
 use crate::authorization_code_custody::{AuthorizationCodeStage, ConnectorAuthorizationAttemptSource};

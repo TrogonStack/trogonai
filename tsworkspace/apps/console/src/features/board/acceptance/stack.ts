@@ -8,8 +8,12 @@ export interface Person {
 export interface Stack {
   issuer: string;
   console: string;
+  // The Console that takes API tokens. Its name exists only in this suite, where it means this host.
+  hosted: string;
   proxied: string;
   ingress: { client: string; callback: string };
+  // Tokens a script holds for the member: one meant for this API, and one the issuer signed for a different one.
+  apiTokens: { member: string; misaddressed: string };
   people: { owner: Person; member: Person; visitor: Person };
   sandbox: { gateway: string; key: string; agent: string };
   // Where to say which run the stand-in worker process holds.
