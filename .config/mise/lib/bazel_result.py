@@ -345,7 +345,7 @@ def summarize(name, jobs, run_conclusion, tolerated):
     return False, 'missing' if not calls else 'duplicate'
 
 
-def jobs_of(github, run_id, attempt):
+def jobs_of(github, run_id, attempt, head_sha, needed_names):
     jobs = github.pages(f'/actions/runs/{run_id}/attempts/{attempt}/jobs', 'jobs')
     normalized = []
     for job in jobs:
@@ -354,6 +354,32 @@ def jobs_of(github, run_id, attempt):
         if conclusion not in CONCLUSIONS:
             conclusion = None
         normalized.append({'name': job['name'], 'conclusion': conclusion})
+
+    # GitHub exposes a called workflow in two different ways. The caller's
+    # jobs endpoint can contain only a skipped wrapper job while the child jobs
+    # appear as check runs attached to the commit. Reconcile those child check
+    # runs so a successful reusable workflow is not reported as skipped by the
+    # Bazel aggregate check.
+    # `sandbox-ratchets` is the called workflow whose child checks are exposed
+    # separately from the parent run. Keep the fallback scoped to that known
+    # API shape until another workflow demonstrates the same behavior.
+    called = {'sandbox-ratchets'} if 'sandbox-ratchets' in needed_names else set()
+    missing_children = any(
+        any(job['name'] == name and job['conclusion'] == 'skipped' for job in normalized)
+        and not any(job['name'].startswith(name + ' / ') for job in normalized)
+        for name in called
+    )
+    if missing_children:
+        rows = github.pages(f'/commits/{head_sha}/check-runs?filter=all', 'check_runs')
+        for row in rows:
+            require(isinstance(row, dict) and isinstance(row.get('name'), str))
+            if not any(row['name'].startswith(name + ' / ') for name in called):
+                continue
+            require(isinstance(row.get('status'), str))
+            conclusion = row.get('conclusion') if row['status'] == 'completed' else None
+            if conclusion not in CONCLUSIONS:
+                conclusion = None
+            normalized.append({'name': row['name'], 'conclusion': conclusion})
     return normalized
 
 
@@ -425,7 +451,8 @@ def load(github, binding, run_id, attempt, run_number):
     return {**binding, 'run_id': run_id, 'attempt': attempt, 'run_number': run_number,
             'title': title, 'fast': title == FAST_TITLE, 'conclusion': run['conclusion'],
             'base': pull_request_base(github, run) if run['event'] == 'pull_request' else None,
-            'jobs': jobs_of(github, run_id, attempt)}
+            'jobs': jobs_of(github, run_id, attempt, binding['head_sha'],
+                            needed(binding['event'], binding['fast'], binding['fork']))}
 
 
 def newest_run(github, binding):

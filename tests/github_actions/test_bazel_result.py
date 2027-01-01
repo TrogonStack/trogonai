@@ -201,6 +201,10 @@ sys.stdout.write(json.dumps(route))
         endpoint = PREFIX + CHECK_RUNS + '&per_page=100&page=1'
         self.routes[endpoint] = {'$sequence': [{'total_count': len(rows), 'check_runs': rows} for rows in sequence]}
 
+    def set_external_check_runs(self, rows):
+        endpoint = PREFIX + f'/commits/{HEAD}/check-runs?filter=all&per_page=100&page=1'
+        self.routes[endpoint] = {'total_count': len(rows), 'check_runs': rows}
+
     def report_row(self, run_id, attempt, run_number, *, status='completed', conclusion='success', check_id=800):
         return {'id': check_id, 'name': 'Bazel result', 'status': status, 'conclusion': conclusion,
                 'head_sha': HEAD, 'external_id': f'bazel-result-{run_id}-{attempt}-{run_number}'}
@@ -406,6 +410,21 @@ sys.stdout.write(json.dumps(route))
         jobs += [job('dylint / Dylint scope', 'skipped'), job('dylint / Dylint', 'skipped')]
         self.scenario(jobs=jobs)
         self.assert_check('failure', 'dylint=skipped')
+
+    def test_skipped_called_workflow_uses_child_check_runs(self):
+        # GitHub's jobs API may return only the reusable-workflow wrapper while
+        # its child jobs are exposed as check runs on the commit.
+        jobs = [entry for entry in fast_jobs()
+                if not entry['name'].startswith('sandbox-ratchets / ')]
+        jobs.append(job('sandbox-ratchets', 'skipped'))
+        self.scenario(jobs=jobs)
+        self.set_external_check_runs([
+            {'name': 'sandbox-ratchets / relay-ratchets / RelayRunner',
+             'status': 'completed', 'conclusion': 'success'},
+            {'name': 'sandbox-ratchets / File size and ignored-test ratchets',
+             'status': 'completed', 'conclusion': 'success'},
+        ])
+        self.assert_check('success', 'sandbox-ratchets=success')
 
     def test_missing_or_duplicated_job_fails_the_check(self):
         jobs = [entry for entry in fast_jobs() if entry['name'] != 'Bazel PR validation']
