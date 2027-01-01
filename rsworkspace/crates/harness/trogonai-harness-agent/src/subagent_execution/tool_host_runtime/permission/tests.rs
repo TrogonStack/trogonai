@@ -266,6 +266,14 @@ fn withdrawing_one_question_keeps_the_other_question_waiting_for_the_same_work()
             .unwrap();
         let prompter =
             runtime.permission_prompter(&Unavailable, child.clone(), WorkId::new("work").unwrap(), host.cancel);
+        prompter
+            .transition_work(
+                &OperationId::new("work").unwrap(),
+                ApprovalWorkMove::ToAwaitingApproval,
+                UnixMillis::new(3),
+            )
+            .await
+            .unwrap();
         let read = call("read_file", &serde_json::json!({"path": "/w/second"}));
         let second = PermissionRequest::new(2, "second question").unwrap();
         assert!(matches!(
@@ -291,6 +299,39 @@ fn withdrawing_one_question_keeps_the_other_question_waiting_for_the_same_work()
         scheduler
             .assert_child_work(State::Running, QueueStatus::Running, 1)
             .await;
+    });
+}
+
+#[test]
+fn stale_and_cancelled_approval_transitions_leave_the_child_record_unchanged() {
+    let harness = Harness::new();
+    let sessions = store_holding(&["root"], &harness);
+    futures_executor::block_on(async {
+        let host = harness.host();
+        let start = harness.child_session_start();
+        let scheduler = running_child(&sessions, &host, &start).await;
+        let mut backend = RuntimeBackend::native(&sessions, &start);
+        backend.scheduler = &scheduler;
+        let runtime = Runtime::with_backend(backend, &host, session("root"), &Authority);
+        let cancel = CancelToken::new();
+        let parent = Parent {
+            scheduler: &scheduler,
+            precommit: None,
+            expected_call: "write",
+            calls: Cell::new(0),
+            answers: &[],
+            cancel: &cancel,
+        };
+        let prompter = runtime.permission_prompter(&parent, session("child"), WorkId::new("work").unwrap(), &cancel);
+        let before = scheduler.read_control(&session("child")).await.unwrap().unwrap();
+        let wait = |work| prompter.transition_work(work, ApprovalWorkMove::ToAwaitingApproval, UnixMillis::new(3));
+        let stale = OperationId::new("stale").unwrap();
+        let work = OperationId::new("work").unwrap();
+        assert!(matches!(wait(&stale).await, Err(PromptFailed::Unavailable)));
+        cancel.cancel();
+        assert!(matches!(wait(&work).await, Err(PromptFailed::Unavailable)));
+        let after = scheduler.read_control(&session("child")).await.unwrap().unwrap();
+        assert_eq!(after, before);
     });
 }
 
