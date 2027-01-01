@@ -1062,31 +1062,3 @@ fn history_window_accounts_for_runtime_notes_before_keeping_an_exchange() {
     assert_eq!(selected.cut.turns, 1);
     assert_eq!(selected.estimated_tokens, 0);
 }
-
-#[test]
-fn omitting_superseded_snapshots_preserves_prompt_and_latest_context() {
-    let snapshot = |value: &str| Message::ContextNote {
-        note: ContextNote {
-            kind: ContextNoteKind::RuntimeContext(trogonai_harness_types::context_note::CapturedRuntimeContext {
-                fixed: Vec::new(),
-                current: vec![value.to_owned()],
-            }),
-            sources: Vec::new(),
-            text: String::new(),
-        },
-    };
-    let suffix = [snapshot("superseded-snapshot"), snapshot("latest-snapshot")];
-    let request = GatewayRequestMessages::project_request(
-        &[Message::system("required")],
-        &[],
-        &[],
-        Message::user("current prompt"),
-        &suffix,
-        true,
-    );
-    assert_eq!(request.current_user_message_index(), 1);
-    let rendered = format!("{:?}", request.messages());
-    assert!(rendered.contains("current prompt"));
-    assert!(rendered.contains("latest-snapshot"), "{rendered}");
-    assert!(!rendered.contains("superseded-snapshot"));
-}

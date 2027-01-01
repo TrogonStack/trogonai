@@ -48,6 +48,10 @@ imports.
 destination, credential and approval for each POST. The `hosted-hooks`
 import offers the lifecycle events of the isolated hook the launcher
 selected. Without a hook the guest receives an empty event list.
+
+### Hosted history policies
+
+The [hosted policy worlds](hosted-policy.wit) define the decisions a launcher can delegate.
 The `hosted-policy` import lets the launcher reduce the history budget or
 stop an opening overflow retry. The optional `hosted-policy-plugin` world
 exports those decisions and has no imports. It receives numeric limits,
@@ -282,6 +286,12 @@ launcher sets `TROGONAI_AGENT_MODEL_CALL_COMPONENT` to an absolute path, and
 refuse to start when that selection does not load. Child turns get a separate hook
 that sees only the child's request outline.
 
+### Host policies and SDK grants
+
+The [Rust SDK service grants](../crates/harness/trogonai-harness-sdk/README.md#grant-a-service-to-a-session)
+apply to individual sessions. Loading a policy component does not grant
+write access or permission to run tools.
+
 The `core`, `terminal` and embedding worlds import `host-lifecycle-hooks`,
 `host-model-call` and `host-contracts`. Rebuild hosts and guests together.
 The host links the interfaces even when it selects no components. In that
@@ -295,7 +305,9 @@ guest. The host pins the canonical workspace and protected file baseline.
 A guest cannot add a command, change the baseline or reset the attempt budget.
 The single-turn `hosted-acp` world keeps its separate, narrower imports.
 
-MCP: legacy `mcp-server` exports lifecycle, capability discovery, tools,
+### MCP
+
+The legacy `mcp-server` exports lifecycle, capability discovery, tools,
 resources/templates, prompts, and completion, and imports `host-callbacks`
 (progress, elicitation, and client-notification).
 The admitted loader is `mcp-server-next` (import `server-callbacks`, export

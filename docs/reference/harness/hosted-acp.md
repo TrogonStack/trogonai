@@ -276,7 +276,7 @@ fails, check the terminal error and shorten the next request.
 ### Restrict history fitting and recovery with WebAssembly
 
 Set `TROGONAI_HOSTED_POLICY_COMPONENT` to the absolute path of a binary
-[`hosted-policy-plugin` or `hosted-context-policy-plugin`](../../../rsworkspace/wit/hosted-policy.wit) component.
+[`hosted-policy-plugin` or `hosted-context-policy-plugin`](../../../rsworkspace/wit/README.md#hosted-history-policies) component.
 The launcher accepts files up to 8 MiB and rejects imports. Each decision
 gets a fresh instance with one million fuel units and a 16 MiB limit per
 linear memory. The same policy runs for native and guest-backed turns.

@@ -105,7 +105,7 @@ Capabilities never declared on any active `ComponentProfile`: `OauthStore`,
 - The host must select policy components explicitly. A new guest needs a host that links its policy imports.
 - The terminal guest leaves `deferred`, `authority`, `skill_preparer`, `steering`, `semantic`, `checkpoints`, `session_writer`, `TurnAccounting.observation`, and `TurnAccounting.telemetry` unset.
 - **Semantic search and remaining native built-in tools:** `SearchQuery::Semantic` returns `Unsupported` in `workspace_search`; native CLI `file_info`, `memory`, `semantic_search`, and `read_tool_result` have no independent tool-role components (`open_file` has `desktop-tool`, and `skill` has `skills-embed` / SDK `HostSkillTool`).
-- **Direct Rust SDK scope:** The SDK exposes [explicit service grants](../../../rsworkspace/crates/harness/trogonai-harness-sdk/README.md#grant-a-service-to-a-session). Policy components grant no file writes. Native server discovery, shell access and MCP management remain outside this profile.
+- **Direct Rust SDK scope:** The SDK exposes [explicit service grants](../../../rsworkspace/wit/README.md#host-policies-and-sdk-grants). Policy components grant no file writes. Native server discovery, shell access and MCP management remain outside this profile.
 
 ## Verification sources
 

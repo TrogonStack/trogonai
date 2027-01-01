@@ -8,10 +8,11 @@ exports_files([
     "rustfmt.toml",
 ])
 
-# VitePress checks relative links against the files in the Bazel output tree.
+# The WIT READMEs that documentation pages link to, copied next to the docs build output so its
+# link check finds them.
 copy_to_bin(
-    name = "wit_doc_links",
-    srcs = ["wit/hosted-policy.wit"] + glob(["wit/**/README.md"]),
+    name = "wit_readmes",
+    srcs = glob(["wit/**/README.md"]),
     visibility = ["//docs:__pkg__"],
 )
 

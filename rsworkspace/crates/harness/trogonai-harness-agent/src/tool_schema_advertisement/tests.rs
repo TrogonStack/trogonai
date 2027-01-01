@@ -58,27 +58,3 @@ fn normalization_waits_until_vision_is_not_required() {
         VisionToolMode::Unavailable
     ));
 }
-
-#[test]
-fn schema_ordering_preserves_arrays_and_caps_after_sorting() {
-    let mut dynamic: Vec<_> = ["zeta", "alpha"]
-        .into_iter()
-        .map(|name| DynamicFunctionTool {
-            name: ToolName::new(name).expect("name"),
-            description: name.to_owned(),
-            input_schema: serde_json::json!({"properties": {"z":true, "a":false}, "enum":["z", "a"]}),
-            mcp_binding: None,
-        })
-        .collect();
-    ToolAdvertisementPolicy::default()
-        .with_order(ToolSchemaOrder::CanonicalName)
-        .with_schema_keys(SchemaKeyOrder::CanonicalLexicographic)
-        .with_max_dynamic_tools(Some(1))
-        .apply_dynamic_tools(&mut dynamic);
-    assert_eq!(dynamic.len(), 1);
-    assert_eq!(dynamic[0].name.as_str(), "alpha");
-    assert_eq!(
-        dynamic[0].input_schema.to_string(),
-        r#"{"enum":["z","a"],"properties":{"a":false,"z":true}}"#
-    );
-}

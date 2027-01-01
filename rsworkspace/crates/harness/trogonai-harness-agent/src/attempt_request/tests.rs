@@ -1,15 +1,19 @@
 use trogonai_harness_contracts::provider::{ToolChoice, ToolDescriptions};
-use trogonai_harness_host::{CancelToken, TraceContext};
+use trogonai_harness_host::{CancelToken, TraceContext, Tracer};
+use trogonai_harness_types::context_note::{CapturedRuntimeContext, ContextNote, ContextNoteKind};
 use trogonai_harness_types::gateway::Credential;
 use trogonai_harness_types::lifecycle_id::{StepId, ToolPresentationGroupId};
 use trogonai_harness_types::{ModelId, ToolName, TurnId};
 
 use super::*;
-use crate::loop_state::{LastWord, TurnLoopStart};
+use crate::loop_state::{LastWord, StepRequestInput, TurnLoopStart};
+use crate::prompt_context::StepOverlay;
 use crate::prompt_queue::{PermissionSnapshot, PromptRoute};
+use crate::repeated_reads::DuplicateReadPolicy;
 use crate::request_image_budget::RequestByteLimit;
 use crate::runtime_config::GatewayTarget;
 use crate::tool_contracts::{SelectedDynamicTool, ToolExecutionResult};
+use crate::tool_schema_advertisement::{SchemaKeyOrder, ToolSchemaOrder};
 use crate::turn_execution::advertised_dynamic_tool_names;
 use trogonai_harness_tooling::command_contract::CommandStatus;
 use trogonai_harness_tooling::managed_execution::{Snapshot, SnapshotState};
@@ -1329,9 +1333,11 @@ impl trogonai_harness_contracts::Tool for ParallelRead {
 /// The request sent after one step in which the model called `tool`, a
 /// parallel-safe read, once per `(call id, arguments, answer)`.
 fn a_request_after_one_read_step(tool: &str, calls: &[(&str, &str, &str)]) -> AttemptRequest {
-    let job = a_job();
-    let config = a_config();
-    let state = a_state(&config, &job);
+    let (registry, history) = read_step(tool, calls);
+    request_after_step(&a_config(), &registry, &history)
+}
+
+fn read_step(tool: &str, calls: &[(&str, &str, &str)]) -> (Registry, Vec<Message>) {
     let tool = ToolName::new(tool).expect("a tool name");
     let mut registry = trogonai_harness_tooling::Registry::new();
     registry
@@ -1368,8 +1374,14 @@ fn a_request_after_one_read_step(tool: &str, calls: &[(&str, &str, &str)]) -> At
         )
     }));
 
+    (registry, history)
+}
+
+fn request_after_step(config: &RuntimeConfig, registry: &Registry, history: &[Message]) -> AttemptRequest {
+    let job = a_job();
+    let state = a_state(config, &job);
     AttemptRequest::prepare(AttemptRequestInput {
-        config: &config,
+        config,
         job: &job,
         state: &state,
         capabilities: &Capabilities::for_model(job.route.model.as_str()),
@@ -1377,14 +1389,14 @@ fn a_request_after_one_read_step(tool: &str, calls: &[(&str, &str, &str)]) -> At
         messages: GatewayRequestMessages::build(
             &[Message::system("be careful")],
             &[],
-            &history,
+            history,
             Message::user(&job.prompt),
             &[],
         ),
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: Vec::new(),
-        registry: &registry,
+        registry,
     })
     .expect("a request that can be laid out")
 }
@@ -1603,10 +1615,7 @@ fn presentation_policy_orders_offered_tools_and_can_only_disable_cache_markers()
     assert_eq!(ordinary.exposure().tools(), offered);
     assert!(ordinary.provider_options().prompt_caching);
     config.request_policy.disable_prompt_caching = true;
-    config.request_policy.tools = config
-        .request_policy
-        .tools
-        .with_order(crate::tool_schema_advertisement::ToolSchemaOrder::CanonicalName);
+    config.request_policy.tools = config.request_policy.tools.with_order(ToolSchemaOrder::CanonicalName);
     let request = a_request_offering(
         &config,
         &job,
@@ -1617,4 +1626,125 @@ fn presentation_policy_orders_offered_tools_and_can_only_disable_cache_markers()
     assert!(!request.provider_options().prompt_caching);
     assert_eq!(request.exposure().tools(), &[offered[1].clone(), offered[0].clone()]);
     assert_eq!(request.exposure().choice(), &ToolChoice::None);
+}
+
+#[test]
+fn a_host_can_disable_duplicate_read_coalescing() {
+    let (registry, history) = read_step("get_iban", &[("a", "{}", "DE89"), ("b", "{}", "DE89")]);
+    let mut config = a_config();
+    config.request_policy.duplicate_reads = DuplicateReadPolicy::DEFAULT.without_coalescing();
+    let request = request_after_step(&config, &registry, &history);
+    assert_eq!(sent_call_ids(&request), ["a", "b"]);
+    assert_eq!(sent_results(&request), [("a", "DE89"), ("b", "DE89")]);
+}
+
+#[test]
+fn a_host_can_require_more_than_two_identical_reads_before_folding() {
+    let mut config = a_config();
+    config.request_policy.duplicate_reads = DuplicateReadPolicy::DEFAULT.with_minimum_copies(3);
+    let calls = [("a", "{}", "DE89"), ("b", "{}", "DE89"), ("c", "{}", "DE89")];
+    let (registry, pair) = read_step("get_iban", &calls[..2]);
+    let two = request_after_step(&config, &registry, &pair);
+    assert_eq!(sent_call_ids(&two), ["a", "b"]);
+    assert_eq!(sent_results(&two), [("a", "DE89"), ("b", "DE89")]);
+
+    let (_, triple) = read_step("get_iban", &calls);
+    let three = request_after_step(&config, &registry, &triple);
+    assert_eq!(sent_call_ids(&three), ["a"]);
+    let results = sent_results(&three);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].0, "a");
+    assert!(results[0].1.contains("asked 3 times"));
+}
+
+#[test]
+fn an_uncertain_replay_is_not_folded_even_when_the_arguments_match() {
+    let (_, history) = read_step("read_inbox", &[("a", "{}", "one"), ("b", "{}", "one")]);
+    let request = request_after_step(&a_config(), &Registry::new(), &history);
+    assert_eq!(sent_call_ids(&request), ["a", "b"]);
+    assert_eq!(sent_results(&request), [("a", "one"), ("b", "one")]);
+}
+
+#[test]
+fn a_copy_with_a_missing_answer_is_not_counted_toward_the_threshold() {
+    let mut config = a_config();
+    config.request_policy.duplicate_reads = DuplicateReadPolicy::DEFAULT.with_minimum_copies(3);
+    let (registry, mut history) = read_step(
+        "get_iban",
+        &[("a", "{}", "DE89"), ("b", "{}", "DE89"), ("c", "{}", "DE89")],
+    );
+    history.pop();
+    let request = request_after_step(&config, &registry, &history);
+    assert_eq!(sent_call_ids(&request), ["a", "b", "c"]);
+    assert_eq!(sent_results(&request), [("a", "DE89"), ("b", "DE89")]);
+}
+
+#[test]
+fn schema_ordering_preserves_arrays_and_caps_after_sorting() {
+    let mut config = a_config();
+    config.request_policy.tools = config
+        .request_policy
+        .tools
+        .with_order(ToolSchemaOrder::CanonicalName)
+        .with_schema_keys(SchemaKeyOrder::CanonicalLexicographic)
+        .with_max_dynamic_tools(Some(1));
+    let job = a_job();
+    let mut state = a_state(&config, &job);
+    for name in ["zeta", "alpha"] {
+        state.selected_dynamic_tools.record(&ToolExecutionResult {
+            selected_dynamic_tool: Some(SelectedDynamicTool {
+                name: name.to_owned(),
+                schema_json: serde_json::json!({
+                    "name": name,
+                    "description": name,
+                    "inputSchema": {"properties": {"z":true, "a":false}, "enum":["z", "a"]},
+                })
+                .to_string(),
+                mcp_binding: None,
+            }),
+            ..ToolExecutionResult::success(String::new())
+        });
+    }
+    let request = a_request(&config, &job, &state, an_opening(None));
+    let dynamic = request.exposure().dynamic();
+    assert_eq!(dynamic.len(), 1);
+    assert_eq!(dynamic[0].name.as_str(), "alpha");
+    assert_eq!(
+        dynamic[0].input_schema.to_string(),
+        r#"{"enum":["z","a"],"properties":{"a":false,"z":true}}"#
+    );
+}
+
+#[test]
+fn omitting_superseded_snapshots_preserves_prompt_and_latest_context() {
+    let snapshot = |value: &str| Message::ContextNote {
+        note: ContextNote {
+            kind: ContextNoteKind::RuntimeContext(CapturedRuntimeContext {
+                fixed: Vec::new(),
+                current: vec![value.to_owned()],
+            }),
+            sources: Vec::new(),
+            text: String::new(),
+        },
+    };
+    let suffix = [snapshot("superseded-snapshot"), snapshot("latest-snapshot")];
+    let mut config = a_config();
+    config.request_policy.omit_superseded_context = true;
+    let mut state = a_state(&config, &a_job());
+    let request = state.open_request(
+        &config,
+        &StepOverlay::default(),
+        StepRequestInput {
+            stable_prefix: &[Message::system("required")],
+            durable_history: &[],
+            current_user_message: &Message::user("current prompt"),
+            within_turn_suffix: &suffix,
+        },
+        &Tracer::disabled(),
+    );
+    assert_eq!(request.current_user_message_index(), 1);
+    let rendered = format!("{:?}", request.messages());
+    assert!(rendered.contains("current prompt"));
+    assert!(rendered.contains("latest-snapshot"), "{rendered}");
+    assert!(!rendered.contains("superseded-snapshot"));
 }
