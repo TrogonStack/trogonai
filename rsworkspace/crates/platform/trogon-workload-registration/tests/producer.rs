@@ -15,7 +15,9 @@ use trogon_workload_registration::{
     ApprovedRegistration, ProducerConfig, ProducerStatus, RegistrationError, RegistrationProducer, RegistrationRole,
     StreamProfile, approval_signing_bytes, emergency_withdrawal, provision_streams,
 };
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, RegistrationSnapshot, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    RegistrationBinding, RegistrationSnapshot, WorkloadRole,
+};
 
 fn approved(config: &ProducerConfig, revision: u64, issued: SystemTime, withdrawn: bool) -> ApprovedRegistration {
     let snapshot = RegistrationSnapshot {

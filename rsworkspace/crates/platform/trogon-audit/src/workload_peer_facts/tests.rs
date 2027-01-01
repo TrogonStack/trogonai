@@ -2,10 +2,12 @@ use std::time::{Duration, SystemTime};
 
 use buffa::{EnumValue, Message, MessageField};
 use buffa_types::google::protobuf::Timestamp;
-use trogonai_proto::platform::audit::v1::audit_actor::Unattributed;
-use trogonai_proto::platform::audit::v1::audit_record::Detail;
-use trogonai_proto::platform::audit::v1::{AuditActor, AuditClass, AuditDecision, EnforcementMode, GatewaySurface};
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, WorkloadPeerEvidence, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    RegistrationBinding, WorkloadPeerEvidence, WorkloadRole,
+};
+use trogonai_platform_audit_proto::v1::audit_actor::Unattributed;
+use trogonai_platform_audit_proto::v1::audit_record::Detail;
+use trogonai_platform_audit_proto::v1::{AuditActor, AuditClass, AuditDecision, EnforcementMode, GatewaySurface};
 
 use crate::fixtures::{body, decision_facts, identity, name, resealed, scope, scope_for, stamper, token};
 use crate::{

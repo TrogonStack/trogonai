@@ -16,12 +16,12 @@ use trogon_credential_domain::RuntimeServiceId;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::time::FixedEpochClock;
 use trogon_std::{EpochClock, SecretString};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptId, AuthorizationAttemptRef, ProjectResourceParent,
 };
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_secrets_exchange_proto::v1alpha1::{
     ConsumeTransactionCapsuleRequest, ConsumeTransactionCapsuleResponse, OpenTransactionCapsuleRequest,
     OpenTransactionCapsuleResponse, RequesterXkey as WireRequesterXkey, consume_transaction_capsule_response,
     open_transaction_capsule_response,
@@ -934,7 +934,9 @@ async fn the_wire_handlers_open_and_consume_without_exposing_the_verifier() {
         tenant.as_str()
     );
     let consume_wire = ConsumeTransactionCapsuleRequest {
-        capsule_ref: MessageField::some(trogonai_proto::secrets::v1alpha1::SecretRef { id: capsule_ref }),
+        capsule_ref: MessageField::some(trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef {
+            id: capsule_ref,
+        }),
         attempt_ref: MessageField::some(attempt_ref(ATTEMPT)),
         requester_xkey: MessageField::some(WireRequesterXkey {
             public_key: registered.as_str().to_owned(),

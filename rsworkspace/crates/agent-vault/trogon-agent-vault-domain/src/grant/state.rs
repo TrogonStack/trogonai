@@ -1,8 +1,8 @@
 use std::ops::Deref;
 
-use buffa::MessageField;
+use buffa::{EnumValue, MessageField};
 use trogon_decider::{Evolve, StateSnapshot};
-use trogonai_proto::agent_vault::{VaultUseGrantEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
+use trogonai_agent_vault_proto::{VaultUseGrantEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
 
 use crate::domain::{AgentId, GrantId, ItemId, ProjectId, UseKind, VaultId};
 
@@ -88,6 +88,8 @@ pub enum EvolveError {
     AlreadyLive,
     #[error("vault use grant was revoked while not live")]
     NotLive,
+    #[error("vault use grant was derived by an unknown identity version")]
+    UnknownIdentityVersion,
     #[error("vault use grant event names another grant")]
     ForeignGrant,
 }
@@ -98,6 +100,20 @@ impl Evolve<v1alpha1::VaultUseGrantEvent> for GrantState {
     fn evolve(self, event: &v1alpha1::VaultUseGrantEvent) -> Result<Self, Self::Error> {
         evolve(self.0, event).map(Self)
     }
+}
+
+/// The rule a grant id was derived by. Records written before the field existed
+/// were derived under V1.
+fn recorded_identity_version(
+    recorded: Option<&EnumValue<types::GrantIdentityVersion>>,
+) -> Result<types::GrantIdentityVersion, EvolveError> {
+    let Some(recorded) = recorded else {
+        return Ok(types::GrantIdentityVersion::GRANT_IDENTITY_VERSION_V1);
+    };
+    recorded
+        .as_known()
+        .filter(|version| *version != types::GrantIdentityVersion::GRANT_IDENTITY_VERSION_UNSPECIFIED)
+        .ok_or(EvolveError::UnknownIdentityVersion)
 }
 
 pub fn evolve(
@@ -123,6 +139,7 @@ pub fn evolve(
             {
                 return Err(EvolveError::ForeignGrant);
             }
+            state.identity_version = Some(recorded_identity_version(granted.identity_version.as_ref())?.into());
             state.grant_id = MessageField::some(grant_id.clone());
             state.vault_id = granted.vault_id.clone();
             state.project_id = granted.project_id.clone();

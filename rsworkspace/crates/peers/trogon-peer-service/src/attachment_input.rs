@@ -1,5 +1,5 @@
 use trogon_peer::{AttachmentRef, ConnectorId, PeerId, PeerValueError};
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 pub(crate) fn attachment(input: &proto::AttachmentRef) -> Result<AttachmentRef, PeerValueError> {
     AttachmentRef::new(
         PeerId::parse(input.peer_id.clone().unwrap_or_default())?,

@@ -1,8 +1,8 @@
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_proto::convert::{TimestampConversionError, timestamp_from_datetime};
-use trogonai_proto::scheduler::schedules::{state_v1, v1};
+use trogonai_base_proto::convert::{TimestampConversionError, timestamp_from_datetime};
+use trogonai_scheduler_proto::{state_v1, v1};
 
 use super::domain::{
     Recurrence, RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence,
@@ -115,7 +115,7 @@ impl Decider for ScheduleNextOccurrence {
 
                 let last_sequence = state.last_occurrence_sequence.unwrap_or(0);
                 let last_occurrence_at = match state.last_occurrence_at.as_option() {
-                    Some(last) => Some(trogonai_proto::convert::datetime_from_timestamp(last)?),
+                    Some(last) => Some(trogonai_base_proto::convert::datetime_from_timestamp(last)?),
                     None => None,
                 };
 

@@ -10,8 +10,8 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
-use trogonai_proto::rex::v1::key_stroke::Key;
-use trogonai_proto::rex::v1::{KeyAction, KeyStroke, Modifiers, NamedKey};
+use trogonai_rex_proto::v1::key_stroke::Key;
+use trogonai_rex_proto::v1::{KeyAction, KeyStroke, Modifiers, NamedKey};
 
 use super::*;
 use crate::rex_client::keys::lower_key_stroke;

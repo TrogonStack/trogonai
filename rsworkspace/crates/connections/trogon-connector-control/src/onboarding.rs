@@ -14,17 +14,17 @@ use provisioning_v1::qualification_status::Result as Qualification;
 
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
-use trogonai_proto::connections::connections::state::v1alpha1::Connection;
-use trogonai_proto::connections::connections::v1alpha1 as connections_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
-use trogonai_proto::connections::provider_apps::v1alpha1 as apps_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::provisioning::v1alpha1 as provisioning_v1;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
+use trogonai_connections_proto::connections::v1alpha1 as connections_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::provider_apps::state::v1alpha1::ProviderApp;
+use trogonai_connections_proto::provider_apps::v1alpha1 as apps_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
+use trogonai_credential_broker_proto::provisioning::v1alpha1 as provisioning_v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use crate::ProvisioningWrite;
 use crate::admin::{
@@ -97,7 +97,7 @@ fn release_issuer(release: &ConnectorRelease) -> Option<&types::Issuer> {
     let definition = release.definition.as_option()?;
     let oauth = definition.oauth.as_option()?;
     match oauth.endpoints.as_ref()? {
-        trogonai_proto::connections::catalog::v1alpha1::o_auth_profile::Endpoints::Declared(endpoints) => {
+        trogonai_connections_proto::catalog::v1alpha1::o_auth_profile::Endpoints::Declared(endpoints) => {
             endpoints.issuer.as_option()
         }
         _ => None,
@@ -514,7 +514,7 @@ fn qualification_outcome(
 fn receipt(
     request_id: &str,
     phase: control_v1::ControlRequestPhase,
-    connection: resources_v1::ConnectionResourceName,
+    connection: types::ConnectionResourceName,
     parent: &types::ProjectResourceParent,
     accepted_at_seconds: i64,
 ) -> control_v1::ControlRequestRecord {
@@ -898,7 +898,7 @@ where
             &owner,
         )?;
         self.authorize_issuance(mutation, &provisioning).await?;
-        let connection_name = resources_v1::ConnectionResourceName {
+        let connection_name = types::ConnectionResourceName {
             resource_parent: parent.clone().into(),
             connection_id: connection_id.clone().into(),
         };
@@ -1024,7 +1024,7 @@ where
         request: &control_v1::ProvisionGrantConnectionRequest,
         request_id: &str,
         parent: &types::ProjectResourceParent,
-        connection: resources_v1::ConnectionResourceName,
+        connection: types::ConnectionResourceName,
         configuration: connections_v1::CommittedConfiguration,
         revision: u64,
         (phase, authorization): (

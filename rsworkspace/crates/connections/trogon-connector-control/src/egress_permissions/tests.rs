@@ -2,11 +2,11 @@ use buffa::MessageField;
 use trogon_decider::{EventEncode, EventType};
 use trogon_decider_runtime::{AppendStreamRequest, Event, StreamAppend, StreamWritePrecondition};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::agents::agents::v1alpha1::AgentId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
     ClearEgressPermission, EgressDestination, EgressHost, EgressPermissionInitialized, EgressPermissionPolicy,
     InitializeEgressPermission, SetEgressPermission,
 };
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId;
 
 use super::*;
 

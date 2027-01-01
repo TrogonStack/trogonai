@@ -3,7 +3,7 @@ edition = "2024";
 package trogonai.files.imports.v1alpha1;
 
 import "buf/validate/validate.proto";
-import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/connections/types/v1alpha1/connection_resource_name.proto";
 import "trogonai/files/types/v1alpha1/file_import_id.proto";
 import "trogonai/files/types/v1alpha1/requester_ref.proto";
 
@@ -23,5 +23,5 @@ message RetryFileImport {
   // The connection the requester asks Files to fetch under. It replaces the
   // import's connection only when the latest attempt failed with
   // CONNECTION_UNAVAILABLE (ADR#0108, section 5).
-  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 4 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionResourceName connection = 4 [features.field_presence = LEGACY_REQUIRED];
 }

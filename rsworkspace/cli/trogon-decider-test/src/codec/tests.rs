@@ -1,5 +1,5 @@
 use buffa::Message as _;
-use trogonai_proto::scheduler::schedules::v1 as schedules_v1;
+use trogonai_scheduler_proto::v1 as schedules_v1;
 
 use super::*;
 
@@ -37,10 +37,12 @@ fn json_any_to_command_encodes_via_registry() {
     let decoded = schedules_v1::CreateSchedule::decode_from_slice(&command.payload).expect("decode command");
     assert_eq!(decoded.schedule_id, "backup");
 
-    let round_tripped_text =
-        trogonai_proto::decode_event_to_json("trogonai.scheduler.schedules.v1.CreateSchedule", &command.payload)
-            .expect("registered type")
-            .expect("decode to json");
+    let round_tripped_text = trogonai_scheduler_proto::decode_event_to_json(
+        "trogonai.scheduler.schedules.v1.CreateSchedule",
+        &command.payload,
+    )
+    .expect("registered type")
+    .expect("decode to json");
     let round_tripped: serde_json::Value = serde_json::from_str(&round_tripped_text).expect("valid json");
     assert_eq!(round_tripped["delivery"]["natsMessage"]["subject"], "agent.run");
 }

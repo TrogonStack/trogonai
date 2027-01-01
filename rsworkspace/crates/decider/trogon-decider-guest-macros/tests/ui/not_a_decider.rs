@@ -1,5 +1,5 @@
 use trogon_decider_guest_sdk::export_decider;
-use trogonai_proto::scheduler::schedules::{CREATE_SCHEDULE_TYPE_URL, SCHEDULES_STATE_SCHEMA_VERSION, v1};
+use trogonai_scheduler_proto::{CREATE_SCHEDULE_TYPE_URL, SCHEDULES_STATE_SCHEMA_VERSION, v1};
 
 struct NotADecider;
 

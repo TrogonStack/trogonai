@@ -1,0 +1,26 @@
+[package]
+name = "trogonai-scheduler-proto"
+version = "0.1.0"
+edition = "2024"
+description = "Generated scheduler protobuf types and their event and snapshot codecs"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# The event identity and snapshot codecs only a host that stores events needs.
+persistence = ["trogon-decider-codec/persistence"]
+
+[dependencies]
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+trogon-decider-codec = { workspace = true, features = ["protobuf"] }
+trogonai-base-proto = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+trogonai-base-proto = { workspace = true, features = ["test-support"] }

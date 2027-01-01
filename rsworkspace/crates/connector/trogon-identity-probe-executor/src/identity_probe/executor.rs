@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptRef, ConnectorReleaseRef, ProviderAccountIdentityInput, ProviderSubjectKind,
 };
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_exchange_proto::v1alpha1::{
     self as exchange_v1, AccountIdentityReceipt, FingerprintAccountIdentityRequest, resolve_for_trusted_use_request,
 };
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
 
 use super::ports::{
     AuditAcceptanceState, AuthorizedIdentityProbe, IdentityCustody, IdentityProbeAudit, IdentityProbeAuditRequest,

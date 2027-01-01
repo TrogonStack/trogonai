@@ -6,6 +6,7 @@ import "trogonai/agent_vault/state/v1alpha1/admitted_item.proto";
 import "trogonai/agent_vault/types/v1alpha1/principal_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_identity_version.proto";
 
 // The folded state of one AgentVault stream. An unset vault_id means the vault was
 // never opened.
@@ -16,4 +17,6 @@ message AgentVaultState {
   bool open = 4;
   // In admission order; each item appears once.
   repeated AdmittedItem items = 5;
+  // The rule vault_id was derived by. Absent means V1.
+  trogonai.agent_vault.types.v1alpha1.VaultIdentityVersion identity_version = 6;
 }

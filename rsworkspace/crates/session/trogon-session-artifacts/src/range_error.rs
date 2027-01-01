@@ -1,4 +1,4 @@
-use trogonai_proto::session_contracts::trogonai::session::sessions::artifacts::v1alpha1::{
+use trogonai_session_contracts_proto::trogonai::session::sessions::artifacts::v1alpha1::{
     ArtifactError, ArtifactErrorCode,
 };
 

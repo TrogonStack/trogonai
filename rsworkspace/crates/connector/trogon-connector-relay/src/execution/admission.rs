@@ -1,17 +1,19 @@
 use buffa::MessageField;
 use trogon_connection_audit::relay_journal::RelayAuditAcknowledgement;
-use trogonai_proto::connections::audit::v1alpha1::{GrantedUse, ModelInferenceUse, WorkloadUse as AuditWorkloadUse};
-use trogonai_proto::connections::types::v1alpha1::ProviderAccountRef;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_audit_proto::audit::v1alpha1::{
+    GrantedUse, ModelInferenceUse, WorkloadUse as AuditWorkloadUse,
+};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, InvocationId, ProxyBinding,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
-use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquisitionPurpose, ConnectorCredentialUse, connector_credential_use,
 };
-use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
+use trogonai_secrets_exchange_proto::v1alpha1::McpGrantRef;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkloadUse {

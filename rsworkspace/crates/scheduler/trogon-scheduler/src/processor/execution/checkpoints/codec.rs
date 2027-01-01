@@ -7,7 +7,7 @@
 
 use buffa::Message as _;
 use trogon_decider_runtime::StreamPosition;
-use trogonai_proto::scheduler::schedules::{checkpoints_v1, v1};
+use trogonai_scheduler_proto::{checkpoints_v1, v1};
 
 use crate::commands::domain::{MessageEnvelope, ScheduleEventDelivery, ScheduleEventSchedule};
 use crate::processor::execution::reconciliation::{

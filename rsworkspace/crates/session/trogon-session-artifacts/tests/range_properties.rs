@@ -7,7 +7,7 @@ use tokio::io::AsyncReadExt;
 use trogon_session_artifacts::{
     ChunkManifest, ChunkSize, RangeCap, RangeCheckError, RangeError, RangePlan, RangeRequest, Verification, check_range,
 };
-use trogonai_proto::session_contracts::trogonai::session::sessions::artifacts::v1alpha1::RangeVerifiability;
+use trogonai_session_contracts_proto::trogonai::session::sessions::artifacts::v1alpha1::RangeVerifiability;
 
 /// An available artifact and a read of it. Offsets and lengths reach past the end of the artifact
 /// so that refusals are generated too.

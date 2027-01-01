@@ -52,7 +52,7 @@ fn proto_job_created(id: &str) -> v1::ScheduleCreated {
             ),
         }),
         message: MessageField::some(v1::Message {
-            content: MessageField::some(trogonai_proto::content::v1alpha1::Content {
+            content: MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
                 content_type: "application/json".to_string(),
                 data: r#"{"kind":"heartbeat"}"#.as_bytes().to_vec(),
             }),
@@ -490,7 +490,7 @@ fn twin_converts_paused_status_and_delivery_with_source() {
     assert!(matches!(delivery.kind, Some(ViewDeliveryKind::NatsMessage(_))));
 
     let message = twin::message_to_projection(v1::Message {
-        content: MessageField::some(trogonai_proto::content::v1alpha1::Content {
+        content: MessageField::some(trogonai_base_proto::trogon::content::v1alpha1::Content {
             content_type: "text/plain".to_string(),
             data: b"hi".to_vec(),
         }),

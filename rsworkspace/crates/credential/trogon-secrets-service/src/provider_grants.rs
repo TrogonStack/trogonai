@@ -46,8 +46,8 @@ pub use token_exchange::{ActorToken, ExchangeAssertionKind, JwtBearerRequest, To
 use std::time::SystemTime;
 
 use trogon_std::SecretString;
-use trogonai_proto::connections::types::v1alpha1::AccessExpiry;
-use trogonai_proto::secrets::credentials::v1alpha1::TokenEndpointError;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AccessExpiry;
+use trogonai_secrets_credentials_proto::v1alpha1::TokenEndpointError;
 
 /// The provider operation a write-ahead intent authorizes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

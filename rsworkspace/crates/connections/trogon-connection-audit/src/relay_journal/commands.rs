@@ -1,5 +1,5 @@
 use trogon_decider_runtime::{Decider, Decision, Events, WritePrecondition};
-use trogonai_proto::connections::audit::v1alpha1::{ModelInferenceUse, WorkloadUse};
+use trogonai_connection_audit_proto::audit::v1alpha1::{ModelInferenceUse, WorkloadUse};
 
 use super::acknowledgement::RelayAuditAcknowledgement;
 use super::event::{AcceptanceRecorded, Claimed, OwnerFenced, RelayInvocationEvent, SendIntent, Terminal};

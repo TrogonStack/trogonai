@@ -9,7 +9,7 @@ use grpc_nats_micro::{
     SubjectPrefixInput,
 };
 use std::sync::Arc;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType, ServiceOptions};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType, ServiceOptions};
 
 pub async fn serve_peer_rpc<B: PeerRpcBackend + 'static>(
     client: &async_nats::Client,

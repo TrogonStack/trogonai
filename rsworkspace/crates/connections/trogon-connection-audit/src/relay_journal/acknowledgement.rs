@@ -1,4 +1,4 @@
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, InvocationId};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, InvocationId};
 
 /// The durable audit acknowledgement for one accepted invocation.
 ///

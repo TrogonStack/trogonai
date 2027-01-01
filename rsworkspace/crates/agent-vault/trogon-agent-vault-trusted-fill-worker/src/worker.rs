@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
-use trogonai_proto::agent_vault::TrustedFillReplyCase;
-use trogonai_proto::agent_vault::TrustedFillRequestCase;
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::TrustedFillReplyCase;
+use trogonai_agent_vault_proto::TrustedFillRequestCase;
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
 
 use crate::cdp::CdpClient;
 use crate::directory::BrowserDirectory;

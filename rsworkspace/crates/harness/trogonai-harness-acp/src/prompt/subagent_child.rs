@@ -492,6 +492,10 @@ where
             telemetry: self.ctx.child_telemetry(turn.child_id()),
             // An ACP session has no run time limit to share.
             run_clock: None,
+            // Only the launch plugin may reach a child, and only through its
+            // own child hook. Session hooks, parent hooks and hosted
+            // approvals stay on the parent turn.
+            model_call: handles.cfg.model_call_hook.as_ref().and_then(|hook| hook.child_hook()),
         };
 
         let parent_prompter =

@@ -6,7 +6,7 @@ use support::*;
 use trogon_peer::{
     ContentSemanticFingerprint, EvolveError, PeerValueError, SealedContentRef, SendMessage, TrustedContent,
 };
-use trogonai_proto::peers::v1alpha1 as proto;
+use trogonai_peers_proto::v1alpha1 as proto;
 
 fn proposal(locator: &str, stored: &[u8], fingerprint: u8) -> SendMessage {
     SendMessage::new(

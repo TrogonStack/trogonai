@@ -5,8 +5,8 @@ use aws_lc_rs::hmac;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_key_management::{KeyAdmission, KeyPurpose, KeyState, TenantId};
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
-use trogonai_proto::connections::types::v1alpha1::AuthorizationAttemptId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
 use zeroize::Zeroizing;
 
 use super::*;

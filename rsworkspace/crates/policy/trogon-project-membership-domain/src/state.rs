@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use buffa::MessageField;
 use trogon_decider::{Evolve, StateSnapshot};
-use trogonai_proto::project_memberships::{ProjectMembershipEventCase, state_v1alpha1 as state, v1alpha1};
+use trogonai_project_memberships_proto::{ProjectMembershipEventCase, state_v1alpha1 as state, v1alpha1};
 
 use crate::ids::{PrincipalId, ProjectId};
 use crate::role::ProjectRole;

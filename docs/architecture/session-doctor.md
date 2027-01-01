@@ -227,8 +227,8 @@ policy is on the log even though the heartbeat never was; see
 
 ## Status
 
-Shipped: the six protos above, lint-clean, formatted, building, and generating
-Rust bindings reachable at `trogonai_proto::session::sessions::doctor_v1alpha1`.
+Shipped: the six protos above, lint-clean, formatted, and building. No Rust
+bindings are generated for them yet.
 
 Not shipped: every check, the ownership tracer the orphan check depends on, the
 repair executor, diagnosis storage and expiry, the transport binding, and the numeric JSON-RPC error-code reservation, which is

@@ -22,12 +22,12 @@ fn every_reason_roundtrips_through_proto() {
 
 #[test]
 fn unspecified_and_unknown_values_are_refused() {
-    let unspecified = EnumValue::from(imports::FetchFailureReason::FETCH_FAILURE_REASON_UNSPECIFIED);
+    let unspecified = EnumValue::from(file_types::FetchFailureReason::FETCH_FAILURE_REASON_UNSPECIFIED);
     assert_eq!(
         FetchFailureReason::try_from(&unspecified),
         Err(FetchFailureReasonError::Unknown { value: 0 })
     );
-    let unknown = EnumValue::<imports::FetchFailureReason>::from(99);
+    let unknown = EnumValue::<file_types::FetchFailureReason>::from(99);
     assert_eq!(
         FetchFailureReason::try_from(&unknown),
         Err(FetchFailureReasonError::Unknown { value: 99 })

@@ -1,7 +1,7 @@
 //! Conversions between the domain postal address and its wire form.
 
 use trogon_agent_vault_domain::domain::{AddressError, PostalAddress, PostalAddressParts};
-use trogonai_proto::agent_vault::types_v1alpha1::ContactAddress;
+use trogonai_agent_vault_proto::types_v1alpha1::ContactAddress;
 
 /// Parses a wire address. A missing or all-blank address is no address.
 pub fn from_wire(address: Option<&ContactAddress>) -> Result<Option<PostalAddress>, AddressError> {

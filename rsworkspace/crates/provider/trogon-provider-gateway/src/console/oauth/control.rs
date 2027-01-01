@@ -19,12 +19,12 @@ use trogon_connector_control::consent_control::{
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 use trogon_nats::{DottedNatsToken, NatsConfig, connect_once_with_inbox_prefix};
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::connections::authorization_attempts::v1alpha1::BrowserBindingDigest;
-use trogonai_proto::connections::control::v1alpha1::{self as rpc, ControlAction};
-use trogonai_proto::connections::resources::v1alpha1::ConnectionResourceName;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::BrowserBindingDigest;
+use trogonai_connections_proto::control::v1alpha1::{self as rpc, ControlAction};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use url::Url;
 use uuid::Uuid;
 

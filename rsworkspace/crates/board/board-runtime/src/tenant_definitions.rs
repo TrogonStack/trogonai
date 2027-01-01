@@ -22,7 +22,7 @@ use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, FrequencySnapshot, Headers,
     Snapshots, TokioSnapshotTaskScheduler,
 };
-use trogonai_proto::tenants::{TenantDefinitionsEventCase, v1};
+use trogonai_board_coordination_proto::tenants::{TenantDefinitionsEventCase, v1};
 
 mod constants;
 use constants::SUBJECT;

@@ -1,8 +1,8 @@
 use std::future::Future;
 
-use trogonai_proto::connections::types::v1alpha1::ProvisioningRef;
-use trogonai_proto::secrets::broker::material::v1alpha1::StaticCandidateReservation;
-use trogonai_proto::secrets::broker::provisioning::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef;
+use trogonai_credential_broker_proto::material::v1alpha1::StaticCandidateReservation;
+use trogonai_credential_broker_proto::provisioning::v1alpha1::{
     QualificationStatus, QualifiedConnection, qualification_status,
 };
 

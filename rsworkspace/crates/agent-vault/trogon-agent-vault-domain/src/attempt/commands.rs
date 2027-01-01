@@ -4,7 +4,7 @@
 //! so a processor that retries cannot record two outcomes.
 
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
-use trogonai_proto::agent_vault::v1alpha1;
+use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::{AttemptState, AttemptStatus};
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
@@ -15,7 +15,7 @@ use crate::domain::{
 use crate::evidence::UseEvidence;
 
 fn attempt_event(
-    payload: impl Into<trogonai_proto::agent_vault::VaultUseAttemptEventCase>,
+    payload: impl Into<trogonai_agent_vault_proto::VaultUseAttemptEventCase>,
 ) -> v1alpha1::VaultUseAttemptEvent {
     v1alpha1::VaultUseAttemptEvent {
         event: Some(payload.into()),
@@ -326,7 +326,7 @@ pub struct CompleteLoginSignIn {
 }
 
 impl CompleteLoginSignIn {
-    fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_proto::agent_vault::VaultUseAttemptEventCase {
+    fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_agent_vault_proto::VaultUseAttemptEventCase {
         match &self.outcome {
             UseOutcome::Succeeded(website) => v1alpha1::LoginSignedIn {
                 attempt_id: self.attempt_id.to_proto().into(),
@@ -359,7 +359,7 @@ pub struct CompleteEnvironmentSecretBind {
 }
 
 impl CompleteEnvironmentSecretBind {
-    fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_proto::agent_vault::VaultUseAttemptEventCase {
+    fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_agent_vault_proto::VaultUseAttemptEventCase {
         match &self.outcome {
             UseOutcome::Succeeded(binding) => v1alpha1::EnvironmentSecretBound {
                 attempt_id: self.attempt_id.to_proto().into(),
@@ -386,7 +386,7 @@ pub struct CompleteContactFill {
 }
 
 impl CompleteContactFill {
-    fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_proto::agent_vault::VaultUseAttemptEventCase {
+    fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_agent_vault_proto::VaultUseAttemptEventCase {
         match &self.outcome {
             UseOutcome::Succeeded(()) => v1alpha1::ContactFilled {
                 attempt_id: self.attempt_id.to_proto().into(),
@@ -418,7 +418,7 @@ pub struct CompletePaymentCardCharge {
 }
 
 impl CompletePaymentCardCharge {
-    fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_proto::agent_vault::VaultUseAttemptEventCase {
+    fn event(&self, item_id: &crate::domain::ItemId) -> trogonai_agent_vault_proto::VaultUseAttemptEventCase {
         match &self.outcome {
             UseOutcome::Succeeded(charge) => v1alpha1::PaymentCardCharged {
                 attempt_id: self.attempt_id.to_proto().into(),

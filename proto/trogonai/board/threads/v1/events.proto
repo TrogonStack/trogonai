@@ -4,8 +4,8 @@ package trogonai.board.threads.v1;
 
 import "trogonai/board/artifacts/v1/values.proto";
 import "trogonai/board/threads/v1/values.proto";
-import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
 import "trogonai/files/types/v1alpha1/claim_check.proto";
+import "trogonai/files/types/v1alpha1/fetch_failure_reason.proto";
 
 // ThreadEvent is the persisted envelope for the single Thread and Task stream.
 message ThreadEvent {
@@ -75,7 +75,7 @@ message AttachmentUnavailable {
   string attachment = 2 [features.field_presence = LEGACY_REQUIRED];
   string file_import_id = 3 [features.field_presence = LEGACY_REQUIRED];
   uint32 attempt = 4 [features.field_presence = IMPLICIT];
-  trogonai.files.imports.v1alpha1.FetchFailureReason reason = 5 [features.field_presence = IMPLICIT];
+  trogonai.files.types.v1alpha1.FetchFailureReason reason = 5 [features.field_presence = IMPLICIT];
   bool retryable = 6 [features.field_presence = IMPLICIT];
 }
 

@@ -9,7 +9,7 @@ use buffa_descriptor::generated::descriptor::{
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use trogonai_proto::domain_codegen::options::{self, field_options::Placement};
+use trogonai_domain_options_proto::options::{self, field_options::Placement};
 
 use crate::context::{Aggregate, Output, snake};
 

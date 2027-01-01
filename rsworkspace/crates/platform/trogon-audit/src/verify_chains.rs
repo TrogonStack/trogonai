@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use buffa::Message;
-use trogonai_proto::platform::audit::v1::AuditRecord;
+use trogonai_platform_audit_proto::v1::AuditRecord;
 
 use crate::chain_anchor::ChainAnchor;
 use crate::chain_id::ChainId;

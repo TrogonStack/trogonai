@@ -13,6 +13,8 @@ mod continuation;
 mod failure;
 pub(crate) mod history;
 mod pictures;
+mod policy;
+pub use policy::{HostedPolicy, RecoveryAdvice};
 pub(crate) mod preflight;
 mod record;
 pub(crate) use record::bound_response;
@@ -138,6 +140,17 @@ impl HostedRoute {
             model,
             credential,
         })
+    }
+
+    /// Selects an advisor before accepting any client input.
+    #[must_use]
+    pub fn with_policy(mut self, policy: Arc<dyn HostedPolicy>) -> Self {
+        self.requests = Arc::new(Requests {
+            policy: Some(policy),
+            responses_route: self.requests.responses_route.clone(),
+            ..Requests::default()
+        });
+        self
     }
 
     /// Constructs the server with an empty context provider, host tools only and
@@ -316,6 +329,7 @@ pub struct HostedTransport<T> {
 
 #[derive(Default)]
 pub(crate) struct Requests {
+    pub(crate) policy: Option<Arc<dyn HostedPolicy>>,
     responses_route: Option<ProviderSelection>,
     json_responses: std::sync::atomic::AtomicBool,
     response_scope: std::sync::OnceLock<String>,
@@ -352,12 +366,12 @@ impl Requests {
             })
     }
 
-    pub(crate) fn recover_overflow(&self, error: &ProviderError) -> bool {
+    pub(crate) fn recover_overflow(&self, error: &ProviderError, removable: u32) -> bool {
         let Ok(mut failure) = self.failure.lock() else {
             return false;
         };
         let Some(RequestFailure::Http {
-            status: 400 | 413 | 422,
+            status: status @ (400 | 413 | 422),
             ..
         }) = *failure
         else {
@@ -370,7 +384,13 @@ impl Requests {
             }
             _ => false,
         };
-        if !overflow {
+        if !overflow
+            || removable == 0
+            || self
+                .policy
+                .as_ref()
+                .is_some_and(|policy| policy.recover_overflow(status, removable) != RecoveryAdvice::RetryShorter)
+        {
             return false;
         }
         *failure = None;

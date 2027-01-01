@@ -1,6 +1,6 @@
 use buffa::{Message, MessageName as _};
 use trogon_proto_preflight::{WireLimits, WireMessageDescriptor, WireSchemaPool, preflight};
-use trogonai_proto::secrets::broker::material::v1alpha1::{
+use trogonai_credential_broker_proto::material::v1alpha1::{
     ProvisionStaticConnectionRequest, ReplaceStaticCredentialRequest, StaticCredentialSubmission,
 };
 

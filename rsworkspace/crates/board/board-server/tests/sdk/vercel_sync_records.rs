@@ -210,9 +210,9 @@ async fn slack_text_replies_require_the_live_linked_root_and_keep_idempotent_pro
         anyhow::Ok(())
     };
     collaboration(board_domain::thread::ConversationAction {
-        action: Some(trogonai_proto::board::threads::ConversationActionCase::Lock(Box::new(
-            trogonai_proto::board::threads::v1::ConversationLock { reason: None },
-        ))),
+        action: Some(trogonai_board_threads_proto::threads::ConversationActionCase::Lock(
+            Box::new(trogonai_board_threads_proto::threads::v1::ConversationLock { reason: None }),
+        )),
     })
     .await?;
     assert_eq!(post(&machine, &reply).await?.status(), StatusCode::OK);
@@ -220,7 +220,7 @@ async fn slack_text_replies_require_the_live_linked_root_and_keep_idempotent_pro
     changed["id"] = json!("reply-after-lock");
     assert_eq!(post(&machine, &changed).await?.status(), StatusCode::FORBIDDEN);
     collaboration(board_domain::thread::ConversationAction {
-        action: Some(trogonai_proto::board::threads::ConversationActionCase::Unlock(
+        action: Some(trogonai_board_threads_proto::threads::ConversationActionCase::Unlock(
             Box::default(),
         )),
     })

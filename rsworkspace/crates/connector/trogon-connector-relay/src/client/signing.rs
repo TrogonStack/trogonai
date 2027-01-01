@@ -6,8 +6,8 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use trogon_aauth_verify::jwk_thumbprint;
-use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
-use trogonai_proto::connections::types::v1alpha1::ProxyBindingRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef;
+use trogonai_connections_proto::access::v1alpha1::ProxyRequestContext;
 
 use super::RelayFetch;
 use super::constants::{MAX_PROOF_LIFETIME_SECS, RELAY_PATH_PREFIX};

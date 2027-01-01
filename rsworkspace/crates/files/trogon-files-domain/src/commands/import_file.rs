@@ -1,5 +1,5 @@
 use trogon_decider::{Decider, Decision, Events, SnapshotCadence, WritePrecondition};
-use trogonai_proto::files::imports::v1alpha1;
+use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{
     ConnectionResourceName, DeclaredFile, FileImportId, ProviderFileRef, ProviderLocation, RequesterRef, TenantAccount,
@@ -116,6 +116,7 @@ impl Decider for ImportFile {
                     connection: command.connection.to_proto().into(),
                     requester_ref: command.requester.to_proto().into(),
                     max_bytes: MAX_IMPORT_BYTES,
+                    identity_version: Some(FileImportId::IDENTITY_VERSION.into()),
                 }
                 .into(),
             }));

@@ -273,6 +273,31 @@ owns retention and the next turn's history. Estimates can differ from the
 provider's accounting. If the live input alone exceeds capacity or recovery
 fails, check the terminal error and shorten the next request.
 
+### Restrict history fitting and recovery with WebAssembly
+
+Set `TROGONAI_HOSTED_POLICY_COMPONENT` to the absolute path of a binary
+[`hosted-policy-plugin`](../../../rsworkspace/wit/hosted-policy.wit) component.
+The launcher accepts files up to 8 MiB and rejects imports. Each decision
+gets a fresh instance with one million fuel units and a 16 MiB limit per
+linear memory. The same policy runs for native and guest-backed turns.
+A selected policy requires a guest with both policy imports. Leave the
+variable unset to keep the built-in behavior.
+
+With `autoFitContext` enabled, the policy receives only numeric bounds.
+
+- `history-budget` receives the estimated tokens available after tools and
+  live input, and the number of messages still removable. Return the same
+  budget or a smaller one. Zero drops every completed exchange. Returning
+  none, exceeding the budget or trapping refuses the call before transport.
+  This decision requires a known window and removable history.
+- `recover-overflow` receives the HTTP status and remaining removable count
+  only for an eligible opening overflow. Return `stop` to keep the original
+  error or `retry-shorter` to request the usual fresh approval. Failure stops
+  recovery. The policy cannot add attempts or authorize a POST.
+
+The launcher still checks Responses prefixes and exports the original
+history. The client cannot select the component or use it to enable fitting.
+
 ## Approve a model or tool call
 
 Answer each request using its JSON-RPC ID. By default a checkpoint accepts only

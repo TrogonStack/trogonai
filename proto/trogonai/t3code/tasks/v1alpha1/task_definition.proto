@@ -1,0 +1,19 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+import "google/protobuf/struct.proto";
+import "trogonai/t3code/tasks/v1alpha1/trigger.proto";
+
+// Everything the owner writes about a task.
+message TaskDefinition {
+  string title = 1 [features.field_presence = LEGACY_REQUIRED];
+  string prompt = 2 [features.field_presence = LEGACY_REQUIRED];
+  string project_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Absent until the task is bound to a thread.
+  string thread_id = 4;
+  Trigger trigger = 5 [features.field_presence = LEGACY_REQUIRED];
+  // Model, workspace and runtime settings owned by T3 Code. Stored and returned
+  // without being interpreted.
+  google.protobuf.Struct launch = 6 [features.field_presence = LEGACY_REQUIRED];
+}

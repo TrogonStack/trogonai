@@ -10,10 +10,8 @@ use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequester, PeerRequesterConfig, PeerRpcClient,
     PeerRpcClientError, PeerTenant,
 };
-use trogonai_proto::{
-    google::rpc::{ErrorInfo, Status},
-    peers::v1alpha1 as proto,
-};
+use trogonai_base_proto::google::rpc::{ErrorInfo, Status};
+use trogonai_peers_proto::v1alpha1 as proto;
 
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 async fn client(

@@ -3,7 +3,7 @@ use std::time::Duration;
 use buffa::Message;
 use futures_util::StreamExt;
 use trogon_nats::test_support::CoreTestServer;
-use trogonai_proto::rex::v1::{Heartbeat, ScreenInvalidated};
+use trogonai_rex_proto::v1::{Heartbeat, ScreenInvalidated};
 
 use super::*;
 

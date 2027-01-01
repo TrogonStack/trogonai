@@ -14,15 +14,15 @@ use trogon_connector_control::{
 use trogon_decider::EventData;
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_policy_eval::egress_history::EgressPermissionEvent;
-use trogonai_proto::connections::{
-    audit::v1alpha1::{
-        ConnectionAuditFact,
-        connection_audit_fact::{Authorization, Fact},
-    },
+use trogonai_connection_audit_proto::audit::v1alpha1::{
+    ConnectionAuditFact,
+    connection_audit_fact::{Authorization, Fact},
+};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult;
+use trogonai_connections_proto::{
     catalog::v1alpha1::connector_release_event::Event as Release,
     connections::v1alpha1::connection_event::Event as Account,
     grants::v1alpha1::connection_grant_event::Event as Grant,
-    types::v1alpha1::ConnectionUseResult,
 };
 
 use super::{Detail, correlation, decode, operation, reference};
@@ -284,8 +284,10 @@ mod tests {
     use buffa::MessageName;
     use serde_json::json;
     use trogon_connection_audit::relay_journal::RELAY_TERMINAL_EVENT_TYPE;
-    use trogonai_proto::connections::{
-        audit::v1alpha1::{ConnectionUseCompleted, ConnectionUseDenied, ModelInferenceUse},
+    use trogonai_connection_audit_proto::audit::v1alpha1::{
+        ConnectionUseCompleted, ConnectionUseDenied, ModelInferenceUse,
+    };
+    use trogonai_connections_proto::{
         catalog::v1alpha1::ConnectorReleasePublished,
         connections::v1alpha1::{ConnectionActivated, ConnectionReserved, ConnectionRevoked},
         grants::v1alpha1::ConnectionGrantActivated,
@@ -377,7 +379,7 @@ mod tests {
 
     #[test]
     fn egress_ledger_keeps_only_policy_event_types() {
-        use trogonai_proto::policy::egress_permissions::v1alpha1::{
+        use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
             EgressPermissionCleared, EgressPermissionInitialized, EgressPermissionSet,
         };
         let subject = "policy.egress.workload.private";
@@ -400,7 +402,7 @@ mod tests {
 
     #[test]
     fn claim_ledger_excludes_provider_identity_and_claim_references() {
-        use trogonai_proto::connections::account_claims::v1alpha1::{
+        use trogonai_connections_proto::account_claims::v1alpha1::{
             ProviderAccountBound, ProviderAccountHeld, ProviderAccountReleased, ProvisionedAccountHeld,
         };
         let subject = "providerclaims.project.private";
@@ -429,7 +431,7 @@ mod tests {
 
     #[test]
     fn permission_ledger_reports_only_known_events_and_operations() {
-        use trogonai_proto::policy::connection_permissions::v1alpha1::{
+        use trogonai_policy_proto::connection_permissions::v1alpha1::{
             ConnectionPermissionCleared, ConnectionPermissionInitialized, ConnectionPermissionSet,
         };
         for (entry, event, operation) in [

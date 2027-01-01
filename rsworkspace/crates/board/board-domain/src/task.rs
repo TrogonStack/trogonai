@@ -3,8 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
-pub use trogonai_proto::board::threads::v1::{Lease, Task, TaskEvent, TaskStatus, WorkCompletion, WorkDisposition};
-pub use trogonai_proto::board::threads::{TaskEventCase, TaskStatusCase, v1};
+pub use trogonai_board_threads_proto::threads::v1::{
+    Lease, Task, TaskEvent, TaskStatus, WorkCompletion, WorkDisposition,
+};
+pub use trogonai_board_threads_proto::threads::{TaskEventCase, TaskStatusCase, v1};
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaimTokenHash([u8; 32]);

@@ -1,4 +1,4 @@
-use trogonai_proto::peers::v1alpha1::{PeerBatch, PreparedMessage};
+use trogonai_peers_proto::v1alpha1::{PeerBatch, PreparedMessage};
 #[derive(Clone, PartialEq)]
 pub struct PreparedPresentation {
     batch: PeerBatch,

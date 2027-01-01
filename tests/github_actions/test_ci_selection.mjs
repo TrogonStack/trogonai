@@ -45,7 +45,7 @@ for (const [file, language] of [
 ]) test(`CodeQL language: ${file}`, () => assert.deepEqual(selected('codeql', [file]), [language]));
 
 test('automation changes cannot hide Rust changes from CodeQL', () => {
-  const files = ['.config/mise/tasks/github/workflows/canary-container-images/resolve-canary-target', 'rsworkspace/crates/platform/trogonai-proto/src/gen/mod.rs'];
+  const files = ['.config/mise/tasks/github/workflows/canary-container-images/resolve-canary-target', 'rsworkspace/crates/platform/trogonai-base-proto/src/gen/mod.rs'];
   assert.deepEqual(selected('codeql', files), ['rust']);
 });
 

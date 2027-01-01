@@ -1,19 +1,19 @@
 //! Builders shared by the decider tests.
 
-use trogonai_proto::agents::agents::v1alpha1::{
-    AgentId, Digest, EditCaps, EditableSettingsPath, EditableSurface, PlatformComponent,
-};
-use trogonai_proto::evaluation::bindings::FindingTargetCase;
-use trogonai_proto::evaluation::bindings::v1alpha1::__buffa::oneof::score::Value as ScoreValue;
-use trogonai_proto::evaluation::bindings::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_evaluation_proto::bindings::FindingTargetCase;
+use trogonai_evaluation_proto::bindings::v1alpha1::__buffa::oneof::score::Value as ScoreValue;
+use trogonai_evaluation_proto::bindings::v1alpha1::{
     self as v1, EvaluationBinding, EvaluationBindingEvent, EvaluationBindingId, EvaluationResultId, Finding,
     FindingTarget, JudgeInputCoverage, Score,
 };
-use trogonai_proto::evaluation::rubrics::v1alpha1::{RubricId, RubricVersionRef};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::subjects::v1alpha1::__buffa::oneof::policy_subject::Subject;
-use trogonai_proto::policy::subjects::v1alpha1::PolicySubject;
-use trogonai_proto::session::sessions::v1alpha1::{SessionId, SessionOrdinal, SessionPositionRef};
+use trogonai_evaluation_proto::rubrics::v1alpha1::{RubricId, RubricVersionRef};
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::{
+    AgentId, Digest, EditCaps, EditableSettingsPath, EditableSurface, PlatformComponent,
+};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::__buffa::oneof::policy_subject::Subject;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicySubject;
+use trogonai_session_references_proto::sessions::v1alpha1::{SessionId, SessionOrdinal, SessionPositionRef};
 
 use crate::facts::{FindingEvidence, JudgeScope, RubricVersionStanding, WithheldVocabularyScreen};
 use crate::{BindRubric, RecordEvaluationResult, UnbindRubric};

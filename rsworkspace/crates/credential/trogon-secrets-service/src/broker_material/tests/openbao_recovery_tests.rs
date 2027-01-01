@@ -20,19 +20,19 @@ use trogon_secret_store::{
     OpenBaoSecretStore, OpenBaoTransport, SecretStoreTokenSetGet, TokenSetRef, TokenSetStoreError,
 };
 use trogon_std::SecretString;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, CleanupObligationKind, ConnectionHealthReason,
     ConnectionId, CredentialOperationId, CredentialResourceParent, GrantedAuthority, ProjectResourceParent,
     ProviderScope, ScopeEvidence, StagePromotionBinding, StagePromotionProtection, access_expiry::Evidence,
     credential_resource_parent,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialInvalidated, CredentialLifecycle, CredentialRefreshCommitted, CredentialRefreshDispatched,
     CredentialRefreshOutcomeUnknown, CredentialTokenSetPromoted, InvalidateCredential, PromoteTokenBundle,
     RefreshTrigger, TokenBundle,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 use zeroize::Zeroizing;
 
 use crate::broker_credential_history::{
@@ -56,12 +56,14 @@ use crate::broker::startup::{NativeOAuthRecovery, NativeOAuthRecoveryProgress};
 use crate::broker::store::{BrokerStoreConfig, BrokerStores, acquisition_stream_id, custody_stream_id};
 use crate::openbao_fixture::{OpenBaoFixture, provision_transit, scoped_token};
 use async_nats::jetstream::kv;
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, ConnectionRef, ProxyBindingRef};
-use trogonai_proto::secrets::broker::custody::v1alpha1::{
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ConnectionGrantRef, ConnectionRef, ProxyBindingRef,
+};
+use trogonai_credential_broker_proto::custody::v1alpha1::{
     CredentialRefreshRecoveryInputs, CredentialRefreshRef, RefreshRequestedScope,
 };
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionId, AcquisitionRef, ConnectorCredentialUse, connector_credential_use,
 };
 

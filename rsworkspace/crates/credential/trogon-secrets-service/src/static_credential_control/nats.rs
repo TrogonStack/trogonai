@@ -9,8 +9,8 @@ use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
-use trogonai_proto::secrets::broker::material::v1alpha1::{
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_credential_broker_proto::material::v1alpha1::{
     ProvisionStaticConnectionRequest, ProvisionStaticConnectionResponse, ReplaceStaticCredentialRequest,
     ReplaceStaticCredentialResponse,
 };

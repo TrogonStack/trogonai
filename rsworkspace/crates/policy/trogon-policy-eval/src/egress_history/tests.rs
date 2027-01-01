@@ -1,9 +1,11 @@
 use trogon_decider_runtime::{
     AppendStreamRequest, AppendStreamResponse, ReadStreamResponse, TestCase, memory::InMemoryStore,
 };
-use trogonai_proto::agents::agents::v1alpha1::AgentId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressDestination as WireDestination, EgressHost};
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
+    EgressDestination as WireDestination, EgressHost,
+};
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId;
 
 use super::*;
 
@@ -140,10 +142,12 @@ fn rejects_invalid_destination_sets_and_provisioning_origin() {
     }
     let init = InitializeEgressPermission {
         subject: MessageField::some(PolicySubject {
-            subject: NodeId {
-                value: "tenant-a".to_owned(),
-            }
-            .into(),
+            subject: Some(
+                NodeId {
+                    value: "tenant-a".to_owned(),
+                }
+                .into(),
+            ),
         }),
         policy: policy(&["start.example"]),
         provisioning_id: Some("provisioning-42".to_owned()),

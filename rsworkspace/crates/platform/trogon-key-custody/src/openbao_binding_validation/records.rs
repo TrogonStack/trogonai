@@ -9,7 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa::Enumeration as _;
 use serde::{Deserialize, Serialize};
 use trogon_key_management::{KeyCapability, KeyRef};
-use trogonai_proto::platform::key_custody::v1alpha1 as pb;
+use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 mod constants;
 

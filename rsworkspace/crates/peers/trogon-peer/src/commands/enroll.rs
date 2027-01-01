@@ -1,8 +1,8 @@
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
 use trogon_decider::{Decider, Decision, Events, WritePrecondition};
-use trogonai_proto::convert::timestamp_from_datetime;
-use trogonai_proto::peers::v1alpha1::{self as proto, PeerEvent};
+use trogonai_base_proto::convert::timestamp_from_datetime;
+use trogonai_peers_proto::v1alpha1::{self as proto, PeerEvent};
 
 use super::constants::ATTACHMENT_LEASE;
 use super::domain::{CollaborationRef, ConnectorId, EnrollmentIdentity, PeerDisplayName, PeerId};
@@ -99,6 +99,7 @@ impl Decider for Enroll {
             collaboration_ref: Some(command.collaboration.as_str().to_owned()),
             display_name: Some(command.display_name.as_str().to_owned()),
             enrolled_at: MessageField::some(timestamp_from_datetime(&command.now)),
+            identity_version: Some(PeerId::IDENTITY_VERSION.into()),
         };
         let attachment = proto::PeerAttachment {
             attachment_ref: MessageField::some(proto::AttachmentRef {

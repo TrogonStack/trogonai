@@ -21,9 +21,9 @@ class BazelCoverageReportTest(unittest.TestCase):
             config.parent.mkdir(parents=True)
             config.write_bytes((ROOT / 'rsworkspace/.cargo/config.toml').read_bytes())
             sources = {
-                'crates/platform/trogonai-proto/src/gen/binding.rs': 0,
-                'crates/platform/trogonai-proto/src/session_gen/binding.rs': 0,
-                'crates/platform/trogonai-proto/src/session_contracts.rs': 0,
+                'crates/platform/trogonai-base-proto/src/gen/binding.rs': 0,
+                'crates/session/trogonai-session-contracts-proto/src/gen/binding.rs': 0,
+                'crates/session/trogonai-session-contracts-proto/src/lib.rs': 0,
                 'crates/session/trogon-session-store/src/runtime.rs': 1,
                 'crates/example/src/session_gen/handwritten.rs': 0,
             }
@@ -47,14 +47,14 @@ class BazelCoverageReportTest(unittest.TestCase):
             report = ET.parse(output).getroot()
             classes = {node.get('filename'): node for node in report.findall('.//class')}
             self.assertEqual(set(classes), {
-                'crates/platform/trogonai-proto/src/session_contracts.rs',
+                'crates/session/trogonai-session-contracts-proto/src/lib.rs',
                 'crates/session/trogon-session-store/src/runtime.rs',
                 'crates/example/src/session_gen/handwritten.rs',
             })
             self.assertEqual(report.get('lines-valid'), '3')
             self.assertEqual(report.get('lines-covered'), '1')
             self.assertEqual(
-                classes['crates/platform/trogonai-proto/src/session_contracts.rs'].find('lines/line').get('hits'),
+                classes['crates/session/trogonai-session-contracts-proto/src/lib.rs'].find('lines/line').get('hits'),
                 '0',
             )
 

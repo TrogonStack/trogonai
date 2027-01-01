@@ -10,13 +10,13 @@ use trogon_connector_relay::{
     RelayFetch, RelayFetchClient, RelayFetchResponse, RelayRequestError, RelayTransport, SignedRelayRequest,
 };
 use trogon_decider_runtime::InMemoryStore;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ApiDestinationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName, Digest, HttpTransportProfile,
     InvocationId, ProjectResourceParent, ProviderAccountRef, ProxyBinding, ProxyBindingId, provider_account_ref,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 const RELAY_ORIGIN: &str = "https://relay.example.invalid";
 const TENANT: &str = "fixture-tenant";
@@ -213,7 +213,7 @@ fn the_signed_request_keeps_the_context_binding() {
         .map(|(_, value)| URL_SAFE_NO_PAD.decode(value).unwrap())
         .unwrap();
     let context =
-        trogonai_proto::connections::access::v1alpha1::ProxyRequestContext::decode_from_slice(&context).unwrap();
+        trogonai_connections_proto::access::v1alpha1::ProxyRequestContext::decode_from_slice(&context).unwrap();
     assert_eq!(
         context.invocation_id.as_option(),
         Some(&InvocationId {
@@ -262,7 +262,7 @@ fn the_signed_request_carries_file_import_attribution() {
         .map(|(_, value)| URL_SAFE_NO_PAD.decode(value).unwrap())
         .unwrap();
     let context =
-        trogonai_proto::connections::access::v1alpha1::ProxyRequestContext::decode_from_slice(&context).unwrap();
+        trogonai_connections_proto::access::v1alpha1::ProxyRequestContext::decode_from_slice(&context).unwrap();
 
     assert_eq!(
         context.file_import_id.as_option().map(|id| id.value.as_str()),

@@ -140,9 +140,8 @@ this binding does, for the same reason; see
 
 ## Status
 
-Shipped: `presentation_cache.proto`, lint-clean, formatted, building, and
-generating Rust bindings reachable at
-`trogonai_proto::session::sessions::queries_v1alpha1`.
+Shipped: `presentation_cache.proto`, lint-clean, formatted, and building. No
+Rust bindings are generated for it yet.
 
 Not shipped: the projection that would track `effective_history_revision` and
 `privacy_revision`, the handler, and the client cache itself. Until the two

@@ -303,9 +303,9 @@ impl AdminStore for MemoryStore {
         let key = (format!("{parent:?}"), id);
         let mut apps = self.apps.lock().expect("lock");
         let (app, revision) = apps.get_mut(&key).expect("app");
-        let state = ProviderAppState(trogonai_proto::connections::provider_apps::state::v1alpha1::State {
+        let state = ProviderAppState(trogonai_connections_proto::provider_apps::state::v1alpha1::State {
             state: Some(
-                trogonai_proto::connections::provider_apps::state::v1alpha1::state::State::Present(Box::new(
+                trogonai_connections_proto::provider_apps::state::v1alpha1::state::State::Present(Box::new(
                     app.clone(),
                 )),
             ),
@@ -433,10 +433,12 @@ fn definition() -> catalog_v1::ConnectorDefinition {
             kind: catalog_v1::CredentialRoleKind::OauthTokenSet.into(),
             authentication_method: catalog_v1::AuthenticationMethod::OauthAuthorizationCode.into(),
         }],
-        egress_hosts: vec![trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost {
-            host: "api.example.invalid".to_owned(),
-            port: 443,
-        }],
+        egress_hosts: vec![
+            trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost {
+                host: "api.example.invalid".to_owned(),
+                port: 443,
+            },
+        ],
         ..Default::default()
     }
 }

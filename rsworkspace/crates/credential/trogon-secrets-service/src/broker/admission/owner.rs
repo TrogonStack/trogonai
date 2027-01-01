@@ -5,7 +5,7 @@
 //! Neither half may be inferred from the other, and a released claim or a
 //! claim held by another Connection withdraws admission.
 
-use trogonai_proto::connections::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
+use trogonai_connections_proto::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
 
 use super::facts::{AccountClaimQuery, AdmissionError, OwnerStanding};
 use super::ports::{AccountClaimSource, OwnerQuery, OwnerStandingSource, ProjectStandingSource};

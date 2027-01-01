@@ -1,7 +1,7 @@
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
-use trogonai_proto::connections::control::v1alpha1::{ControlFailureReason, ControlRequestPhase, ControlRequestRecord};
-use trogonai_proto::connections::resources::v1alpha1::ConnectionResourceName;
-use trogonai_proto::connections::types::v1alpha1::ProvisioningRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef;
+use trogonai_connections_proto::control::v1alpha1::{ControlFailureReason, ControlRequestPhase, ControlRequestRecord};
 
 use super::{
     PreparedRequest, QualificationStep, QualifiedAuthorization, StaticConnectionPortError,

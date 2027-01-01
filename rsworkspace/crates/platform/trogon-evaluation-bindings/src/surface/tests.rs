@@ -1,4 +1,4 @@
-use trogonai_proto::evaluation::bindings::v1alpha1::{Finding, FindingTarget};
+use trogonai_evaluation_proto::bindings::v1alpha1::{Finding, FindingTarget};
 
 use super::*;
 use crate::fixtures::*;

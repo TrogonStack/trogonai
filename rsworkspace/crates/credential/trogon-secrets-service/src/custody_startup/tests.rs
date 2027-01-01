@@ -13,16 +13,16 @@ use tokio_util::sync::CancellationToken;
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::time::SystemClock;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ProjectResourceParent,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_exchange_proto::v1alpha1::{
     AccountIdentityFailureReason, AttemptRef, GetAccountIdentityReceiptRequest, GetAccountIdentityReceiptResponse,
     GetStagedTokenBundleRequest, GetStagedTokenBundleResponse, ResolveFailureCategory,
     get_account_identity_receipt_response, get_staged_token_bundle_response,
 };
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
 
 use super::*;
 use crate::account_identity::{
@@ -59,7 +59,7 @@ impl StageAuthority for FakeStageAuthority {
 
     async fn activation(
         &self,
-        _protection: &trogonai_proto::connections::types::v1alpha1::StagePromotionProtection,
+        _protection: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::StagePromotionProtection,
     ) -> Result<Option<CommittedActivation>, StageError> {
         Ok(None)
     }
@@ -176,9 +176,9 @@ fn identity_caller(tenant: &TenantAccount, service: &str, method: AccountIdentit
 
 fn stage_history_config() -> CredentialHistoryStoreConfig {
     let parent = project_parent();
-    let credential_parent = trogonai_proto::connections::types::v1alpha1::CredentialResourceParent {
+    let credential_parent = trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent {
         scope: Some(
-            trogonai_proto::connections::types::v1alpha1::credential_resource_parent::Scope::Project(Box::new(parent)),
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::credential_resource_parent::Scope::Project(Box::new(parent)),
         ),
     };
     CredentialHistoryStoreConfig::new(credential_parent)

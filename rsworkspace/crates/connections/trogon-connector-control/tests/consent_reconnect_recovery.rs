@@ -13,7 +13,7 @@ use trogon_connector_control::authorization_attempts::{
     ConsentMutationPhase, ConsentMutationStore, ConsentService, InMemoryConsentMutations,
 };
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
 
 type TestService = ConsentService<common::MemoryStore, TestCustody, InMemoryConsentMutations, AllowAll, TestRedirect>;
 

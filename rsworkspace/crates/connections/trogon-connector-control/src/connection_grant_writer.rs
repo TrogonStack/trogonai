@@ -28,15 +28,15 @@ use trogon_decider_runtime::{
     CommandExecution, CommandId, EventDecodeOutcome, EventEncode as _, EventId, EventIdentity, EventPayloadError,
     EventType as _, ReadFrom, ReadStreamRequest, ReplayLimit, StreamEvent, StreamPosition, StreamRead as _,
 };
-use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
-use trogonai_proto::connections::admission::v1alpha1::ResolvedConnectionUse;
-use trogonai_proto::connections::grants::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::grants::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
-use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_connections_proto::admission::v1alpha1::ResolvedConnectionUse;
+use trogonai_connections_proto::grants::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::grants::v1alpha1 as v1;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentRevisionRef;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleKind;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use crate::connection_grants::workload::{
     self, WorkloadCaller, WorkloadGrantCommand, WorkloadGrantError, WorkloadGrantFacts, WorkloadGrantRenewal,
@@ -2257,7 +2257,7 @@ fn validate_resolved_use(use_: &ResolvedConnectionUse) -> Result<(), ConnectionG
 }
 
 fn validate_permit_ref(
-    permit: &trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef,
+    permit: &trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
 ) -> Result<(), ConnectionGrantCommandError> {
     if permit.kind.as_known() != Some(PolicyRuleKind::ConnectionPermission)
         || permit.subject.is_unset()

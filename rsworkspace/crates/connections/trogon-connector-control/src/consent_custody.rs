@@ -24,8 +24,8 @@ use grpc_nats_micro::{
     SubjectPrefix, SubjectPrefixInput,
 };
 use trogon_nats::{ConnectError, DottedNatsToken, NatsConfig, NatsToken, connect_with_inbox_prefix};
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
-use trogonai_proto::secrets::exchange::v1alpha1::open_transaction_capsule_response::Result as OpenCapsuleResult;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
+use trogonai_secrets_exchange_proto::v1alpha1::open_transaction_capsule_response::Result as OpenCapsuleResult;
 
 use crate::authorization_attempts::ConsentCustody;
 

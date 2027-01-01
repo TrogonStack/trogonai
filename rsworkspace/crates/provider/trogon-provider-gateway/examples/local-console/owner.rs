@@ -33,7 +33,7 @@ pub fn router(host: &Arc<Host>) -> Router {
 #[cfg(test)]
 async fn verify_audit(State(host): State<Arc<Host>>) -> Result<Code, Code> {
     use buffa::Message as _;
-    use trogonai_proto::platform::audit::v1::{AuditDecision, AuditRecord, audit_actor::Kind, audit_record::Detail};
+    use trogonai_platform_audit_proto::v1::{AuditDecision, AuditRecord, audit_actor::Kind, audit_record::Detail};
     if !host.simulated {
         return Err(Code::FORBIDDEN);
     }

@@ -1,5 +1,5 @@
 use trogon_credential_domain::{CredentialId, CredentialOwnerId};
-use trogonai_proto::gateway::credentials::state_v1;
+use trogonai_gateway_proto::credentials::state_v1;
 
 use super::*;
 

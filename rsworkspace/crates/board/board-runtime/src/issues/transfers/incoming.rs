@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, ensure};
 use trogon_decider::EventData;
-use trogonai_proto::issues::{state_v1, v1};
+use trogonai_board_issues_proto::{state_v1, v1};
 
 use super::Transfer;
 use crate::Store;

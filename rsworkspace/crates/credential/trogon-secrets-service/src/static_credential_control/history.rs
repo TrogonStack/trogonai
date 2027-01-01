@@ -6,13 +6,15 @@ use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     CommandExecution, CommandId, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
 };
-use trogonai_proto::connections::types::v1alpha1::{CredentialResourceParent, credential_resource_parent};
-use trogonai_proto::secrets::broker::material::v1alpha1::{StaticCandidateReservation, static_candidate_reservation};
-use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    CredentialResourceParent, credential_resource_parent,
+};
+use trogonai_credential_broker_proto::material::v1alpha1::{StaticCandidateReservation, static_candidate_reservation};
+use trogonai_credential_broker_proto::v1alpha1::StaticCredentialKind;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialConnectionSubject, CredentialEstablished, CredentialKind, CredentialSubject, credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use super::{StaticReservationKey, UnavailableStaticAuthority};
 use crate::broker_credential_history::{CredentialHistoryEvent, CredentialHistoryStore, credential_history_stream_id};
@@ -127,7 +129,7 @@ where
                 return Err(StaticCredentialHistoryError::Integrity);
             };
             match decoded.as_proto().event.as_ref() {
-                Some(trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::Established(
+                Some(trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Established(
                     established,
                 )) if established.as_ref() == expected => return Ok(true),
                 _ => return Err(StaticCredentialHistoryError::Conflict),
@@ -227,7 +229,7 @@ impl Evolve<CredentialHistoryEvent> for EmptyStaticStream {
         }
         self.any = true;
         match event.as_proto().event.as_ref() {
-            Some(trogonai_proto::secrets::credentials::v1alpha1::credential_event::Event::Established(_)) => Ok(self),
+            Some(trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Established(_)) => Ok(self),
             _ => Err(StaticCredentialHistoryError::Conflict),
         }
     }

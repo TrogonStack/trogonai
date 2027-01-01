@@ -1,6 +1,8 @@
 use buffa_types::google::protobuf::Timestamp;
 use spiffe::SpiffeId;
-use trogonai_proto::platform::workload_identity::v1alpha1::{CredentialActivation, RegistrationBinding, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    CredentialActivation, RegistrationBinding, WorkloadRole,
+};
 
 use crate::constants::{
     MAX_ACTIVATION_VALIDITY_SECONDS, MAX_PROTOBUF_TIMESTAMP_SECONDS, MAX_WORKLOAD_APPLICATION_ID_BYTES,

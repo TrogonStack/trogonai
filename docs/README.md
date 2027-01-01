@@ -41,6 +41,7 @@ defines the authority checks and what a caller can recover after a lost reply.
 ## Protocols
 
 - Understand [how A2A, ACP and MCP fit together](./architecture/agent-protocols.md).
+- Review the [managed MCP gateway roadmap](./research/mcp-gateway/roadmap.md) and [research](./research/mcp-gateway/index.md).
 - Look up [protocol support, transports and known gaps](./reference/agent-protocols.md).
 - Look up the [Files sealing lease wire contract](./reference/files-sealing-leases.md).
 - Check the detailed [ACP conformance matrix](./architecture/acp-conformance.md).
@@ -76,6 +77,8 @@ Browse the [scheduler product showcase](./product/scheduler.md) for what a
 schedule does and what is built so far. The [scheduler library contract](./reference/scheduler.md)
 covers ownership, NATS commands, queries, delivery headers and late runs.
 [Run the T3 Code scheduler](./how-to/run-t3code-scheduler.md) to serve a NATS client.
+[Run the T3 Code task service](./how-to/run-t3code-tasks.md) to keep T3 Code's
+scheduled tasks and their runs beside it.
 [Connect the Console to the scheduler](./how-to/connect-console-to-scheduler.md)
 covers the settings, permissions and limits of the live schedule screens.
 
@@ -119,6 +122,7 @@ ADR status or establish deployed adapter support.
   [resource parents](./reference/connector-resource-parents.md),
   [account identity](./reference/connector-account-identity.md),
   [MCP authorization](./reference/connector-mcp-authorization.md),
+  [MCP execution](./reference/connector-mcp-execution.md),
   [control API](./reference/connector-control-api.md),
   [HTTP transport](./reference/connector-http-transport.md),
   [binding integration](./reference/connector-binding-integration.md),

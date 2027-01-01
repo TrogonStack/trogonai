@@ -1,0 +1,14 @@
+edition = "2024";
+
+package trogonai.peers.v1alpha1;
+
+// The rule a peer id was derived by (ADR#0529748013). A new rule is a new value, and
+// ids already recorded keep the rule they were derived under. Records written
+// before this field existed were derived under V1.
+enum PeerIdentityVersion {
+  PEER_IDENTITY_VERSION_UNSPECIFIED = 0;
+  // Lowercase hex SHA-256 of "trogon/peers/enrollment/v1", tenant_id, caller_id,
+  // installation_id and native_session_id, each after its length in bytes as a
+  // big-endian uint32.
+  PEER_IDENTITY_VERSION_V1 = 1;
+}

@@ -5,14 +5,14 @@ use async_nats::{ConnectOptions, RequestErrorKind};
 use grpc_nats_micro::status_codec::decode_reply;
 use nkeys::{KeyPair, XKey};
 use trogon_nats::test_support::CoreTestServer;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, InvocationId, ProjectResourceParent, ProxyBindingId,
     ProxyBindingRef,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionPurpose, ConnectorCredentialUse, acquisition_purpose, connector_credential_use,
 };
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use super::*;
 

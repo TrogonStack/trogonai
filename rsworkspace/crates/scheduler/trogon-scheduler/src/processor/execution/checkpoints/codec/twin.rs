@@ -4,7 +4,7 @@
 //! encode-then-decode pass a wire transcode would add to every checkpoint
 //! read and write.
 
-use trogonai_proto::scheduler::schedules::{checkpoints_v1, v1};
+use trogonai_scheduler_proto::{checkpoints_v1, v1};
 
 use checkpoints_v1::__buffa::oneof::delivery::Kind as CheckpointDeliveryKind;
 use checkpoints_v1::__buffa::oneof::delivery::nats_message::source::Kind as CheckpointSourceKind;

@@ -4,6 +4,7 @@ package trogonai.agent_vault.state.v1alpha1;
 
 import "trogonai/agent_vault/types/v1alpha1/agent_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/grant_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/grant_identity_version.proto";
 import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
@@ -19,4 +20,6 @@ message VaultUseGrantState {
   trogonai.agent_vault.types.v1alpha1.AgentId agent_id = 5;
   trogonai.agent_vault.types.v1alpha1.VaultUseKind use_kind = 6;
   bool live = 7;
+  // The rule grant_id was derived by. Absent means V1.
+  trogonai.agent_vault.types.v1alpha1.GrantIdentityVersion identity_version = 8;
 }

@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use trogon_model_access::provider_connection::{anthropic, bedrock, google, session_rpc};
 use trogon_nats::{DottedNatsToken, NatsConfig, connect_once_with_inbox_prefix};
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     ActivateConnectionRequest as Activation, ActivateConnectionResponse as Activated,
     EnrollApprovedCredentialRequest as Enrollment, EnrollApprovedCredentialResponse as Confirmation,
     GetConnectionStatusRequest as Query, GetConnectionStatusResponse as View, ListEligibleCredentialsRequest as Lookup,
@@ -27,7 +27,6 @@ use super::constants::{
 use super::{
     Authenticator,
     authentication::{AuthenticationError, mismatch_headers},
-    same_origin,
 };
 use crate::constants::{
     ACTIVATION_METHOD, CREDENTIAL_METHOD, MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT, REGISTRATION_METHOD,
@@ -161,7 +160,7 @@ impl BrowserRelay {
         body: Vec<u8>,
         timeout: Duration,
     ) -> Result<R, ConnectError> {
-        if !same_origin(ctx.headers(), &self.origin) {
+        if !self.auth.admits_origin(ctx.headers(), &self.origin) {
             return Err(ConnectError::new(ErrorCode::PermissionDenied, "same origin required"));
         }
         let session = self

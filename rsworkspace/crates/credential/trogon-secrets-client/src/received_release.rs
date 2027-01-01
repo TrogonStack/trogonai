@@ -1,4 +1,4 @@
-use trogonai_proto::secrets::exchange::v1alpha1::ResolveForReleaseRequest;
+use trogonai_secrets_exchange_proto::v1alpha1::ResolveForReleaseRequest;
 
 /// One release request a [`FakeSecretsService`](crate::FakeSecretsService)
 /// received: the subject it was asked on and the payload, decoded.

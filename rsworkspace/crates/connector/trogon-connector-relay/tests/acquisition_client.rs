@@ -25,23 +25,23 @@ use trogon_connector_relay::{
     ProviderHttpResponse, RequestDigest, SealedCredentialError,
 };
 use trogon_nats::test_support::CoreTestServer;
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence as AccessExpiryEvidence;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::access_expiry::Evidence as AccessExpiryEvidence;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, ApiDestinationId, AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName,
     Digest, HttpTransportProfile, InvocationId, ProjectResourceParent, ProxyBinding, ProxyBindingId, ProxyBindingRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialRequest, AcquireCredentialResponse, AcquiredAccessMetadata, AcquisitionId, AcquisitionPurpose,
     AcquisitionRef, AcquisitionStatus, ConnectorCredentialUse, CredentialReply, GetCredentialAcquisitionRequest,
     GetCredentialAcquisitionResponse, SealedCredentialReply, acquire_credential_response, acquisition_purpose,
     acquisition_status, connector_credential_use, credential_reply, get_credential_acquisition_response,
 };
-use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_secrets_exchange_proto::v1alpha1::McpGrantRef;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 const SERVICE: &str = "connection-relay";
 const PROJECT: &str = "execution";
@@ -179,7 +179,7 @@ fn proxy_binding() -> ProxyBinding {
 
 fn mcp_grant() -> McpGrantRef {
     McpGrantRef {
-        binding_id: trogonai_proto::connections::types::v1alpha1::McpBindingId {
+        binding_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId {
             value: BINDING.to_owned(),
         }
         .into(),
@@ -293,7 +293,7 @@ impl Fixture {
                 AcquisitionStatus {
                     acquisition_ref: acquisition_ref(&self.tenant).into(),
                     custody: Some(acquisition_status::Custody::Pending(
-                        trogonai_proto::secrets::broker::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_ACCEPTED.into(),
+                        trogonai_credential_broker_proto::v1alpha1::AcquisitionPendingStage::ACQUISITION_PENDING_STAGE_ACCEPTED.into(),
                     )),
                 },
             ))),

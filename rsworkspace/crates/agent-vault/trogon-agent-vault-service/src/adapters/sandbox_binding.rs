@@ -19,8 +19,8 @@ use trogon_agent_vault_domain::domain::{
     IdempotencyKey, LeaseId, SecretRef, SecretVersion, SessionId, UseFailureReason, UseKind, VariableName,
 };
 use trogon_nats::RequestClient;
-use trogonai_proto::agent_vault::SandboxBindReplyCase;
-use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
+use trogonai_agent_vault_proto::SandboxBindReplyCase;
+use trogonai_agent_vault_proto::processor_v1alpha1 as proto;
 
 use super::{DEFAULT_REPLY_TIMEOUT, request_reply};
 use crate::ports::SandboxBindingProcessor;

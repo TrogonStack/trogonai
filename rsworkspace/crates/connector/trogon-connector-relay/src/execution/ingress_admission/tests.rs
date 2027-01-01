@@ -14,37 +14,39 @@ use trogon_connector_control::connection_grants::{ConnectionGrantRead, Connectio
 use trogon_connector_control::connection_permissions::{ConnectionPermissionRead, ConnectionPermissionState};
 use trogon_connector_control::runtime::ConnectorRuntime;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentId, AgentRevisionRef};
-use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
-use trogonai_proto::connections::audit::v1alpha1::{
+use trogonai_connection_audit_proto::audit::v1alpha1::{
     ConnectionAuditFact, WorkloadUse as AuditWorkloadUse, connection_audit_fact,
 };
-use trogonai_proto::connections::catalog::v1alpha1::ConnectorReleaseStanding;
-use trogonai_proto::connections::connections::v1alpha1::ConnectionLifecycle;
-use trogonai_proto::connections::grants::state::v1alpha1 as grant_state;
-use trogonai_proto::connections::grants::v1alpha1::{
-    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms, SessionAttemptHolder, WorkloadHolder,
-    connection_grant_terms,
-};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ApiDestinationId, AuthorityCeiling, ConnectionGrantId, ConnectionGrantRef, ConnectionId, ConnectionOwner,
     ConnectionRef, ConnectionUseMode, ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef,
     CredentialRoleName, Digest, HttpMethod, HttpRequestRestrictions, HttpRequestRule, HttpTransportProfile,
     InvocationId, ProjectResourceParent, ProviderAccountRef, ProviderScope, ProxyBinding, ProxyBindingId,
     ProxyBindingRef, connection_owner, provider_account_ref,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
-use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::connection_permissions::state::v1alpha1 as permission_state;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::access::v1alpha1::ProxyRequestContext;
+use trogonai_connections_proto::catalog::v1alpha1::ConnectorReleaseStanding;
+use trogonai_connections_proto::connections::v1alpha1::ConnectionLifecycle;
+use trogonai_connections_proto::grants::state::v1alpha1 as grant_state;
+use trogonai_connections_proto::grants::v1alpha1::{
+    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms, SessionAttemptHolder, WorkloadHolder,
+    connection_grant_terms,
+};
+use trogonai_credential_broker_proto::v1alpha1::{acquisition_purpose, connector_credential_use};
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::{AgentConfigurationRef, AgentId, AgentRevisionRef};
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{
+    PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject,
+};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_policy_proto::connection_permissions::state::v1alpha1 as permission_state;
+use trogonai_policy_proto::connection_permissions::v1alpha1::{
     ConnectionCeiling, ConnectionPermissionParent, ConnectionPermissionPolicy, ConnectionPermit, ConnectionTarget,
     WorkloadPurpose, connection_target,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{acquisition_purpose, connector_credential_use};
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 mod signed_request_tests;
 mod storage_redirect_tests;
@@ -247,7 +249,7 @@ fn under_project_permit_policy() -> ConnectionPermissionPolicy {
     let mut policy = workload_permit_policy();
     policy.permitted[0].target = MessageField::some(ConnectionTarget {
         target: Some(connection_target::Target::Under(Box::new(
-            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+            trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionsUnder {
                 project_id: MessageField::some(ProjectId {
                     value: CONNECTION_PROJECT.to_owned(),
                 }),
@@ -542,7 +544,7 @@ fn live_connection() -> LiveConnection {
         }],
         owner: ConnectionOwner {
             owner: Some(connection_owner::Owner::Project(Box::new(
-                trogonai_proto::connections::types::v1alpha1::ProjectOwner {
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectOwner {
                     project_id: MessageField::some(ProjectId {
                         value: CONNECTION_PROJECT.to_owned(),
                     }),
@@ -564,7 +566,7 @@ fn person_owned_connection(principal: Option<&str>) -> LiveConnection {
     let mut connection = live_connection();
     connection.owner = ConnectionOwner {
         owner: Some(connection_owner::Owner::Person(Box::new(
-            trogonai_proto::connections::types::v1alpha1::PersonOwner {
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PersonOwner {
                 principal_id: match principal {
                     Some(value) => MessageField::some(PrincipalId {
                         value: value.to_owned(),
@@ -1127,7 +1129,7 @@ async fn person_owned_connections_refuse_project_targets() {
     let mut policy = permit_policy();
     policy.permitted[0].target = MessageField::some(ConnectionTarget {
         target: Some(connection_target::Target::Under(Box::new(
-            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+            trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionsUnder {
                 project_id: MessageField::some(ProjectId {
                     value: CONNECTION_PROJECT.to_owned(),
                 }),

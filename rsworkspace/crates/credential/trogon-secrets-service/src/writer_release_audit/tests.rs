@@ -9,7 +9,7 @@ use trogon_audit::{
 };
 use trogon_credential_domain::CredentialVersion;
 use trogon_nats::NatsToken;
-use trogonai_proto::platform::audit::v1::AuditRecord;
+use trogonai_platform_audit_proto::v1::AuditRecord;
 
 use super::*;
 use crate::fixtures::{CORRELATION_ID, OWNER, request, tenant};

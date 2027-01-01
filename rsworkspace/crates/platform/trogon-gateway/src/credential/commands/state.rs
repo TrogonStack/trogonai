@@ -6,7 +6,7 @@ use trogon_credential_domain::{
     CredentialVersion,
 };
 use trogon_decider_runtime::{Evolve, StateSnapshot};
-use trogonai_proto::gateway::credentials::{state_v1, v1};
+use trogonai_gateway_proto::credentials::{state_v1, v1};
 
 #[repr(transparent)]
 #[derive(Clone, Debug, PartialEq)]

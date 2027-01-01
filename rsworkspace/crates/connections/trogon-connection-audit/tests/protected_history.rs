@@ -11,23 +11,25 @@ use trogon_connection_audit::{
     validate_connection_audit_stream,
 };
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::audit::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, ConnectionUseCompleted, ConnectionUseDenied, GrantedUse,
     ModelInferenceUse, ProviderRequestAbsence, WorkloadUse, connection_audit_fact, connection_use_completed,
 };
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionGrantId, ConnectionGrantRef,
     ConnectionId, ConnectionRef, ConnectionUseMode, ConnectionUseResult, ConnectorId, ConnectorReleaseId,
     ConnectorReleaseRef, Digest, InvocationId, McpBindingId, McpToolName, PrincipalId, ProjectResourceParent,
     ProviderAccountRef, ProxyBindingId, provider_account_ref,
 };
-use trogonai_proto::files::types_v1alpha1::FileImportId;
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
-use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{WorkloadPrincipal, WorkloadRole};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{
+    PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject,
+};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 fn node(value: &str) -> NodeId {
     NodeId {
@@ -61,11 +63,13 @@ fn connection_ref() -> ConnectionRef {
                 value: "release-1".to_owned(),
             }),
             definition_digest: MessageField::some(digest(2)),
-            resource_parent: MessageField::some(trogonai_proto::connections::types::v1alpha1::ConnectorReleaseParent {
-                connector_id: MessageField::some(ConnectorId {
-                    value: "linear".to_owned(),
-                }),
-            }),
+            resource_parent: MessageField::some(
+                trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent {
+                    connector_id: MessageField::some(ConnectorId {
+                        value: "linear".to_owned(),
+                    }),
+                },
+            ),
         }),
         resource_parent: MessageField::some(project("custody")),
     }
@@ -304,7 +308,7 @@ fn completed_fact(key: &AuditFactKey) -> ConnectionAuditFact {
 
 fn query(
     key: &AuditFactKey,
-    connection: Option<trogonai_proto::connections::types::v1alpha1::ConnectionRef>,
+    connection: Option<trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef>,
 ) -> AuditReadQuery {
     AuditReadQuery::new(
         key.tenant().clone(),
@@ -853,7 +857,7 @@ fn model_gateway_use_requires_the_custody_project_and_person_delegation() {
         subject: Some(policy_subject::Subject::Workload(WorkloadRole::LlmGateway.into())),
     });
     assert!(key.validate_fact(&fact).is_err());
-    fact.delegation = MessageField::some(trogonai_proto::connections::audit::v1alpha1::DelegatedUse {
+    fact.delegation = MessageField::some(trogonai_connection_audit_proto::audit::v1alpha1::DelegatedUse {
         owner: MessageField::some(PrincipalId { value: "owner".into() }),
         delegating_permit_ref: fact.permit_ref.clone(),
     });

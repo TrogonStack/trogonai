@@ -1,0 +1,21 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+// Whether the scheduler holds the task's current timer.
+message TimerStatus {
+  oneof kind {
+    Pending pending = 1;
+    Armed armed = 2;
+    Rejected rejected = 3;
+  }
+
+  message Pending {}
+
+  message Armed {}
+
+  message Rejected {
+    // The reason code the scheduler refused with.
+    string reason = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+}

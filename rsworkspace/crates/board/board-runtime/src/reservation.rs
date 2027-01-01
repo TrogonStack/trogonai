@@ -32,7 +32,7 @@ use board_domain::reservation::{
 };
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, Headers};
-use trogonai_proto::board::reservations::v1::ReservationEvent;
+use trogonai_board_coordination_proto::reservations::v1::ReservationEvent;
 
 use crate::{Family, Store, thread_revision::is_revision_conflict};
 

@@ -15,8 +15,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD as BASE64_URL_SAFE_NO_PAD};
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::catalog::v1alpha1::ResponsePolicyRef;
-use trogonai_proto::connections::types::v1alpha1::ProxyBinding;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBinding;
+use trogonai_connections_proto::catalog::v1alpha1::ResponsePolicyRef;
 use zeroize::Zeroizing;
 
 pub(super) fn requires_linear_policy(binding: &ProxyBinding) -> bool {

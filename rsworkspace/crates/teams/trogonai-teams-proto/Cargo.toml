@@ -1,0 +1,21 @@
+[package]
+name = "trogonai-teams-proto"
+version = "0.1.0"
+edition = "2024"
+description = "Generated team membership protobuf types and their event and snapshot codecs"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+serde = { workspace = true }
+trogon-decider-codec = { workspace = true, features = ["persistence", "protobuf"] }
+trogonai-base-proto = { workspace = true }
+trogonai-identity-proto = { workspace = true }
+
+[dev-dependencies]
+trogon-decider-runtime = { workspace = true }

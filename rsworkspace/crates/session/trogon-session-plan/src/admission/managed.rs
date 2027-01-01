@@ -7,7 +7,7 @@ use trogon_session_store::{
     ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission,
     SessionKey, UserMessageAdmission, UserMessageAuthority,
 };
-use trogonai_proto::session_contracts::trogonai::{
+use trogonai_session_contracts_proto::trogonai::{
     model_access::provider_connections::v1alpha1::ProviderProtocol, projects::projects::v1alpha1::ProjectId,
 };
 

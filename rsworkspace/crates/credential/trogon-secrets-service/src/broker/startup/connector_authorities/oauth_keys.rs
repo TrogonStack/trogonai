@@ -1,8 +1,8 @@
 use buffa::MessageField;
 use trogon_credential_domain::AuditCorrelationId;
 use trogon_secret_store::{SecretMaterial, SecretStoreTokenSetGet, TokenSetRef};
-use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
-use trogonai_proto::secrets::broker::state::v1alpha1::acquisition::Phase;
+use trogonai_credential_broker_proto::custody::v1alpha1::CustodyOperationRef;
+use trogonai_credential_broker_proto::state::v1alpha1::acquisition::Phase;
 
 use crate::broker::acquisition::read_acquisition;
 use crate::broker::ports::{CustodyMaterialRequest, KeyPolicy, KeyPolicyDecision, KeyPolicyRequest};

@@ -13,7 +13,7 @@ use tower::ServiceExt;
 use trogon_dashboard_auth::{AUTHENTICATION_CONFIG_PATH, WELL_KNOWN_AUTHENTICATION_PATH};
 use trogon_model_access::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use trogon_nats::{Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, test_support::TlsTestServer};
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     ListEligibleCredentialsRequest, ListEligibleCredentialsResponse,
 };
 
@@ -205,6 +205,7 @@ async fn browser_fixture() -> BrowserFixture {
             oauth: None,
             sessions: sessions.clone(),
         },
+        None,
         Relay {
             tenant: tenant.clone(),
             nats: relay_nats.clone(),
@@ -588,6 +589,15 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
 )]
 #[path = "browser_tests/activation.rs"]
 mod activation;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/api_token_tests.rs"]
+mod api_token_tests;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(

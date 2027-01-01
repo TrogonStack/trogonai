@@ -7,8 +7,8 @@ use buffa::MessageField;
 use forms_v1::__buffa::oneof::form_answer::Answer as AnswerProto;
 use forms_v1::__buffa::oneof::form_element::Element as ElementProto;
 use forms_v1::__buffa::oneof::form_input::Input as InputProto;
-use trogonai_proto::board::forms::v1 as forms_v1;
-use trogonai_proto::board::v1 as board_v1;
+use trogonai_board_coordination_proto::forms::v1 as forms_v1;
+use trogonai_board_proto::v1 as board_v1;
 
 pub(crate) fn channel_to_proto(channel: &ChannelPath) -> board_v1::ChannelPath {
     board_v1::ChannelPath {

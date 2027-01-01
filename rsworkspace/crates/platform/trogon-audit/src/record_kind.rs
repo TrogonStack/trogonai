@@ -3,7 +3,7 @@
 //! The class is a function of what the record is, and nothing a caller passes
 //! per call: a record is built from its facts and the class falls out of them.
 
-use trogonai_proto::platform::audit::v1::AuditClass;
+use trogonai_platform_audit_proto::v1::AuditClass;
 
 use crate::decision_outcome::DecisionOutcome;
 use crate::enforcement::Enforcement;

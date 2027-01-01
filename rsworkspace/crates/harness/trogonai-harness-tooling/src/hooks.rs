@@ -71,6 +71,36 @@ impl HookRuntime {
         register(&mut self.stop, handler)
     }
 
+    /// Registers a handler for all lifecycle observer events as one operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DuplicateHandlerName`] without changing any registration if
+    /// another handler has this name on any of the observer events.
+    pub fn register_observer<H>(&mut self, handler: Arc<H>) -> Result<(), DuplicateHandlerName>
+    where
+        H: SessionStartHandler
+            + TurnStartHandler
+            + AttentionRequiredHandler
+            + PostTurnEndHandler
+            + SessionEndHandler
+            + 'static,
+    {
+        let name = handler.name();
+        ensure_available(&self.session_start, name)?;
+        ensure_available(&self.turn_start, name)?;
+        ensure_available(&self.attention_required, name)?;
+        ensure_available(&self.post_turn_end, name)?;
+        ensure_available(&self.session_end, name)?;
+
+        self.session_start.push(handler.clone());
+        self.turn_start.push(handler.clone());
+        self.attention_required.push(handler.clone());
+        self.post_turn_end.push(handler.clone());
+        self.session_end.push(handler);
+        Ok(())
+    }
+
     /// Registers a handler that runs after a turn has finished.
     ///
     /// # Errors
@@ -149,12 +179,15 @@ impl HookRuntime {
     }
 }
 
-fn register<H: Hook + ?Sized>(handlers: &mut Vec<Arc<H>>, handler: Arc<H>) -> Result<(), DuplicateHandlerName> {
-    if handlers.iter().any(|registered| registered.name() == handler.name()) {
-        return Err(DuplicateHandlerName {
-            name: handler.name().clone(),
-        });
+fn ensure_available<H: Hook + ?Sized>(handlers: &[Arc<H>], name: &HandlerName) -> Result<(), DuplicateHandlerName> {
+    if handlers.iter().any(|registered| registered.name() == name) {
+        return Err(DuplicateHandlerName { name: name.clone() });
     }
+    Ok(())
+}
+
+fn register<H: Hook + ?Sized>(handlers: &mut Vec<Arc<H>>, handler: Arc<H>) -> Result<(), DuplicateHandlerName> {
+    ensure_available(handlers, handler.name())?;
     handlers.push(handler);
     Ok(())
 }

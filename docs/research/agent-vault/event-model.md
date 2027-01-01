@@ -74,7 +74,7 @@ Events store the profile id.
 
 ### AgentVault
 
-- `AgentVaultOpened`: `{ vault_id, project_id, owner_principal_id }`
+- `AgentVaultOpened`: `{ vault_id, project_id, owner_principal_id, identity_version }`
 - `AgentVaultClosed`: `{ vault_id }`
 
 ### VaultItem lifecycle
@@ -110,7 +110,7 @@ and contact fields stay in the mutable profile identified by `profile_id`.
 
 ### VaultUseGrant
 
-- `VaultUseGranted`: `{ grant_id, vault_id, item_id, agent_id, use_kind }`
+- `VaultUseGranted`: `{ grant_id, vault_id, item_id, agent_id, use_kind, identity_version }`
 - `VaultUseGrantRevoked`: `{ grant_id }`
 
 `use_kind` is `login_sign_in`, `environment_bind`, `contact_fill`, or

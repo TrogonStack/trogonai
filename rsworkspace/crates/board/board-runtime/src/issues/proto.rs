@@ -14,9 +14,9 @@ use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
 };
-use trogonai_proto::board::v1 as board_v1;
-use trogonai_proto::issues::state_v1::issue_root_attempt_entry::Phase;
-use trogonai_proto::issues::{IssueBookEventCase, IssueBookStateSnapshotPayloadError, state_v1, v1};
+use trogonai_board_issues_proto::state_v1::issue_root_attempt_entry::Phase;
+use trogonai_board_issues_proto::{IssueBookEventCase, IssueBookStateSnapshotPayloadError, state_v1, v1};
+use trogonai_board_proto::v1 as board_v1;
 use v1::__buffa::oneof::close_reason::Reason as CloseReasonKind;
 use v1::__buffa::oneof::definition::Definition as ProtoDefinition;
 use v1::__buffa::oneof::field_rule::Rule as FieldRuleKind;
@@ -31,7 +31,7 @@ pub(crate) enum IssueCodecError {
     #[error("invalid {0}")]
     Invalid(&'static str),
     #[error(transparent)]
-    Event(#[from] trogonai_proto::issues::IssueBookEventPayloadError),
+    Event(#[from] trogonai_board_issues_proto::IssueBookEventPayloadError),
     #[error(transparent)]
     Workflow(#[from] board_domain::workflow::WorkflowError),
 }

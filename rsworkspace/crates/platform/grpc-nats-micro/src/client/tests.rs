@@ -4,9 +4,9 @@ use async_nats::HeaderMap;
 use buffa::Enumeration as _;
 use bytes::Bytes;
 use trogon_nats::AdvancedMockNatsClient;
-use trogonai_proto::google::rpc::{Code, Status};
-use trogonai_proto::grpc_nats_micro::v1::{SayRequest, SayResponse};
-use trogonai_proto::nats::micro::v1alpha1::MethodOptions;
+use trogonai_base_proto::google::rpc::{Code, Status};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::MethodOptions;
+use trogonai_base_proto::trogonai::grpc_nats_micro::v1::{SayRequest, SayResponse};
 
 use super::{RequestError, request};
 use crate::binding::{EndpointBinding, SelectionError, ServiceBinding};

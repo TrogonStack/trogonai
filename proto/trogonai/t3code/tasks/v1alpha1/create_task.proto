@@ -1,0 +1,14 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+import "trogonai/t3code/tasks/v1alpha1/task_definition.proto";
+
+// Create a task in the caller's namespace.
+message CreateTask {
+  // T3 Code's own name for the task. The service derives the task id from it and
+  // returns both in TaskCreated.
+  string task_key = 1 [features.field_presence = LEGACY_REQUIRED];
+  TaskDefinition definition = 2 [features.field_presence = LEGACY_REQUIRED];
+  bool enabled = 3 [features.field_presence = LEGACY_REQUIRED];
+}

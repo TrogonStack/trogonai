@@ -5,7 +5,7 @@ use board_domain::{
 };
 use buffa::Message;
 use sha2::{Digest, Sha256};
-use trogonai_proto::issues::v1::{
+use trogonai_board_issues_proto::v1::{
     TransferEffectConfirmed, TransferProcessDecision, TransferProcessEvent, TransferStep,
 };
 
@@ -176,9 +176,9 @@ impl Effects {
         self.write(
             store,
             TransferProcessEvent {
-                event: Some(trogonai_proto::issues::v1::transfer_process_event::Event::Confirmed(
-                    Box::new(effect.clone()),
-                )),
+                event: Some(
+                    trogonai_board_issues_proto::v1::transfer_process_event::Event::Confirmed(Box::new(effect.clone())),
+                ),
             },
         )
         .await

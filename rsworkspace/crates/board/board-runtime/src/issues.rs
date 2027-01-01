@@ -41,7 +41,7 @@ use board_domain::{
     issue_form::Upload,
     thread::{Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent},
 };
-pub(crate) use trogonai_proto::issues::LedgerEvent;
+pub(crate) use trogonai_board_issues_proto::LedgerEvent;
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct DeletedThread {
@@ -584,7 +584,7 @@ impl IssueEvent {
 }
 #[derive(Clone, Default)]
 pub(crate) struct Book {
-    root_attempts: BTreeMap<String, trogonai_proto::issues::state_v1::IssueRootAttemptEntry>,
+    root_attempts: BTreeMap<String, trogonai_board_issues_proto::state_v1::IssueRootAttemptEntry>,
     deleted: BTreeMap<String, deletion::DeletedIssue>,
     work: BTreeMap<String, BTreeMap<String, work::LinkedWork>>,
     triage: BTreeMap<String, board_domain::triage::TriageEntry>,
@@ -595,7 +595,7 @@ pub(crate) struct Book {
     numbers: BTreeMap<u64, String>,
     receipts: BTreeMap<String, BTreeMap<String, Applied>>,
     workflow: board_domain::workflow::Workflow,
-    state: trogonai_proto::issues::state_v1::IssueBookState,
+    state: trogonai_board_issues_proto::state_v1::IssueBookState,
 }
 #[derive(Clone)]
 struct Applied {
@@ -736,7 +736,7 @@ impl Request {
     }
 }
 struct Mutation {
-    root_attempt: Option<trogonai_proto::issues::v1::IssueRootAttempt>,
+    root_attempt: Option<trogonai_board_issues_proto::v1::IssueRootAttempt>,
     validated_canonical: Option<String>,
     request: Request,
     caller: Caller,
@@ -765,7 +765,7 @@ impl Decider for Mutation {
             if entry.phase != admission::Phase::Started || entry.attempt.as_option() != Some(attempt) {
                 return Err(IssueError::AdmissionCancelled.into());
             }
-            if let Some(trogonai_proto::issues::IssueBookEventCase::Created(created)) = record.event.as_mut() {
+            if let Some(trogonai_board_issues_proto::IssueBookEventCase::Created(created)) = record.event.as_mut() {
                 created.root_attempt_id = Some(attempt.attempt_id.clone());
             } else {
                 return Err(IssueError::Invalid("unexpected root admission event").into());
@@ -1489,7 +1489,7 @@ impl Store {
             let book = self.issue_book(board).await?;
             match Mutation::issue_event(&book, &cmd) {
                 Ok(event) => {
-                    let attempt = trogonai_proto::issues::v1::IssueRootAttempt {
+                    let attempt = trogonai_board_issues_proto::v1::IssueRootAttempt {
                         attempt_id: ulid::Ulid::generate().to_string(),
                         root: event.issue.thread_id,
                         deadline_ms: cmd.now.saturating_add(admission::constants::ADMISSION_TIMEOUT_MS),

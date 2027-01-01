@@ -10,15 +10,15 @@ use std::error::Error;
 use std::future::Future;
 
 use trogon_credential_domain::CredentialRef;
-use trogonai_proto::connections::connections::v1alpha1::{AuthorizationRecord, ConnectionLifecycle};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionRef, CredentialResourceParent, Digest, credential_resource_parent,
 };
-use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_connections_proto::connections::v1alpha1::{AuthorizationRecord, ConnectionLifecycle};
+use trogonai_credential_broker_proto::v1alpha1::StaticCredentialKind;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialSubject, credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use crate::broker::admission::{AdmissionError, ConnectionHistory, UnavailableFacts};
 use crate::broker_credential_history::CredentialHistoryRead;
@@ -146,7 +146,7 @@ where
 }
 
 fn static_credential_state(
-    credential: &trogonai_proto::secrets::credentials::state::v1alpha1::Credential,
+    credential: &trogonai_secrets_credentials_proto::state::v1alpha1::Credential,
 ) -> StaticCredentialState {
     StaticCredentialState {
         secret_ref: credential.secret_ref.as_option().cloned().unwrap_or_default(),
