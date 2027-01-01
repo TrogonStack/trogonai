@@ -21,7 +21,7 @@ fn the_workflow_domain_decider_is_wired() {
             effort: None,
         },
     };
-    let decision = <AdvanceWorkflow as trogon_decider::Decider>::decide(&state, &command);
+    let decision = trogon_decider_testing::evaluate_decision::<AdvanceWorkflow>(state, &command);
     assert!(
         decision.is_ok(),
         "the workflow decider is callable through the shared contract"

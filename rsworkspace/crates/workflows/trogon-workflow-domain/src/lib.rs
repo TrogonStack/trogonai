@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, StateSnapshot,
-    WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, StateSnapshot, Terminal,
+    TerminalCheck, WritePrecondition,
 };
 
 /// Stable values shared by the native and WASM workflow deciders.
@@ -236,6 +236,15 @@ impl StateSnapshot for WorkflowState {
     type Payload = WorkflowState;
 }
 
+impl Terminal for WorkflowState {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        // A run stays open: every node decision is enforced by the step and repeat budgets.
+        None
+    }
+}
+
 /// Error raised while encoding or decoding workflow wire payloads.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("workflow codec error: {0}")]
@@ -359,12 +368,12 @@ impl EventType for WorkflowEvent {
 impl EventDecode for WorkflowEvent {
     type Error = WorkflowCodecError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         match event.event_type {
             NODE_ENTERED_TYPE_URL | NODE_OUTPUT_TYPE_URL | REPEAT_ITERATION_TYPE_URL => {
-                Ok(EventDecodeOutcome::Decoded(decode_json(event.payload)?))
+                Ok(Some(decode_json(event.payload)?))
             }
-            _ => Ok(EventDecodeOutcome::Skipped),
+            _ => Ok(None),
         }
     }
 }
@@ -410,7 +419,7 @@ impl Decider for AdvanceWorkflow {
         WORKFLOW_MODULE
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match command {
             Self::Record { output } => {
                 if output.len() > MAX_BYTES {
@@ -430,14 +439,14 @@ impl Decider for AdvanceWorkflow {
                     effort,
                 } => Ok(Decision::event(WorkflowEvent::NodeEntered {
                     node_id: id.clone(),
-                    prompt: render(state, prompt)?,
+                    prompt: render(&state, prompt)?,
                     agent: agent.clone(),
                     model: model.clone(),
                     effort: effort.clone(),
                 })),
                 NodeKind::Approval { id, prompt } => Ok(Decision::event(WorkflowEvent::NodeEntered {
                     node_id: id.clone(),
-                    prompt: render(state, prompt)?,
+                    prompt: render(&state, prompt)?,
                     agent: String::new(),
                     model: None,
                     effort: None,

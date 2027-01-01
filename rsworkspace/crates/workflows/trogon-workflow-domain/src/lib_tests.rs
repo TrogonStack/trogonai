@@ -6,9 +6,23 @@
     reason = "tests call the decider and panic on expectation failures by design"
 )]
 
-use trogon_decider::{Decider, Decision, EventDecode, EventEncode, EventType, Evolve, evaluate_decision};
+use trogon_decider::{Decision, DecisionError, EventDecode, EventEncode, EventType, Evolve};
+use trogon_decider_testing::evaluate_decision;
 
 use super::*;
+
+/// Runs a command through the engine's admission check and unwraps the domain decision.
+///
+/// `Decider::decide` takes an `Active<WorkflowState>`, which only the engine can construct, so
+/// tests enter through `evaluate_decision` and read the decision out of it.
+fn decide(state: WorkflowState, command: &AdvanceWorkflow) -> Result<Decision<AdvanceWorkflow>, WorkflowDecideError> {
+    match evaluate_decision::<AdvanceWorkflow>(state, command) {
+        Ok((_, events)) => Ok(Decision::events(events)),
+        Err(DecisionError::Rejected(error)) => Err(error),
+        Err(DecisionError::Terminal { reason, .. }) => panic!("unexpected terminal reason: {reason:?}"),
+        Err(DecisionError::Evolve(error)) => panic!("unexpected evolve failure: {error}"),
+    }
+}
 
 fn state_with(inputs: &[(&str, &str)]) -> WorkflowState {
     WorkflowState {
@@ -36,7 +50,7 @@ fn entering_a_step_renders_bindings_into_the_prompt() {
     let command = AdvanceWorkflow::Enter {
         node: step("review", "review {{task}}: {{draft.output}}"),
     };
-    let Decision::Events(events) = AdvanceWorkflow::decide(&state, &command).expect("step enters") else {
+    let Decision::Events(events) = decide(state, &command).expect("step enters") else {
         panic!("expected events");
     };
     let events: Vec<WorkflowEvent> = events.into_vec();
@@ -55,8 +69,8 @@ fn entering_a_step_renders_bindings_into_the_prompt() {
 #[test]
 fn missing_binding_is_rejected_with_a_stable_code() {
     let state = WorkflowState::default();
-    let error = AdvanceWorkflow::decide(
-        &state,
+    let error = decide(
+        state,
         &AdvanceWorkflow::Enter {
             node: step("review", "{{missing}}"),
         },
@@ -111,7 +125,7 @@ fn repeat_advances_until_its_limit() {
     let (second, _) = evaluate_decision::<AdvanceWorkflow>(state.clone(), &command).expect("second");
     state = second;
     assert_eq!(state.repeats.get("loop"), Some(&2));
-    let error = AdvanceWorkflow::decide(&state, &command).expect_err("third exceeds the limit");
+    let error = decide(state, &command).expect_err("third exceeds the limit");
     assert_eq!(error.code(), "repeat-limit-exhausted");
 }
 
@@ -120,7 +134,7 @@ fn output_larger_than_budget_is_rejected() {
     let command = AdvanceWorkflow::Record {
         output: "x".repeat(MAX_BYTES + 1),
     };
-    let error = AdvanceWorkflow::decide(&WorkflowState::default(), &command).expect_err("too large");
+    let error = decide(WorkflowState::default(), &command).expect_err("too large");
     assert_eq!(error.code(), "output-too-large");
 }
 
@@ -137,11 +151,10 @@ fn events_round_trip_through_the_wire_codec() {
     let type_url = event.event_type().expect("type");
     let decoded = WorkflowEvent::decode(EventData::new(type_url, &payload))
         .expect("decode")
-        .into_decoded()
         .expect("decoded");
     assert_eq!(decoded, event);
     let skipped = WorkflowEvent::decode(EventData::new("other.type", &payload)).expect("skipped");
-    assert!(skipped.into_decoded().is_none());
+    assert!(skipped.is_none());
 }
 
 #[test]

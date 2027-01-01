@@ -20,6 +20,7 @@ wit-bindgen = { workspace = true }
 
 [dev-dependencies]
 trogon-decider = { workspace = true }
+trogon-decider-testing = { workspace = true }
 
 [package.metadata.component]
 package = "trogon:decider"

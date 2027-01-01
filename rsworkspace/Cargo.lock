@@ -16401,6 +16401,7 @@ dependencies = [
  "buffa",
  "trogon-decider",
  "trogon-decider-guest-sdk",
+ "trogon-decider-testing",
  "trogon-workflow-domain",
  "wit-bindgen 0.64.0",
 ]
@@ -16414,6 +16415,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "trogon-decider",
+ "trogon-decider-testing",
 ]
 
 [[package]]
