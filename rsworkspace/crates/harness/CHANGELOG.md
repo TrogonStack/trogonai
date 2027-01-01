@@ -1,5 +1,56 @@
 # Changelog
 
+## [0.2.0](https://github.com/TrogonStack/trogonai/compare/trogonai-agent@v0.1.0...trogonai-agent@v0.2.0) (2027-01-01)
+
+
+### Features
+
+* **console:** Add read-only NATS administration inventory ([#4040](https://github.com/TrogonStack/trogonai/issues/4040)) ([0c22293](https://github.com/TrogonStack/trogonai/commit/0c2229327a2ecdda93010eca2b53cbecea3ba091))
+* **harness:** Add hosted ACP and skill-enabled WASM components ([#4313](https://github.com/TrogonStack/trogonai/issues/4313)) ([78425e9](https://github.com/TrogonStack/trogonai/commit/78425e9741293a56dea1c6e16b6cf82590414091))
+* **harness:** Align WASM policy and worker verification ([#4391](https://github.com/TrogonStack/trogonai/issues/4391)) ([8ff369f](https://github.com/TrogonStack/trogonai/commit/8ff369f6bc27742b5a4c8df79ddb71e5c8b0cb65))
+* **harness:** Bound concurrent host tool reads ([#4306](https://github.com/TrogonStack/trogonai/issues/4306)) ([fe32d17](https://github.com/TrogonStack/trogonai/commit/fe32d174209e9aeed6cf78dc411f309328436caf))
+* **harness:** Connect hosted and terminal WASM services ([#4364](https://github.com/TrogonStack/trogonai/issues/4364)) ([d9d4654](https://github.com/TrogonStack/trogonai/commit/d9d465453334b1be424e617862344a866e25b8fa))
+* **harness:** Enforce guest service grants and result limits ([#4308](https://github.com/TrogonStack/trogonai/issues/4308)) ([501f3bc](https://github.com/TrogonStack/trogonai/commit/501f3bc279e26eeb6eddb868363ed9d5066f3e05))
+* **harness:** Enforce host approval for ACP model and tool calls ([#4181](https://github.com/TrogonStack/trogonai/issues/4181)) ([df0f914](https://github.com/TrogonStack/trogonai/commit/df0f9146a4ee14e253675e402ae8328b41a7e97b))
+* **harness:** Expose a WASM policy hook for each model call ([#4311](https://github.com/TrogonStack/trogonai/issues/4311)) ([a353b53](https://github.com/TrogonStack/trogonai/commit/a353b53bb169ba5328048b4a8d9058ebea905e5b))
+* **harness:** Expose bounded skill catalogs through the Rust SDK ([#4312](https://github.com/TrogonStack/trogonai/issues/4312)) ([435071a](https://github.com/TrogonStack/trogonai/commit/435071a7cd0ae822cdef9c32663c850c51b69f1d))
+* **harness:** Fit hosted history and verify isolated workers ([#4377](https://github.com/TrogonStack/trogonai/issues/4377)) ([2f54e9b](https://github.com/TrogonStack/trogonai/commit/2f54e9b69c403e25500d2c51b48012156e32fa4d))
+* **harness:** Launch hosted ACP guests and admit WASM hooks ([#4314](https://github.com/TrogonStack/trogonai/issues/4314)) ([3525e42](https://github.com/TrogonStack/trogonai/commit/3525e421199ee3bd229d99a55b62b73d2f15e349))
+* **harness:** Launch isolated single-turn ACP sessions ([#4182](https://github.com/TrogonStack/trogonai/issues/4182)) ([34617b4](https://github.com/TrogonStack/trogonai/commit/34617b49f85109e4df165859359bf129436fe4b3))
+* **harness:** Let hosts stop model calls before dispatch ([#4179](https://github.com/TrogonStack/trogonai/issues/4179)) ([fd4f82f](https://github.com/TrogonStack/trogonai/commit/fd4f82f98fb8ba11c6c7118ae84db72b4536de76))
+* **harness:** Let scripts call read-only file tools as run_script ([#4039](https://github.com/TrogonStack/trogonai/issues/4039)) ([d369c6c](https://github.com/TrogonStack/trogonai/commit/d369c6c9b09165c0f743be2817901ed660d9466c))
+* **harness:** Let scripts change files ([#4043](https://github.com/TrogonStack/trogonai/issues/4043)) ([5374fd7](https://github.com/TrogonStack/trogonai/commit/5374fd7b4d32847c75ba2f1b0c7b9cfe05e7c000))
+* **harness:** Let scripts run shell commands ([#4049](https://github.com/TrogonStack/trogonai/issues/4049)) ([d2509e4](https://github.com/TrogonStack/trogonai/commit/d2509e4969d308529f8b1bd6627ed42a42a2edb1))
+* **harness:** Preserve tool descriptions and error status ([#4178](https://github.com/TrogonStack/trogonai/issues/4178)) ([71af485](https://github.com/TrogonStack/trogonai/commit/71af4857e10fb2ba19eab3daf0c979c1715db11c))
+* **harness:** Report terminal tool activity and guest usage ([#4309](https://github.com/TrogonStack/trogonai/issues/4309)) ([24f2c1c](https://github.com/TrogonStack/trogonai/commit/24f2c1c4b54e369262be261e56de9c1a87a5ca5f))
+* **harness:** Support hosted ACP v2 turns ([#4307](https://github.com/TrogonStack/trogonai/issues/4307)) ([0e2f697](https://github.com/TrogonStack/trogonai/commit/0e2f697ccc6f414b34c5eeb382db261b5dd9ace5))
+* **workflows:** Let tenants schedule runs with isolated file access ([#4394](https://github.com/TrogonStack/trogonai/issues/4394)) ([748229e](https://github.com/TrogonStack/trogonai/commit/748229e8b1ae1991fe20502b5e6b1190f40410b3))
+* **workflows:** Run local recipes from provider-neutral events ([#3910](https://github.com/TrogonStack/trogonai/issues/3910)) ([b6f00bf](https://github.com/TrogonStack/trogonai/commit/b6f00bfece1bcce4f9d0c94db11405a8b4625a84))
+
+
+### Bug Fixes
+
+* **bazel:** Isolate WASM runtime features for each guest ([#4356](https://github.com/TrogonStack/trogonai/issues/4356)) ([ae147bd](https://github.com/TrogonStack/trogonai/commit/ae147bd4bf06e69b9afacd3ef513d8e599d80581))
+* **harness:** Check guest imports and locate the agent in Bazel tests ([#4348](https://github.com/TrogonStack/trogonai/issues/4348)) ([0c848d6](https://github.com/TrogonStack/trogonai/commit/0c848d66260f3a1d19925ce77dfcb9e004d79abf))
+* **harness:** Clear direct commands on TUI shutdown ([#4055](https://github.com/TrogonStack/trogonai/issues/4055)) ([8a2ad15](https://github.com/TrogonStack/trogonai/commit/8a2ad155812b30d508f615c598ddfb764ec1c437))
+* **harness:** Distinguish hosted model refusals from cancellation ([#4240](https://github.com/TrogonStack/trogonai/issues/4240)) ([35ce675](https://github.com/TrogonStack/trogonai/commit/35ce6751abe96e4363f8e5758dd05d0e8b279363))
+* **harness:** Drain terminal output while waiting for exit ([#4251](https://github.com/TrogonStack/trogonai/issues/4251)) ([7a1d04f](https://github.com/TrogonStack/trogonai/commit/7a1d04f98ef300a5243b7fb8dcd57fed3bfdb051))
+* **harness:** Guard durable guest writes during recovery ([#4310](https://github.com/TrogonStack/trogonai/issues/4310)) ([61d54c1](https://github.com/TrogonStack/trogonai/commit/61d54c16031b7df8e9ec13d9690ff6ae5ea7924e))
+* **harness:** Invalidate stale transcripts after history changes ([#4305](https://github.com/TrogonStack/trogonai/issues/4305)) ([45b3e9d](https://github.com/TrogonStack/trogonai/commit/45b3e9d06c6878578a2a1c2ed4f9d52c1da8a2fc))
+* **harness:** Keep hosted Responses checkpoints replayable ([#4350](https://github.com/TrogonStack/trogonai/issues/4350)) ([03f607b](https://github.com/TrogonStack/trogonai/commit/03f607b7c5726ce005fe6e9d5ba43611f9303d04))
+* **harness:** Preserve ACP stop reasons and provider failures ([#4177](https://github.com/TrogonStack/trogonai/issues/4177)) ([f0af052](https://github.com/TrogonStack/trogonai/commit/f0af05215c0cd876f79fad2132c3f45e1975ae6f))
+* **harness:** Preserve hosted provider recovery errors ([#4349](https://github.com/TrogonStack/trogonai/issues/4349)) ([3162e5e](https://github.com/TrogonStack/trogonai/commit/3162e5e51fe484a8a186878474eb5e7147e6f8c2))
+* **harness:** Prevent retries after provider output ([#4304](https://github.com/TrogonStack/trogonai/issues/4304)) ([71a69e0](https://github.com/TrogonStack/trogonai/commit/71a69e06501a66006c332e6b0cbb047f7f045dfb))
+* **harness:** Replace fixed waits with shared hang guards ([#4029](https://github.com/TrogonStack/trogonai/issues/4029)) ([d196f30](https://github.com/TrogonStack/trogonai/commit/d196f30e87cf349f20a31810464e40c05415fe0b))
+* **harness:** Run the agent component tests in Bazel ([#4024](https://github.com/TrogonStack/trogonai/issues/4024)) ([51b50e9](https://github.com/TrogonStack/trogonai/commit/51b50e90aec6540edbe9d18fbd4db665f3cd5122))
+* **harness:** Verify hosted turns and guard shell cleanup ([#4245](https://github.com/TrogonStack/trogonai/issues/4245)) ([e7f0b32](https://github.com/TrogonStack/trogonai/commit/e7f0b3299ef8213a9fe34906023012acd2bda2ac))
+* **harness:** Wire terminal /undo to recorded file changes ([#4027](https://github.com/TrogonStack/trogonai/issues/4027)) ([200df0e](https://github.com/TrogonStack/trogonai/commit/200df0e97e045886ee787d421d9a4d6379cb4aaa))
+* Repair tests broken on main ([#4009](https://github.com/TrogonStack/trogonai/issues/4009)) ([5017247](https://github.com/TrogonStack/trogonai/commit/5017247941309d36e73d9ffcd7851972a48a8173))
+* **rust:** Clear the policy lint errors that fail main ([#4429](https://github.com/TrogonStack/trogonai/issues/4429)) ([5feeb2b](https://github.com/TrogonStack/trogonai/commit/5feeb2be0c39d2e3d13b59943f05003fb67b4413))
+* **tests:** Allow unwrap and expect in the tests that fail lint on main ([#4440](https://github.com/TrogonStack/trogonai/issues/4440)) ([6235af6](https://github.com/TrogonStack/trogonai/commit/6235af646fff7c6ecefb3f4ea2c8ed280e74b00f))
+* **tests:** Make full verification tests pass on main again ([#4438](https://github.com/TrogonStack/trogonai/issues/4438)) ([19fc770](https://github.com/TrogonStack/trogonai/commit/19fc770eb265300c781743e5fddad7dc612b5cf6))
+* **vault:** Enforce typed bindings and creator membership ([#4018](https://github.com/TrogonStack/trogonai/issues/4018)) ([da4bd84](https://github.com/TrogonStack/trogonai/commit/da4bd8453823a9e8ca3c3337cbaf8e08f2a054d1))
+
 ## [0.1.0](https://github.com/TrogonStack/trogonai/compare/trogonai-agent@v0.0.1...trogonai-agent@v0.1.0) (2026-12-23)
 
 
