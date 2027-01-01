@@ -20,7 +20,7 @@ use trogon_decider_runtime::{
 use trogonai_t3code_tasks_proto::projections_v1alpha1::{TaskProjection, task_projection::AcceptedCommand};
 use trogonai_t3code_tasks_proto::{TaskEventCase, state_v1alpha1, v1alpha1};
 
-use crate::commands::domain::{ObjectIdError, TaskId, TaskKey, TaskKeyError, owner_row_prefix};
+use crate::commands::domain::{ObjectIdError, TaskId, TaskStreamId, TaskStreamIdError, owner_row_prefix};
 use crate::commands::state::TaskStateView;
 use crate::constants::{
     ACCEPTED_COMMANDS, CHECKPOINT_INTERVAL, CHECKPOINT_KEY, FINGERPRINT_HEADER, PROJECTION_CAS_ATTEMPTS, REPLAY_BATCH,
@@ -49,7 +49,7 @@ fn history(error: impl std::error::Error + Send + Sync + 'static) -> ProjectionE
 /// The task id every event of the stream carries.
 pub(crate) fn event_task_id(event: &v1alpha1::TaskEvent) -> Option<&str> {
     Some(match event.event.as_ref()? {
-        TaskEventCase::TaskCreated(event) => &event.task_id,
+        TaskEventCase::TaskCreated(event) => &event.identity.id,
         TaskEventCase::TaskUpdated(event) => &event.task_id,
         TaskEventCase::TaskEnabled(event) => &event.task_id,
         TaskEventCase::TaskDisabled(event) => &event.task_id,
@@ -76,7 +76,7 @@ pub enum EventKeyError {
     #[error(transparent)]
     Id(#[from] ObjectIdError),
     #[error(transparent)]
-    Key(#[from] TaskKeyError),
+    Key(#[from] TaskStreamIdError),
 }
 
 /// Decodes a recorded event and names the task it belongs to.
@@ -84,14 +84,14 @@ pub(crate) fn decode_recorded(
     subject: &str,
     event_type: &str,
     payload: &[u8],
-) -> Result<(TaskKey, v1alpha1::TaskEvent), EventKeyError> {
+) -> Result<(TaskStreamId, v1alpha1::TaskEvent), EventKeyError> {
     let EventDecodeOutcome::Decoded(event) =
         <v1alpha1::TaskEvent as EventDecode>::decode(EventData::new(event_type, payload))?
     else {
         return Err(EventKeyError::Foreign);
     };
     let task = TaskId::parse(event_task_id(&event).ok_or(EventKeyError::Foreign)?)?;
-    Ok((TaskKey::from_event(subject, task)?, event))
+    Ok((TaskStreamId::from_event(subject, task)?, event))
 }
 
 #[derive(Clone)]
@@ -107,7 +107,7 @@ impl Tasks {
 
     /// Folds every recorded event into the task's row and returns it. A task
     /// with no history has revision 0.
-    pub async fn refresh(&self, key: &TaskKey) -> Result<TaskProjection, ProjectionError> {
+    pub async fn refresh(&self, key: &TaskStreamId) -> Result<TaskProjection, ProjectionError> {
         let subject = key.event_subject();
         let row_key = key.row_key();
         let mut conflicts = 0;
@@ -155,7 +155,7 @@ impl Tasks {
 
     /// Every present task of one owner. An unreadable row is skipped so it
     /// cannot hide the others.
-    pub async fn list(&self, owner: &CommandPrincipal) -> Result<Vec<(TaskKey, TaskProjection)>, ProjectionError> {
+    pub async fn list(&self, owner: &CommandPrincipal) -> Result<Vec<(TaskStreamId, TaskProjection)>, ProjectionError> {
         let prefix = owner_row_prefix(owner);
         let mut keys: Vec<String> = self
             .rows
@@ -183,8 +183,8 @@ impl Tasks {
             if !state.is_present() {
                 continue;
             }
-            match TaskId::parse(state.task_id.as_deref().unwrap_or_default()) {
-                Ok(task) => rows.push((TaskKey::new(owner.clone(), task), row)),
+            match TaskId::parse(&state.identity.id) {
+                Ok(task) => rows.push((TaskStreamId::new(owner.clone(), task), row)),
                 Err(error) => tracing::warn!(%error, row = %row_key, "skipping task row with an invalid id"),
             }
         }
@@ -192,7 +192,7 @@ impl Tasks {
     }
 
     /// Reads the event recorded at `position`, for answering a retried command.
-    pub(crate) async fn recorded(&self, key: &TaskKey, position: u64) -> Result<StreamEvent, ProjectionError> {
+    pub(crate) async fn recorded(&self, key: &TaskStreamId, position: u64) -> Result<StreamEvent, ProjectionError> {
         let message = self.events.get_raw_message(position).await.map_err(storage)?;
         record_stream_message(message, key.event_subject()).map_err(storage)
     }
@@ -272,12 +272,12 @@ fn fold(row: &mut TaskProjection, event: &StreamEvent) -> Result<(), ProjectionE
     Ok(())
 }
 
-impl SnapshotRead<state_v1alpha1::TaskState, TaskKey> for Tasks {
+impl SnapshotRead<state_v1alpha1::TaskState, TaskStreamId> for Tasks {
     type Error = ProjectionError;
 
     async fn read_snapshot(
         &self,
-        request: ReadSnapshotRequest<'_, TaskKey>,
+        request: ReadSnapshotRequest<'_, TaskStreamId>,
     ) -> Result<ReadSnapshotResponse<state_v1alpha1::TaskState>, Self::Error> {
         let row = self.refresh(request.snapshot_id).await?;
         let snapshot = StreamPosition::try_new(row.revision)
@@ -289,12 +289,12 @@ impl SnapshotRead<state_v1alpha1::TaskState, TaskKey> for Tasks {
 }
 
 /// Rows are written by [`Tasks::refresh`] alone.
-impl SnapshotWrite<state_v1alpha1::TaskState, TaskKey> for Tasks {
+impl SnapshotWrite<state_v1alpha1::TaskState, TaskStreamId> for Tasks {
     type Error = ProjectionError;
 
     async fn write_snapshot(
         &self,
-        _request: WriteSnapshotRequest<'_, state_v1alpha1::TaskState, TaskKey>,
+        _request: WriteSnapshotRequest<'_, state_v1alpha1::TaskState, TaskStreamId>,
     ) -> Result<WriteSnapshotResponse, Self::Error> {
         Ok(WriteSnapshotResponse)
     }

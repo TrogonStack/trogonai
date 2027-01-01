@@ -10,8 +10,8 @@ use trogon_connector_control::authorization_attempts::callback_gateway::{
 };
 use trogon_connector_control::consent_control::{ConsentTrustContext as _, browser::BrowserConsentTrust};
 use trogon_nats::{NatsAuth, NatsTls, test_support::JetStreamTestServer};
-use trogonai_proto::connections::authorization_attempts::v1alpha1::AuthorizationAttemptPhase;
-use trogonai_proto::connections::resources::v1alpha1::AuthorizationAttemptResourceName;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::AuthorizationAttemptPhase;
+use trogonai_connections_proto::resources::v1alpha1::AuthorizationAttemptResourceName;
 
 use super::*;
 use crate::console::oauth::config::AdditionalProvider;

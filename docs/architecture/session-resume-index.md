@@ -119,9 +119,8 @@ follows verb + noun per [ADR#0014](../adr/0014-command-and-query-naming.md).
 
 ## Status
 
-Shipped: `latest_session.proto`, lint-clean, formatted, building, and generating
-Rust bindings reachable at
-`trogonai_proto::session::sessions::queries_v1alpha1`.
+Shipped: `latest_session.proto`, lint-clean, formatted, and building. No Rust
+bindings are generated for it yet.
 
 Not shipped: the index itself, the handler, and the notion of a session being
 currently driven, which nothing in the aggregate tracks yet. `SESSION_SELECTOR_ACTIVE`

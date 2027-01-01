@@ -13,14 +13,14 @@ use std::sync::Mutex;
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::connections::administration::v1alpha1 as admin_v1;
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::provider_apps::state::v1alpha1::ProviderApp;
-use trogonai_proto::connections::provider_apps::v1alpha1 as apps_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::administration::v1alpha1 as admin_v1;
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::provider_apps::state::v1alpha1::ProviderApp;
+use trogonai_connections_proto::provider_apps::v1alpha1 as apps_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
 
 use crate::admin_requests::{
     AdminMutationClaim, AdminMutationCreate, AdminMutationKey, AdminMutationPhase, AdminMutationRecord,

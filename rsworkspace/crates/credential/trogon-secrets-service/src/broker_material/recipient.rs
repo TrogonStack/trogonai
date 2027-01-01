@@ -1,7 +1,7 @@
 use nkeys::XKey;
 use sha2::{Digest, Sha256};
 use trogon_std::SecretString;
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionRecipient, SealedCredentialReply};
+use trogonai_credential_broker_proto::v1alpha1::{AcquisitionRecipient, SealedCredentialReply};
 
 use super::{BrokerMaterialError, RecipientError, RegisteredRecipient, ReplySealer};
 use crate::{RequesterXkey, SealError, XkeySealerError};

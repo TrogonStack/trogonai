@@ -2,7 +2,7 @@ use trogon_decider::testing::TestCase;
 
 use super::*;
 use crate::fixtures::*;
-use trogonai_proto::evaluation::bindings::v1alpha1 as v1;
+use trogonai_evaluation_proto::bindings::v1alpha1 as v1;
 
 #[test]
 fn unbinds_an_active_binding() {

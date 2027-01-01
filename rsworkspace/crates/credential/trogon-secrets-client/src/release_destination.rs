@@ -1,7 +1,7 @@
 use std::num::NonZeroU16;
 
 use trogon_credential_domain::ReleaseHost;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
 
 /// The exact host and port the released value is about to be sent to.
 ///

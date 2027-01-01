@@ -6,13 +6,13 @@ use buffa_types::google::protobuf::Timestamp;
 use futures::StreamExt as _;
 use nkeys::XKey;
 use sha2::Digest as _;
-use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
-use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
+use trogonai_connections_proto::catalog::v1alpha1 as catalog_v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use super::executor::IdentityProbeExecutor;
 use super::ports::{

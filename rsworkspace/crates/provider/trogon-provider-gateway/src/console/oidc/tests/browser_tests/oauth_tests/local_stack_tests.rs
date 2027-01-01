@@ -12,8 +12,10 @@ use trogon_connector_control::{
     runtime::KvAdminRequests,
 };
 use trogon_std::env::{ReadEnv as _, SystemEnv};
-use trogonai_proto::connections::control::v1alpha1 as rpc;
-use trogonai_proto::connections::types::v1alpha1::{ProjectResourceParent, connection_owner::Owner};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ProjectResourceParent, connection_owner::Owner,
+};
+use trogonai_connections_proto::control::v1alpha1 as rpc;
 
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",

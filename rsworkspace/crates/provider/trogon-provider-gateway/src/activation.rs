@@ -20,9 +20,9 @@ use trogon_model_access::provider_connection::{
     },
     validation::{ProviderValidationReceiptError as ReceiptError, ProviderValidationReceipts},
 };
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::model_access::provider_connections::state::v1alpha1::state::State;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_model_access_proto::provider_connections::state::v1alpha1::state::State;
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     ActivateConnectionRequest as Request, ActivateConnectionResponse as Confirmation,
 };
 

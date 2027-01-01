@@ -4,7 +4,7 @@ use buffa::Message as _;
 use trogon_credential_aggregate::InvalidationReason;
 use trogon_credential_domain::{CredentialId, CredentialKey, CredentialOwnerId};
 use trogon_decider_runtime::StreamPosition;
-use trogonai_proto::secrets::exchange::v1alpha1::{CredentialAddress, ReleaseInvalidated, ReleaseInvalidationReason};
+use trogonai_secrets_exchange_proto::v1alpha1::{CredentialAddress, ReleaseInvalidated, ReleaseInvalidationReason};
 use uuid::Uuid;
 
 use super::InvalidationNotice;

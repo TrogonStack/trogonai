@@ -10,9 +10,9 @@ use trogon_model_access::provider_connection::commands::{RevokeProviderConnectio
 use trogon_model_access::provider_connection::management::{
     ProviderConnectionManagement, ProviderConnectionManagementError as Error,
 };
-use trogonai_proto::google::rpc::Code;
-use trogonai_proto::model_access::provider_connections::state::v1alpha1::state::State;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
+use trogonai_base_proto::google::rpc::Code;
+use trogonai_model_access_proto::provider_connections::state::v1alpha1::state::State;
+use trogonai_model_access_proto::provider_management::v1alpha1::{
     RevokeConnectionRequest as Request, RevokeConnectionResponse as Confirmation,
 };
 

@@ -1,4 +1,4 @@
-use trogonai_proto::policy::delegation_permissions::v1alpha1 as proto;
+use trogonai_policy_proto::delegation_permissions::v1alpha1 as proto;
 
 use super::ProtoConversionError;
 use crate::delegation_permission::DelegationPermission;

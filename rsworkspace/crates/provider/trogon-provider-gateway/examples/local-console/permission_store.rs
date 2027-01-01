@@ -2,7 +2,7 @@
 use super::*;
 use trogon_connector_control::connection_permissions::{ConnectionPermissionRead, ConnectionPermissionReader};
 use trogon_decider_nats::{ensure_bucket, ensure_stream};
-use trogonai_proto::{
+use trogonai_identity_proto::trogonai::{
     agents::agents::v1alpha1::AgentId,
     policy::subjects::v1alpha1::{PolicySubject, policy_subject},
 };

@@ -13,17 +13,17 @@ use trogon_secret_store::{
     TokenSetId, TokenSetLocator, TokenSetRef, TokenSetStoreError,
 };
 use trogon_std::SecretString;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
-use trogonai_proto::connections::authorization_attempts::v1alpha1::{AuthorizationAttemptPhase, AuthorizationTarget};
-use trogonai_proto::connections::catalog::v1alpha1::ScopeOmission;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId,
     ProjectResourceParent, access_expiry,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::v1alpha1::StageTokenBundle;
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
+use trogonai_connections_proto::authorization_attempts::v1alpha1::{AuthorizationAttemptPhase, AuthorizationTarget};
+use trogonai_connections_proto::catalog::v1alpha1::ScopeOmission;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::StageTokenBundle;
 
 use super::*;
 use crate::authorization_code_custody::{ExchangeOperationId, StageAuthorizationCodeRequest};

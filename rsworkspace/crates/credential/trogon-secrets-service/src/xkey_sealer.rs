@@ -62,8 +62,8 @@ impl super::broker_material::ReplySealer for XkeySealer {
         &self,
         plaintext: &[u8],
         recipient: &RequesterXkey,
-    ) -> Result<trogonai_proto::secrets::broker::v1alpha1::SealedCredentialReply, SealError> {
-        Ok(trogonai_proto::secrets::broker::v1alpha1::SealedCredentialReply {
+    ) -> Result<trogonai_credential_broker_proto::v1alpha1::SealedCredentialReply, SealError> {
+        Ok(trogonai_credential_broker_proto::v1alpha1::SealedCredentialReply {
             xkey_sealed_reply: self.seal_bytes(plaintext, recipient)?.into_bytes(),
         })
     }

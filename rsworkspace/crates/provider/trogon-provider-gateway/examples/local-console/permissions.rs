@@ -18,15 +18,15 @@ use trogon_connector_control::{
     },
 };
 use trogon_decider_runtime::CommandId;
-use trogonai_proto::{
-    connections::{connections::v1alpha1::ConnectionLifecycle, types::v1alpha1 as types},
-    policy::{
-        connection_permissions::v1alpha1 as v1,
-        egress_permissions::v1alpha1::EgressHost,
-        subjects::v1alpha1::{PolicySubject, policy_subject},
-    },
+use trogonai_connection_types_proto::trogonai::{
+    connections::types::v1alpha1 as types, policy::egress_permissions::v1alpha1::EgressHost,
+};
+use trogonai_connections_proto::connections::v1alpha1::ConnectionLifecycle;
+use trogonai_identity_proto::trogonai::{
+    policy::subjects::v1alpha1::{PolicySubject, policy_subject},
     projects::projects::v1alpha1::ProjectId,
 };
+use trogonai_policy_proto::connection_permissions::v1alpha1 as v1;
 
 fn project() -> types::ProjectResourceParent {
     types::ProjectResourceParent {

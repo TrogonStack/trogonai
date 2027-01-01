@@ -1,6 +1,6 @@
 use super::*;
 use buffa::MessageField;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
 
 fn digest(bytes: &[u8]) -> types::Digest {
     types::Digest {
@@ -20,16 +20,18 @@ fn definition() -> v1::ConnectorDefinition {
             kind: v1::CredentialRoleKind::OauthTokenSet.into(),
             authentication_method: v1::AuthenticationMethod::OauthAuthorizationCode.into(),
         }],
-        egress_hosts: vec![trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost {
-            host: "api.example.invalid".to_owned(),
-            port: 443,
-        }],
+        egress_hosts: vec![
+            trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost {
+                host: "api.example.invalid".to_owned(),
+                port: 443,
+            },
+        ],
         ..Default::default()
     }
 }
 
 fn file_import_definition(method: types::HttpMethod) -> v1::ConnectorDefinition {
-    let upstream = trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost {
+    let upstream = trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost {
         host: "api.example.invalid".to_owned(),
         port: 443,
     };

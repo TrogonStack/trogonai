@@ -5,7 +5,7 @@ use trogon_connector_relay::{
     AcquireCredentialRequest, AcquisitionOutcome, AcquisitionPort, BrokerAcquisitionClient, execution::HttpSendObserver,
 };
 use trogon_provider_gateway::llm::telemetry::{ProviderRequest, Stage, StageSpan};
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionFailureReason, ReplaceRejectedAccess, acquisition_status, connector_credential_use,
 };
 #[cfg(test)]

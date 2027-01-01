@@ -1,5 +1,5 @@
 use buffa::{Message, MessageField};
-use trogonai_proto::platform::audit::v1::{AuditRecord, Integrity};
+use trogonai_platform_audit_proto::v1::{AuditRecord, Integrity};
 
 use super::*;
 use crate::constants::RECORD_HASH_BYTES;

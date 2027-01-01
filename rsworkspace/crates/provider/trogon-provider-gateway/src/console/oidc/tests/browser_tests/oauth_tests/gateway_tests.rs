@@ -9,9 +9,8 @@ fn probe() -> Request<Body> {
         .unwrap()
 }
 use trogon_model_access::provider_connection::validation::session::oauth::gateway_connection_sha256;
-use trogonai_proto::connections::{
-    connections::v1alpha1::ConnectionLifecycle, control::v1alpha1 as rpc, types::v1alpha1 as types,
-};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::{connections::v1alpha1::ConnectionLifecycle, control::v1alpha1 as rpc};
 
 fn submit(cookie: &str, form: String) -> Request<Body> {
     let mut request = provider_post("/auth/provider/test", cookie);

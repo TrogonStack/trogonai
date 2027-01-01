@@ -4,7 +4,7 @@ use super::*;
 use buffa::Message as _;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use trogon_provider_gateway::llm::telemetry::{WorkerCompletion, WorkerObserver};
-use trogonai_proto::platform::audit::v1::{
+use trogonai_platform_audit_proto::v1::{
     AuditDecision, AuditRecord, EnforcementMode, GatewaySurface, audit_actor::Kind, audit_record::Detail,
 };
 

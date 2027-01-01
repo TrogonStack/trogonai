@@ -8,7 +8,9 @@ use tokio::time::Instant;
 use trogon_audit::{WorkloadPeerEvidenceFacts, WorkloadPeerFactsError};
 use trogon_std::{EpochClock, SystemClock};
 use trogon_workload_identity::{MaterialError, MaterialLease};
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, WorkloadPeerEvidence, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    RegistrationBinding, WorkloadPeerEvidence, WorkloadRole,
+};
 use x509_parser::certificate::X509Certificate;
 use x509_parser::prelude::FromDer;
 

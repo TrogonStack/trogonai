@@ -9,11 +9,11 @@ use trogon_decider_runtime::{
 };
 use trogon_identity_types::PrincipalKind;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionOwner, ConnectionRef, PersonOwner, PrincipalId, ProjectOwner,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::{
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::{
     ProjectAccessPreset, ProjectArchived, ProjectCreated, ProjectUnarchived,
 };
 use uuid::Uuid;

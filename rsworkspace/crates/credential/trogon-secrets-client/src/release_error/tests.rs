@@ -6,7 +6,7 @@ use buffa_types::DurationError;
 use buffa_types::google::protobuf::Duration as WireDuration;
 use grpc_nats_micro::client::RequestError;
 use trogon_nats::mocks::MockError;
-use trogonai_proto::secrets::exchange::v1alpha1::{ResolveFailure, ResolveFailureCategory as Category};
+use trogonai_secrets_exchange_proto::v1alpha1::{ResolveFailure, ResolveFailureCategory as Category};
 
 use super::ReleaseError;
 use crate::InvalidReleaseResponseError;

@@ -66,16 +66,18 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa::{Message as _, MessageField};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
-use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
-use trogonai_proto::connections::access::v1alpha1::ConnectionProxyFailure;
-use trogonai_proto::connections::audit::v1alpha1::{DelegatedUse, GrantedUse};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::{DelegatedUse, GrantedUse};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionRateLimitSource, ConnectionRef, ConnectionUseMode, ConnectionUseResult,
     HttpTransportProfile, InvocationId, PrincipalId, ProviderAccountRef, ProxyBindingRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleRef;
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionPurpose, ConnectorCredentialUse, connector_credential_use};
+use trogonai_connections_proto::access::v1alpha1::ConnectionProxyFailure;
+use trogonai_credential_broker_proto::v1alpha1::{
+    AcquisitionPurpose, ConnectorCredentialUse, connector_credential_use,
+};
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef;
 
 use super::http_admission::{HttpAdmission, HttpAdmissionFailure, HttpAdmissionRequest, HttpProofError};
 use super::http_transport::{

@@ -1,9 +1,11 @@
 use buffa::MessageField;
-use trogonai_proto::connections::types::v1alpha1::{ApiDestinationId, ProjectOwner, ProxyBindingId};
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionCeiling, WorkloadPurpose, connection_target};
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, policy_subject};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ApiDestinationId, ProjectOwner, ProxyBindingId,
+};
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, policy_subject};
+use trogonai_policy_proto::connection_permissions::v1alpha1::{ConnectionCeiling, WorkloadPurpose, connection_target};
 
 use super::*;
 
@@ -29,7 +31,7 @@ fn account(value: &str) -> ProviderAccountRef {
 
 fn parent() -> types::ProjectResourceParent {
     types::ProjectResourceParent {
-        project_id: trogonai_proto::projects::projects::v1alpha1::ProjectId {
+        project_id: trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId {
             value: "custody-project".to_owned(),
         }
         .into(),
@@ -401,7 +403,7 @@ fn permit_targets_match_the_exact_connection_or_custody_project() {
     let mut permit = base_permit();
     permit.target = ConnectionTarget {
         target: Some(connection_target::Target::Under(Box::new(
-            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+            trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionsUnder {
                 project_id: MessageField::some(parent().project_id.as_option().unwrap().clone()),
             },
         ))),
@@ -426,10 +428,12 @@ fn permit_targets_match_the_exact_connection_or_custody_project() {
     let mut permit = base_permit();
     permit.target = ConnectionTarget {
         target: Some(connection_target::Target::Under(Box::new(
-            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
-                project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
-                    value: "other-project".to_owned(),
-                }),
+            trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionsUnder {
+                project_id: MessageField::some(
+                    trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId {
+                        value: "other-project".to_owned(),
+                    },
+                ),
             },
         ))),
     };
@@ -444,7 +448,7 @@ fn permit_targets_match_the_exact_connection_or_custody_project() {
     let mut permit = base_permit();
     permit.target = ConnectionTarget {
         target: Some(connection_target::Target::Under(Box::new(
-            trogonai_proto::policy::connection_permissions::v1alpha1::ConnectionsUnder {
+            trogonai_policy_proto::connection_permissions::v1alpha1::ConnectionsUnder {
                 project_id: MessageField::some(parent().project_id.as_option().unwrap().clone()),
             },
         ))),
@@ -571,9 +575,11 @@ fn owner_facts_must_be_present_and_match_the_custody_project() {
     let mut facts = base_facts();
     facts.owner = ConnectionOwner {
         owner: Some(types::connection_owner::Owner::Project(Box::new(types::ProjectOwner {
-            project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
-                value: "other-project".to_owned(),
-            }),
+            project_id: MessageField::some(
+                trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId {
+                    value: "other-project".to_owned(),
+                },
+            ),
         }))),
     };
     assert_eq!(
@@ -585,7 +591,7 @@ fn owner_facts_must_be_present_and_match_the_custody_project() {
     facts.owner = ConnectionOwner {
         owner: Some(types::connection_owner::Owner::Workspace(Box::new(
             types::WorkspaceOwner {
-                workspace: MessageField::some(trogonai_proto::hierarchy::v1alpha1::NodeId {
+                workspace: MessageField::some(trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId {
                     value: "workspace-1".to_owned(),
                 }),
             },
@@ -641,9 +647,11 @@ fn refuses_missing_or_invalid_release_rules() {
 fn refuses_mismatched_connection_release_and_binding() {
     let mut facts = base_facts();
     facts.connection.connection_ref.resource_parent = MessageField::some(types::ProjectResourceParent {
-        project_id: MessageField::some(trogonai_proto::projects::projects::v1alpha1::ProjectId {
-            value: "other-project".to_owned(),
-        }),
+        project_id: MessageField::some(
+            trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId {
+                value: "other-project".to_owned(),
+            },
+        ),
     });
     assert_eq!(
         decide_file_import_grant(&facts, &caller(), &base_request(), &now()),

@@ -23,7 +23,7 @@ trogon-decider-nats = { workspace = true }
 trogon-identity-types = { workspace = true }
 trogon-key-management = { workspace = true }
 trogon-nats = { workspace = true }
-trogonai-proto = { workspace = true, features = ["session-contracts"] }
+trogonai-session-contracts-proto = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
 zeroize = { workspace = true }
 

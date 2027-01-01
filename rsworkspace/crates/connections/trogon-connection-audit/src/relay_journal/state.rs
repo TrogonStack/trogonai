@@ -81,7 +81,7 @@ impl RelayInvocationState {
         self.acceptance.as_ref()
     }
 
-    pub fn workload_use(&self) -> Option<&trogonai_proto::connections::audit::v1alpha1::WorkloadUse> {
+    pub fn workload_use(&self) -> Option<&trogonai_connection_audit_proto::audit::v1alpha1::WorkloadUse> {
         self.acceptance.as_ref()?.workload_use.as_ref()
     }
 

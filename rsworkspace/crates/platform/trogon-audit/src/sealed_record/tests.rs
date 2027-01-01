@@ -1,6 +1,6 @@
 use async_nats::header::NATS_MESSAGE_ID;
 use buffa::Message;
-use trogonai_proto::platform::audit::v1::AuditRecord;
+use trogonai_platform_audit_proto::v1::AuditRecord;
 
 use super::*;
 use crate::chain_anchor::ChainAnchor;

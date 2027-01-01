@@ -1,6 +1,6 @@
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole as ProtoWorkloadRole;
-use trogonai_proto::policy::subjects::v1alpha1 as proto;
-use trogonai_proto::policy::subjects::v1alpha1::__buffa::oneof::policy_subject::Subject as Arm;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole as ProtoWorkloadRole;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1 as proto;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::__buffa::oneof::policy_subject::Subject as Arm;
 
 use super::ProtoConversionError;
 use crate::agent_id::AgentId;

@@ -1,5 +1,5 @@
 use trogon_session_artifacts::{ChunkManifest, TrustedManifest};
-use trogonai_proto::session_contracts::trogonai::session::sessions::v1alpha1::StoredArtifact;
+use trogonai_session_contracts_proto::trogonai::session::sessions::v1alpha1::StoredArtifact;
 
 /// What `ArtifactRecorded` put on the log for `manifest`.
 pub fn recorded(manifest: &ChunkManifest) -> StoredArtifact {

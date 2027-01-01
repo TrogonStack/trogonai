@@ -3,13 +3,13 @@ use std::future::Future;
 
 use buffa::MessageField;
 use trogon_connector_control::egress_permissions::JetStreamEgressPermissions;
-use trogonai_proto::agents::agents::v1alpha1::{AgentId, AgentRevisionRef};
-use trogonai_proto::connections::grants::v1alpha1::connection_grant_terms;
-use trogonai_proto::connections::types::v1alpha1::{Digest, ProjectResourceParent};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::{EgressHost, egress_destination};
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject};
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{Digest, ProjectResourceParent};
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{EgressHost, egress_destination};
+use trogonai_connections_proto::grants::v1alpha1::connection_grant_terms;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::{AgentId, AgentRevisionRef};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject};
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::{AdmissionError, EgressPolicyRecord, EgressPolicyRecordSource, EgressQuery, EgressScope};
 
@@ -66,7 +66,7 @@ impl<S: SessionEgressContextSource> EgressPolicyRecordSource for ProtectedSessio
             super::EgressHolder::Workload(principal) => (
                 vec![PolicySubject {
                     subject: Some(
-                        trogonai_proto::policy::subjects::v1alpha1::policy_subject::Subject::Workload(principal.role),
+                        trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::policy_subject::Subject::Workload(principal.role),
                     ),
                 }],
                 None,

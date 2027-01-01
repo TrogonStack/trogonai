@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_decider_runtime::EventDecode as _;
 use trogon_decider_runtime::{Event, EventEncode, EventId, EventType};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ProviderAppId, ProviderAppParent, ProviderAppRef, provider_app_parent,
 };
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialEstablished, CredentialMaterialRotated, CredentialSubject, credential_subject,
 };
 
@@ -20,21 +20,21 @@ use trogon_decider_runtime::{
     StreamWritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, CleanupObligationKind, ConnectionHealthReason,
     ConnectionId, CredentialOperationId, CredentialResourceParent, GrantedAuthority, ProjectResourceParent,
     ProviderScope, ScopeEvidence, StagePromotionBinding, StagePromotionProtection, access_expiry,
     credential_resource_parent,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CommitRefresh, CredentialInvalidated, CredentialKind, CredentialLifecycle, CredentialPurpose,
     CredentialRefreshCommitted, CredentialRefreshDispatched, CredentialRefreshOutcomeUnknown,
     CredentialRefreshRejected, CredentialRevoked, DispatchRefresh, InvalidateCredential, PromoteTokenBundle,
     RecordRefreshOutcomeUnknown, RedispatchEvidence, RefreshRedispatch, RefreshRejectionReason, RefreshTrigger,
     RejectRefresh, RevokeCredential, TokenBundle,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use crate::broker_material::{
     AuthorityWidened, RecoveryJournal, RefreshDispatch, RefreshJournal, RefreshRejectedRecord, RefreshRejection,
@@ -1163,7 +1163,7 @@ fn refresh_rejection_reasons_map_to_wire_values() {
         secret_ref: MessageField::some(secret_ref()),
         operation_id: MessageField::some(operation_id("refresh-1")),
         reason: RefreshRejectionReason::ProviderRejected.into(),
-        provider_error: Some(trogonai_proto::secrets::credentials::v1alpha1::TokenEndpointError::InvalidGrant.into()),
+        provider_error: Some(trogonai_secrets_credentials_proto::v1alpha1::TokenEndpointError::InvalidGrant.into()),
         retry_after: MessageField::default(),
         resource_parent: MessageField::some(parent()),
     };

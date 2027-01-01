@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
+use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::domain::ProviderConnectionId;
 use super::validation::{ProviderConnectionValidationError, validate_state};

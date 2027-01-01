@@ -16,22 +16,22 @@ use trogon_secrets_service::static_credential_control::{
     PrivateMaterialCommitmentKey, StaticControlError, StaticControlHandler, StaticControlWire,
     StaticCredentialControlServer, StaticManagementCaller, StaticMaterial,
 };
-use trogonai_proto::connections::control::v1alpha1::{
-    ControlAction, ControlMutation, ControlRequestId, ControlRequestPhase, ControlRequestRecord,
-};
-use trogonai_proto::connections::types::v1alpha1::ConnectionResourceName;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionId, ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef, Digest, PrincipalId,
     ProjectResourceParent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::material::v1alpha1::{
+use trogonai_connections_proto::control::v1alpha1::{
+    ControlAction, ControlMutation, ControlRequestId, ControlRequestPhase, ControlRequestRecord,
+};
+use trogonai_credential_broker_proto::material::v1alpha1::{
     ProvisionStaticConnectionIntent, ProvisionStaticConnectionRequest, ProvisionStaticConnectionResponse,
     ReplaceStaticCredentialRequest, ReplaceStaticCredentialResponse, StaticCandidateReservation,
     StaticCredentialSubmission, static_candidate_reservation, static_credential_submission,
 };
-use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
+use trogonai_credential_broker_proto::v1alpha1::StaticCredentialKind;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 #[test]
 fn private_commitment_covers_typed_intent_and_exact_material() {

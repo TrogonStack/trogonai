@@ -11,7 +11,7 @@ use trogon_decider_runtime::{
     CommandExecution, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType, ReadFrom,
     ReadStreamRequest, StreamRead,
 };
-use trogonai_proto::connections::types::v1alpha1::ProvisioningRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProvisioningRef;
 
 use crate::runtime::ResolveError;
 

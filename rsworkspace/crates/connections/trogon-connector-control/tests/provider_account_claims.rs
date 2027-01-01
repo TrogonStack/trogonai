@@ -12,9 +12,9 @@ use trogon_connector_control::provider_account_claims::{
 use trogon_decider::{Decider, Evolve as _};
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::account_claims::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::account_claims::v1alpha1 as v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 fn parent() -> types::ProjectResourceParent {
     types::ProjectResourceParent {

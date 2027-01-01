@@ -153,8 +153,8 @@ JSON-RPC over NATS ([ADR#0055](../adr/0055-nats-subject-design-jsonrpc-bindings.
 
 ## Status
 
-Shipped: the two protos above, lint-clean, formatted, building, and generating
-Rust bindings reachable at `trogonai_proto::usage::settlement_v1alpha1`.
+Shipped: the two protos above, lint-clean, formatted, and building. No Rust
+bindings are generated for them yet.
 
 Not shipped: the consumer, the ledger store, any provider binding, and the
 incident workflow. The contract is the part that has to be right first, because

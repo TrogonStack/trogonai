@@ -9,8 +9,8 @@ use grpc_nats_micro::constants::{DEFAULT_QUEUE_GROUP, HEADER_CONTENT_TYPE};
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault, answer};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
 
 use crate::authorization_attempts::callback_gateway::{
     AttemptProjectDirectory, CallbackIngress, CallbackIngressReply, CallbackStateAuthority, GatewayCallbackRequest,

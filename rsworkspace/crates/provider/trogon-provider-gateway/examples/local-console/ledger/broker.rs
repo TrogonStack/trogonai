@@ -11,18 +11,12 @@ use trogon_secrets_service::{
     },
     broker_credential_history::{CREDENTIAL_HISTORY_STREAM, CredentialHistoryEvent},
 };
-use trogonai_proto::{
-    connections::types::v1alpha1::EffectOutcome,
-    secrets::{
-        broker::{
-            custody::v1alpha1::custody_operation_event::Event as Custody,
-            v1alpha1::{
-                AcquisitionPurpose, AcquisitionRef, acquisition_event::Event as Acquisition, acquisition_purpose,
-            },
-        },
-        credentials::v1alpha1::credential_event::Event as Credential,
-    },
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::EffectOutcome;
+use trogonai_credential_broker_proto::{
+    custody::v1alpha1::custody_operation_event::Event as Custody,
+    v1alpha1::{AcquisitionPurpose, AcquisitionRef, acquisition_event::Event as Acquisition, acquisition_purpose},
 };
+use trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event as Credential;
 
 use super::{Detail, correlation, decode, operation, reference};
 
@@ -163,16 +157,14 @@ fn custody(data: EventData<'_>) -> Option<Detail> {
 mod tests {
     use super::*;
     use buffa::{Message, MessageField, MessageName};
-    use trogonai_proto::{
-        connections::types::v1alpha1::{CredentialOperationId, InvocationId},
-        secrets::{
-            broker::{
-                custody::v1alpha1::{CredentialRefreshRef, CustodyOperationEvent, CustodyOperationRef},
-                v1alpha1::{AcquisitionEvidence, AcquisitionId, AcquisitionReplyPublished, ModelAcquisitionAccepted},
-            },
-            credentials::v1alpha1::CredentialRefreshOutcomeUnknown,
-        },
+    use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+        CredentialOperationId, InvocationId,
     };
+    use trogonai_credential_broker_proto::{
+        custody::v1alpha1::{CredentialRefreshRef, CustodyOperationEvent, CustodyOperationRef},
+        v1alpha1::{AcquisitionEvidence, AcquisitionId, AcquisitionReplyPublished, ModelAcquisitionAccepted},
+    };
+    use trogonai_secrets_credentials_proto::v1alpha1::CredentialRefreshOutcomeUnknown;
 
     fn message<T: Message + MessageName>(event: T) -> StreamMessage {
         let mut headers = async_nats::HeaderMap::new();

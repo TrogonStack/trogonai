@@ -7,7 +7,9 @@ use buffa::{EnumValue, Message, MessageField};
 use buffa_types::google::protobuf::Timestamp;
 use ed25519_dalek::{Signer, SigningKey};
 use trogon_workload_registration::{ApprovedRegistration, ProducerConfig, approval_signing_bytes};
-use trogonai_proto::platform::workload_identity::v1alpha1::{RegistrationBinding, RegistrationSnapshot, WorkloadRole};
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::{
+    RegistrationBinding, RegistrationSnapshot, WorkloadRole,
+};
 
 fn snapshot() -> RegistrationSnapshot {
     let now = SystemTime::now();

@@ -2,24 +2,24 @@ use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogonai_t3code_tasks_proto::v1alpha1;
 
 use super::TaskRefusalError;
-use super::domain::{TaskKey, ThreadId};
+use super::domain::{TaskStreamId, ThreadId};
 use super::state::{TaskStateView, event};
 
 #[derive(Debug, Clone)]
 pub struct BindTaskThread {
-    pub key: TaskKey,
+    pub stream: TaskStreamId,
     pub thread_id: ThreadId,
 }
 
 impl Decider for BindTaskThread {
-    type StreamId = TaskKey;
+    type StreamId = TaskStreamId;
     type State = TaskStateView;
     type Event = v1alpha1::TaskEvent;
     type DecideError = TaskRefusalError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        &self.key
+        &self.stream
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -29,7 +29,7 @@ impl Decider for BindTaskThread {
             return Err(TaskRefusalError::ThreadAlreadyBound);
         }
         Ok(Decision::event(event(v1alpha1::TaskThreadBound {
-            task_id: command.key.task_id().to_string(),
+            task_id: command.stream.task_id().to_string(),
             thread_id: command.thread_id.to_string(),
         })))
     }

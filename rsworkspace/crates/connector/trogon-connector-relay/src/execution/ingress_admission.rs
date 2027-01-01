@@ -23,33 +23,33 @@ use trogon_connector_control::connection_permissions::{
     ConnectionPermissionRead, ConnectionPermissionReadError, ConnectionPermissionReader,
 };
 use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
-use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
-use trogonai_proto::connections::audit::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_audit_proto::audit::v1alpha1::{
     ConnectionAuditFact, ConnectionUseAccepted, DelegatedUse, GrantedUse, connection_audit_fact,
 };
-use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, ProxyProfile,
-};
-use trogonai_proto::connections::connections::v1alpha1::{
-    AuthorizationRecord, CommittedConfiguration, ConnectionConfiguration, ConnectionLifecycle, authentication,
-};
-use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
-use trogonai_proto::connections::grants::v1alpha1::{
-    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms, connection_grant_terms,
-};
-use trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, ConnectionOwner, ConnectionRef, ConnectionUseMode, ConnectorId,
     ConnectorReleaseRef, CredentialRoleName, Digest, HttpTransportProfile, PrincipalId, ProviderAccountRef,
     ProviderScope, ProxyBinding, ProxyBindingRef,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionPermit, WorkloadPurpose, connection_target};
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, policy_subject};
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connections_proto::catalog::v1alpha1::{
+    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, ProxyProfile,
+};
+use trogonai_connections_proto::connections::v1alpha1::{
+    AuthorizationRecord, CommittedConfiguration, ConnectionConfiguration, ConnectionLifecycle, authentication,
+};
+use trogonai_connections_proto::grants::v1alpha1::WorkloadHolder;
+use trogonai_connections_proto::grants::v1alpha1::{
+    ConnectionGrantAudience, ConnectionGrantLifecycle, ConnectionGrantTerms, connection_grant_terms,
+};
+use trogonai_connections_proto::provider_apps::v1alpha1::ProviderAppLifecycle;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionPurpose, ConnectorCredentialUse, acquisition_purpose, connector_credential_use,
 };
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, policy_subject};
+use trogonai_policy_proto::connection_permissions::v1alpha1::{ConnectionPermit, WorkloadPurpose, connection_target};
 
 use super::http_admission::{
     ConfirmationKeyring, HttpGrantError, HttpGrantResolver, ResolvedHttpGrant, WorkloadConfirmationKeyError,
@@ -735,7 +735,7 @@ fn permit_admits(
     connection: &LiveConnection,
     policy_ref: &PolicyRuleRef,
     connector_id: &ConnectorId,
-    upstream: &trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost,
+    upstream: &trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost,
     request: Option<(&str, &str)>,
     permit_use: PermitUse,
 ) -> Result<bool, IngressAdmissionError> {
@@ -920,7 +920,11 @@ fn scope_subset(granted: &[ProviderScope], allowed: &[ProviderScope]) -> bool {
 
 fn person_principal(owner: &ConnectionOwner) -> Result<Option<&PrincipalId>, IngressAdmissionError> {
     match owner.owner.as_ref() {
-        Some(trogonai_proto::connections::types::v1alpha1::connection_owner::Owner::Person(person)) => {
+        Some(
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::connection_owner::Owner::Person(
+                person,
+            ),
+        ) => {
             let principal = person.principal_id.as_option();
             if principal.is_none() {
                 return Err(IngressAdmissionError::NotPermitted);
@@ -1448,4 +1452,4 @@ pub enum ConnectorHttpGrantResolverError {
 
 #[cfg(test)]
 mod tests;
-use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
+use trogonai_connections_proto::access::v1alpha1::ProxyRequestContext;

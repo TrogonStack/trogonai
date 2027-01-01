@@ -3,8 +3,8 @@ use std::future::Future;
 use nkeys::XKey;
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_std::SecretString;
-use trogonai_proto::connections::types::v1alpha1::{PrincipalId, ProjectResourceParent};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{PrincipalId, ProjectResourceParent};
 use zeroize::Zeroizing;
 
 use super::{StaticAction, StaticManagementCaller, StaticMaterial};

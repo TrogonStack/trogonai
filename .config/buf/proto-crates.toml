@@ -3,7 +3,8 @@
 # A package belongs to the crate with the longest matching prefix, so a new
 # package under a listed prefix needs no change here. Paths between crates come
 # from the types the packages use; .config/mise/lib/proto-crates.py reads this
-# file and refuses crates that would depend on each other.
+# file and refuses crates that would depend on each other. The session contracts are
+# not here: .config/buf/buf.session.gen.yaml generates them from its own file list.
 
 [crates.trogonai-base-proto]
 path = "rsworkspace/crates/platform/trogonai-base-proto"
@@ -91,8 +92,54 @@ packages = ["trogonai.policy.project_memberships"]
 path = "rsworkspace/crates/platform/trogonai-key-custody-proto"
 packages = ["trogonai.platform.key_custody", "trogonai.platform.sealing"]
 
-# Also keeps the options only the domain generator reads at build time
-# (trogonai.domain and the buf.validate rules), which no wire type refers to.
-[crates.trogonai-proto]
-path = "rsworkspace/crates/platform/trogonai-proto"
-packages = ["buf", "trogonai"]
+# Identifiers and references other domains use to name a session.
+[crates.trogonai-session-references-proto]
+path = "rsworkspace/crates/session/trogonai-session-references-proto"
+packages = ["trogonai.session.sessions"]
+
+# Any policy without a longer prefix elsewhere in this file.
+[crates.trogonai-policy-proto]
+path = "rsworkspace/crates/policy/trogonai-policy-proto"
+packages = ["trogonai.policy"]
+
+# Evaluations judge agent candidates, and verdict authorities refer to agent
+# proposals, so these packages stay together.
+[crates.trogonai-evaluation-proto]
+path = "rsworkspace/crates/platform/trogonai-evaluation-proto"
+packages = ["trogonai.agents", "trogonai.evaluation", "trogonai.policy.verdict_authorities"]
+
+[crates.trogonai-platform-audit-proto]
+path = "rsworkspace/crates/platform/trogonai-platform-audit-proto"
+packages = ["trogonai.platform.audit"]
+
+[crates.trogonai-model-access-proto]
+path = "rsworkspace/crates/provider/trogonai-model-access-proto"
+packages = ["trogonai.model_access"]
+
+[crates.trogonai-secrets-credentials-proto]
+path = "rsworkspace/crates/credential/trogonai-secrets-credentials-proto"
+packages = ["trogonai.secrets.credentials"]
+
+# The secrets exchange refers to these, and the rest of the connection contracts
+# refer to credentials, so audit and execution live below both.
+[crates.trogonai-connection-audit-proto]
+path = "rsworkspace/crates/connections/trogonai-connection-audit-proto"
+packages = ["trogonai.connections.audit", "trogonai.connections.execution"]
+
+[crates.trogonai-secrets-exchange-proto]
+path = "rsworkspace/crates/credential/trogonai-secrets-exchange-proto"
+packages = ["trogonai.secrets.exchange"]
+
+# Any connection contract without a longer prefix elsewhere in this file.
+[crates.trogonai-connections-proto]
+path = "rsworkspace/crates/connections/trogonai-connections-proto"
+packages = ["trogonai.connections"]
+
+[crates.trogonai-credential-broker-proto]
+path = "rsworkspace/crates/credential/trogonai-credential-broker-proto"
+packages = ["trogonai.secrets.broker"]
+
+# Options only the domain generator reads at build time, which no wire type refers to.
+[crates.trogonai-domain-options-proto]
+path = "rsworkspace/crates/platform/trogonai-domain-options-proto"
+packages = ["buf.validate", "trogonai.domain"]

@@ -1,5 +1,5 @@
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::types::v1alpha1::Digest;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest;
 
 /// SHA-256 over the exact encoded broker request bytes.
 #[derive(Clone, Debug, PartialEq)]

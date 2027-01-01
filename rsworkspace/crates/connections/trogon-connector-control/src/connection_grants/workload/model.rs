@@ -1,11 +1,11 @@
 //! Constraints shared by the model grant writer and consumers of its history.
 
-use trogonai_proto::connections::catalog::v1alpha1 as catalog;
-use trogonai_proto::connections::grants::v1alpha1 as v1;
-use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
-use trogonai_proto::policy::connection_permissions::v1alpha1::{ConnectionCeiling, WorkloadPurpose, connection_target};
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_connections_proto::catalog::v1alpha1 as catalog;
+use trogonai_connections_proto::grants::v1alpha1 as v1;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadRole;
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject};
+use trogonai_policy_proto::connection_permissions::v1alpha1::{ConnectionCeiling, WorkloadPurpose, connection_target};
 
 use super::{WorkloadGrantError, WorkloadGrantFacts, WorkloadGrantRequest, WorkloadPermitFacts, workload_holder};
 

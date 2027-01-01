@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use buffa::{EnumValue, MessageField};
+use buffa::MessageField;
 use trogon_decider::{Evolve, TestCase};
 use trogon_decider_runtime::CommandPrincipal;
 use trogon_identity_types::SubjectPrincipal;
@@ -13,7 +13,7 @@ use super::state::{EvolveError, TaskStateView};
 use super::*;
 
 const TASK: &str = "tsk_0b84cdde-fedb-579c-8851-72e59ce00dab";
-const SOURCE_TASK_ID: &str = "scheduled-task:one";
+const TASK_KEY: &str = "scheduled-task:one";
 const RUN_1: &str = "run_0190b6a0-0000-7000-8000-000000000001";
 const RUN_2: &str = "run_0190b6a0-0000-7000-8000-000000000002";
 const RUN_3: &str = "run_0190b6a0-0000-7000-8000-000000000003";
@@ -23,8 +23,8 @@ fn owner(id: &str) -> CommandPrincipal {
     CommandPrincipal::new(principal.kind(), principal.principal_id())
 }
 
-fn key() -> TaskKey {
-    TaskKey::new(owner("alice"), TaskId::parse(TASK).unwrap())
+fn key() -> TaskStreamId {
+    TaskStreamId::new(owner("alice"), TaskId::parse(TASK).unwrap())
 }
 
 fn instant(seconds: i64) -> Instant {
@@ -61,12 +61,14 @@ fn id() -> String {
 
 fn created(enabled: bool) -> v1alpha1::TaskEvent {
     wrap(v1alpha1::TaskCreated {
-        task_id: id(),
+        identity: MessageField::some(v1alpha1::TaskIdentity {
+            id: id(),
+            key: TASK_KEY.to_owned(),
+            version: v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_V1.into(),
+        }),
         definition: MessageField::some((&definition("first", interval(60))).into()),
         enabled,
         timer_revision: 1,
-        source_task_id: SOURCE_TASK_ID.to_owned(),
-        identity_version: Some(SourceTaskId::IDENTITY_VERSION.into()),
     })
 }
 
@@ -138,8 +140,8 @@ fn skipped(occurrence: &Occurrence) -> v1alpha1::TaskEvent {
 
 fn create(enabled: bool) -> CreateTask {
     CreateTask {
-        source_task_id: SourceTaskId::parse(SOURCE_TASK_ID).unwrap(),
-        key: key(),
+        key: TaskKey::parse(TASK_KEY).unwrap(),
+        stream: key(),
         definition: definition("first", interval(60)),
         enabled,
     }
@@ -147,7 +149,7 @@ fn create(enabled: bool) -> CreateTask {
 
 fn start(run: &str, source: RunSource) -> StartTaskRun {
     StartTaskRun {
-        key: key(),
+        stream: key(),
         run_id: RunId::parse(run).unwrap(),
         source,
         started_at: instant(1_800_000_061),
@@ -156,7 +158,7 @@ fn start(run: &str, source: RunSource) -> StartTaskRun {
 
 fn finish(run: &str) -> FinishTaskRun {
     FinishTaskRun {
-        key: key(),
+        stream: key(),
         run_id: RunId::parse(run).unwrap(),
         succeeded: true,
         error: None,
@@ -165,7 +167,10 @@ fn finish(run: &str) -> FinishTaskRun {
 }
 
 fn skip(occurrence: Occurrence) -> SkipTaskOccurrence {
-    SkipTaskOccurrence { key: key(), occurrence }
+    SkipTaskOccurrence {
+        stream: key(),
+        occurrence,
+    }
 }
 
 #[test]
@@ -198,7 +203,7 @@ fn only_a_timing_change_moves_the_timer_revision() {
     TestCase::<UpdateTask>::new()
         .given([created(true)])
         .when(UpdateTask {
-            key: key(),
+            stream: key(),
             definition: renamed.clone(),
         })
         .then([updated(&renamed, 1, false)]);
@@ -206,7 +211,7 @@ fn only_a_timing_change_moves_the_timer_revision() {
     TestCase::<UpdateTask>::new()
         .given([created(true)])
         .when(UpdateTask {
-            key: key(),
+            stream: key(),
             definition: retimed.clone(),
         })
         .then([updated(&retimed, 2, true)]);
@@ -217,26 +222,26 @@ fn commands_on_a_missing_or_removed_task_are_refused() {
     TestCase::<UpdateTask>::new()
         .given_no_history()
         .when(UpdateTask {
-            key: key(),
+            stream: key(),
             definition: definition("first", interval(60)),
         })
         .then_error(TaskRefusalError::NotFound);
     TestCase::<EnableTask>::new()
         .given_no_history()
-        .when(EnableTask { key: key() })
+        .when(EnableTask { stream: key() })
         .then_error(TaskRefusalError::NotFound);
     TestCase::<DisableTask>::new()
         .given([created(true), removed()])
-        .when(DisableTask { key: key() })
+        .when(DisableTask { stream: key() })
         .then_error(TaskRefusalError::Removed);
     TestCase::<RemoveTask>::new()
         .given([created(true), removed()])
-        .when(RemoveTask { key: key() })
+        .when(RemoveTask { stream: key() })
         .then_error(TaskRefusalError::Removed);
     TestCase::<BindTaskThread>::new()
         .given_no_history()
         .when(BindTaskThread {
-            key: key(),
+            stream: key(),
             thread_id: ThreadId::parse("thread-1").unwrap(),
         })
         .then_error(TaskRefusalError::NotFound);
@@ -258,19 +263,19 @@ fn commands_on_a_missing_or_removed_task_are_refused() {
 fn enable_and_disable_reverse_each_other() {
     TestCase::<DisableTask>::new()
         .given([created(true)])
-        .when(DisableTask { key: key() })
+        .when(DisableTask { stream: key() })
         .then([disabled()]);
     TestCase::<EnableTask>::new()
         .given([created(true), disabled()])
-        .when(EnableTask { key: key() })
+        .when(EnableTask { stream: key() })
         .then([enabled()]);
     TestCase::<EnableTask>::new()
         .given([created(true)])
-        .when(EnableTask { key: key() })
+        .when(EnableTask { stream: key() })
         .then_error(TaskRefusalError::AlreadyEnabled);
     TestCase::<DisableTask>::new()
         .given([created(false)])
-        .when(DisableTask { key: key() })
+        .when(DisableTask { stream: key() })
         .then_error(TaskRefusalError::AlreadyDisabled);
 }
 
@@ -278,14 +283,14 @@ fn enable_and_disable_reverse_each_other() {
 fn remove_leaves_a_tombstone() {
     TestCase::<RemoveTask>::new()
         .given([created(true)])
-        .when(RemoveTask { key: key() })
+        .when(RemoveTask { stream: key() })
         .then([removed()]);
 }
 
 #[test]
 fn binding_a_thread_is_recorded_once() {
     let command = BindTaskThread {
-        key: key(),
+        stream: key(),
         thread_id: ThreadId::parse("thread-1").unwrap(),
     };
     TestCase::<BindTaskThread>::new()
@@ -367,7 +372,7 @@ fn a_replaced_timer_cannot_start_a_run_and_the_new_one_counts_from_the_beginning
 #[test]
 fn another_owners_timer_is_stale() {
     let mut foreign = occurrence(1, 1);
-    foreign.schedule_id = TaskKey::new(owner("bob"), TaskId::parse(TASK).unwrap()).schedule_id(1);
+    foreign.schedule_id = TaskStreamId::new(owner("bob"), TaskId::parse(TASK).unwrap()).schedule_id(1);
     TestCase::<StartTaskRun>::new()
         .given([created(true)])
         .when(start(RUN_1, RunSource::Occurrence(foreign)))
@@ -443,7 +448,7 @@ fn armed(timer_revision: u64) -> v1alpha1::TaskEvent {
 #[test]
 fn timer_status_applies_to_the_current_timer_once() {
     let record = |timer_revision| RecordTimerStatus {
-        key: key(),
+        stream: key(),
         timer_revision,
         outcome: TimerOutcome::Armed,
     };
@@ -527,46 +532,41 @@ fn a_definition_survives_the_wire() {
 }
 
 #[test]
-fn a_task_id_is_the_uuid_v5_of_its_source_task_id() {
-    let task = TaskId::parse(TASK).unwrap();
-    // The literal pins the namespace, which clients compute ids with too.
-    assert_eq!(SourceTaskId::parse(SOURCE_TASK_ID).unwrap().task_id(), task);
+fn a_task_id_is_derived_from_its_key_by_the_recorded_rule() {
+    // The literals pin version 1. A change here gives existing tasks new ids.
     assert_eq!(
-        SourceTaskId::parse_for(SOURCE_TASK_ID, &task).unwrap().as_str(),
-        SOURCE_TASK_ID
+        TaskKey::parse(TASK_KEY).unwrap().identity(),
+        v1alpha1::TaskIdentity {
+            id: TASK.to_owned(),
+            key: TASK_KEY.to_owned(),
+            version: v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_V1.into(),
+        }
     );
-    assert_eq!(
-        SourceTaskId::parse_for("scheduled-task:other", &task),
-        Err(SourceTaskIdError::Mismatch)
-    );
-    assert_eq!(SourceTaskId::parse(""), Err(SourceTaskIdError::Empty));
-    assert_eq!(
-        SourceTaskId::parse("a\nb"),
-        Err(SourceTaskIdError::ContainsControlCharacter)
-    );
-    assert_eq!(SourceTaskId::parse(&"x".repeat(1025)), Err(SourceTaskIdError::TooLong));
+    assert_eq!(TaskKey::parse(""), Err(TaskKeyError::Empty));
+    assert_eq!(TaskKey::parse("a\nb"), Err(TaskKeyError::ContainsControlCharacter));
+    assert_eq!(TaskKey::parse(&"x".repeat(1025)), Err(TaskKeyError::TooLong));
 }
 
 #[test]
-fn a_task_created_without_an_identity_version_is_v1_and_unknown_versions_are_refused() {
-    let created_under = |identity_version| {
+fn a_recorded_identity_is_replayed_as_written() {
+    let replay = |identity: Option<v1alpha1::TaskIdentity>| {
         let mut event = created(true);
-        let Some(TaskEventCase::TaskCreated(created)) = event.event.as_mut() else {
-            panic!("expected TaskCreated");
-        };
-        created.identity_version = identity_version;
+        if let Some(TaskEventCase::TaskCreated(created)) = &mut event.event {
+            created.identity = identity.map_or_else(MessageField::none, MessageField::some);
+        }
         TaskStateView::default().evolve(&event)
     };
-    assert_eq!(
-        created_under(None).unwrap(),
-        TaskStateView::default().evolve(&created(true)).unwrap()
-    );
-    for unknown in [
-        v1alpha1::TaskIdentityVersion::TASK_IDENTITY_VERSION_UNSPECIFIED.into(),
-        EnumValue::from(99),
-    ] {
+    let mut identity = TaskKey::parse(TASK_KEY).unwrap().identity();
+    // Not what the key derives today, so replay must not have derived it again.
+    identity.id = "tsk_0190b6a0-0000-7000-8000-000000000009".to_owned();
+    let state = replay(Some(identity.clone())).unwrap();
+    assert_eq!(state.identity.as_option(), Some(&identity));
+
+    assert_eq!(replay(None).unwrap_err(), EvolveError::MissingField("identity"));
+    for unknown in [0, 2] {
+        identity.version = buffa::EnumValue::from(unknown);
         assert_eq!(
-            created_under(Some(unknown)).unwrap_err(),
+            replay(Some(identity.clone())).unwrap_err(),
             EvolveError::UnknownIdentityVersion
         );
     }

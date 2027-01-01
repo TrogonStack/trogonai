@@ -16,8 +16,8 @@ use tokio::{net::TcpListener, task::JoinSet};
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_key_management_openbao::no_redirect_client;
 use trogon_secrets_service::provider_grants::ProviderRequestBody;
-use trogonai_proto::secrets::broker::custody::v1alpha1::{CustodyOperationEvent, custody_operation_event};
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_credential_broker_proto::custody::v1alpha1::{CustodyOperationEvent, custody_operation_event};
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquireCredentialResponse, AcquisitionReplyReserved, CredentialReply, GetCredentialAcquisitionRequest,
     GetCredentialAcquisitionResponse, SealedCredentialReply, acquire_credential_response, acquisition_status,
     credential_reply, get_credential_acquisition_response,
@@ -315,7 +315,7 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     };
     assert_eq!(
         failure.reason.as_known(),
-        Some(trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason::KeyDenied)
+        Some(trogonai_credential_broker_proto::v1alpha1::AcquisitionFailureReason::KeyDenied)
     );
     assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
 
@@ -332,7 +332,7 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     };
     assert_eq!(
         failure.reason.as_known(),
-        Some(trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason::Denied)
+        Some(trogonai_credential_broker_proto::v1alpha1::AcquisitionFailureReason::Denied)
     );
     assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
 

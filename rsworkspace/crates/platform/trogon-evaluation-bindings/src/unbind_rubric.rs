@@ -1,5 +1,5 @@
 use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogonai_proto::evaluation::bindings::v1alpha1 as v1;
+use trogonai_evaluation_proto::bindings::v1alpha1 as v1;
 
 use crate::error::{CommandInvalidError, EvaluationBindingDecideError};
 use crate::state::{BindingStatus, EvaluationBindingState};

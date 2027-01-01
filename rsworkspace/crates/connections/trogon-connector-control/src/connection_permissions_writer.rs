@@ -22,10 +22,10 @@ use trogon_decider_runtime::{
     EventPayloadError, EventType, ReadFrom, ReadStreamRequest, StreamEvent, StreamPosition, StreamRead as _,
 };
 use trogon_identity_types::{PrincipalId as IdentityPrincipalId, SubjectPrincipalId};
-use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
-use trogonai_proto::policy::connection_permissions::v1alpha1 as v1;
-use trogonai_proto::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicySubject, policy_subject};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_policy_proto::connection_permissions::v1alpha1 as v1;
 
 use super::admin::AdminContext;
 use super::connection_control::ConnectionAuthority;

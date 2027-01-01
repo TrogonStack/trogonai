@@ -17,7 +17,12 @@ decider = ["dep:trogon-decider-runtime", "dep:trogon-std"]
 # evaluator's value objects, so a projection can build a `PolicySnapshot` from
 # decider state without hand-mapping. Off by default so the core links no
 # generated code.
-proto = ["dep:trogonai-proto"]
+proto = [
+  "dep:trogonai-base-proto",
+  "dep:trogonai-connection-types-proto",
+  "dep:trogonai-identity-proto",
+  "dep:trogonai-policy-proto",
+]
 egress-history = ["decider", "proto", "dep:buffa"]
 
 [dependencies]
@@ -25,7 +30,10 @@ buffa = { workspace = true, optional = true }
 thiserror = { workspace = true }
 trogon-decider-runtime = { workspace = true, optional = true }
 trogon-std = { workspace = true, optional = true }
-trogonai-proto = { workspace = true, optional = true, features = ["policy"] }
+trogonai-base-proto = { workspace = true, optional = true }
+trogonai-connection-types-proto = { workspace = true, optional = true }
+trogonai-identity-proto = { workspace = true, optional = true }
+trogonai-policy-proto = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures = { workspace = true }

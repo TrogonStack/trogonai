@@ -26,7 +26,7 @@ use trogon_session_store::{
     SessionStreamProfile, SessionSubjectResolver,
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
-use trogonai_proto::session_contracts::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
+use trogonai_session_contracts_proto::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
 
 #[derive(Clone)]
 struct FixtureLease {

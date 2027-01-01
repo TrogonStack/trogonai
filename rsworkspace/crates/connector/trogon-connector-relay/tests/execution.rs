@@ -7,19 +7,19 @@ use trogon_connector_relay::{
     AdmittedInvocation, BrokerOnlyAcquisition, BrokerOnlyAcquisitionError, HttpRelayExecutionError, HttpRelayExecutor,
     McpExecutionError, McpToolExecutor,
 };
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ApiDestinationId, AuditCorrelationId, ConnectionGrantId, ConnectionGrantRef, CredentialRoleName, Digest,
     HttpTransportProfile, InvocationId, ProjectResourceParent, ProxyBinding, ProxyBindingId, ProxyBindingRef,
 };
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionFailure, AcquisitionPurpose, AcquisitionStatus, ConnectorCredentialUse, acquisition_purpose,
     connector_credential_use,
 };
-use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
-use trogonai_proto::session::sessions::v1alpha1::SessionId;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_secrets_exchange_proto::v1alpha1::McpGrantRef;
+use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 const GRANT: &str = "grant-1";
 const BINDING: &str = "binding-1";
@@ -96,7 +96,7 @@ fn http_use() -> ConnectorCredentialUse {
 
 fn mcp_grant() -> McpGrantRef {
     McpGrantRef {
-        binding_id: trogonai_proto::connections::types::v1alpha1::McpBindingId {
+        binding_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId {
             value: BINDING.to_owned(),
         }
         .into(),
@@ -159,7 +159,7 @@ enum FakeOutcome {
 
 struct FakePort {
     outcome: FakeOutcome,
-    requests: Mutex<Vec<trogonai_proto::secrets::broker::v1alpha1::AcquireCredentialRequest>>,
+    requests: Mutex<Vec<trogonai_credential_broker_proto::v1alpha1::AcquireCredentialRequest>>,
 }
 
 impl FakePort {
@@ -180,7 +180,7 @@ impl AcquisitionPort for FakePort {
 
     async fn acquire(
         &self,
-        request: trogonai_proto::secrets::broker::v1alpha1::AcquireCredentialRequest,
+        request: trogonai_credential_broker_proto::v1alpha1::AcquireCredentialRequest,
     ) -> Result<AcquisitionOutcome, Self::Error> {
         self.requests.lock().unwrap().push(request);
         match self.outcome {

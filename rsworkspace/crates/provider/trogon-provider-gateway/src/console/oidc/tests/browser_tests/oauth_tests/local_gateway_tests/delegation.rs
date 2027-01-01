@@ -17,15 +17,14 @@ use trogon_decider_nats::ensure_bucket;
 use trogon_decider_runtime::CommandId;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_secrets_client::TenantAccount;
-use trogonai_proto::{
-    connections::{grants::v1alpha1::ConnectionGrantTerms, types::v1alpha1 as types},
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::grants::v1alpha1::ConnectionGrantTerms;
+use trogonai_identity_proto::trogonai::{
     platform::workload_identity::v1alpha1::WorkloadRole,
-    policy::{
-        connection_permissions::v1alpha1 as policy,
-        subjects::v1alpha1::{PolicySubject, policy_subject},
-    },
+    policy::subjects::v1alpha1::{PolicySubject, policy_subject},
     projects::projects::v1alpha1::ProjectId,
 };
+use trogonai_policy_proto::connection_permissions::v1alpha1 as policy;
 use uuid::Uuid;
 
 use super::{GatewayIdentity, enrollment::Route};

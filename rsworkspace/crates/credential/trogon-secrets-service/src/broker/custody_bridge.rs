@@ -1,6 +1,6 @@
 use trogon_decider_runtime::{StreamAppend, StreamRead};
-use trogonai_proto::secrets::broker::custody::v1alpha1::{CustodyOperationRef, CustodyRequestFailure};
-use trogonai_proto::secrets::broker::state::v1alpha1::acquisition::Phase;
+use trogonai_credential_broker_proto::custody::v1alpha1::{CustodyOperationRef, CustodyRequestFailure};
+use trogonai_credential_broker_proto::state::v1alpha1::acquisition::Phase;
 
 use super::acquisition::read_acquisition;
 use super::custody_runtime::{CustodyRuntime, CustodyRuntimeError};

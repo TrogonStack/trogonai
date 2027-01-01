@@ -18,10 +18,12 @@ use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
 use trogonai_base_proto::trogonai::decider::v1::{DecideRequest, DecideResponse};
 use trogonai_scheduler_proto::queries_v1 as schedule_queries;
 use trogonai_t3code_tasks_proto::queries_v1alpha1 as queries;
-use trogonai_t3code_tasks_proto::{StartTaskRunSource, TimerStatusKind, TriggerKind, v1alpha1 as wire};
+use trogonai_t3code_tasks_proto::{
+    GetTaskRequestTask, StartTaskRunSource, TimerStatusKind, TriggerKind, v1alpha1 as wire,
+};
 
 const TASK: &str = "tsk_0b84cdde-fedb-579c-8851-72e59ce00dab";
-const SOURCE_TASK_ID: &str = "scheduled-task:one";
+const TASK_KEY: &str = "scheduled-task:one";
 const OTHER_TASK: &str = "tsk_5802b50e-ae17-50e7-8f0b-ffb500b85426";
 const RUN_1: &str = "run_0190b6a0-0000-7000-8000-000000000001";
 const RUN_2: &str = "run_0190b6a0-0000-7000-8000-000000000002";
@@ -153,9 +155,15 @@ fn refused(code: Code, reason: &str) -> Refused {
 }
 
 async fn get(client: &async_nats::Client, owner: &str, task_id: &str) -> Result<queries::TaskView, Refused> {
-    let body = queries::GetTaskRequest {
-        task_id: task_id.to_owned(),
-    };
+    find(client, owner, GetTaskRequestTask::TaskId(task_id.to_owned())).await
+}
+
+async fn find(
+    client: &async_nats::Client,
+    owner: &str,
+    task: GetTaskRequestTask,
+) -> Result<queries::TaskView, Refused> {
+    let body = queries::GetTaskRequest { task: Some(task) };
     let reply = request(
         client,
         format!("t3code.tasks.v1.service.{owner}.TaskQueryService.GetTask"),
@@ -286,12 +294,11 @@ fn definition(title: &str, kind: TriggerKind) -> wire::TaskDefinition {
     }
 }
 
-fn create(task_id: &str, kind: TriggerKind, enabled: bool) -> wire::CreateTask {
+fn create(task_key: &str, kind: TriggerKind, enabled: bool) -> wire::CreateTask {
     wire::CreateTask {
-        task_id: task_id.to_owned(),
+        task_key: task_key.to_owned(),
         definition: MessageField::some(definition("daily", kind)),
         enabled,
-        source_task_id: SOURCE_TASK_ID.to_owned(),
     }
 }
 
@@ -319,21 +326,27 @@ async fn a_due_task_runs_once_end_to_end() {
     let js = server.jetstream().await;
     let mut deliveries = due(&js, "alice").await;
 
-    let command = create(TASK, once(chrono::TimeDelta::seconds(5)), true);
+    let command = create(TASK_KEY, once(chrono::TimeDelta::seconds(5)), true);
     let command_id = "0190b6a0-0000-7000-8000-000000000001";
-    let mut mismatched = command.clone();
-    mismatched.source_task_id = "scheduled-task:other".to_owned();
-    assert_eq!(
-        send(&client, "alice", &mismatched, None, None).await.unwrap_err().code,
-        Code::INVALID_ARGUMENT as i32
-    );
     let accepted = send(&client, "alice", &command, Some(command_id), None).await.unwrap();
+    // The caller learns the id the service assigned from the acceptance.
+    let created: wire::TaskCreated = accepted.events[0]
+        .event
+        .unpack_if(wire::TaskCreated::TYPE_URL)
+        .unwrap()
+        .unwrap();
+    let identity = wire::TaskIdentity {
+        id: TASK.to_owned(),
+        key: TASK_KEY.to_owned(),
+        version: wire::TaskIdentityVersion::TASK_IDENTITY_VERSION_V1.into(),
+    };
+    assert_eq!(created.identity.as_option(), Some(&identity));
     // A retry returns the original acceptance, and the same id cannot name other bytes.
     assert_eq!(
         send(&client, "alice", &command, Some(command_id), None).await.unwrap(),
         accepted
     );
-    let other = create(TASK, once(chrono::TimeDelta::hours(1)), true);
+    let other = create(TASK_KEY, once(chrono::TimeDelta::hours(1)), true);
     assert_eq!(
         send(&client, "alice", &other, Some(command_id), None)
             .await
@@ -390,8 +403,14 @@ async fn a_due_task_runs_once_end_to_end() {
 
     let task = get(&client, "alice", TASK).await.unwrap();
     assert_eq!(task.revision, finished.stream_position);
-    assert_eq!(task.source_task_id, SOURCE_TASK_ID);
-    assert_eq!(list(&client, "alice").await[0].source_task_id, SOURCE_TASK_ID);
+    assert_eq!(task.identity.as_option(), Some(&identity));
+    assert_eq!(list(&client, "alice").await[0].identity.as_option(), Some(&identity));
+    assert_eq!(
+        find(&client, "alice", GetTaskRequestTask::TaskKey(TASK_KEY.to_owned()))
+            .await
+            .unwrap(),
+        task
+    );
     assert_eq!(task.run_count, 1);
     assert!(!task.active_run.is_set());
     assert_eq!(task.last_run.run_id, RUN_1);
@@ -406,7 +425,7 @@ async fn the_scheduler_timer_follows_the_task() {
     let _scheduler = scheduler_service(&server, &client).await;
     let _tasks = tasks_service(&server, &client).await;
 
-    send(&client, "alice", &create(TASK, hourly(3600), false), None, None)
+    send(&client, "alice", &create(TASK_KEY, hourly(3600), false), None, None)
         .await
         .unwrap();
     let first = task_where(&client, "alice", TASK, armed).await.schedule_id;
@@ -480,7 +499,7 @@ async fn timers_catch_up_after_the_scheduler_and_service_restart() {
         .unwrap();
     let mut tasks = tasks_service(&server, &client).await;
 
-    send(&client, "alice", &create(TASK, hourly(3600), true), None, None)
+    send(&client, "alice", &create(TASK_KEY, hourly(3600), true), None, None)
         .await
         .unwrap();
     let pending = get(&client, "alice", TASK).await.unwrap();
@@ -509,7 +528,7 @@ async fn owners_see_only_their_own_tasks() {
     let client = server.client().await;
     let _tasks = tasks_service(&server, &client).await;
 
-    send(&client, "alice", &create(TASK, hourly(3600), true), None, None)
+    send(&client, "alice", &create(TASK_KEY, hourly(3600), true), None, None)
         .await
         .unwrap();
     let missing = get(&client, "bob", OTHER_TASK).await.unwrap_err();
@@ -522,7 +541,7 @@ async fn owners_see_only_their_own_tasks() {
         send(&client, "bob", &remove, None, None).await.unwrap_err(),
         refused(Code::FAILED_PRECONDITION, "TASK_NOT_FOUND")
     );
-    send(&client, "bob", &create(TASK, hourly(7200), true), None, None)
+    send(&client, "bob", &create(TASK_KEY, hourly(7200), true), None, None)
         .await
         .unwrap();
     assert_ne!(
@@ -580,10 +599,10 @@ async fn a_refused_timer_is_recorded_and_an_unavailable_scheduler_is_retried() {
     fake_scheduler(server.client().await).await;
     let _tasks = tasks_service(&server, &client).await;
 
-    send(&client, "alice", &create(TASK, hourly(3600), true), None, None)
+    send(&client, "alice", &create(TASK_KEY, hourly(3600), true), None, None)
         .await
         .unwrap();
-    send(&client, "bob", &create(TASK, hourly(3600), true), None, None)
+    send(&client, "bob", &create(TASK_KEY, hourly(3600), true), None, None)
         .await
         .unwrap();
     task_where(&client, "bob", TASK, armed).await;
@@ -607,7 +626,7 @@ async fn an_oversized_error_does_not_stop_the_command_host() {
     let mut tasks = tasks_service(&server, &client).await;
 
     let command_id = "x".repeat(client.server_info().max_payload - 1024);
-    let command = create(TASK, hourly(3600), true);
+    let command = create(TASK_KEY, hourly(3600), true);
     let malformed = send(&client, "alice", &command, Some(&command_id), None).await;
     assert_eq!(malformed.unwrap_err().code, Code::INVALID_ARGUMENT as i32);
 
@@ -626,7 +645,7 @@ async fn a_refused_timer_removal_is_retried() {
         .unwrap();
     responder.flush().await.unwrap();
     let _tasks = tasks_service(&server, &client).await;
-    send(&client, "alice", &create(TASK, hourly(3600), true), None, None)
+    send(&client, "alice", &create(TASK_KEY, hourly(3600), true), None, None)
         .await
         .unwrap();
     let remove = wire::RemoveTask {
@@ -672,7 +691,7 @@ async fn a_long_history_is_rebuilt_in_batches() {
     let client = server.client().await;
     let js = server.jetstream().await;
     let mut tasks = tasks_service(&server, &client).await;
-    send(&client, "alice", &create(TASK, hourly(3600), true), None, None)
+    send(&client, "alice", &create(TASK_KEY, hourly(3600), true), None, None)
         .await
         .unwrap();
     let mut definition = get(&client, "alice", TASK).await.unwrap().definition.unwrap();
@@ -724,7 +743,7 @@ async fn a_reply_cannot_be_stored_as_service_data() {
     let _tasks = tasks_service(&server, &client).await;
     let create = DecideRequest {
         command: MessageField::some(Any::pack(
-            &create(TASK, hourly(3600), true),
+            &create(TASK_KEY, hourly(3600), true),
             <wire::CreateTask as MessageName>::TYPE_URL,
         )),
         ..Default::default()
@@ -745,7 +764,7 @@ async fn a_reply_cannot_be_stored_as_service_data() {
         }
     }
     // Nothing above was stored or applied, so this is the first event.
-    let accepted = send(&client, "bob", &self::create(TASK, hourly(3600), true), None, None)
+    let accepted = send(&client, "bob", &self::create(TASK_KEY, hourly(3600), true), None, None)
         .await
         .unwrap();
     assert_eq!(accepted.stream_position, 1);

@@ -5,7 +5,7 @@
 //! because one history can hold several permits, and any one of them may
 //! admit the use.
 
-use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef};
+use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef};
 
 use super::facts::{AdmissionError, ConnectionPermissionRecord, PermitObservation};
 use super::ports::{ConnectionPermissionStateSource, PermitHistory};
