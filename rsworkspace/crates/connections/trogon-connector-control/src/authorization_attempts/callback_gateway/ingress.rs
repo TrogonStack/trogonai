@@ -252,6 +252,8 @@ pub enum CallbackServicePoolError {
     InvalidProject,
     #[error("a callback service is already registered for project '{0}'")]
     DuplicateProject(String),
+    #[error("a staged callback continuation is already registered for project '{0}'")]
+    DuplicateContinuation(String),
 }
 
 /// Continues setup for a callback that won the durable claim and staged a
@@ -282,7 +284,18 @@ impl ProjectCallback {
             && let CallbackReply::Claimed(claimed) = &reply
             && let Some(request) = PostExchangeRequest::from_claimed(claimed)
         {
-            continuation.continue_staged(session, request).await?;
+            // The callback claim and staged credential are already durable. A
+            // continuation failure must not turn that committed claim into a
+            // neutral response or invite the browser to replay a single-use
+            // callback. Recovery resumes from the attempt's durable phase.
+            let attempt_id = request.attempt_id.value.clone();
+            if let Err(error) = continuation.continue_staged(session, request).await {
+                tracing::warn!(
+                    %error,
+                    %attempt_id,
+                    "staged callback continuation failed; durable attempt recovery is required"
+                );
+            }
         }
         Ok(reply)
     }
@@ -346,6 +359,9 @@ impl CallbackServicePool {
             .services
             .get_mut(&project.value)
             .ok_or(CallbackServicePoolError::InvalidProject)?;
+        if registered.continuation.is_some() {
+            return Err(CallbackServicePoolError::DuplicateContinuation(project.value.clone()));
+        }
         registered.continuation = Some(continuation);
         Ok(self)
     }

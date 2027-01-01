@@ -446,6 +446,18 @@ impl StagedCallbackContinuation for RecordingContinuation {
     }
 }
 
+struct FailingContinuation;
+
+impl StagedCallbackContinuation for FailingContinuation {
+    fn continue_staged<'a>(
+        &'a self,
+        _session: &'a VerifiedGatewaySession,
+        _request: PostExchangeRequest,
+    ) -> BoxFuture<'a, Result<(), CallbackError>> {
+        Box::pin(async { Err(CallbackError::Unavailable("continuation unavailable".into())) })
+    }
+}
+
 #[tokio::test]
 async fn staged_callback_continues_once_with_the_verified_principal() {
     let fixture = fixture().await;
@@ -478,6 +490,27 @@ async fn staged_callback_continues_once_with_the_verified_principal() {
     assert_eq!(calls[0].0.tenant_account_id(), TENANT);
     assert_eq!(calls[0].0.principal_id(), PRINCIPAL);
     assert_eq!(&calls[0].1, &PostExchangeRequest::from_claimed(&claimed).unwrap());
+}
+
+#[tokio::test]
+async fn continuation_failure_preserves_the_durable_claim_reply() {
+    let fixture = fixture().await;
+    fixture.begin(ATTEMPT_ID).await;
+    let state = fixture.state(ATTEMPT_ID).await;
+    let ingress = ingress_with_continuation(&fixture, Some(Arc::new(FailingContinuation)));
+    let request = || {
+        GatewayCallbackRequest::new(
+            fixture.query(&state),
+            Some(fixture.cookie_header()),
+            Some(VerifiedGatewaySession::from_verified_session(TENANT, PRINCIPAL).unwrap()),
+        )
+    };
+
+    assert!(matches!(
+        ingress.handle(request()).await.unwrap(),
+        CallbackIngressReply::Claimed(_)
+    ));
+    assert_eq!(ingress.handle(request()).await.unwrap(), CallbackIngressReply::Neutral);
 }
 
 #[tokio::test]
