@@ -36,6 +36,14 @@ The hook runs in a separate store with no multiplexer grant. It sees the
 instructions, tool arguments and assistant text for the events it handles.
 The hook cannot change tool arguments or approve a call.
 
+For [history and overflow decisions](hosted-acp.md#restrict-history-fitting-and-recovery-with-webassembly),
+set `TROGONAI_HOSTED_POLICY_COMPONENT` to the absolute path of a policy
+component. This works with a native turn or a guest that imports both
+`hosted-policy` functions. The policy can reduce how much completed history
+a turn keeps or stop a retry when the client enables `autoFitContext`.
+It receives no messages, credentials or tools. Each retry still needs a
+new client approval.
+
 ## Startup cost
 
 `mise run harness:release` and optimized Bazel builds carry both the portable
@@ -49,7 +57,7 @@ or writes a cache to the worker's home.
 Rust hosts can prepare a `HostedGuest` once and call `serve` for each
 connection. Only compiled code is shared. Each connection gets a fresh
 store, model route, approvals, fuel budget and deadline. The launcher loads
-a separately selected lifecycle hook independently.
+any selected hook and policy separately from the bundled guest.
 
 Use a component built from the same revision as the launcher. The launcher does
 not check who built the file, so give it a path only trusted users can write.
@@ -63,6 +71,7 @@ not check who built the file, so give it a path only trusted users can write.
 | `wasi:random/random` | Session identifiers |
 | `trogonstack:trogonai/hosted-model` | One POST to the model route the host pinned |
 | `trogonstack:trogonai/hosted-hooks` | Events handled by the launcher's hook, empty by default |
+| `trogonstack:trogonai/hosted-policy` | History budget and opening overflow advice. The default preserves built-in fitting and recovery. |
 
 The guest has no network, filesystem, environment, process, profile, store or
 native tool import. The build task refuses a component that lists any other
@@ -107,9 +116,9 @@ result can raise a limit. Rust hosts can pass `HostedLimits` to
 Fuel limits guest instructions. It does not measure the host's CPU time.
 The guest deadline starts after the host loads the component.
 
-The dedicated CLI starts a separate watchdog before it loads any guest or
-hook. It covers synchronous compilation, input, model waits and shutdown.
-The default for a component or hook launch is 1,200,000 milliseconds
+The dedicated CLI starts a watchdog before it loads any guest, hook or
+policy. It covers synchronous compilation, input, model waits and shutdown.
+The default for any of these launches is 1,200,000 milliseconds
 (20 minutes). Set `TROGONAI_HOSTED_PROCESS_TIMEOUT_MS` to a positive decimal
 integer to change it or to supervise a native launch. The earlier deadline
 wins. Allow enough time for compilation when setting both limits.

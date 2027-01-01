@@ -38,3 +38,7 @@ pub(super) const HOOK_METHODS: [&str; 6] = [
     "stop",
     "post-turn-end",
 ];
+
+pub(super) const HOSTED_POLICY: &str = "trogonstack:trogonai/hosted-policy@0.1.0";
+pub(super) const POLICY_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const POLICY_FUEL: u64 = 1_000_000;

@@ -43,6 +43,27 @@ fn command(component: &Path, home: &Path, port: u16) -> Command {
 }
 
 #[test]
+fn both_launch_paths_refuse_relative_policy_paths_before_reading_a_turn() {
+    let home = tempfile::tempdir().expect("home");
+    for native in [true, false] {
+        let mut launch = command(Path::new("/hosted.wasm"), home.path(), 9);
+        if native {
+            launch.env_remove("TROGONAI_HOSTED_COMPONENT");
+        }
+        let ended = launch
+            .env("TROGONAI_HOSTED_POLICY_COMPONENT", "relative.wasm")
+            .output()
+            .expect("launch");
+        assert!(!ended.status.success());
+        assert!(ended.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&ended.stderr)
+                .contains("TROGONAI_HOSTED_POLICY_COMPONENT: expected an absolute component path")
+        );
+    }
+}
+
+#[test]
 fn a_component_launch_validates_hook_selection_before_startup() {
     let home = tempfile::tempdir().expect("home");
     let ended = command(Path::new("/hosted.wasm"), home.path(), 9)

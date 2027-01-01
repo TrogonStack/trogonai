@@ -7,8 +7,9 @@
 //! workspace file tools, URL opening, and outbound HTTPS (to every host, or
 //! only to named hosts). Each is its own grant.
 //!
-//! For the `core` world, `--provider-component <path>` serves model turns from
-//! a `stream-provider` component; see `docs/reference/component-delivery.md`.
+//! With `--provider-component <path>`, a `stream-provider` component serves
+//! model turns. Without `--native`, the terminal also gets a fresh in-memory
+//! session for the lifetime of the process. See `docs/reference/harness/component-delivery.md`.
 //!
 //! ```text
 //! mise run harness:components
@@ -399,6 +400,11 @@ pub trait HostPolicy: Send + Sync + 'static {
         core::trogonstack::trogonai::url_opener::OpenOutcome::Denied
     }
 
+    /// Terminal controls for the supplied standard streams, when granted.
+    fn terminal(&self) -> Option<&dyn NativeTerminalCapability> {
+        None
+    }
+
     /// Returns terminal dimensions.
     fn terminal_size(
         &self,
@@ -406,34 +412,42 @@ pub trait HostPolicy: Send + Sync + 'static {
         core::trogonstack::trogonai::types::TerminalSize,
         terminal::trogonstack::trogonai::terminal_host::TerminalError,
     > {
-        Err(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)
+        self.terminal()
+            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
+            .size()
     }
 
     /// Polls terminal input.
     fn poll_terminal_input(
         &self,
-        _timeout_ms: Option<u32>,
+        timeout_ms: Option<u32>,
     ) -> Result<
         terminal::trogonstack::trogonai::terminal_host::InputReadiness,
         terminal::trogonstack::trogonai::terminal_host::TerminalError,
     > {
-        Err(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)
+        self.terminal()
+            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
+            .poll_input(timeout_ms)
     }
 
     /// Changes the terminal title.
     fn set_terminal_title(
         &self,
-        _title: String,
+        title: String,
     ) -> Result<(), terminal::trogonstack::trogonai::terminal_host::TerminalError> {
-        Err(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)
+        self.terminal()
+            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
+            .set_title(title)
     }
 
     /// Changes terminal raw mode.
     fn set_terminal_raw_mode(
         &self,
-        _enabled: bool,
+        enabled: bool,
     ) -> Result<(), terminal::trogonstack::trogonai::terminal_host::TerminalError> {
-        Err(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)
+        self.terminal()
+            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
+            .set_raw_mode(enabled)
     }
 
     /// Queries the cursor through the host probe.
@@ -446,7 +460,9 @@ pub trait HostPolicy: Send + Sync + 'static {
         terminal::trogonstack::trogonai::terminal_host::Cursor,
         terminal::trogonstack::trogonai::terminal_host::TerminalError,
     > {
-        Err(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)
+        self.terminal()
+            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
+            .cursor_position()
     }
 
     /// Queries the background color through the host probe.
@@ -459,7 +475,9 @@ pub trait HostPolicy: Send + Sync + 'static {
         terminal::trogonstack::trogonai::terminal_host::Background,
         terminal::trogonstack::trogonai::terminal_host::TerminalError,
     > {
-        Err(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)
+        self.terminal()
+            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
+            .query_background()
     }
 }
 
@@ -961,79 +979,8 @@ impl HostPolicy for NativeHostPolicy {
             })
     }
 
-    fn terminal_size(
-        &self,
-    ) -> Result<
-        core::trogonstack::trogonai::types::TerminalSize,
-        terminal::trogonstack::trogonai::terminal_host::TerminalError,
-    > {
-        self.capabilities
-            .terminal
-            .as_ref()
-            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
-            .size()
-    }
-
-    fn poll_terminal_input(
-        &self,
-        timeout_ms: Option<u32>,
-    ) -> Result<
-        terminal::trogonstack::trogonai::terminal_host::InputReadiness,
-        terminal::trogonstack::trogonai::terminal_host::TerminalError,
-    > {
-        self.capabilities
-            .terminal
-            .as_ref()
-            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
-            .poll_input(timeout_ms)
-    }
-
-    fn set_terminal_title(
-        &self,
-        title: String,
-    ) -> Result<(), terminal::trogonstack::trogonai::terminal_host::TerminalError> {
-        self.capabilities
-            .terminal
-            .as_ref()
-            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
-            .set_title(title)
-    }
-
-    fn set_terminal_raw_mode(
-        &self,
-        enabled: bool,
-    ) -> Result<(), terminal::trogonstack::trogonai::terminal_host::TerminalError> {
-        self.capabilities
-            .terminal
-            .as_ref()
-            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
-            .set_raw_mode(enabled)
-    }
-
-    fn cursor_position(
-        &self,
-    ) -> Result<
-        terminal::trogonstack::trogonai::terminal_host::Cursor,
-        terminal::trogonstack::trogonai::terminal_host::TerminalError,
-    > {
-        self.capabilities
-            .terminal
-            .as_ref()
-            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
-            .cursor_position()
-    }
-
-    fn query_background(
-        &self,
-    ) -> Result<
-        terminal::trogonstack::trogonai::terminal_host::Background,
-        terminal::trogonstack::trogonai::terminal_host::TerminalError,
-    > {
-        self.capabilities
-            .terminal
-            .as_ref()
-            .ok_or(terminal::trogonstack::trogonai::terminal_host::TerminalError::Unavailable)?
-            .query_background()
+    fn terminal(&self) -> Option<&dyn NativeTerminalCapability> {
+        self.capabilities.terminal.as_deref()
     }
 }
 
@@ -1166,6 +1113,13 @@ impl HostState {
     #[must_use]
     pub fn denied_with_wasi(wasi: WasiCtx) -> Self {
         Self::with_wasi(DeniedPolicy, HostStores::in_memory(), wasi)
+    }
+
+    /// Grants terminal controls and a fresh session store for the lifetime of this host.
+    #[must_use]
+    pub fn isolated_terminal(wasi: WasiCtx, terminal: Arc<dyn NativeTerminalCapability>) -> Self {
+        Self::with_wasi(IsolatedTerminalPolicy(terminal), HostStores::in_memory(), wasi)
+            .with_available_capabilities([Capability::SessionStore, Capability::Terminal])
     }
 
     /// Creates isolated state with all in-memory stores enabled.
@@ -1877,6 +1831,18 @@ fn valid_media_type(value: &str) -> bool {
 struct DeniedPolicy;
 
 impl HostPolicy for DeniedPolicy {}
+
+struct IsolatedTerminalPolicy(Arc<dyn NativeTerminalCapability>);
+
+impl HostPolicy for IsolatedTerminalPolicy {
+    fn terminal(&self) -> Option<&dyn NativeTerminalCapability> {
+        Some(self.0.as_ref())
+    }
+
+    fn session_access(&self) -> Result<(), core::trogonstack::trogonai::session_store::SessionError> {
+        Ok(())
+    }
+}
 
 #[derive(Debug, Default)]
 struct InMemoryPolicy;

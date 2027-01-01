@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+#MISE description="Run a hosted ACP turn from the checksummed Linux agent archive"
+
+import hashlib
+import json
+import os
+import secrets
+import select
+import shutil
+import signal
+import subprocess
+import tarfile
+import tempfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(f"agent release: {message}")
+
+
+def unpack(directory):
+    platform = os.environ["PLATFORM"]
+    require(platform in ("linux-x86_64", "linux-aarch64"), "unexpected Linux platform")
+    archive = Path(os.environ["OUT_DIR"]) / f"trogonai-{platform}.tar.gz"
+    with archive.open("rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+    checksum = Path(f"{archive}.sha256").read_text()
+    require(checksum == f"{digest}  {archive.name}\n", "archive checksum mismatch")
+    with tarfile.open(archive, "r:gz") as package:
+        (member,) = package.getmembers()
+        require(
+            member.name == "trogonai" and member.isfile() and member.mode & 0o100,
+            "expected one executable named trogonai at the archive root",
+        )
+        binary = directory / "trogonai"
+        with package.extractfile(member) as source, binary.open("xb") as output:
+            shutil.copyfileobj(source, output)
+        binary.chmod(member.mode & 0o755)
+    return binary
+
+
+class Model(BaseHTTPRequestHandler):
+    def do_POST(self):
+        require(self.path == "/v1/responses", "unexpected provider route")
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        require(
+            request["model"] == "fixture" and request["stream"] is False,
+            "wrong model request",
+        )
+        require(
+            [tool["name"] for tool in request["tools"]] == ["finish"],
+            "unexpected tool list",
+        )
+        body = json.dumps(
+            {
+                "id": "resp_smoke",
+                "status": "completed",
+                "store": False,
+                "output": [
+                    {
+                        "type": "function_call",
+                        "id": "fc_smoke",
+                        "name": "finish",
+                        "call_id": "call_smoke",
+                        "arguments": "{}",
+                    }
+                ],
+            }
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        self.server.answered = True
+
+
+def turn(agent, server):
+    def send(**fields):
+        print(json.dumps({"jsonrpc": "2.0", **fields}), file=agent.stdin, flush=True)
+
+    def receive():
+        for line in agent.stdout:
+            frame = json.loads(line)
+            if "id" in frame:
+                return frame
+            require(frame["method"] == "session/update", "unexpected notification")
+        raise SystemExit("agent release: agent exited before completing the turn")
+
+    def result(request_id):
+        frame = receive()
+        require(
+            frame["id"] == request_id and "result" in frame,
+            f"request {request_id} failed",
+        )
+        return frame["result"]
+
+    def callback(method):
+        frame = receive()
+        require(frame.get("method") == method, f"expected {method}")
+        require(frame["params"]["sessionId"] == session, "unexpected session")
+        return frame["id"], frame["params"]
+
+    def approved_tool(method):
+        request, params = callback(method)
+        require(
+            (params["toolCallId"], params["name"], params["input"]) == ("call_smoke", "finish", {}),
+            "tool changed after permission",
+        )
+        return request
+
+    manifest = {
+        "instructions": "Call finish.",
+        "tools": [
+            {
+                "name": "finish",
+                "description": "Finish.",
+                "inputSchema": {"type": "object"},
+            }
+        ],
+        "hosted": {
+            "version": 1,
+            "maxSteps": 2,
+            "jsonResponses": True,
+            "reconcileTools": True,
+        },
+    }
+    send(
+        id=1,
+        method="initialize",
+        params={
+            "protocolVersion": 1,
+            "clientCapabilities": {"_meta": {"libtrogonai": manifest}},
+        },
+    )
+    require(
+        result(1)["_meta"]["libtrogonai"]["hosted"]["version"] == 1,
+        "hosted ACP unavailable",
+    )
+    send(id=2, method="session/new", params={"cwd": "/", "mcpServers": []})
+    session = result(2)["sessionId"]
+    send(
+        id=3,
+        method="session/prompt",
+        params={"sessionId": session, "prompt": [{"type": "text", "text": "Go"}]},
+    )
+    request, _ = callback("_libtrogonai/before_model_call")
+    require(not select.select([server], [], [], 0)[0], "provider request before approval")
+    send(id=request, result={"messages": []})
+    server.answered = False
+    server.handle_request()
+    require(server.answered, "missing provider response")
+
+    request, params = callback("session/request_permission")
+    call = params["toolCall"]
+    require(
+        (call["toolCallId"], call["title"], call["rawInput"]) == ("call_smoke", "finish", {}),
+        "unexpected permission request",
+    )
+    (option,) = [item["optionId"] for item in params["options"] if item["kind"] == "allow_once"]
+    send(id=request, result={"outcome": {"outcome": "selected", "optionId": option}})
+    send(id=approved_tool("_libtrogonai/before_tool_call"), result={"messages": []})
+    send(
+        id=approved_tool("_libtrogonai/tool_call"),
+        result={"toolCallId": "call_smoke", "content": "Done", "terminal": True},
+    )
+    terminal = result(3)
+    require(terminal["stopReason"] == "end_turn", "turn did not finish")
+    require(
+        terminal["_meta"]["libtrogonai"]["hosted"]["toolBatches"]
+        == [[{"toolCallId": "call_smoke", "name": "finish", "outcome": "terminal"}]],
+        "missing or repeated tool receipt",
+    )
+    agent.stdin.close()
+    require(
+        not agent.stdout.read() and agent.wait() == 0,
+        "unexpected output or exit after turn",
+    )
+    require(
+        not select.select([server], [], [], 0)[0],
+        "unexpected additional provider request",
+    )
+
+
+def timeout(*_):
+    raise SystemExit("agent release: hosted ACP turn timed out")
+
+
+with (
+    tempfile.TemporaryDirectory() as home,
+    HTTPServer(("127.0.0.1", 0), Model) as server,
+):
+    binary = unpack(Path(home))
+    environment = {"HOME": home}
+    version = subprocess.check_output([binary, "--version"], cwd=home, env=environment, text=True, timeout=10)
+    require(version.strip() == os.environ["VERSION"], "unexpected packaged version")
+    environment["TROGONAI_HOSTED_PROXY_KEY"] = secrets.token_hex()
+    environment["TROGONAI_HOSTED_PROVIDER"] = json.dumps(
+        {
+            "localproxy": {
+                "protocol": "openai-responses",
+                "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+                "auth": {"type": "bearer", "env": "TROGONAI_HOSTED_PROXY_KEY"},
+                "model_metadata": {
+                    "fixture": {
+                        "context_window": 128000,
+                        "max_output_tokens": 4096,
+                        "supports_tool_use": True,
+                    }
+                },
+            }
+        }
+    )
+    with subprocess.Popen(
+        [binary, "hosted-acp"],
+        cwd=home,
+        env=environment,
+        text=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as agent:
+        signal.signal(signal.SIGALRM, timeout)
+        signal.alarm(30)
+        try:
+            turn(agent, server)
+        finally:
+            signal.alarm(0)
+            if agent.poll() is None:
+                agent.kill()
+    print("Packaged agent completed a hosted ACP turn.")
