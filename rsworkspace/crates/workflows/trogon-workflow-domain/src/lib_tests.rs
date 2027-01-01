@@ -6,16 +6,18 @@
     reason = "tests call the decider and panic on expectation failures by design"
 )]
 
-use trogon_decider::{Decider, Decision, Evolve, EventDecode, EventEncode, EventType, evaluate_decision};
+use trogon_decider::{Decider, Decision, EventDecode, EventEncode, EventType, Evolve, evaluate_decision};
 
 use super::*;
 
 fn state_with(inputs: &[(&str, &str)]) -> WorkflowState {
-    let mut state = WorkflowState::default();
-    for (name, value) in inputs {
-        state.set_binding((*name).to_owned(), (*value).to_owned());
+    WorkflowState {
+        bindings: inputs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+        ..WorkflowState::default()
     }
-    state
 }
 
 fn step(id: &str, prompt: &str) -> NodeKind {
@@ -31,7 +33,9 @@ fn step(id: &str, prompt: &str) -> NodeKind {
 #[test]
 fn entering_a_step_renders_bindings_into_the_prompt() {
     let state = state_with(&[("task", "ship it"), ("draft.output", "first pass")]);
-    let command = AdvanceWorkflow::enter(step("review", "review {{task}}: {{draft.output}}"));
+    let command = AdvanceWorkflow::Enter {
+        node: step("review", "review {{task}}: {{draft.output}}"),
+    };
     let Decision::Events(events) = AdvanceWorkflow::decide(&state, &command).expect("step enters") else {
         panic!("expected events");
     };
@@ -51,8 +55,13 @@ fn entering_a_step_renders_bindings_into_the_prompt() {
 #[test]
 fn missing_binding_is_rejected_with_a_stable_code() {
     let state = WorkflowState::default();
-    let error = AdvanceWorkflow::decide(&state, &AdvanceWorkflow::enter(step("review", "{{missing}}")))
-        .expect_err("unbound binding is rejected");
+    let error = AdvanceWorkflow::decide(
+        &state,
+        &AdvanceWorkflow::Enter {
+            node: step("review", "{{missing}}"),
+        },
+    )
+    .expect_err("unbound binding is rejected");
     assert_eq!(error.code(), "invalid-template");
     assert!(error.to_string().contains("missing"));
 }
@@ -60,11 +69,15 @@ fn missing_binding_is_rejected_with_a_stable_code() {
 #[test]
 fn recording_output_feeds_previous_output_for_the_next_prompt() {
     let entered = state_with(&[]);
-    let enter = AdvanceWorkflow::enter(step("draft", "draft it"));
+    let enter = AdvanceWorkflow::Enter {
+        node: step("draft", "draft it"),
+    };
     let (after_enter, _) = evaluate_decision::<AdvanceWorkflow>(entered, &enter).expect("enter");
     assert_eq!(after_enter.current, "draft");
 
-    let record = AdvanceWorkflow::record("first pass".into());
+    let record = AdvanceWorkflow::Record {
+        output: "first pass".into(),
+    };
     let (after_record, events) = evaluate_decision::<AdvanceWorkflow>(after_enter, &record).expect("record");
     assert_eq!(after_record.previous.as_deref(), Some("first pass"));
     assert_eq!(
@@ -85,24 +98,28 @@ fn recording_output_feeds_previous_output_for_the_next_prompt() {
 #[test]
 fn repeat_advances_until_its_limit() {
     let mut state = WorkflowState::default();
-    let command = AdvanceWorkflow::enter(NodeKind::Repeat {
-        id: "loop".into(),
-        max_iterations: 2,
-    });
+    let command = AdvanceWorkflow::Enter {
+        node: NodeKind::Repeat {
+            id: "loop".into(),
+            max_iterations: 2,
+        },
+    };
     let (first, events) = evaluate_decision::<AdvanceWorkflow>(state.clone(), &command).expect("first");
     let events: Vec<WorkflowEvent> = events.into_vec();
     assert_eq!(events.len(), 2);
     state = first;
     let (second, _) = evaluate_decision::<AdvanceWorkflow>(state.clone(), &command).expect("second");
     state = second;
-    assert_eq!(state.repeat_count("loop"), 2);
+    assert_eq!(state.repeats.get("loop"), Some(&2));
     let error = AdvanceWorkflow::decide(&state, &command).expect_err("third exceeds the limit");
     assert_eq!(error.code(), "repeat-limit-exhausted");
 }
 
 #[test]
 fn output_larger_than_budget_is_rejected() {
-    let command = AdvanceWorkflow::record("x".repeat(MAX_BYTES + 1));
+    let command = AdvanceWorkflow::Record {
+        output: "x".repeat(MAX_BYTES + 1),
+    };
     let error = AdvanceWorkflow::decide(&WorkflowState::default(), &command).expect_err("too large");
     assert_eq!(error.code(), "output-too-large");
 }

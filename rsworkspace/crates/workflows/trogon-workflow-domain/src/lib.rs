@@ -10,6 +10,9 @@
 //! run's journal, hands it one command at a time, and records the events it returns. Dispatch,
 //! process supervision, journal persistence, and timeouts stay native.
 
+use std::collections::BTreeMap;
+
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use trogon_decider::{
     Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, StateSnapshot,
@@ -25,74 +28,41 @@ pub use constants::{
 };
 
 /// A run's position in its recipe's static control tree and the bindings it has collected.
+///
+/// This is both the decider state and the snapshot payload: [`StateSnapshot`] names the state
+/// itself as its own payload, so the wire form is the struct's `Serialize`/`Deserialize` pair and
+/// nothing else. Bindings and repeat counts are `BTreeMap`s, which the guest SDK requires for
+/// maps that may cross the WASM boundary.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowState {
     /// The id of the node the run is currently parked at, empty before any node entered.
     pub current: String,
     /// Bindings by name: workflow inputs, completed producer outputs, artifact paths.
-    pub bindings: Vec<Binding>,
+    pub bindings: BTreeMap<String, String>,
     /// The most recent completed node's output, when the next node may reference it.
     pub previous: Option<String>,
     /// How many nodes the run has entered, used to enforce the static step budget.
     pub entered: u32,
     /// Completed iteration counts keyed by node id.
-    pub repeats: Vec<RepeatCount>,
-}
-
-/// One named workflow binding.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Binding {
-    pub name: String,
-    pub value: String,
-}
-
-/// How many iterations a repeat node has completed so far.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepeatCount {
-    pub id: String,
-    pub count: u32,
+    pub repeats: BTreeMap<String, u32>,
 }
 
 impl WorkflowState {
     /// Resolves a `{{name}}` binding, returning `None` when it is not bound yet.
+    ///
+    /// `steps.<id>.output` is the shorthand for the binding `<id>.output`.
     pub fn resolve(&self, name: &str) -> Option<&str> {
         let name = name.trim();
         match name {
             "previous.output" => self.previous.as_deref(),
-            _ => {
-                let key = name
-                    .strip_prefix("steps.")
-                    .filter(|s| s.ends_with(".output"))
-                    .unwrap_or(name);
-                self.bindings
-                    .iter()
-                    .find(|binding| binding.name == key)
-                    .map(|binding| binding.value.as_str())
-            }
-        }
-    }
-
-    fn set_binding(&mut self, name: String, value: String) {
-        if let Some(existing) = self.bindings.iter_mut().find(|binding| binding.name == name) {
-            existing.value = value;
-        } else {
-            self.bindings.push(Binding { name, value });
-        }
-    }
-
-    fn repeat_count(&self, id: &str) -> u32 {
-        self.repeats
-            .iter()
-            .find(|count| count.id == id)
-            .map(|count| count.count)
-            .unwrap_or(0)
-    }
-
-    fn set_repeat_count(&mut self, id: String, count: u32) {
-        if let Some(existing) = self.repeats.iter_mut().find(|repeat| repeat.id == id) {
-            existing.count = count;
-        } else {
-            self.repeats.push(RepeatCount { id, count });
+            _ => self
+                .bindings
+                .get(
+                    name.strip_prefix("steps.")
+                        .and_then(|s| s.strip_suffix(".output"))
+                        .unwrap_or(name),
+                )
+                .map(String::as_str),
         }
     }
 }
@@ -143,30 +113,13 @@ impl NodeKind {
 }
 
 /// A workflow run's decision command.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AdvanceWorkflow {
-    /// The node being entered, when the command enters one.
-    pub node: Option<NodeKind>,
-    /// A completed node's output, when the command records one for the entered node.
-    pub output: Option<String>,
-}
-
-impl AdvanceWorkflow {
-    /// Builds the command that enters `node`.
-    pub fn enter(node: NodeKind) -> Self {
-        Self {
-            node: Some(node),
-            output: None,
-        }
-    }
-
-    /// Builds the command that records `output` for the node currently entered.
-    pub fn record(output: String) -> Self {
-        Self {
-            node: None,
-            output: Some(output),
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AdvanceWorkflow {
+    /// Enter a recipe node, rendering its prompt against the run's bindings.
+    Enter { node: NodeKind },
+    /// Record the currently entered node's output into the run's bindings.
+    Record { output: String },
 }
 
 /// Events produced by the workflow decision layer.
@@ -187,6 +140,18 @@ pub enum WorkflowEvent {
     RepeatIteration { node_id: String, count: u32 },
 }
 
+impl WorkflowEvent {
+    fn entered(node_id: &str) -> Self {
+        Self::NodeEntered {
+            node_id: node_id.to_owned(),
+            prompt: String::new(),
+            agent: String::new(),
+            model: None,
+            effort: None,
+        }
+    }
+}
+
 /// A rejection raised by the workflow decision layer.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorkflowDecideError {
@@ -205,10 +170,7 @@ pub enum WorkflowDecideError {
     /// A repeat node exceeded its iteration limit.
     #[error("repeat {0} exhausted its iteration limit")]
     RepeatLimitExhausted(String),
-    /// A command carried neither a node nor an output.
-    #[error("workflow command carried no node or output")]
-    EmptyCommand,
-    /// An event failed to fold into state.
+    /// A recorded event carried a node id that does not match the run's position.
     #[error("invalid workflow event: {0}")]
     InvalidEvent(String),
 }
@@ -221,7 +183,6 @@ impl WorkflowDecideError {
             Self::OutputTooLarge => "output-too-large",
             Self::StepBudgetExceeded => "step-budget-exceeded",
             Self::RepeatLimitExhausted(_) => "repeat-limit-exhausted",
-            Self::EmptyCommand => "invalid-command",
             Self::InvalidEvent(_) => "invalid-event",
         }
     }
@@ -238,137 +199,41 @@ impl Evolve<WorkflowEvent> for WorkflowState {
                     return Err(WorkflowDecideError::StepBudgetExceeded);
                 }
                 next.entered += 1;
-                next.current = node_id.clone();
+                next.current.clone_from(node_id);
                 next.previous = None;
                 if !prompt.is_empty() {
-                    next.set_binding(format!("{node_id}.prompt"), prompt.clone());
+                    next.bindings.insert(format!("{node_id}.prompt"), prompt.clone());
                 }
             }
             WorkflowEvent::NodeOutputRecorded { node_id, output } => {
+                if node_id != &next.current {
+                    return Err(WorkflowDecideError::InvalidEvent(format!(
+                        "output recorded for {node_id}, but the run is at {}",
+                        next.current
+                    )));
+                }
                 if output.len() > MAX_BYTES {
                     return Err(WorkflowDecideError::OutputTooLarge);
                 }
                 next.previous = Some(output.clone());
-                next.set_binding(format!("{node_id}.output"), output.clone());
+                next.bindings.insert(format!("{node_id}.output"), output.clone());
             }
             WorkflowEvent::RepeatIteration { node_id, count } => {
-                next.set_repeat_count(node_id.clone(), *count);
+                next.repeats.insert(node_id.clone(), *count);
             }
         }
         Ok(next)
     }
 }
 
-/// Snapshot payload encoded in the WIT session's snapshot frame.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkflowStatePayload {
-    pub current: String,
-    pub bindings: Vec<Binding>,
-    pub previous: Option<String>,
-    pub entered: u32,
-    pub repeats: Vec<RepeatCount>,
-}
-
-buffa::impl_default_instance!(AdvanceWorkflow);
-
-impl buffa::Message for AdvanceWorkflow {
-    fn compute_size(&self, _cache: &mut buffa::SizeCache) -> u32 {
-        let encoded = serde_json::to_vec(self).unwrap_or_default();
-        u32::try_from(encoded.len()).unwrap_or(u32::MAX)
-    }
-
-    fn write_to(&self, _cache: &mut buffa::SizeCache, buf: &mut impl buffa::EncodeSink) {
-        let encoded = serde_json::to_vec(self).unwrap_or_default();
-        buf.put_slice(&encoded);
-    }
-
-    fn merge_field(
-        &mut self,
-        _tag: buffa::encoding::Tag,
-        buf: &mut impl buffa::bytes::Buf,
-        _ctx: buffa::DecodeContext<'_>,
-    ) -> Result<(), buffa::DecodeError> {
-        let bytes = buf.copy_to_bytes(buf.remaining());
-        if let Ok(value) = serde_json::from_slice::<AdvanceWorkflow>(&bytes) {
-            *self = value;
-        }
-        Ok(())
-    }
-
-    fn clear(&mut self) {
-        *self = Self::default();
-    }
-}
-
-buffa::impl_default_instance!(WorkflowStatePayload);
-
-impl AsRef<WorkflowStatePayload> for WorkflowStatePayload {
-    fn as_ref(&self) -> &WorkflowStatePayload {
+impl AsRef<WorkflowState> for WorkflowState {
+    fn as_ref(&self) -> &WorkflowState {
         self
     }
 }
 
-impl buffa::Message for WorkflowStatePayload {
-    fn compute_size(&self, _cache: &mut buffa::SizeCache) -> u32 {
-        let encoded = serde_json::to_vec(self).unwrap_or_default();
-        u32::try_from(encoded.len()).unwrap_or(u32::MAX)
-    }
-
-    fn write_to(&self, _cache: &mut buffa::SizeCache, buf: &mut impl buffa::EncodeSink) {
-        let encoded = serde_json::to_vec(self).unwrap_or_default();
-        buf.put_slice(&encoded);
-    }
-
-    fn merge_field(
-        &mut self,
-        _tag: buffa::encoding::Tag,
-        buf: &mut impl buffa::bytes::Buf,
-        _ctx: buffa::DecodeContext<'_>,
-    ) -> Result<(), buffa::DecodeError> {
-        let bytes = buf.copy_to_bytes(buf.remaining());
-        if let Ok(value) = serde_json::from_slice::<WorkflowStatePayload>(&bytes) {
-            *self = value;
-        }
-        Ok(())
-    }
-
-    fn clear(&mut self) {
-        *self = Self::default();
-    }
-}
-
-impl From<WorkflowStatePayload> for WorkflowState {
-    fn from(value: WorkflowStatePayload) -> Self {
-        Self {
-            current: value.current,
-            bindings: value.bindings,
-            previous: value.previous,
-            entered: value.entered,
-            repeats: value.repeats,
-        }
-    }
-}
-
-impl From<WorkflowState> for WorkflowStatePayload {
-    fn from(value: WorkflowState) -> Self {
-        Self {
-            current: value.current,
-            bindings: value.bindings,
-            previous: value.previous,
-            entered: value.entered,
-            repeats: value.repeats,
-        }
-    }
-}
-
-impl AsRef<WorkflowStatePayload> for WorkflowState {
-    fn as_ref(&self) -> &WorkflowStatePayload {
-        unreachable!("workflow snapshots encode through WorkflowStatePayload::from")
-    }
-}
-
 impl StateSnapshot for WorkflowState {
-    type Payload = WorkflowStatePayload;
+    type Payload = WorkflowState;
 }
 
 /// Error raised while encoding or decoding workflow wire payloads.
@@ -376,18 +241,99 @@ impl StateSnapshot for WorkflowState {
 #[error("workflow codec error: {0}")]
 pub struct WorkflowCodecError(pub String);
 
-impl WorkflowCodecError {
-    fn new(error: impl std::fmt::Display) -> Self {
-        Self(error.to_string())
-    }
-}
-
 fn encode_json<T: Serialize>(value: &T) -> Result<Vec<u8>, WorkflowCodecError> {
-    serde_json::to_vec(value).map_err(WorkflowCodecError::new)
+    serde_json::to_vec(value).map_err(|error| WorkflowCodecError(error.to_string()))
 }
 
 fn decode_json<T: for<'de> Deserialize<'de>>(payload: &[u8]) -> Result<T, WorkflowCodecError> {
-    serde_json::from_slice(payload).map_err(WorkflowCodecError::new)
+    serde_json::from_slice(payload).map_err(|error| WorkflowCodecError(error.to_string()))
+}
+
+/// The guest SDK persists a snapshot payload through [`buffa::Message`]. Workflow payloads are
+/// JSON, so the message is a single length-delimited field holding the JSON bytes.
+fn message_size<T: Serialize>(value: &T) -> u32 {
+    let bytes = serde_json::to_vec(value).unwrap_or_default();
+    u32::try_from(bytes.len() + 8).unwrap_or(u32::MAX)
+}
+
+fn message_write<T: Serialize>(value: &T, buf: &mut impl buffa::EncodeSink) {
+    let bytes = serde_json::to_vec(value).unwrap_or_default();
+    buf.put_slice(&[0x0a]);
+    let mut remaining = bytes.len();
+    loop {
+        let byte = u8::try_from(remaining & 0x7f).unwrap_or(0x7f);
+        remaining >>= 7;
+        buf.put_slice(&[if remaining == 0 { byte } else { byte | 0x80 }]);
+        if remaining == 0 {
+            break;
+        }
+    }
+    buf.put_slice(&bytes);
+}
+
+fn message_merge<T: Default + DeserializeOwned>(this: &mut T, buf: &mut impl buffa::bytes::Buf) {
+    let bytes = buf.copy_to_bytes(buf.remaining());
+    if let Ok(value) = serde_json::from_slice(&bytes) {
+        *this = value;
+    }
+}
+
+impl Default for AdvanceWorkflow {
+    fn default() -> Self {
+        Self::Record { output: String::new() }
+    }
+}
+
+buffa::impl_default_instance!(AdvanceWorkflow);
+
+impl buffa::Message for AdvanceWorkflow {
+    fn compute_size(&self, _cache: &mut buffa::SizeCache) -> u32 {
+        message_size(self)
+    }
+
+    fn write_to(&self, _cache: &mut buffa::SizeCache, buf: &mut impl buffa::EncodeSink) {
+        message_write(self, buf);
+    }
+
+    fn merge_field(
+        &mut self,
+        _tag: buffa::encoding::Tag,
+        buf: &mut impl buffa::bytes::Buf,
+        _ctx: buffa::DecodeContext<'_>,
+    ) -> Result<(), buffa::DecodeError> {
+        message_merge(self, buf);
+        Ok(())
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+buffa::impl_default_instance!(WorkflowState);
+
+impl buffa::Message for WorkflowState {
+    fn compute_size(&self, _cache: &mut buffa::SizeCache) -> u32 {
+        message_size(self)
+    }
+
+    fn write_to(&self, _cache: &mut buffa::SizeCache, buf: &mut impl buffa::EncodeSink) {
+        message_write(self, buf);
+    }
+
+    fn merge_field(
+        &mut self,
+        _tag: buffa::encoding::Tag,
+        buf: &mut impl buffa::bytes::Buf,
+        _ctx: buffa::DecodeContext<'_>,
+    ) -> Result<(), buffa::DecodeError> {
+        message_merge(self, buf);
+        Ok(())
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
 }
 
 impl EventEncode for WorkflowEvent {
@@ -423,9 +369,13 @@ impl EventDecode for WorkflowEvent {
     }
 }
 
-fn render(state: &WorkflowState, mut template: &str) -> Result<String, WorkflowDecideError> {
+/// Renders `{{name}}` placeholders from the run's bindings, rejecting unclosed placeholders,
+/// unbound names, and output over [`MAX_BYTES`].
+fn render(state: &WorkflowState, template: &str) -> Result<String, WorkflowDecideError> {
+    let too_large = || WorkflowDecideError::InvalidTemplate("template too large".into());
     let mut rendered = String::new();
-    while let Some((prefix, tail)) = template.split_once("{{") {
+    let mut rest = template;
+    while let Some((prefix, tail)) = rest.split_once("{{") {
         let Some((name, suffix)) = tail.split_once("}}") else {
             return Err(WorkflowDecideError::InvalidTemplate(
                 "unclosed workflow template".into(),
@@ -433,18 +383,18 @@ fn render(state: &WorkflowState, mut template: &str) -> Result<String, WorkflowD
         };
         let value = state
             .resolve(name)
-            .ok_or_else(|| WorkflowDecideError::UnavailableBinding(name.trim().to_string()))?;
+            .ok_or_else(|| WorkflowDecideError::UnavailableBinding(name.trim().to_owned()))?;
         if rendered.len() + prefix.len() + value.len() > MAX_BYTES {
-            return Err(WorkflowDecideError::InvalidTemplate("template too large".into()));
+            return Err(too_large());
         }
         rendered.push_str(prefix);
         rendered.push_str(value);
-        template = suffix;
+        rest = suffix;
     }
-    if rendered.len() + template.len() > MAX_BYTES {
-        return Err(WorkflowDecideError::InvalidTemplate("template too large".into()));
+    if rendered.len() + rest.len() > MAX_BYTES {
+        return Err(too_large());
     }
-    rendered.push_str(template);
+    rendered.push_str(rest);
     Ok(rendered)
 }
 
@@ -461,79 +411,56 @@ impl Decider for AdvanceWorkflow {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if let Some(output) = &command.output {
-            if output.len() > MAX_BYTES {
-                return Err(WorkflowDecideError::OutputTooLarge);
+        match command {
+            Self::Record { output } => {
+                if output.len() > MAX_BYTES {
+                    return Err(WorkflowDecideError::OutputTooLarge);
+                }
+                Ok(Decision::event(WorkflowEvent::NodeOutputRecorded {
+                    node_id: state.current.clone(),
+                    output: output.clone(),
+                }))
             }
-            return Ok(Decision::event(WorkflowEvent::NodeOutputRecorded {
-                node_id: state.current.clone(),
-                output: output.clone(),
-            }));
-        }
-        let Some(node) = &command.node else {
-            return Err(WorkflowDecideError::EmptyCommand);
-        };
-        match node {
-            NodeKind::Step {
-                id,
-                agent,
-                prompt,
-                model,
-                effort,
-            } => {
-                let prompt = render(state, prompt)?;
-                Ok(Decision::event(WorkflowEvent::NodeEntered {
-                    node_id: id.clone(),
+            Self::Enter { node } => match node {
+                NodeKind::Step {
+                    id,
+                    agent,
                     prompt,
+                    model,
+                    effort,
+                } => Ok(Decision::event(WorkflowEvent::NodeEntered {
+                    node_id: id.clone(),
+                    prompt: render(state, prompt)?,
                     agent: agent.clone(),
                     model: model.clone(),
                     effort: effort.clone(),
-                }))
-            }
-            NodeKind::Approval { id, prompt } => {
-                let prompt = render(state, prompt)?;
-                Ok(Decision::event(WorkflowEvent::NodeEntered {
+                })),
+                NodeKind::Approval { id, prompt } => Ok(Decision::event(WorkflowEvent::NodeEntered {
                     node_id: id.clone(),
-                    prompt,
+                    prompt: render(state, prompt)?,
                     agent: String::new(),
                     model: None,
                     effort: None,
-                }))
-            }
-            NodeKind::Watch { id, .. } => Ok(Decision::event(WorkflowEvent::NodeEntered {
-                node_id: id.clone(),
-                prompt: String::new(),
-                agent: String::new(),
-                model: None,
-                effort: None,
-            })),
-            NodeKind::Repeat { id, max_iterations } => {
-                let completed = state.repeat_count(id);
-                if completed >= *max_iterations {
-                    return Err(WorkflowDecideError::RepeatLimitExhausted(id.clone()));
+                })),
+                NodeKind::Watch { id, .. } | NodeKind::Sequence { id } | NodeKind::Parallel { id } => {
+                    Ok(Decision::event(WorkflowEvent::entered(id)))
                 }
-                let entered = WorkflowEvent::NodeEntered {
-                    node_id: id.clone(),
-                    prompt: String::new(),
-                    agent: String::new(),
-                    model: None,
-                    effort: None,
-                };
-                let iteration = WorkflowEvent::RepeatIteration {
-                    node_id: id.clone(),
-                    count: completed + 1,
-                };
-                let events = trogon_decider::Events::from_vec(vec![entered, iteration])
+                NodeKind::Repeat { id, max_iterations } => {
+                    let completed = state.repeats.get(id).copied().unwrap_or(0);
+                    if completed >= *max_iterations {
+                        return Err(WorkflowDecideError::RepeatLimitExhausted(id.clone()));
+                    }
+                    let events = trogon_decider::Events::from_vec(vec![
+                        WorkflowEvent::entered(id),
+                        WorkflowEvent::RepeatIteration {
+                            node_id: id.clone(),
+                            count: completed + 1,
+                        },
+                    ])
                     .ok_or_else(|| WorkflowDecideError::InvalidEvent("empty repeat decision".into()))?;
-                Ok(Decision::events(events))
-            }
-            NodeKind::Sequence { id } | NodeKind::Parallel { id } => Ok(Decision::event(WorkflowEvent::NodeEntered {
-                node_id: id.clone(),
-                prompt: String::new(),
-                agent: String::new(),
-                model: None,
-                effort: None,
-            })),
+                    Ok(Decision::events(events))
+                }
+            },
         }
     }
 }

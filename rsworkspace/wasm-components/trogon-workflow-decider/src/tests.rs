@@ -12,13 +12,15 @@ use trogon_workflow_domain::{AdvanceWorkflow, NodeKind, WorkflowState};
 #[test]
 fn the_workflow_domain_decider_is_wired() {
     let state = WorkflowState::default();
-    let command = AdvanceWorkflow::enter(NodeKind::Step {
-        id: "draft".into(),
-        agent: "writer".into(),
-        prompt: "draft it".into(),
-        model: None,
-        effort: None,
-    });
+    let command = AdvanceWorkflow::Enter {
+        node: NodeKind::Step {
+            id: "draft".into(),
+            agent: "writer".into(),
+            prompt: "draft it".into(),
+            model: None,
+            effort: None,
+        },
+    };
     let decision = <AdvanceWorkflow as trogon_decider::Decider>::decide(&state, &command);
     assert!(
         decision.is_ok(),
