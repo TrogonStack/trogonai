@@ -50,10 +50,7 @@ async fn history(store: &PeerJetStreamStore, peer: &PeerId) -> TestResult<PeerSt
         .await?;
     let mut state = trogon_peer::commands::state::initial_state();
     for event in read.events {
-        let event = event
-            .decode::<proto::PeerEvent>()?
-            .into_decoded()
-            .ok_or("unknown fixture event")?;
+        let event = event.decode::<proto::PeerEvent>()?.ok_or("unknown fixture event")?;
         state = trogon_peer::commands::state::evolve(state, &event)?;
     }
     Ok(state)

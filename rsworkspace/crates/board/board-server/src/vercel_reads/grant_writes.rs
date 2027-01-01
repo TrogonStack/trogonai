@@ -516,7 +516,7 @@ fn rejection(error: &GrantWriteError) -> ReadError {
         GrantWriteError::Board(BoardError::GrantExists) => {
             ReadError(StatusCode::CONFLICT, "grant_exists", "grant already exists")
         }
-        GrantWriteError::Board(_) | GrantWriteError::Invalid | GrantWriteError::InvalidState => INVALID,
+        GrantWriteError::Board(_) | GrantWriteError::Invalid => INVALID,
         GrantWriteError::AlreadyRevoked => UNAVAILABLE,
     }
 }

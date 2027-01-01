@@ -9,14 +9,14 @@ use futures::TryStreamExt as _;
 use std::collections::HashSet;
 
 use async_nats::jetstream::{self, kv};
-use trogon_decider::{Decider, Decision, Evolve};
+use trogon_decider::{Decider, DecisionError, Evolve};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventDecodeOutcome, EventEncode as _, EventId, EventType as _, ReadFrom,
-    ReadStreamRequest, StreamEvent, StreamPosition, StreamRead,
+    CommandExecution, CommandId, EventId, ReadFrom, ReadStreamRequest, StreamEvent, StreamPosition, StreamRead,
+    VerificationError, verify_recorded_event,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
@@ -255,7 +255,7 @@ fn expected_position(revision: Option<u64>) -> Result<Option<StreamPosition>, Ru
 fn decode_release_events(events: &[trogon_decider_runtime::StreamEvent]) -> Result<ReleaseState, RuntimeError> {
     let mut state = ReleaseState::default();
     for event in events {
-        if let EventDecodeOutcome::Decoded(event) = event
+        if let Some(event) = event
             .decode::<ReleaseEvent>()
             .map_err(|e| RuntimeError::Decode(e.to_string()))?
         {
@@ -268,7 +268,7 @@ fn decode_release_events(events: &[trogon_decider_runtime::StreamEvent]) -> Resu
 fn decode_app_events(events: &[trogon_decider_runtime::StreamEvent]) -> Result<ProviderAppState, RuntimeError> {
     let mut state = ProviderAppState::default();
     for event in events {
-        if let EventDecodeOutcome::Decoded(event) = event
+        if let Some(event) = event
             .decode::<ProviderAppEvent>()
             .map_err(|e| RuntimeError::Decode(e.to_string()))?
         {
@@ -447,7 +447,7 @@ impl ConnectorRuntime {
         command: &PublishRelease,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let store = self.catalog_store(&command.0.resource_parent)?;
+        let store = self.catalog_store(&command.as_ref().resource_parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
             Some(command_id) => execution.with_command_id(command_id),
@@ -486,7 +486,7 @@ impl ConnectorRuntime {
         expected_revision: u64,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let store = self.catalog_store(&command.0.resource_parent)?;
+        let store = self.catalog_store(&command.as_ref().resource_parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
             Some(command_id) => execution.with_command_id(command_id),
@@ -522,7 +522,7 @@ impl ConnectorRuntime {
         expected_revision: u64,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let store = self.catalog_store(&command.0.resource_parent)?;
+        let store = self.catalog_store(&command.as_ref().resource_parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
             Some(command_id) => execution.with_command_id(command_id),
@@ -555,11 +555,7 @@ impl ConnectorRuntime {
         command: &ReserveApp,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let parent = command
-            .0
-            .resource_parent
-            .as_option()
-            .ok_or_else(|| RuntimeError::Command("missing app parent".to_owned()))?;
+        let parent = &command.as_ref().resource_parent;
         let store = self.app_store(parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
@@ -595,20 +591,7 @@ impl ConnectorRuntime {
         expected_revision: u64,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let parent = match command {
-            UpdateApp::Activate(command) => &command.resource_parent,
-            UpdateApp::FailRegistration(command) => &command.resource_parent,
-            UpdateApp::RecordDiscovery(command) => &command.resource_parent,
-            UpdateApp::Disable(command) => &command.resource_parent,
-            UpdateApp::Enable(command) => &command.resource_parent,
-            UpdateApp::Degrade(command) => &command.resource_parent,
-            UpdateApp::Recover(command) => &command.resource_parent,
-            UpdateApp::RotateCredential(command) => &command.resource_parent,
-            UpdateApp::Revoke(command) => &command.resource_parent,
-            UpdateApp::RecordCleanup(command) => &command.resource_parent,
-        }
-        .as_option()
-        .ok_or_else(|| RuntimeError::Command("missing app parent".to_owned()))?;
+        let (parent, _) = command.target();
         let store = self.app_store(parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
@@ -641,7 +624,7 @@ impl ConnectorRuntime {
         let revision = response.current_position.map(|position| position.as_u64());
         let mut state = ConnectionState::default();
         for event in &response.events {
-            if let EventDecodeOutcome::Decoded(event) = event
+            if let Some(event) = event
                 .decode::<ConnectionEvent>()
                 .map_err(|error| RuntimeError::Decode(error.to_string()))?
             {
@@ -675,11 +658,7 @@ impl ConnectorRuntime {
         command: &ReserveConnection,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let parent = command
-            .0
-            .resource_parent
-            .as_option()
-            .ok_or_else(|| RuntimeError::Command("missing connection parent".to_owned()))?;
+        let parent = &command.as_ref().resource_parent;
         let store = self.connection_store(parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
@@ -692,12 +671,7 @@ impl ConnectorRuntime {
                 let Some(command_id) = command_id else {
                     return Err(RuntimeError::Command(error.to_string()));
                 };
-                let connection_id = command
-                    .0
-                    .connection_id
-                    .as_option()
-                    .map(|id| id.value.as_str())
-                    .unwrap_or_default();
+                let connection_id = command.stream_id();
                 match self
                     .recover_connection_command(parent, connection_id, command_id, command, None)
                     .await?
@@ -707,12 +681,7 @@ impl ConnectorRuntime {
                 }
             }
         };
-        let connection_id = command
-            .0
-            .connection_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default();
+        let connection_id = command.stream_id();
         let (state, projected_revision) = self.load_connection(parent, connection_id).await?;
         if let (Some(connection), Some(projected_revision)) = (state.present(), projected_revision) {
             self.project_connection(parent, connection, projected_revision).await?;
@@ -744,15 +713,7 @@ impl ConnectorRuntime {
         expected_revision: u64,
         command_id: Option<CommandId>,
     ) -> Result<u64, RuntimeError> {
-        let parent = match command {
-            UpdateConnection::Activate(command) => &command.resource_parent,
-            UpdateConnection::CompleteReconnect(command) => &command.resource_parent,
-            UpdateConnection::ReplaceBindings(command) => &command.resource_parent,
-            UpdateConnection::Revoke(command) => &command.resource_parent,
-            UpdateConnection::Abort(command) => &command.resource_parent,
-        }
-        .as_option()
-        .ok_or_else(|| RuntimeError::Command("missing connection parent".to_owned()))?;
+        let (parent, _) = command.target();
         let store = self.connection_store(parent)?;
         let execution = CommandExecution::new(&store, command);
         let execution = match command_id {
@@ -769,16 +730,7 @@ impl ConnectorRuntime {
                 let Some(command_id) = command_id else {
                     return Err(RuntimeError::Command(error.to_string()));
                 };
-                let connection_id = match command {
-                    UpdateConnection::Activate(command) => &command.connection_id,
-                    UpdateConnection::CompleteReconnect(command) => &command.connection_id,
-                    UpdateConnection::ReplaceBindings(command) => &command.connection_id,
-                    UpdateConnection::Revoke(command) => &command.connection_id,
-                    UpdateConnection::Abort(command) => &command.connection_id,
-                }
-                .as_option()
-                .map(|id| id.value.as_str())
-                .unwrap_or_default();
+                let connection_id = command.stream_id();
                 match self
                     .recover_connection_command(parent, connection_id, command_id, command, Some(expected_revision))
                     .await?
@@ -830,16 +782,16 @@ impl ConnectorRuntime {
             return Err(RuntimeError::CommandConflict);
         }
         let before = replay_connection_events(preceding)?;
-        let expected = decided_connection_event(&before, command)?;
-        let event_type = expected
-            .event_type()
-            .map_err(|error| RuntimeError::Decode(error.to_string()))?;
-        let content = expected
-            .encode()
-            .map_err(|error| RuntimeError::Decode(error.to_string()))?;
-        if recorded.event.r#type != event_type || recorded.event.content != content {
-            return Err(RuntimeError::CommandConflict);
-        }
+        verify_recorded_event(before, command, &recorded.event).map_err(|error| match error {
+            VerificationError::Decision(DecisionError::Rejected(error)) => RuntimeError::Command(error.to_string()),
+            VerificationError::Decision(DecisionError::Evolve(error)) => RuntimeError::Evolve(error.to_string()),
+            VerificationError::Decision(DecisionError::Terminal { .. }) | VerificationError::Mismatch => {
+                RuntimeError::CommandConflict
+            }
+            VerificationError::EventType(error) | VerificationError::Payload(error) => {
+                RuntimeError::Decode(error.to_string())
+            }
+        })?;
         Ok(Some(recorded.stream_position.as_u64()))
     }
 
@@ -1243,12 +1195,12 @@ fn replay_connection_events(events: &[StreamEvent]) -> Result<ConnectionState, R
             .decode::<ConnectionEvent>()
             .map_err(|error| RuntimeError::Decode(error.to_string()))?
         {
-            EventDecodeOutcome::Decoded(event) => {
+            Some(event) => {
                 state = state
                     .evolve(&event)
                     .map_err(|error| RuntimeError::Evolve(error.to_string()))?;
             }
-            EventDecodeOutcome::Skipped => {
+            None => {
                 return Err(RuntimeError::Decode(
                     "connection history contains an unknown event type".to_owned(),
                 ));
@@ -1256,26 +1208,6 @@ fn replay_connection_events(events: &[StreamEvent]) -> Result<ConnectionState, R
         }
     }
     Ok(state)
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "recovery must re-decide the recorded prefix to prove the same command produced the event"
-)]
-fn decided_connection_event<C>(state: &ConnectionState, command: &C) -> Result<ConnectionEvent, RuntimeError>
-where
-    C: Decider<State = ConnectionState, Event = ConnectionEvent, DecideError = ConnectionDecideError>,
-{
-    match C::decide(state, command).map_err(|error| RuntimeError::Command(error.to_string()))? {
-        Decision::Events(events) => {
-            let mut events = events.into_vec();
-            if events.len() != 1 {
-                return Err(RuntimeError::CommandConflict);
-            }
-            Ok(events.remove(0))
-        }
-        _ => Err(RuntimeError::CommandConflict),
-    }
 }
 
 impl OnboardingStore for ConnectorRuntime {

@@ -13,7 +13,7 @@ use crate::projection::{AuthoritativeRegistration, AuthoritativeRegistrationRead
 use crate::state::{EvolveError, KeyCustodyState};
 use trogon_decider::{Decider, EventPayloadError, Events, Evolve};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, ExecutionResult, ReadFrom, ReadStreamRequest, StreamAppend,
+    CommandError, CommandExecution, CommandId, CommandSuccess, ReadFrom, ReadStreamRequest, StreamAppend,
     StreamPosition, StreamRead,
 };
 
@@ -27,10 +27,11 @@ pub type CustodyCommandError<ReadError, AppendError> = CommandError<
     EventPayloadError<buffa::DecodeError>,
     EventPayloadError<buffa::DecodeError>,
     EventPayloadError<buffa::DecodeError>,
+    KeyCustodyState,
 >;
 
 /// Successful command execution result.
-pub type CustodyExecution = ExecutionResult<KeyCustodyState, KeyBackendEvent>;
+pub type CustodyExecution = CommandSuccess<KeyCustodyState, KeyBackendEvent>;
 
 #[derive(Clone, Debug)]
 pub struct KeyCustodyRepository<S> {
@@ -95,7 +96,7 @@ where
     ProjectionError: std::error::Error + 'static,
 {
     #[error("command failed: {0}")]
-    Command(#[source] CustodyCommandError<ReadError, AppendError>),
+    Command(#[source] Box<CustodyCommandError<ReadError, AppendError>>),
     #[error("projection failed: {0}")]
     Projection(#[source] ProjectionError),
 }
@@ -119,7 +120,7 @@ where
             .map_err(LoadError::Read)?;
         let mut state = KeyCustodyState::default();
         for stored in &response.events {
-            if let Some(event) = stored.decode::<KeyBackendEvent>()?.into_decoded() {
+            if let Some(event) = stored.decode::<KeyBackendEvent>()? {
                 state = state.evolve(&event)?;
             }
         }

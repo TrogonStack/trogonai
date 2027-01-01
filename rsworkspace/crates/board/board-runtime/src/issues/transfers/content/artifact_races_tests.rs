@@ -4,7 +4,7 @@ use board_domain::artifact::{
     task_outputs::{SaveTaskOutputs, SaveTaskOutputsError},
 };
 use tokio::sync::Barrier;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 
 use crate::{Family, Store, test_support::Server};
 
@@ -32,43 +32,43 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
         let write = async {
             barrier.wait().await;
             if outputs {
-                let cmd = SaveTaskOutputs {
-                    stream_id: stream.clone(),
-                    issue_id: issue.into(),
-                    task_id: "task".into(),
-                    epoch: 1,
-                    actor: "actor".into(),
-                    now_ms: 1,
-                    outputs: vec![("art_00000000000000000000000001".into(), value)],
-                };
+                let cmd = SaveTaskOutputs::new(
+                    issue.into(),
+                    "task".into(),
+                    1,
+                    "actor".into(),
+                    1,
+                    vec![("art_00000000000000000000000001".into(), value)],
+                )?;
                 match CommandExecution::new(&adapter, &cmd)
                     .with_conflict_retry(ConflictRetryLimit::try_new(16)?)
                     .execute()
                     .await
                 {
                     Ok(_) => Ok(true),
-                    Err(CommandError::Decide(SaveTaskOutputsError::Artifact(ArtifactError::TransferFenceConflict))) => {
-                        Ok(false)
-                    }
+                    Err(CommandError::Decision(DecisionError::Rejected(SaveTaskOutputsError::Artifact(
+                        ArtifactError::TransferFenceConflict,
+                    )))) => Ok(false),
                     Err(error) => Err(anyhow::Error::from(error)),
                 }
             } else {
-                let cmd = ArtifactCommand {
-                    stream_id: stream.clone(),
-                    issue_id: issue.into(),
-                    new_id: "art_00000000000000000000000001".into(),
-                    actor: "actor".into(),
-                    now_ms: 1,
-                    request: ArtifactRequest::Create(value),
-                    receipt: None,
-                };
+                let cmd = ArtifactCommand::new(
+                    issue.into(),
+                    "art_00000000000000000000000001".into(),
+                    ArtifactRequest::Create(value),
+                    "actor".into(),
+                    1,
+                    None,
+                )?;
                 match CommandExecution::new(&adapter, &cmd)
                     .with_conflict_retry(ConflictRetryLimit::try_new(16)?)
                     .execute()
                     .await
                 {
                     Ok(_) => Ok(true),
-                    Err(CommandError::Decide(ArtifactError::TransferFenceConflict)) => Ok(false),
+                    Err(CommandError::Decision(DecisionError::Rejected(ArtifactError::TransferFenceConflict))) => {
+                        Ok(false)
+                    }
                     Err(error) => Err(anyhow::Error::from(error)),
                 }
             }

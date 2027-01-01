@@ -31,19 +31,17 @@ use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogonai_secrets_credentials_proto::v1alpha1::credential_subject::Subject;
 use trogonai_secrets_credentials_proto::v1alpha1::{CredentialLifecycle, RevokeCredential};
 
+#[path = "managed_broker/constants.rs"]
+mod managed_broker_constants;
 #[path = "managed_identity.rs"]
 mod managed_identity;
 #[allow(dead_code)]
 #[path = "openbao.rs"]
 mod openbao_fixture;
-const AUTHORIZATION_GENERATION: u64 = 1;
+use managed_broker_constants::{
+    AUTHORIZATION_GENERATION, CHATGPT_ISSUER, RESOURCE, ROUTER_ISSUER, ROUTER_RESOURCE, TOKEN_ENDPOINT,
+};
 include!("broker_runtime.rs");
-
-const RESOURCE: &str = "https://api.openai.com/v1";
-const CHATGPT_ISSUER: &str = "https://auth.openai.com";
-const ROUTER_ISSUER: &str = "https://openrouter.ai";
-const ROUTER_RESOURCE: &str = "https://openrouter.ai/api/v1/key";
-const TOKEN_ENDPOINT: &str = "https://auth.openai.com/api/accounts/oauth/token";
 
 pub(crate) struct NativeBrokerFixture {
     broker: BrokerFixture,
@@ -505,7 +503,7 @@ impl NativeBrokerFixture {
     )]
     pub(crate) async fn stop(mut self) {
         if self.close().await.is_err() {
-            eprintln!("Unable to finish cleanup of disconnected demo credential");
+            tracing::warn!("Unable to finish cleanup of disconnected demo credential");
         }
     }
 
@@ -613,13 +611,14 @@ async fn revoke(
     store: &OpenBaoSecretStore,
     locator: &TokenSetLocator,
 ) -> Result<(), ()> {
-    let revoke = RevokeCredentialCommand {
-        stream_id: credential_history_stream_id(&parent(), secret).map_err(|_| ())?,
-        command: RevokeCredential {
+    let revoke = RevokeCredentialCommand::new(
+        &parent(),
+        RevokeCredential {
             secret_ref: MessageField::some(secret.clone()),
             resource_parent: MessageField::some(parent()),
         },
-    };
+    )
+    .map_err(|_| ())?;
     // A crash between the event and OpenBao cleanup leaves an already
     // revoked record. Only retry destruction for that same credential.
     let before = history.load(secret).await.map_err(|_| ())?;
@@ -738,6 +737,23 @@ impl ProviderHttp for ChatProvider {
     }
 }
 
+#[derive(serde::Serialize)]
+struct InitializeRequest {
+    secret_shares: u8,
+    secret_threshold: u8,
+}
+
+#[derive(serde::Serialize)]
+struct MountKvRequest {
+    r#type: &'static str,
+    options: KvOptions,
+}
+
+#[derive(serde::Serialize)]
+struct KvOptions {
+    version: &'static str,
+}
+
 #[derive(serde::Deserialize)]
 struct Initialization {
     keys: [SecretString; 1],
@@ -847,7 +863,10 @@ listener "tcp" {{
     .expect("temporary OpenBao startup");
     let initialized: Initialization = http
         .put(init)
-        .json(&serde_json::json!({"secret_shares": 1, "secret_threshold": 1}))
+        .json(&InitializeRequest {
+            secret_shares: 1,
+            secret_threshold: 1,
+        })
         .send()
         .await
         .unwrap()
@@ -882,7 +901,10 @@ listener "tcp" {{
     .expect("elect local OpenBao leader");
     http.post(format!("{address}/v1/sys/mounts/secret"))
         .header("X-Vault-Token", initialized.root_token.as_str())
-        .json(&serde_json::json!({"type": "kv", "options": {"version": "2"}}))
+        .json(&MountKvRequest {
+            r#type: "kv",
+            options: KvOptions { version: "2" },
+        })
         .send()
         .await
         .unwrap()

@@ -1,7 +1,7 @@
 //! Protected JetStream histories for policy-plane egress permissions.
 
 use async_nats::jetstream::{Context, kv, stream};
-use trogon_decider::{EventDecodeOutcome, Evolve};
+use trogon_decider::Evolve;
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError,
     SubjectState, require_protected_history, subject_current_position,
@@ -123,7 +123,7 @@ impl JetStreamEgressPermissions {
 
         let mut state = EgressPermissionState::default();
         for event in &response.events {
-            let EventDecodeOutcome::Decoded(decoded) = event
+            let Some(decoded) = event
                 .decode::<EgressPermissionEvent>()
                 .map_err(|_| EgressPermissionHistoryError::InvalidEvent)?
             else {

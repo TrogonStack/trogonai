@@ -18,7 +18,7 @@ use futures_util::TryStreamExt;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use trogon_decider::Decider;
-use trogon_decider_runtime::{CommandError, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DecisionError};
 use trogonai_board_coordination_proto::forms::v1;
 
 fn form_id(board: &str, id: &str) -> Result<()> {
@@ -53,7 +53,7 @@ impl Store {
         .await;
         match result {
             Ok(out) => Ok(out.state),
-            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
@@ -72,7 +72,8 @@ impl Store {
         form: IssueForm,
     ) -> Result<IssueForm> {
         self.form_management(board, caller).await?;
-        form.validate()?;
+        let command = SaveIssueForm::new(expected, form)?;
+        let form = command.form();
         form_id(board, &form.id)?;
         for element in &form.elements {
             if let board_domain::issue_form::FormElement::Question(question) = element
@@ -90,7 +91,7 @@ impl Store {
                 .contains(&Permission::Read),
             AccessError::Denied
         );
-        let state = self.form_command(board, &SaveIssueForm { expected, form }).await?;
+        let state = self.form_command(board, &command).await?;
         state.form().cloned().context("saved form descriptor missing")
     }
     pub async fn delete_issue_form(&self, board: &str, caller: &Caller, id: &str, expected: u64) -> Result<u64> {

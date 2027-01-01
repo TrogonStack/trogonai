@@ -3,7 +3,7 @@
 use std::num::NonZeroU64;
 
 use buffa::MessageField;
-use trogon_decider_runtime::{CommandError, CommandExecution, InMemoryStore};
+use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, InMemoryStore};
 use trogon_team::{AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamStreamId};
 use trogonai_teams_proto::{AgentId, ProjectId, TeamId, TeamScope, TeamStateSnapshot, TenantId};
 
@@ -36,7 +36,9 @@ async fn a_delayed_removal_cannot_revoke_a_new_membership() {
     CommandExecution::new(&store, &rejoin).execute().await.unwrap();
     assert!(matches!(
         CommandExecution::new(&store, &remove).execute().await,
-        Err(CommandError::Decide(TeamError::StaleRevision))
+        Err(CommandError::Decision(DecisionError::Rejected(
+            TeamError::StaleRevision
+        )))
     ));
 
     let add_peer = AddMember::new(id, NonZeroU64::new(4).unwrap(), agent("ada"));

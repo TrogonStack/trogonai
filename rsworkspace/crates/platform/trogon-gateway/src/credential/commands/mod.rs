@@ -3,7 +3,6 @@
 mod activate_credential_rotation;
 mod activate_credential_write;
 mod complete_credential_destroy;
-mod constants;
 mod record_credential_destroy_failure;
 mod record_credential_rotation_failure;
 mod record_credential_write_failure;
@@ -11,7 +10,6 @@ mod request_credential_destroy;
 mod request_credential_rotation;
 mod request_credential_write;
 mod revoke_credential;
-pub(crate) mod snapshot;
 pub(crate) mod state;
 #[cfg(test)]
 mod tests;

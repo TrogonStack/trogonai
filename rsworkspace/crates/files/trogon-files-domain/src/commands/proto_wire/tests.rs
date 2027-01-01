@@ -113,7 +113,7 @@ fn start_parses_its_budget() {
 
 #[test]
 fn record_stored_round_trips_the_claim_check() {
-    let wire = v1alpha1::RecordFileStored {
+    let mut wire = v1alpha1::RecordFileStored {
         file_import_id: file_import_id().to_proto().into(),
         attempt: 1,
         claim_check: claim_check(1).to_proto().into(),
@@ -122,6 +122,11 @@ fn record_stored_round_trips_the_claim_check() {
         stored_at: timestamp_from_datetime(&at(30)).into(),
     };
     assert_eq!(RecordFileStored::try_from(&wire).unwrap(), record_stored(1));
+    wire.claim_check = claim_check(2).to_proto().into();
+    assert!(matches!(
+        RecordFileStored::try_from(&wire),
+        Err(CommandWireError::ForeignStorageRef(_))
+    ));
 }
 
 #[test]

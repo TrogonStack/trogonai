@@ -14,8 +14,8 @@ use buffa::{Message as _, MessageField};
 use buffa_types::google::protobuf::Any;
 use std::error::Error as StdError;
 use trogon_decider_nats::OptimisticConcurrencyConflictError;
-use trogon_decider_runtime::Event;
-use trogon_decider_wasm_runtime::{GuestDomainError, ModuleName, WasmCommandError, WasmExecutionResult};
+use trogon_decider_runtime::{Event, StreamPosition};
+use trogon_decider_wasm_runtime::{GuestCommandDiagnostic, ModuleName, WasmCommandError, WasmCommandSuccess};
 use trogon_semconv::attribute::DecisionOutcome;
 use trogonai_base_proto::google::rpc::Status;
 use trogonai_base_proto::trogonai::decider::v1;
@@ -41,11 +41,15 @@ enum ReplyBody {
 
 impl CommandReply {
     /// The command was decided and its events appended.
-    pub fn decided(result: &WasmExecutionResult) -> Self {
+    pub fn decided(result: WasmCommandSuccess) -> Self {
+        Self::decided_batch(result.stream_position, result.events)
+    }
+
+    fn decided_batch(position: StreamPosition, events: Vec<Event>) -> Self {
         Self {
             body: ReplyBody::Response(v1::DecideResponse {
-                stream_position: result.stream_position.as_u64(),
-                events: result.events.iter().map(decided_event).collect(),
+                stream_position: position.as_u64(),
+                events: events.into_iter().map(decided_event).collect(),
             }),
             decision: DecisionOutcome::Decided,
         }
@@ -58,10 +62,15 @@ impl CommandReply {
     /// decided nothing and appended nothing. The code space it reports under is
     /// the module's rather than the host's, which is the whole of what makes it
     /// different from a fault.
-    pub fn rejected(module: &ModuleName, error: &GuestDomainError) -> Self {
+    pub fn rejected(module: &ModuleName, diagnostic: &GuestCommandDiagnostic) -> Self {
         Self::service_error(
             DecisionOutcome::Rejected,
-            status::rejected(module.as_str(), &error.code, error.message.clone(), &error.details),
+            status::rejected(
+                module.as_str(),
+                &diagnostic.code,
+                diagnostic.message.clone(),
+                &diagnostic.details,
+            ),
         )
     }
 
@@ -101,8 +110,14 @@ impl CommandReply {
         ReadStreamError: StdError + 'static,
         AppendStreamError: StdError + 'static,
     {
+        let guest_fault = |code: &str, details: &[(String, String)]| {
+            Self::service_error(
+                DecisionOutcome::Faulted,
+                status::guest_faulted(error.to_string(), code, details),
+            )
+        };
         match error {
-            WasmCommandError::Rejected(domain) => Self::rejected(module, domain),
+            WasmCommandError::Rejected(command) => Self::rejected(module, command),
             WasmCommandError::Overloaded(overloaded) => {
                 Self::service_error(DecisionOutcome::Shed, status::shed(*overloaded))
             }
@@ -117,12 +132,11 @@ impl CommandReply {
             WasmCommandError::Append(append) if carries_write_conflict(append) => {
                 Self::faulted(FaultClass::Conflict, error)
             }
-            WasmCommandError::Faulted(domain)
-            | WasmCommandError::Evolve(domain)
-            | WasmCommandError::StreamId(domain) => Self::service_error(
-                DecisionOutcome::Faulted,
-                status::guest_faulted(error.to_string(), &domain.details),
-            ),
+            WasmCommandError::Faulted(command) | WasmCommandError::StreamId(command) => {
+                guest_fault(&command.code, &command.details)
+            }
+            WasmCommandError::InvalidSnapshot(restore) => guest_fault(restore.code(), &restore.diagnostic().details),
+            WasmCommandError::Evolve(evolve) => guest_fault(evolve.code(), &evolve.diagnostic().details),
             WasmCommandError::Trap(_) | WasmCommandError::EmptyDecision | WasmCommandError::Instantiate(_) => {
                 Self::faulted(FaultClass::Guest, error)
             }
@@ -189,12 +203,12 @@ impl CommandReply {
 /// The stream stores the bare protobuf full name in its `Trogon-Event-Type`
 /// header while `Any` requires the `type.googleapis.com/` prefix, so the prefix
 /// is applied here and nowhere else.
-fn decided_event(event: &Event) -> v1::DecidedEvent {
+fn decided_event(event: Event) -> v1::DecidedEvent {
     v1::DecidedEvent {
         id: event.id.to_string(),
         event: MessageField::some(Any {
             type_url: format!("{TYPE_URL_PREFIX}{}", event.r#type),
-            value: event.content.clone().into(),
+            value: event.content.into(),
             ..Any::default()
         }),
     }

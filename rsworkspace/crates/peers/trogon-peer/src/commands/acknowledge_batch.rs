@@ -1,8 +1,8 @@
 use super::domain::*;
 use super::state::PeerState;
-use super::{EvolveError, MessageError, state};
+use super::{MessageError, state};
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_peers_proto::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct AcknowledgeBatch {
@@ -21,13 +21,19 @@ impl AcknowledgeBatch {
     pub fn batch_id(&self) -> &BatchId {
         &self.batch_id
     }
-    pub fn new(owner: TrustedPeerOwner, attachment: AttachmentRef, batch_id: BatchId, now: DateTime<Utc>) -> Self {
-        Self {
+    pub fn new(
+        owner: TrustedPeerOwner,
+        attachment: AttachmentRef,
+        batch_id: BatchId,
+        now: DateTime<Utc>,
+    ) -> Result<Self, MessageError> {
+        super::command_time::message_time(now, "acknowledged_at")?;
+        Ok(Self {
             owner,
             attachment,
             batch_id,
             now,
-        }
+        })
     }
 }
 impl Decider for AcknowledgeBatch {
@@ -39,7 +45,8 @@ impl Decider for AcknowledgeBatch {
     fn stream_id(&self) -> &PeerId {
         self.attachment.peer_id()
     }
-    fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, MessageError> {
+    fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
+        let state = state.into_state();
         super::heartbeat::guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
         let batch = state
             .batches
@@ -49,14 +56,8 @@ impl Decider for AcknowledgeBatch {
         if batch.acknowledged_at.is_set() {
             return Err(MessageError::AlreadyAcknowledged(Box::new(batch.clone())));
         }
-        if command.now < state::read_time(batch.prepared_at.as_option(), "prepared_at")? {
+        if state::compare_time(&batch.prepared_at, command.now).is_gt() {
             return Err(MessageError::InvalidTransition);
-        }
-        if command.now.timestamp_subsec_nanos() >= 1_000_000_000 {
-            return Err(EvolveError::TimestampRange {
-                field: "acknowledged_at",
-            }
-            .into());
         }
         Ok(Decision::event(PeerEvent {
             event: Some(

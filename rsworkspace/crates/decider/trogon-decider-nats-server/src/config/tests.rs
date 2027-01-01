@@ -10,6 +10,7 @@ fn args() -> Args {
         queue_group: None,
         events_stream: None,
         snapshot_bucket: None,
+        snapshot_every_events: None,
         module_store: None,
         modules: Vec::new(),
         admission_limit: None,
@@ -40,6 +41,7 @@ fn the_defaults_are_a_complete_deployment_but_for_the_modules() {
     assert_eq!(config.queue_group, "q");
     assert_eq!(config.events_stream, "DECIDER_EVENTS");
     assert_eq!(config.snapshot_bucket, "DECIDER_SNAPSHOTS");
+    assert_eq!(config.snapshot_cadence, SnapshotCadence::every_events(32));
     assert_eq!(
         config.module_store,
         ModuleStore::ObjectStore("DECIDER_MODULES".to_owned())

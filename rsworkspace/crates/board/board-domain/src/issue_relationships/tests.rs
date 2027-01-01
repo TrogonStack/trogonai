@@ -1,11 +1,32 @@
 use super::*;
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
 };
 
 fn event(case: RelationshipEventCase) -> RelationshipEvent {
     RelationshipEvent { event: Some(case) }
+}
+
+fn check(graph: &IssueGraph, event: &RelationshipEvent) -> Result<(), RelationshipError> {
+    GraphIndex::from(graph).validate(event.event.as_ref().unwrap())
+}
+
+#[test]
+fn invalid_relationships_are_rejected_at_construction_and_replay() {
+    for (event, expected) in [
+        (RelationshipEvent::default(), RelationshipError::InvalidEvent),
+        (attach("same", "same"), RelationshipError::Cycle),
+        (
+            event(v1::TransferRelationshipDecision::default().into()),
+            RelationshipError::InvalidEvent,
+        ),
+    ] {
+        assert!(matches!(RelationshipCommand::try_from(event), Err(error) if error == expected));
+    }
+    assert!(matches!(
+        IssueGraph::default().evolve(&attach("same", "same")),
+        Err(RelationshipError::Cycle)
+    ));
 }
 
 fn attach(child: &str, parent: &str) -> RelationshipEvent {
@@ -29,11 +50,11 @@ fn moving_a_subtree_checks_descendants_and_preserves_order_when_rejected() {
     graph = graph.evolve(&attach("child", "other")).unwrap();
     assert!(graph.has_consistent_hierarchy());
     assert_eq!(
-        graph.validate(&attach("other", "7")),
+        check(&graph, &attach("other", "7")),
         Err(RelationshipError::HierarchyDepth)
     );
-    assert_eq!(graph.validate(&attach("0", "8")), Err(RelationshipError::Cycle));
-    assert!(graph.validate(&attach("other", "6")).is_ok());
+    assert_eq!(check(&graph, &attach("0", "8")), Err(RelationshipError::Cycle));
+    assert!(check(&graph, &attach("other", "6")).is_ok());
     assert_eq!(graph.relationships("other").children, ["child"]);
 }
 
@@ -45,7 +66,7 @@ fn full_parent_can_reorder_but_not_insert_an_extra_child() {
     }
     assert!(graph.has_consistent_hierarchy());
     assert_eq!(
-        graph.validate(&attach("extra", "parent")),
+        check(&graph, &attach("extra", "parent")),
         Err(RelationshipError::ChildLimit)
     );
     let place = event(
@@ -73,7 +94,7 @@ fn related_and_dependency_edges_keep_sorted_order_and_validation() {
     let graph = IssueGraph::default().evolve(&related).unwrap();
     assert_eq!(graph.relationships("a").related, ["b"]);
     assert_eq!(graph.relationships("b").related, ["a"]);
-    assert_eq!(graph.validate(&related), Err(RelationshipError::AlreadyExists));
+    assert_eq!(check(&graph, &related), Err(RelationshipError::AlreadyExists));
 
     let dependency = event(
         v1::DependencyAdded {
@@ -93,7 +114,7 @@ fn related_and_dependency_edges_keep_sorted_order_and_validation() {
         }
         .into(),
     );
-    assert_eq!(graph.validate(&cycle), Err(RelationshipError::Cycle));
+    assert_eq!(check(&graph, &cycle), Err(RelationshipError::Cycle));
 }
 
 #[test]
@@ -166,7 +187,7 @@ fn protobuf_event_codec_round_trips_canonical_type_names() {
     let decoded =
         <RelationshipEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded)).unwrap();
 
-    assert_eq!(decoded, EventDecodeOutcome::Decoded(event));
+    assert_eq!(decoded, Some(event));
 }
 
 #[test]
@@ -176,4 +197,18 @@ fn missing_protobuf_event_is_rejected() {
         IssueGraph::default().evolve(&event),
         Err(RelationshipError::InvalidEvent)
     );
+}
+
+#[test]
+fn an_inconsistent_hierarchy_cannot_be_restored_for_a_command() {
+    let mut state =
+        state_v1::IssueGraphSnapshot::from(IssueGraph::default().evolve(&attach("child", "parent")).unwrap());
+    state.children.clear();
+    let bytes = SnapshotPayloadEncode::encode(&state).unwrap();
+    assert!(matches!(
+        IssueGraph::decode(SnapshotPayloadData::new(&bytes)),
+        Err(IssueGraphSnapshotDecodeError::Hierarchy(_))
+    ));
+    assert!(serde_json::from_value::<IssueGraph>(serde_json::to_value(&state).unwrap()).is_err());
+    assert_eq!(IssueGraph::try_from(state), Err(InconsistentHierarchyError));
 }

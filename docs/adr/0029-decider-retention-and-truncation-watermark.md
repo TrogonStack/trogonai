@@ -164,9 +164,8 @@ origin positions diverge by design.
   revision history exists and grows is in scope; deciding how many
   historical revisions per snapshot key to retain is follow-up work once a
   stream-side watermark exists to model it against.
-- Changing snapshot frequency or policy (`SnapshotPolicy`,
-  `FrequencySnapshot`). Retention consumes whatever cadence a decider already
-  chose.
+- Choosing the snapshot cadence. Retention uses the snapshots the host has
+  persisted, regardless of the policy that produced them.
 - Per-[tenant](../glossary/tenant) retention policy differences. Composes with, but does not
   depend on, [ADR#0027](./0027-decider-multi-tenancy-primitive.md). The caveat
   an earlier draft of that ADR created, a `TenantBinding::Dedicated` type

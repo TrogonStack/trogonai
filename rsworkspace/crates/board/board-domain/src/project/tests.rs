@@ -1,4 +1,4 @@
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 use super::*;
 
@@ -13,12 +13,11 @@ fn create_intent() -> ProjectIntent {
     })
 }
 
-fn command(intent: ProjectIntent) -> ProjectCommand {
-    ProjectCommand {
+fn command(intent: ProjectIntent) -> ProjectInput {
+    ProjectInput {
         parent: "tenant-a".into(),
         project_id: "bpr_00000000000000000000000001".into(),
         expected_revision: 0,
-        actor: "lead".into(),
         can_edit: true,
         now: 1,
         intent,
@@ -51,7 +50,7 @@ fn created_event() -> ProjectEvent {
 fn project() -> Project {
     TestCase::<ProjectCommand>::new()
         .given_no_history()
-        .when(command(create_intent()))
+        .when(ProjectCommand::try_from(command(create_intent())).unwrap())
         .then([created_event()])
         .resulting_state()
         .projects
@@ -80,6 +79,23 @@ fn project_ids_require_a_canonical_prefixed_ulid() {
 }
 
 #[test]
+fn replay_rejects_memberships_indexed_by_another_issue() {
+    let mut event = created_event();
+    let member = ProjectMembership {
+        board_id: event.project.home_board_id.clone(),
+        issue_id: "iss_00000000000000000000000002".into(),
+        planned_start_date: None,
+        planned_target_date: None,
+        linked_at_ms: 2,
+    };
+    event.project.memberships.insert("wrong-key".into(), member);
+    assert_eq!(
+        ProjectState::default().evolve(&event),
+        Err(ProjectError::Invalid("project membership")),
+    );
+}
+
+#[test]
 fn project_memberships_require_a_canonical_issue_id() {
     let mut project = project();
     let member = ProjectMembership {
@@ -100,10 +116,10 @@ fn create_requires_name_outcome_lead_and_valid_dates() {
         unreachable!()
     };
     create.outcome.clear();
-    TestCase::<ProjectCommand>::new()
-        .given_no_history()
-        .when(command(missing))
-        .then_error(ProjectError::Invalid("project"));
+    assert_eq!(
+        ProjectCommand::try_from(command(missing)),
+        Err(ProjectError::Invalid("project"))
+    );
 
     let mut inverted = command(create_intent());
     let ProjectIntent::Create(create) = &mut inverted.intent else {
@@ -111,10 +127,10 @@ fn create_requires_name_outcome_lead_and_valid_dates() {
     };
     create.start_date = Some("2026-12-31".into());
     create.target_date = Some("2026-12-01".into());
-    TestCase::<ProjectCommand>::new()
-        .given_no_history()
-        .when(inverted)
-        .then_error(ProjectError::Invalid("project"));
+    assert_eq!(
+        ProjectCommand::try_from(inverted),
+        Err(ProjectError::Invalid("project"))
+    );
 }
 
 #[test]
@@ -122,7 +138,7 @@ fn duplicate_membership_is_one_entry_and_replays_are_noops() {
     let create = command(create_intent());
     let created = TestCase::<ProjectCommand>::new()
         .given_no_history()
-        .when(create.clone())
+        .when(ProjectCommand::try_from(create.clone()).unwrap())
         .then([created_event()]);
     let membership = ProjectMembership {
         board_id: "brd_00000000000000000000000002".into(),
@@ -131,7 +147,7 @@ fn duplicate_membership_is_one_entry_and_replays_are_noops() {
         planned_target_date: Some("2026-12-03".into()),
         linked_at_ms: 2,
     };
-    let link = ProjectCommand {
+    let link = ProjectInput {
         expected_revision: 1,
         now: 2,
         intent: ProjectIntent::LinkMemberships {
@@ -145,7 +161,7 @@ fn duplicate_membership_is_one_entry_and_replays_are_noops() {
     linked_project.memberships.insert(membership.coordinate(), membership);
     let linked = TestCase::<ProjectCommand>::new()
         .given(created.history())
-        .when(link.clone())
+        .when(ProjectCommand::try_from(link.clone()).unwrap())
         .then([ProjectEvent {
             operation: "memberships_linked".into(),
             project: linked_project,
@@ -154,13 +170,13 @@ fn duplicate_membership_is_one_entry_and_replays_are_noops() {
     assert_eq!(state.projects[&link.project_id].memberships.len(), 1);
     assert_eq!(state.projects[&link.project_id].revision, 2);
 
-    let replay = ProjectCommand {
+    let replay = ProjectInput {
         expected_revision: 2,
         ..link
     };
     TestCase::<ProjectCommand>::new()
         .given(linked.history())
-        .when(replay.clone())
+        .when(ProjectCommand::try_from(replay.clone()).unwrap())
         .then_error(ProjectError::Unchanged);
     assert_eq!(state.projects[&replay.project_id].revision, 2);
 }
@@ -243,11 +259,11 @@ fn milestone_outside_project_dates_is_rejected_without_changing_timeline() {
     let create = command(create_intent());
     let created = TestCase::<ProjectCommand>::new()
         .given_no_history()
-        .when(create.clone())
+        .when(ProjectCommand::try_from(create.clone()).unwrap())
         .then([created_event()]);
     let state = created.resulting_state();
     let before = state.projects[&create.project_id].clone();
-    let save = ProjectCommand {
+    let save = ProjectInput {
         expected_revision: 1,
         now: 2,
         intent: ProjectIntent::SaveMilestone {
@@ -262,7 +278,7 @@ fn milestone_outside_project_dates_is_rejected_without_changing_timeline() {
     };
     TestCase::<ProjectCommand>::new()
         .given(created.history())
-        .when(save.clone())
+        .when(ProjectCommand::try_from(save.clone()).unwrap())
         .then_error(ProjectError::Invalid("project milestone"));
     assert_eq!(state.projects[&save.project_id], before);
 }
@@ -283,7 +299,7 @@ fn health_retry_preserves_the_original_entry_after_a_lost_acknowledgement() {
     let state = ProjectState {
         projects: BTreeMap::from([(project.id.clone(), project)]),
     };
-    let retry = |update| ProjectCommand {
+    let retry = |update| ProjectInput {
         expected_revision: 1,
         now: 3,
         ..command(ProjectIntent::PostHealthUpdate { update })
@@ -291,11 +307,11 @@ fn health_retry_preserves_the_original_entry_after_a_lost_acknowledgement() {
     update.created_at_ms = 3;
     TestCase::<ProjectCommand>::new()
         .given_state(state.clone())
-        .when(retry(update.clone()))
+        .when(ProjectCommand::try_from(retry(update.clone())).unwrap())
         .then_error(ProjectError::Unchanged);
     update.explanation = "Different content".into();
     TestCase::<ProjectCommand>::new()
         .given_state(state)
-        .when(retry(update))
+        .when(ProjectCommand::try_from(retry(update)).unwrap())
         .then_error(ProjectError::Invalid("project health update id"));
 }

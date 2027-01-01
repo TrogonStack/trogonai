@@ -1,5 +1,32 @@
-use super::{AccessContext, Board, BoardEvent, ChannelPath, board_event, v1};
-use trogon_decider::{Decider, Decision, Events, WritePrecondition};
+use super::{AccessContext, Board, BoardEvent, BoardStateError, ChannelPath, board_event, v1};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct HeldPermit {
+    pub(super) raw: v1::TransferPermit,
+    pub(super) caller: AccessContext,
+    pub(super) channel: ChannelPath,
+}
+
+impl TryFrom<&v1::TransferPermit> for HeldPermit {
+    type Error = BoardStateError;
+
+    fn try_from(permit: &v1::TransferPermit) -> Result<Self, Self::Error> {
+        Ok(Self {
+            caller: permit
+                .caller
+                .as_option()
+                .ok_or(BoardStateError::MissingField("permit caller"))?
+                .try_into()?,
+            channel: permit
+                .channel
+                .as_option()
+                .ok_or(BoardStateError::MissingField("permit channel"))?
+                .try_into()?,
+            raw: permit.clone(),
+        })
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum PermitError {
@@ -15,8 +42,9 @@ pub enum PermitError {
     Pending,
 }
 
-pub enum PermitAction<'a> {
+enum PermitAction<'a> {
     Acquire {
+        channel: ChannelPath,
         input: &'a v1::TransferPermit,
         caller: &'a AccessContext,
     },
@@ -29,13 +57,48 @@ pub enum PermitAction<'a> {
 }
 
 pub struct PermitCommand<'a> {
-    pub board: &'a str,
-    pub action: PermitAction<'a>,
+    board: &'a str,
+    action: PermitAction<'a>,
+}
+
+impl<'a> PermitCommand<'a> {
+    pub fn acquire(
+        board: &'a str,
+        input: &'a v1::TransferPermit,
+        caller: &'a AccessContext,
+    ) -> Result<Self, PermitError> {
+        if input.destination_board != board {
+            return Err(PermitError::Conflict);
+        }
+        let channel = ChannelPath::try_from(input.channel.as_option().ok_or(PermitError::Conflict)?)
+            .map_err(|_| PermitError::Conflict)?;
+        Ok(Self {
+            board,
+            action: PermitAction::Acquire { channel, input, caller },
+        })
+    }
+
+    pub fn release(board: &'a str, input: &'a v1::TransferPermit) -> Result<Self, PermitError> {
+        if input.destination_board != board {
+            return Err(PermitError::Conflict);
+        }
+        Ok(Self {
+            board,
+            action: PermitAction::Release { input },
+        })
+    }
+
+    pub fn complete_change(board: &'a str, change_id: u64) -> Self {
+        Self {
+            board,
+            action: PermitAction::CompleteChange { change_id },
+        }
+    }
 }
 
 impl Board {
     pub fn outstanding_transfer_permits(&self) -> impl Iterator<Item = &v1::TransferPermit> {
-        self.view.transfer_permits.values()
+        self.view.transfer_permits.values().map(|permit| &permit.raw)
     }
     pub fn pending_changes(&self) -> impl Iterator<Item = u64> {
         self.view.pending_changes.keys().copied()
@@ -60,19 +123,14 @@ impl Decider for PermitCommand<'_> {
         self.board
     }
 
-    fn decide(board: &Board, command: &Self) -> Result<Decision<Self>, PermitError> {
+    fn decide(board: Active<Board>, command: &Self) -> Result<Decision<Self>, PermitError> {
         let state = &board.view;
         let event = match &command.action {
-            PermitAction::Acquire { input, caller } => {
-                let channel = ChannelPath::try_from(input.channel.as_option().ok_or(PermitError::Conflict)?)
-                    .map_err(|_| PermitError::Conflict)?;
-                if input.destination_board != command.board {
-                    return Err(PermitError::Conflict);
-                }
+            PermitAction::Acquire { channel, input, caller } => {
                 if let Some(stored) = state.transfer_permits.get(&input.transfer_id) {
                     return Err(
-                        if same_input(stored, input)
-                            && stored.caller.as_option() == Some(&v1::PermitCaller::from(*caller))
+                        if same_input(&stored.raw, input)
+                            && stored.raw.caller.as_option() == Some(&v1::PermitCaller::from(*caller))
                         {
                             PermitError::AlreadyHeld
                         } else {
@@ -91,15 +149,12 @@ impl Decider for PermitCommand<'_> {
                         },
                     );
                 }
-                if !board
-                    .admits_through_pending(caller, &channel)
-                    .map_err(|_| PermitError::Conflict)?
-                {
+                if !board.admits_through_pending(caller, channel) {
                     return Err(PermitError::Denied);
                 }
                 let mut permit = (*input).clone();
                 permit.caller = v1::PermitCaller::from(*caller).into();
-                permit.grant_ids = board.resolve(caller, &channel).grant_ids;
+                permit.grant_ids = board.resolve(caller, channel).grant_ids;
                 board_event(v1::TransferPermitAcquired { permit: permit.into() })
             }
             PermitAction::Release { input } => {
@@ -114,7 +169,7 @@ impl Decider for PermitCommand<'_> {
                     .transfer_permits
                     .get(&input.transfer_id)
                     .ok_or(PermitError::AlreadyReleased)?;
-                if !same_input(stored, input) {
+                if !same_input(&stored.raw, input) {
                     return Err(PermitError::Conflict);
                 }
                 board_event(v1::TransferPermitReleased {
@@ -127,13 +182,14 @@ impl Decider for PermitCommand<'_> {
                 };
                 if state.pending_changes.first_key_value().map(|(key, _)| key) != Some(change_id)
                     || pending
+                        .raw
                         .conflicting_transfers
                         .iter()
                         .any(|id| state.transfer_permits.contains_key(id))
                 {
                     return Err(PermitError::Pending);
                 }
-                let mut batch = pending.changes.clone();
+                let mut batch = pending.raw.changes.clone();
                 batch.push(board_event(v1::AuthorizationChangeCompleted { change_id: *change_id }));
                 return Ok(Decision::events(Events::from_vec(batch).ok_or(PermitError::Conflict)?));
             }

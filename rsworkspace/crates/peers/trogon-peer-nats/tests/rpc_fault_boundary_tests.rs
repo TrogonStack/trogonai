@@ -115,7 +115,6 @@ impl FaultStore {
                 let decoded = envelope
                     .decode::<proto::PeerEvent>()
                     .map_err(|error| InjectedStoreError::Fixture(Box::new(error)))?
-                    .into_decoded()
                     .ok_or(InjectedStoreError::Unavailable)?;
                 history = history
                     .evolve(&decoded)
@@ -852,7 +851,6 @@ async fn rpc_resume_rejects_a_host_replaying_a_genuine_snapshot_older_than_its_p
         .last()
         .ok_or(PeerPortError::Integrity)?
         .decode::<proto::PeerEvent>()?
-        .into_decoded()
         .ok_or(PeerPortError::Integrity)?;
     assert!(matches!(
         event.event,

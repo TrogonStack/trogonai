@@ -46,7 +46,7 @@ event log, and the workflow is what the log captures over time. One aggregate,
 one stream, one module; wherever this ADR says "stream" or "aggregate" it
 means this same unit, never two different module boundaries. There is one
 module per stream, named for that stream.
-`commands` (with its nested `state`, `snapshot`, and `domain` submodules) and
+`commands` (with its nested `state` and `domain` submodules) and
 the read-side `processor` are subdivisions inside a stream, never top-level
 buckets that imply the whole crate is a single command model.
 
@@ -55,15 +55,12 @@ A stream module contains:
 - `commands/`: the write side. One file per command decider, named after the
   command; each file holds the command struct and its `Decider` implementation.
   The decider's `Event` is the generated proto type. Its `State` uses the
-  generated state directly or the transparent wrapper described below. Neither
+  generated state directly or the checked wrapper described below. Neither
   introduces a parallel domain schema. The write-side submodules nest inside
   `commands/`:
-  - `commands/state`: the state's no-history `Default`, its `Evolve<Event>`
-    implementation, and the decide-time and evolve-time validators, operating
-    on the proto state payload. Shared replay helpers used by the read side
-    also belong here.
-  - `commands/snapshot`: the snapshot policy only, for example the snapshot
-    frequency. It does not contain the snapshot codec.
+  - `commands/state`: the state's no-history `Default`, its `Evolve<Event>` replay
+    and `Terminal` lifetime rules, and the checked restoration of the proto
+    state payload. Shared replay helpers used by the read side also belong here.
   - `commands/domain`: the aggregate's value objects used as command inputs,
     one type per file. The event and state shapes are proto, so this module
     holds value objects, not event or state definitions.
@@ -74,7 +71,8 @@ A stream module contains:
 - The aggregate's persistence and command handler: the event store, stream and
   subject configuration, and the handler that executes commands against the
   store. These belong to the aggregate and live inside its module, next to the
-  commands they serve. They are not hoisted to the crate root.
+  commands they serve. The handler selects the snapshot policy for the stream
+  when configuring command execution. Commands can share one policy.
 
 A crate that owns exactly one aggregate places that aggregate at the crate root,
 so a root-level `commands/` reads correctly (`trogon-scheduler`: the crate is the
@@ -121,11 +119,14 @@ uses the generated message directly. Its `State` may also use the generated
 message directly when its `Default` represents no history and Rust's trait
 ownership rules permit the replay implementation.
 
-A consuming crate may instead define a local, single-field
-`#[repr(transparent)]` state wrapper in `commands/state`, such as
-`CredentialState(state_v1::CredentialStateSnapshot)`, to own the domain's
-`Default` and `Evolve<Event>` implementations, which automatically satisfy
-`DeciderState<Event>`. `Default` means the state before
+A consuming crate may define a local state wrapper in `commands/state` to own the domain's
+`Default`, `Evolve<Event>`, and `Terminal` implementations. Together these
+satisfy `DeciderState<Event>`. `Terminal::terminal_reason` receives a
+read-only `TerminalCheck<Self>` from the engine and returns a compact `Copy`
+reason when no future command can change the instance. Keep payloads in
+state so that reporting the reason never requires cloning them. An open-ended
+lifetime requires an explicit `Infallible` reason type and `None`.
+`Default` means the state before
 any events. A generated protobuf default can be an empty message with
 `state: None` or an unspecified enum value, while the aggregate starts in an
 explicit `Missing` state. Its derived `Default` cannot be replaced by another
@@ -133,13 +134,19 @@ implementation. The orphan rule also prevents the consuming crate from
 implementing a foreign `Evolve` trait for a foreign generated state and event;
 the wrapper supplies a local state type while replay stays with the commands.
 
-The wrapper contains only the generated message, without additional state
-fields or a parallel hand-written enum. Its `From` implementations only wrap
-and unwrap the message, and `AsRef` borrows it, without allocation, cloning, or
-serialization. `StateSnapshot::Payload` names that generated message, and
-`SnapshotRead` and `SnapshotWrite` keep using the generated payload type. The
-wrapper does not change the snapshot type name or persisted bytes. Manual
-proto-to-domain schema conversion remains prohibited.
+The wrapper keeps the generated message private. Use a single-field
+`#[repr(transparent)]` wrapper when the payload alone supplies everything
+the command needs. A wrapper may also retain immutable values parsed from
+that payload, such as a schedule's recurrence, to avoid fallible parsing in
+`decide`. Only restoration and event application may construct those values.
+They must agree for the same history and have no independent persisted form.
+
+`TryFrom` checks the payload on restoration. Use `From` only when conversion
+is infallible. `AsRef` borrows the generated message without cloning or
+serialization. `StateSnapshot::Payload` names that message, and
+`SnapshotRead` and `SnapshotWrite` keep using the generated payload type.
+The wrapper does not change the snapshot type name or persisted bytes.
+Manual proto-to-domain schema conversion remains prohibited.
 
 The event and snapshot codecs, the `EventEncode`, `EventDecode`, `EventType`,
 `SnapshotType`, and `SnapshotPayload*` implementations, live on the generated
@@ -158,8 +165,8 @@ A domain with its own generated crate keeps its hand-written support module
 `trogonai-proto` has a codec; one that needs a codec moves to its own generated
 crate first. The consuming crate uses the generated event and state payload, with any
 state wrapper limited to the behavior described above. `trogon-scheduler` with `trogonai-scheduler-proto` is
-the reference; its `commands/snapshot.rs` is only the policy const because the codec
-lives in the generated crate.
+the reference. The host can change how often to snapshot without changing the
+codec or rebuilding the domain crate.
 
 ### Domain stays free of infrastructure
 
@@ -180,13 +187,13 @@ under that processor.
 
 - One command decider per file.
 - The decider's `Event` and persisted state payload are generated proto types.
-  `State` may use the transparent wrapper described above to own `Default` and
-  `Evolve<Event>`. Do not add parallel domain enums or hand-written schema
+  `State` may use the checked wrapper described above to own `Default`,
+  `Evolve<Event>`, and `Terminal`. Do not add parallel domain enums or hand-written schema
   conversion ([ADR#0009](./0009-protocol-buffers-wire-contracts.md)).
 - The event and snapshot codec implementations live on the proto types, in the
-  crate that owns them, and depend on `trogon-decider-codec`. The consuming crate's
-  `commands/snapshot` module holds only the snapshot policy.
-- Keep the fold (`evolve`) separate from the snapshot policy.
+  crate that owns them, and depend on `trogon-decider-codec`.
+- Configure snapshot policy at the execution boundary. Keep it out of the
+  command definition and the fold (`evolve`).
 - Name a stream for the workflow it represents, expressed as a noun (a workflow
   made noun), not for the event-sourcing mechanism. Reject `Lifecycle`,
   `Manager`, `Service`, `Info`, and similar mechanism or filler qualifiers in
@@ -215,7 +222,7 @@ under that processor.
   out of `credential/commands/` into `trogonai-gateway-proto`, so the deciders
   use the proto `CredentialEvent` and `CredentialStateSnapshot` payloads and the
   hand-written domain-enum conversion is removed. Domain-owned state
-  initialization and replay can use the transparent wrapper defined above. Done
+  initialization and replay can use the checked wrapper defined above. Done
   before the contract ships.
 
 ## References

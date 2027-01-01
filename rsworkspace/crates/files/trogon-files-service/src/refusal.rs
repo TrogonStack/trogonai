@@ -2,11 +2,10 @@
 //!
 //! A no-change refusal is how a redelivered command learns its effect is
 //! already recorded, so the host answers it as an acceptance with no events.
-//! A corrupt-state refusal is a storage fault, never the caller's mistake.
 
 use trogon_files_domain::{
-    AbandonFileImportAttemptError, ImportFileError, RecordFileFetchFailureError, RecordFileStoredError,
-    RetryFileImportError, StartFileImportAttemptError,
+    AbandonFileImportAttemptError, ForeignStorageRefError, ImportFileError, RecordFileFetchFailureError,
+    RecordFileStoredError, RetryFileImportError, StartFileImportAttemptError,
 };
 
 pub trait Refusal: std::error::Error {
@@ -14,8 +13,6 @@ pub trait Refusal: std::error::Error {
     fn code(&self) -> &'static str;
 
     fn is_no_change(&self) -> bool;
-
-    fn is_corrupt_state(&self) -> bool;
 }
 
 impl Refusal for ImportFileError {
@@ -25,10 +22,6 @@ impl Refusal for ImportFileError {
 
     fn is_no_change(&self) -> bool {
         ImportFileError::is_no_change(self)
-    }
-
-    fn is_corrupt_state(&self) -> bool {
-        matches!(self, Self::CorruptState(_))
     }
 }
 
@@ -40,9 +33,15 @@ impl Refusal for StartFileImportAttemptError {
     fn is_no_change(&self) -> bool {
         StartFileImportAttemptError::is_no_change(self)
     }
+}
 
-    fn is_corrupt_state(&self) -> bool {
-        matches!(self, Self::CorruptState(_))
+impl Refusal for ForeignStorageRefError {
+    fn code(&self) -> &'static str {
+        Self::REASON_CODE
+    }
+
+    fn is_no_change(&self) -> bool {
+        false
     }
 }
 
@@ -54,10 +53,6 @@ impl Refusal for RecordFileStoredError {
     fn is_no_change(&self) -> bool {
         RecordFileStoredError::is_no_change(self)
     }
-
-    fn is_corrupt_state(&self) -> bool {
-        matches!(self, Self::CorruptState(_))
-    }
 }
 
 impl Refusal for RecordFileFetchFailureError {
@@ -67,10 +62,6 @@ impl Refusal for RecordFileFetchFailureError {
 
     fn is_no_change(&self) -> bool {
         RecordFileFetchFailureError::is_no_change(self)
-    }
-
-    fn is_corrupt_state(&self) -> bool {
-        matches!(self, Self::CorruptState(_))
     }
 }
 
@@ -82,10 +73,6 @@ impl Refusal for AbandonFileImportAttemptError {
     fn is_no_change(&self) -> bool {
         AbandonFileImportAttemptError::is_no_change(self)
     }
-
-    fn is_corrupt_state(&self) -> bool {
-        matches!(self, Self::CorruptState(_))
-    }
 }
 
 impl Refusal for RetryFileImportError {
@@ -95,9 +82,5 @@ impl Refusal for RetryFileImportError {
 
     fn is_no_change(&self) -> bool {
         RetryFileImportError::is_no_change(self)
-    }
-
-    fn is_corrupt_state(&self) -> bool {
-        matches!(self, Self::CorruptState(_))
     }
 }

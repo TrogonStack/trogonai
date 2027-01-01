@@ -46,7 +46,9 @@ pub use ports::{
     StageClaimState, StageMaterial, StageMaterialPromotion, StageMethod, StageTarget, StageTerminalAttempt,
 };
 pub use service::{PromotionAck, StageClosureAck, StageCustodyService, StageReceipt, StagedBundleMetadata};
-pub use state::{StageDiscard, StagedCredential, StagedCredentialState, StagedLifecycle};
+pub use state::{
+    StageDiscard, StagedCredential, StagedCredentialState, StagedCredentialTerminalReason, StagedLifecycle,
+};
 pub use store::{LivePromotion, StageSnapshot, StageStore};
 pub use transport::{StageServer, StageServerError};
 pub use wire::{StageAnswer, resolve_failure};

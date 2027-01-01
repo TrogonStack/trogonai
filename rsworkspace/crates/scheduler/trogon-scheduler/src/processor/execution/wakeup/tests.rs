@@ -4,8 +4,8 @@ use std::time::{Duration as StdDuration, UNIX_EPOCH};
 
 use chrono::{DateTime, TimeZone, Utc};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, Event, EventData, EventDecode, EventDecodeOutcome, ReadFrom,
-    ReadStreamRequest, ReadStreamResponse, StreamEvent, StreamWritePrecondition,
+    AppendStreamRequest, AppendStreamResponse, Event, ReadFrom, ReadStreamRequest, ReadStreamResponse, ReplayError,
+    StreamEvent, StreamWritePrecondition,
 };
 use trogon_std::time::FixedEpochClock;
 
@@ -288,6 +288,27 @@ async fn wakeup_for_paused_schedule_without_pending_occurrence_is_duplicate_stal
     assert_eq!(store.events(&id.to_string()).len(), 1);
 }
 
+#[tokio::test]
+async fn a_wakeup_after_removal_is_obsolete_without_another_append() {
+    let (store, id) = store_with_schedule(ScheduleEventStatus::Scheduled).await;
+    CommandExecution::new(&store, &crate::RemoveSchedule::new(id.clone()))
+        .execute()
+        .await
+        .unwrap();
+    let before = store.events(&id.to_string()).len();
+    let outcome = RRuleWakeupProcessor::new(store.clone())
+        .process(&wakeup_subject(&id), &wakeup_payload(&id))
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        RRuleWakeupOutcome::Obsolete {
+            reason: RRuleWakeupObsoleteReason::Deleted,
+        }
+    );
+    assert_eq!(store.events(&id.to_string()).len(), before);
+}
+
 #[test]
 fn command_rejections_map_to_acknowledgeable_wakeup_outcomes() {
     let id = schedule_id();
@@ -295,12 +316,6 @@ fn command_rejections_map_to_acknowledgeable_wakeup_outcomes() {
         wakeup_outcome_from_rejection(RecordScheduleOccurrenceError::ScheduleNotFound { id: id.clone() }).unwrap(),
         RRuleWakeupOutcome::Obsolete {
             reason: RRuleWakeupObsoleteReason::Missing,
-        }
-    );
-    assert_eq!(
-        wakeup_outcome_from_rejection(RecordScheduleOccurrenceError::ScheduleDeleted { id: id.clone() }).unwrap(),
-        RRuleWakeupOutcome::Obsolete {
-            reason: RRuleWakeupObsoleteReason::Deleted,
         }
     );
     assert_eq!(
@@ -312,26 +327,36 @@ fn command_rejections_map_to_acknowledgeable_wakeup_outcomes() {
         .unwrap(),
         RRuleWakeupOutcome::DuplicateStale
     );
-    let rejected = wakeup_outcome_from_rejection(RecordScheduleOccurrenceError::MissingStateValue).unwrap_err();
+    let rejected = wakeup_outcome_from_rejection(RecordScheduleOccurrenceError::OccurrenceSequence {
+        source: crate::commands::domain::ScheduleOccurrenceSequenceError::Overflow,
+    })
+    .unwrap_err();
     assert!(matches!(rejected, RRuleWakeupError::CommandRejected { .. }));
     assert!(!rejected.is_transient());
 }
 
 #[test]
 fn command_storage_errors_are_classified_for_redelivery() {
-    let read =
-        command_error::<MemoryStoreError, MemoryStoreError>(CommandError::ReadStream(MemoryStoreError::Conflict));
+    let read = command_error::<MemoryStoreError, MemoryStoreError>(CommandError::Store(StoreError::ReadStream(
+        MemoryStoreError::Conflict,
+    )));
     assert!(read.is_transient());
     assert!(matches!(read, RRuleWakeupError::CommandTransient { .. }));
 
-    let append = command_error::<MemoryStoreError, MemoryStoreError>(CommandError::Append(MemoryStoreError::Conflict));
+    let append = command_error::<MemoryStoreError, MemoryStoreError>(CommandError::Store(StoreError::Append(
+        MemoryStoreError::Conflict,
+    )));
     assert!(append.is_transient());
     assert!(matches!(append, RRuleWakeupError::CommandTransient { .. }));
 
-    let permanent =
-        command_error::<MemoryStoreError, MemoryStoreError>(CommandError::Evolve(EvolveError::UnsupportedEvent));
-    assert!(!permanent.is_transient());
-    assert!(matches!(permanent, RRuleWakeupError::CommandPermanent { .. }));
+    for error in [
+        CommandError::Replay(ReplayError::Evolve(crate::EvolveError::UnsupportedEvent.into())),
+        CommandError::Decision(DecisionError::Evolve(crate::EvolveError::UnsupportedEvent.into())),
+    ] {
+        let permanent = command_error::<MemoryStoreError, MemoryStoreError>(error);
+        assert!(!permanent.is_transient());
+        assert!(matches!(permanent, RRuleWakeupError::CommandPermanent { .. }));
+    }
 }
 
 #[tokio::test]
@@ -437,13 +462,5 @@ async fn invalid_payload_is_rejected() {
 }
 
 fn v1_event(stream_event: &StreamEvent) -> trogonai_scheduler_proto::v1::ScheduleEvent {
-    match trogonai_scheduler_proto::v1::ScheduleEvent::decode(EventData::new(
-        &stream_event.event.r#type,
-        &stream_event.event.content,
-    ))
-    .unwrap()
-    {
-        EventDecodeOutcome::Decoded(event) => event,
-        EventDecodeOutcome::Skipped => panic!("expected schedule event"),
-    }
+    stream_event.decode().unwrap().expect("expected schedule event")
 }

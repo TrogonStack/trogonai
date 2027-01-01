@@ -5,7 +5,7 @@
 //! the envelope carries the operation reference that replay must verify.
 
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 use trogon_decider_runtime::EventIdentity;
 use trogonai_credential_broker_proto::custody::v1alpha1::CustodyOperationEvent;
 use trogonai_credential_broker_proto::v1alpha1::{
@@ -118,7 +118,7 @@ impl EventType for AcquisitionEvent {
 impl EventDecode for AcquisitionEvent {
     type Error = BrokerEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == AcquisitionAccepted::FULL_NAME {
             decode_as::<AcquisitionAccepted>(event.payload).map(acquisition_event::Event::from)
         } else if event.event_type == ModelAcquisitionAccepted::FULL_NAME {
@@ -140,10 +140,10 @@ impl EventDecode for AcquisitionEvent {
         } else if event.event_type == AcquisitionReplyOutcomeUnknown::FULL_NAME {
             decode_as::<AcquisitionReplyOutcomeUnknown>(event.payload).map(acquisition_event::Event::from)
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         decoded
-            .map(|event| EventDecodeOutcome::Decoded(AcquisitionEvent(ProtoAcquisitionEvent { event: Some(event) })))
+            .map(|event| Some(AcquisitionEvent(ProtoAcquisitionEvent { event: Some(event) })))
             .map_err(BrokerEventPayloadError::Decode)
     }
 }
@@ -175,16 +175,16 @@ impl EventType for CustodyOperationEventEnvelope {
 impl EventDecode for CustodyOperationEventEnvelope {
     type Error = BrokerEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != CustodyOperationEvent::FULL_NAME {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
         let decoded =
             CustodyOperationEvent::decode_from_slice(event.payload).map_err(BrokerEventPayloadError::Decode)?;
         if decoded.event.is_none() {
             return Err(BrokerEventPayloadError::MissingEvent);
         }
-        Ok(EventDecodeOutcome::Decoded(Self(decoded)))
+        Ok(Some(Self(decoded)))
     }
 }
 

@@ -5,7 +5,7 @@
 //! payload as the attachment. The stream's expected version serializes racing
 //! payloads, so exactly one is ever selected.
 use std::convert::Infallible;
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -28,8 +28,6 @@ pub enum UploadError {
     AlreadyUploaded,
     #[error("no bytes have been uploaded yet")]
     NotUploaded,
-    #[error("the upload already finished")]
-    AlreadyFinished,
     #[error("the upload selected another object")]
     OtherObject,
     #[error("invalid {0}")]
@@ -44,6 +42,11 @@ pub struct UploadTicket {
     pub uploader: Principal,
     pub proof: [u8; 32],
     pub expires_at: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentUploadTerminalReason {
+    Finished,
 }
 
 /// Where a started upload stands. Each stage carries the selected object once there is one.
@@ -70,40 +73,52 @@ pub struct UploadState {
 }
 
 impl UploadState {
-    pub fn ticket(&self) -> Option<&UploadTicket> {
-        self.upload.as_ref().map(|(ticket, _)| ticket)
-    }
-
     pub fn stage(&self) -> Option<&UploadStage> {
         self.upload.as_ref().map(|(_, stage)| stage)
+    }
+
+    pub fn into_upload(self) -> Option<(UploadTicket, UploadStage)> {
+        self.upload
     }
 }
 
 impl Evolve<v1::UploadEvent> for UploadState {
     type Error = UploadError;
 
-    fn evolve(mut self, event: &v1::UploadEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::UploadEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref().ok_or(UploadError::Invalid("upload event"))? {
             UploadEventCase::Started(started) => {
-                if self.upload.is_some() {
+                if state.upload.is_some() {
                     return Err(UploadError::AlreadyStarted);
                 }
-                self.upload = Some((ticket_from_proto(started)?, UploadStage::Pending));
+                state.upload = Some((ticket_from_proto(started)?, UploadStage::Pending));
             }
-            UploadEventCase::Selected(selected) => match &mut self.upload {
+            UploadEventCase::Selected(selected) => match &mut state.upload {
                 Some((_, stage @ UploadStage::Pending)) => *stage = UploadStage::Uploaded(selected.object_key.clone()),
                 Some(_) => return Err(UploadError::AlreadyUploaded),
                 None => return Err(UploadError::Missing),
             },
-            UploadEventCase::Finished(finished) => match &mut self.upload {
-                Some((_, stage @ UploadStage::Uploaded(_))) if stage.object_key() == Some(&finished.object_key) => {
-                    *stage = UploadStage::Finished(finished.object_key.clone());
+            UploadEventCase::Finished(finished) => match state.upload {
+                Some((ticket, UploadStage::Uploaded(key))) if key == finished.object_key => {
+                    state.upload = Some((ticket, UploadStage::Finished(key)));
                 }
                 Some(_) => return Err(UploadError::Invalid("upload finish")),
                 None => return Err(UploadError::Missing),
             },
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for UploadState {
+    type Reason = AttachmentUploadTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        match state.stage()? {
+            UploadStage::Finished(_) => Some(AttachmentUploadTerminalReason::Finished),
+            UploadStage::Pending | UploadStage::Uploaded(_) => None,
+        }
     }
 }
 
@@ -136,7 +151,7 @@ impl Decider for UploadCommand {
         &self.key
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match &command.action {
             UploadAction::Start(ticket) => {
                 if state.upload.is_some() {
@@ -151,12 +166,14 @@ impl Decider for UploadCommand {
                 }
                 Ok(Decision::event(selected(object_key)))
             }
-            UploadAction::Finish { object_key } => match state.stage().ok_or(UploadError::Missing)? {
-                UploadStage::Pending => Err(UploadError::NotUploaded),
-                UploadStage::Finished(_) => Err(UploadError::AlreadyFinished),
-                UploadStage::Uploaded(selected) if selected == object_key => Ok(Decision::event(finished(object_key))),
-                UploadStage::Uploaded(_) => Err(UploadError::OtherObject),
-            },
+            UploadAction::Finish { object_key } => {
+                let stage = state.stage().ok_or(UploadError::Missing)?;
+                let selected = stage.object_key().ok_or(UploadError::NotUploaded)?;
+                if selected != object_key {
+                    return Err(UploadError::OtherObject);
+                }
+                Ok(Decision::event(finished(object_key)))
+            }
         }
     }
 }
@@ -271,7 +288,7 @@ impl SnapshotPayloadDecode for UploadState {
         let stage = match (snapshot.object_key, snapshot.finished) {
             (None, false) => UploadStage::Pending,
             (Some(key), false) => UploadStage::Uploaded(key),
-            (Some(key), true) => UploadStage::Finished(key),
+            (Some(object_key), true) => UploadStage::Finished(object_key),
             (None, true) => return Err(UploadError::Invalid("upload snapshot").into()),
         };
         Ok(Self {

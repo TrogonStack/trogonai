@@ -321,7 +321,7 @@ impl Fixture {
         self.store
             .begin(
                 CommandId::from_str("00000000-0000-4000-8000-000000000010").expect("command id"),
-                &BeginAuthorization(command),
+                &BeginAuthorization::try_from(command).expect("valid command"),
             )
             .await
             .expect("begin");

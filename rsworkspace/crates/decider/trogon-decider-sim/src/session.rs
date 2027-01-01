@@ -15,13 +15,15 @@ pub struct SimSession<'a, T: 'static> {
 impl<T: 'static> SimSession<'_, T> {
     /// Arms the guest call budget and folds `events` into this session's decider state via the
     /// guest's `evolve` export.
-    pub fn evolve(&mut self, events: &[host::AnyEnvelope]) -> Result<Result<(), host::DomainError>, wasmtime::Error> {
+    pub fn evolve(&mut self, events: &[host::AnyEnvelope]) -> wasmtime::Result<Result<(), host::EvolveError>> {
         arm_guest_call(self.store, &self.config)?;
         host::evolve(self.bindings, self.store, self.session, events)
     }
 
-    /// Arms the guest call budget and decides `command` against this session's current state via
-    /// the guest's `decide` export.
+    /// Decides `command` and applies the emitted batch before returning it.
+    ///
+    /// After a rejection or fault, discard this session. To continue, open a fresh session
+    /// and replay the last accepted history with [`Self::evolve`].
     pub fn decide(
         &mut self,
         command: &host::CommandEnvelope,

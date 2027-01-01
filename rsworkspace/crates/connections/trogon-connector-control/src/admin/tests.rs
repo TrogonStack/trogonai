@@ -5,7 +5,7 @@ use crate::admin_requests::InMemoryAdminMutations;
 use crate::provider_apps::ProviderAppState;
 use buffa_types::google::protobuf::Timestamp;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use trogon_decider::{Decider as _, Evolve as _};
+use trogon_decider_testing::evaluate_decision;
 
 struct FixedClock;
 
@@ -18,7 +18,7 @@ impl Clock for FixedClock {
 #[derive(Default)]
 struct MemoryStore {
     releases: Mutex<HashMap<String, (ConnectorRelease, u64)>>,
-    apps: Mutex<HashMap<(String, String), (ProviderApp, u64)>>,
+    apps: Mutex<HashMap<(String, String), (ProviderAppState, u64)>>,
     release_commands: Mutex<HashMap<(String, String, String), u64>>,
     app_commands: Mutex<HashMap<(String, String, String), u64>>,
     command_count: AtomicUsize,
@@ -91,23 +91,15 @@ impl AdminMutationStore for BarrierMutations {
 }
 
 fn release_state(command: &PublishRelease) -> ConnectorRelease {
-    let state = crate::catalog::ReleaseState::default();
-    let event = match PublishRelease::decide(&state, command).expect("decide") {
-        trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
-        _ => panic!("unexpected act"),
-    };
-    let state = state.evolve(&event).expect("evolve");
+    let (state, events) = evaluate_decision(crate::catalog::ReleaseState::default(), command).expect("decide");
+    assert_eq!(events.len(), 1);
     state.present().cloned().expect("present")
 }
 
-fn app_state(command: &ReserveApp) -> ProviderApp {
-    let state = ProviderAppState::default();
-    let event = match ReserveApp::decide(&state, command).expect("decide") {
-        trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
-        _ => panic!("unexpected act"),
-    };
-    let state = state.evolve(&event).expect("evolve");
-    state.present().cloned().expect("present")
+fn app_state(command: &ReserveApp) -> ProviderAppState {
+    let (state, events) = evaluate_decision(ProviderAppState::default(), command).expect("decide");
+    assert_eq!(events.len(), 1);
+    state
 }
 
 impl AdminStore for MemoryStore {
@@ -115,9 +107,14 @@ impl AdminStore for MemoryStore {
 
     async fn publish_release(&self, command_id: CommandId, command: PublishRelease) -> Result<u64, Self::Error> {
         self.command_count.fetch_add(1, Ordering::SeqCst);
-        let parent = command.0.resource_parent.as_option().cloned().unwrap_or_default();
+        let parent = command
+            .as_ref()
+            .resource_parent
+            .as_option()
+            .cloned()
+            .unwrap_or_default();
         let id = command
-            .0
+            .as_ref()
             .release_id
             .as_option()
             .map(|id| id.value.clone())
@@ -138,9 +135,14 @@ impl AdminStore for MemoryStore {
         _expected_revision: u64,
     ) -> Result<u64, Self::Error> {
         self.command_count.fetch_add(1, Ordering::SeqCst);
-        let parent = command.0.resource_parent.as_option().cloned().unwrap_or_default();
+        let parent = command
+            .as_ref()
+            .resource_parent
+            .as_option()
+            .cloned()
+            .unwrap_or_default();
         let id = command
-            .0
+            .as_ref()
             .release_id
             .as_option()
             .map(|id| id.value.clone())
@@ -148,7 +150,7 @@ impl AdminStore for MemoryStore {
         let mut releases = self.releases.lock().expect("lock");
         let (release, revision) = releases.get_mut(&id).expect("release");
         release.standing = catalog_v1::ConnectorReleaseStanding::Deprecated.into();
-        release.deprecation = command.0.notice;
+        release.deprecation = command.as_ref().notice.clone();
         *revision += 1;
         self.release_commands
             .lock()
@@ -164,9 +166,14 @@ impl AdminStore for MemoryStore {
         _expected_revision: u64,
     ) -> Result<u64, Self::Error> {
         self.command_count.fetch_add(1, Ordering::SeqCst);
-        let parent = command.0.resource_parent.as_option().cloned().unwrap_or_default();
+        let parent = command
+            .as_ref()
+            .resource_parent
+            .as_option()
+            .cloned()
+            .unwrap_or_default();
         let id = command
-            .0
+            .as_ref()
             .release_id
             .as_option()
             .map(|id| id.value.clone())
@@ -174,7 +181,7 @@ impl AdminStore for MemoryStore {
         let mut releases = self.releases.lock().expect("lock");
         let (release, revision) = releases.get_mut(&id).expect("release");
         release.standing = catalog_v1::ConnectorReleaseStanding::Blocked.into();
-        release.block_reason = Some(command.0.reason);
+        release.block_reason = Some(command.as_ref().reason);
         *revision += 1;
         self.release_commands
             .lock()
@@ -252,9 +259,14 @@ impl AdminStore for MemoryStore {
     async fn reserve_app(&self, command_id: CommandId, command: ReserveApp) -> Result<u64, Self::Error> {
         self.command_count.fetch_add(1, Ordering::SeqCst);
         let app = app_state(&command);
-        let parent = command.0.resource_parent.as_option().cloned().unwrap_or_default();
+        let parent = command
+            .as_ref()
+            .resource_parent
+            .as_option()
+            .cloned()
+            .unwrap_or_default();
         let id = command
-            .0
+            .as_ref()
             .provider_app_id
             .as_option()
             .map(|id| id.value.clone())
@@ -267,7 +279,7 @@ impl AdminStore for MemoryStore {
             (
                 format!("{parent:?}"),
                 command
-                    .0
+                    .as_ref()
                     .provider_app_id
                     .as_option()
                     .map(|id| id.value.clone())
@@ -286,39 +298,19 @@ impl AdminStore for MemoryStore {
         _expected_revision: u64,
     ) -> Result<u64, Self::Error> {
         self.command_count.fetch_add(1, Ordering::SeqCst);
-        let (parent, id) = match &command {
-            UpdateApp::Activate(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::FailRegistration(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::RecordDiscovery(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::Disable(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::Enable(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::Degrade(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::Recover(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::RotateCredential(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::Revoke(command) => (&command.resource_parent, &command.provider_app_id),
-            UpdateApp::RecordCleanup(command) => (&command.resource_parent, &command.provider_app_id),
-        };
-        let parent = parent.as_option().cloned().unwrap_or_default();
-        let id = id.as_option().map(|id| id.value.clone()).unwrap_or_default();
+        let (parent, id) = command.target();
+        let id = id.value.clone();
         let key = (format!("{parent:?}"), id);
         let mut apps = self.apps.lock().expect("lock");
         let (app, revision) = apps.get_mut(&key).expect("app");
-        let state = ProviderAppState(trogonai_connections_proto::provider_apps::state::v1alpha1::State {
-            state: Some(
-                trogonai_connections_proto::provider_apps::state::v1alpha1::state::State::Present(Box::new(
-                    app.clone(),
-                )),
-            ),
-        });
-        let event = match UpdateApp::decide(&state, &command).expect("decide") {
-            trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
-            _ => panic!("unexpected act"),
-        };
-        let state = state.evolve(&event).expect("evolve");
-        *app = state.present().cloned().expect("present");
+        let (state, events) = evaluate_decision(app.clone(), &command).expect("decide");
+        assert_eq!(events.len(), 1);
+        *app = state;
         *revision += 1;
         let parent_key = format!("{parent:?}");
         let app_id = app
+            .present()
+            .expect("present")
             .provider_app_id
             .as_option()
             .map(|id| id.value.clone())
@@ -354,7 +346,7 @@ impl AdminStore for MemoryStore {
             .lock()
             .expect("lock")
             .get(&(format!("{parent:?}"), app_id.to_owned()))
-            .cloned())
+            .map(|(state, revision)| (state.present().cloned().expect("present"), *revision)))
     }
 
     async fn list_apps(
@@ -370,7 +362,8 @@ impl AdminStore for MemoryStore {
             .expect("lock")
             .iter()
             .filter(|((parent, _), _)| parent == &key)
-            .map(|(_, (app, revision))| resources_v1::ProviderAppResource {
+            .map(|(_, (state, revision))| (state.present().expect("present"), revision))
+            .map(|(app, revision)| resources_v1::ProviderAppResource {
                 resource: resources_v1::ProviderAppResourceName {
                     resource_parent: app.resource_parent.clone(),
                     provider_app_id: app.provider_app_id.clone(),
@@ -746,4 +739,30 @@ async fn stale_claim_without_a_persisted_command_is_uncertain_and_not_redispatch
     assert_eq!(admin.store.command_count.load(Ordering::SeqCst), 0);
     let record = requests.load(&key).await.expect("load").expect("claim");
     assert_eq!(record.claim.phase, AdminMutationPhase::OutcomeUnknown);
+}
+
+#[tokio::test]
+async fn malformed_input_does_not_claim_a_new_request_id() {
+    let admin = admin();
+    let valid = publish_request("00000000-0000-4000-8000-000000000005");
+    let mut malformed = valid.clone();
+    malformed
+        .publication
+        .as_option_mut()
+        .expect("publication")
+        .command
+        .as_option_mut()
+        .expect("command")
+        .definition_bytes
+        .clear();
+
+    assert!(matches!(
+        admin.publish_connector_release(&context(), malformed).await,
+        Err(AdminError::InvalidArgument(_))
+    ));
+    admin
+        .publish_connector_release(&context(), valid)
+        .await
+        .expect("corrected request");
+    assert_eq!(admin.store.command_count.load(Ordering::SeqCst), 1);
 }

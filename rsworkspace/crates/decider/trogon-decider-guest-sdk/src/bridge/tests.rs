@@ -36,19 +36,19 @@ impl EventType for FixtureEvent {
 impl EventDecode for FixtureEvent {
     type Error = FixtureCodecError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         match event.event_type {
             "fixture.opened" => {
                 let id = String::from_utf8(event.payload.to_vec()).map_err(|_| FixtureCodecError)?;
-                Ok(EventDecodeOutcome::Decoded(Self::Opened { id }))
+                Ok(Some(Self::Opened { id }))
             }
             "fixture.funded" => {
                 let bytes: [u8; 4] = event.payload.try_into().map_err(|_| FixtureCodecError)?;
-                Ok(EventDecodeOutcome::Decoded(Self::Funded {
+                Ok(Some(Self::Funded {
                     amount: u32::from_le_bytes(bytes),
                 }))
             }
-            _ => Ok(EventDecodeOutcome::Skipped),
+            _ => Ok(None),
         }
     }
 }
@@ -63,6 +63,11 @@ enum FixtureState {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AccountFundingTerminalReason {
+    Funded,
+}
+
 impl Evolve<FixtureEvent> for FixtureState {
     type Error = FixtureEvolveError;
 
@@ -71,6 +76,17 @@ impl Evolve<FixtureEvent> for FixtureState {
             (Self::New, FixtureEvent::Opened { .. }) => Ok(Self::Opened),
             (Self::Opened, FixtureEvent::Funded { amount }) => Ok(Self::Funded { amount: *amount }),
             _ => Err(FixtureEvolveError),
+        }
+    }
+}
+
+impl trogon_decider::Terminal for FixtureState {
+    type Reason = AccountFundingTerminalReason;
+
+    fn terminal_reason(state: trogon_decider::TerminalCheck<Self>) -> Option<Self::Reason> {
+        match state.into_state() {
+            Self::Funded { .. } => Some(AccountFundingTerminalReason::Funded),
+            _ => None,
         }
     }
 }
@@ -105,7 +121,10 @@ impl Decider for OpenAndFund {
         &self.id
     }
 
-    fn decide(_state: &FixtureState, _command: &Self) -> Result<Decision<Self>, FixtureDecideError> {
+    fn decide(
+        _state: trogon_decider::Active<FixtureState>,
+        _command: &Self,
+    ) -> Result<Decision<Self>, FixtureDecideError> {
         Decision::act()
             .execute(|state: &FixtureState, command: &Self| match state {
                 FixtureState::New => Ok(Decision::event(FixtureEvent::Opened { id: command.id.clone() })),
@@ -159,32 +178,27 @@ struct WireError {
 }
 
 impl DecideErrorView for WireError {
-    fn rejected(parts: DomainErrorParts) -> Self {
+    fn rejected(parts: CommandDiagnosticParts) -> Self {
         Self {
             kind: WireErrorKind::Rejected,
             code: parts.code,
-            message: parts.message,
-            details: parts.details,
+            message: parts.diagnostic.message,
+            details: parts.diagnostic.details,
         }
     }
 
-    fn faulted(parts: DomainErrorParts) -> Self {
-        Self {
-            kind: WireErrorKind::Faulted,
-            code: parts.code,
-            message: parts.message,
-            details: parts.details,
-        }
+    fn faulted(parts: CommandDiagnosticParts) -> Self {
+        parts.into()
     }
 }
 
-impl From<DomainErrorParts> for WireError {
-    fn from(parts: DomainErrorParts) -> Self {
+impl From<CommandDiagnosticParts> for WireError {
+    fn from(parts: CommandDiagnosticParts) -> Self {
         Self {
             kind: WireErrorKind::Faulted,
             code: parts.code,
-            message: parts.message,
-            details: parts.details,
+            message: parts.diagnostic.message,
+            details: parts.diagnostic.details,
         }
     }
 }
@@ -211,24 +225,44 @@ fn act_decision_matches_native_evaluation() {
         amount: 42,
     };
 
-    let bridge_events =
-        decide_command::<OpenAndFund, WireError, WireEvent>(&command, &state).expect("act decision should succeed");
+    let (bridge_state, bridge_events) =
+        decide_command::<OpenAndFund, WireError, WireEvent>(&command, state).expect("act decision should succeed");
 
     let (native_state, native_events) =
         evaluate_decision::<OpenAndFund>(state, &command).expect("act decision should succeed");
     let expected_events = encode_native_events(native_events);
 
     assert_eq!(bridge_events, expected_events);
+    assert_eq!(bridge_state, native_state);
     assert_eq!(native_state, FixtureState::Funded { amount: 42 });
 
-    // Folding the bridge's event batch through `evolve_one`, exactly as the host does after
-    // `decide` returns, must reach the same final state `evaluate_decision` computed natively.
     let mut folded_state = FixtureState::New;
     for event in bridge_events {
-        folded_state = evolve_one::<OpenAndFund, WireError, WireEvent>(folded_state, event)
+        folded_state = evolve_one::<OpenAndFund, WireEvent>(folded_state, event)
             .expect("bridge-encoded events must replay cleanly");
     }
     assert_eq!(folded_state, native_state);
+}
+
+#[test]
+fn an_existing_terminal_reason_stays_typed_natively_and_is_a_safe_wire_rejection() {
+    let state = FixtureState::Funded { amount: 42 };
+    let command = OpenAndFund {
+        id: "acct-1".to_string(),
+        amount: 99,
+    };
+    let error = decide_command::<OpenAndFund, WireError, WireEvent>(&command, state).unwrap_err();
+    assert_eq!(error.kind, WireErrorKind::Rejected);
+    assert_eq!(error.code, "already-terminal");
+    assert_eq!(error.message, "stream already terminal");
+    assert!(error.details.is_empty());
+    assert_eq!(
+        evaluate_decision(state, &command),
+        Err(trogon_decider::DecisionError::Terminal {
+            state,
+            reason: AccountFundingTerminalReason::Funded
+        })
+    );
 }
 
 /// A rejection raised by an `Act` chain's first step, when invoked against a state that step
@@ -245,7 +279,7 @@ fn act_rejection_matches_native_evaluation() {
     };
 
     let bridge_error =
-        decide_command::<OpenAndFund, WireError, WireEvent>(&command, &state).expect_err("first step should reject");
+        decide_command::<OpenAndFund, WireError, WireEvent>(&command, state).expect_err("first step should reject");
     assert_eq!(bridge_error.kind, WireErrorKind::Rejected);
     assert_eq!(bridge_error.code, "rejected");
     assert_eq!(bridge_error.message, "account is already open");
@@ -257,9 +291,10 @@ fn act_rejection_matches_native_evaluation() {
     let native_failure =
         evaluate_decision::<OpenAndFund>(state, &command).expect_err("first step should reject natively");
     match native_failure {
-        trogon_decider::DecisionError::Decide(error) => {
+        trogon_decider::DecisionError::Rejected(error) => {
             assert_eq!(error, FixtureDecideError::AlreadyOpen);
         }
+        trogon_decider::DecisionError::Terminal { .. } => panic!("unexpected terminal state"),
         trogon_decider::DecisionError::Evolve(_) => panic!("expected a decide rejection, not an evolve failure"),
     }
 }

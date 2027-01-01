@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use trogon_decider::Evolve;
-use trogon_decider_runtime::{CommandExecution, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
@@ -95,11 +95,8 @@ async fn appends_and_replays_acquisition_events_through_jetstream() {
     let stores = BrokerStores::open(server.jetstream().await, BrokerStoreConfig::default())
         .await
         .expect("open stores");
-    let command = AcceptAcquisition {
-        stream_id: "acquisition-stream".to_owned(),
-        acquisition_ref: acquisition_ref(),
-        acceptance: acceptance(),
-    };
+    let command = AcceptAcquisition::new("acquisition-stream".to_owned(), acquisition_ref(), acceptance())
+        .expect("valid command");
     CommandExecution::new(&stores.acquisition, &command)
         .execute()
         .await
@@ -116,7 +113,7 @@ async fn appends_and_replays_acquisition_events_through_jetstream() {
     assert_eq!(response.events.len(), 1);
     let mut state = AcquisitionState::default();
     for event in response.events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<AcquisitionEvent>().expect("decode") else {
+        let Some(event) = event.decode::<AcquisitionEvent>().expect("decode") else {
             panic!("unexpected event type");
         };
         state = state.evolve(&event).expect("evolve");
@@ -151,13 +148,14 @@ async fn appends_and_replays_custody_events_through_jetstream() {
     let stores = BrokerStores::open(server.jetstream().await, BrokerStoreConfig::default())
         .await
         .expect("open stores");
-    let command = ClaimCustodyOperation {
-        stream_id: "custody-stream".to_owned(),
-        operation: operation(),
-        correlation_id: AuditCorrelationId {
+    let command = ClaimCustodyOperation::new(
+        "custody-stream".to_owned(),
+        operation(),
+        AuditCorrelationId {
             value: "audit-1".to_owned(),
         },
-    };
+    )
+    .expect("valid command");
     CommandExecution::new(&stores.custody, &command)
         .execute()
         .await
@@ -174,8 +172,7 @@ async fn appends_and_replays_custody_events_through_jetstream() {
     assert_eq!(response.events.len(), 1);
     let mut state = CustodyOperationState::default();
     for event in response.events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<CustodyOperationEventEnvelope>().expect("decode")
-        else {
+        let Some(event) = event.decode::<CustodyOperationEventEnvelope>().expect("decode") else {
             panic!("unexpected event type");
         };
         state = state.evolve(&event).expect("evolve");

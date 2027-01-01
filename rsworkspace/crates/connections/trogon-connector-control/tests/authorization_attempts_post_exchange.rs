@@ -439,16 +439,19 @@ async fn reserve(fixture: &Fixture, connection_id: &str) -> u64 {
 async fn reserve_with_owner(fixture: &Fixture, connection_id: &str, owner: types::ConnectionOwner) -> u64 {
     fixture
         .runtime
-        .reserve_connection(&ReserveConnection(connections_v1::ReserveConnection {
-            connection_id: types::ConnectionId {
-                value: connection_id.to_owned(),
-            }
-            .into(),
-            owner: owner.into(),
-            connector_release_ref: release_ref().into(),
-            provider_app_ref: app().into(),
-            resource_parent: parent().into(),
-        }))
+        .reserve_connection(
+            &ReserveConnection::try_from(connections_v1::ReserveConnection {
+                connection_id: types::ConnectionId {
+                    value: connection_id.to_owned(),
+                }
+                .into(),
+                owner: owner.into(),
+                connector_release_ref: release_ref().into(),
+                provider_app_ref: app().into(),
+                resource_parent: parent().into(),
+            })
+            .expect("valid command"),
+        )
         .await
         .expect("reserve")
 }
@@ -464,7 +467,10 @@ async fn drive_to_exchanging_with_begin(
 ) -> u64 {
     let revision = fixture
         .attempts
-        .begin(attempt_cid(attempt_id, "begin"), &BeginAuthorization(begin))
+        .begin(
+            attempt_cid(attempt_id, "begin"),
+            &BeginAuthorization::try_from(begin).expect("valid command"),
+        )
         .await
         .expect("begin");
     let claim = attempts_v1::ClaimOAuthCallback {
@@ -483,7 +489,7 @@ async fn drive_to_exchanging_with_begin(
         .attempts
         .transition(
             attempt_cid(attempt_id, "claim"),
-            &AttemptTransition::ClaimCallback(claim),
+            &AttemptTransition::try_from(claim).expect("valid command"),
             revision,
         )
         .await
@@ -504,7 +510,7 @@ async fn drive_to_exchanging_with_begin(
         .attempts
         .transition(
             attempt_cid(attempt_id, "start"),
-            &AttemptTransition::StartExchange(start),
+            &AttemptTransition::try_from(start).expect("valid command"),
             revision,
         )
         .await
@@ -865,7 +871,7 @@ async fn duplicate_account_fails_without_activation() {
     };
     fixture
         .claims
-        .hold(cid(10), &HoldProviderAccount(hold))
+        .hold(cid(10), &HoldProviderAccount::try_from(hold).expect("valid command"))
         .await
         .expect("competing hold");
     drive_to_exchanging(&fixture, ATTEMPT_ID, None).await;
@@ -1146,7 +1152,7 @@ async fn outcome_unknown_reconciles_a_staged_bundle_or_fails_without_one() {
         .attempts
         .transition(
             attempt_cid(ATTEMPT_ID, "unknown"),
-            &AttemptTransition::RecordExchangeUnknown(record),
+            &AttemptTransition::try_from(record).expect("valid command"),
             revision,
         )
         .await
@@ -1176,7 +1182,7 @@ async fn outcome_unknown_reconciles_a_staged_bundle_or_fails_without_one() {
         .attempts
         .transition(
             attempt_cid(ATTEMPT_ID, "unknown"),
-            &AttemptTransition::RecordExchangeUnknown(record),
+            &AttemptTransition::try_from(record).expect("valid command"),
             revision,
         )
         .await
@@ -1899,7 +1905,7 @@ async fn runtime_release_reader_reads_the_published_release() {
     };
     fixture
         .runtime
-        .publish_release(&PublishRelease(command))
+        .publish_release(&PublishRelease::try_from(command).expect("valid command"))
         .await
         .expect("publish release");
     let reader = RuntimeReleaseReader::new(fixture.runtime.clone());

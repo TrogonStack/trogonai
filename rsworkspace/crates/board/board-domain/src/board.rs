@@ -26,6 +26,7 @@ mod grant_writes;
 mod snapshot_codec;
 pub mod source_admission;
 pub mod transfer_permits;
+use authorization_changes::{AuthorizationChange, PendingChange};
 pub(crate) use codec::owner_to_proto;
 use codec::*;
 pub use grant_types::{
@@ -34,7 +35,8 @@ pub use grant_types::{
 };
 pub use grant_writes::{GrantChange, GrantRemoval};
 pub use snapshot_codec::BoardSnapshotDecodeError;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use transfer_permits::HeldPermit;
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 
 pub fn valid_prefixed_ulid(value: &str, prefix: &str) -> bool {
     let Some(id) = value.strip_prefix(prefix) else {
@@ -258,7 +260,7 @@ pub struct GrantExplanation {
 }
 
 /// Constructed by the service from authenticated claims and the principal graph.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AccessContext {
     pub principal: Principal,
     pub github: Option<Box<GithubIdentity>>,
@@ -328,14 +330,39 @@ pub enum BoardAction {
     RevokeWatcher { id: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BoardCommand {
-    pub board_id: String,
-    pub action: BoardAction,
+/// A board action whose inputs have been checked independently of the stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardCommand<'a> {
+    board_id: &'a str,
+    action: &'a BoardAction,
+}
+
+impl<'a> BoardCommand<'a> {
+    pub fn new(board_id: &'a str, action: &'a BoardAction) -> Result<Self, BoardError> {
+        match action {
+            BoardAction::Create { name } if name.trim().is_empty() => return Err(BoardError::EmptyName),
+            BoardAction::Grant(grant)
+                if grant.id.trim().is_empty()
+                    || matches!(&grant.grantee, Grantee::Group(group) if group.trim().is_empty()) =>
+            {
+                return Err(BoardError::EmptyName);
+            }
+            BoardAction::SetConnectorSync(change) if !ConnectorSyncGrant::valid_key(&change.key) => {
+                return Err(BoardError::InvalidConnectorSyncKey);
+            }
+            BoardAction::RegisterWatcher(watcher) => watcher.validate()?,
+            _ => {}
+        }
+        Ok(Self { board_id, action })
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum BoardStateError {
+    #[error("invalid pending authorization change")]
+    InvalidAuthorizationChange,
+    #[error("invalid source transfer admission digest")]
+    InvalidAdmissionDigest,
     #[error("board state is missing {0}")]
     MissingField(&'static str),
     #[error("board state contains a duplicate {0}")]
@@ -358,9 +385,9 @@ pub enum BoardStateError {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct BoardView {
-    transfer_permits: BTreeMap<String, v1::TransferPermit>,
+    transfer_permits: BTreeMap<String, HeldPermit>,
     released_transfer_permits: BTreeMap<String, v1::TransferPermit>,
-    pending_changes: BTreeMap<u64, v1::AuthorizationChangePending>,
+    pending_changes: BTreeMap<u64, PendingChange>,
     last_change_id: u64,
     source_admissions: BTreeMap<String, v1::SourceTransferAdmissionRecorded>,
     name: Option<String>,
@@ -400,21 +427,10 @@ fn board_event(event: impl Into<BoardEventCase>) -> BoardEvent {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Board {
     state: OnceLock<state_v1::BoardStateSnapshot>,
     view: BoardView,
-    valid: bool,
-}
-
-impl Default for Board {
-    fn default() -> Self {
-        Self {
-            state: OnceLock::new(),
-            view: BoardView::default(),
-            valid: true,
-        }
-    }
 }
 
 impl PartialEq for Board {
@@ -426,20 +442,6 @@ impl PartialEq for Board {
 impl Eq for Board {}
 
 impl Board {
-    fn view(&self) -> Result<&BoardView, BoardStateError> {
-        if self.valid {
-            return Ok(&self.view);
-        }
-        match self.state.get() {
-            Some(state) => BoardView::try_from(state).map(|_| &self.view),
-            None => Err(BoardStateError::MissingField("state")),
-        }
-    }
-
-    pub fn validate(&self) -> Result<(), BoardStateError> {
-        self.view().map(|_| ())
-    }
-
     pub fn name(&self) -> Option<&str> {
         self.view.name.as_deref()
     }
@@ -494,16 +496,8 @@ impl Board {
             .chain(self.view.grant_bundles.values().flat_map(|grant| &grant.grantees))
     }
 
-    pub fn decide(&self, action: &BoardAction) -> Result<BoardEvent, BoardError> {
-        self.view().map_err(|_| BoardError::InvalidState)?.decide(action)
-    }
-
-    pub fn apply(&mut self, event: &BoardEvent) -> Result<(), BoardStateError> {
-        self.validate()?;
-        // Each event validates its inputs before it mutates the view.
-        self.view.apply(event)?;
-        self.state.take();
-        Ok(())
+    pub fn decide(&self, command: BoardCommand<'_>) -> Result<BoardEvent, BoardError> {
+        self.view.decide(command.action)
     }
 
     pub fn admits_to_vercel_everyone(&self, caller: &AccessContext) -> bool {
@@ -545,13 +539,36 @@ impl<'de> Deserialize<'de> for Board {
     where
         D: serde::Deserializer<'de>,
     {
-        state_v1::BoardStateSnapshot::deserialize(deserializer).map(Self::from)
+        Self::try_from(state_v1::BoardStateSnapshot::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 
 impl BoardView {
-    fn connector_sync_workload(&self, channel: &ChannelPath, key: &str) -> Option<PrincipalId> {
-        self.connector_sync.get(channel)?.get(key).cloned()
+    fn require_connector_opt_in(&self, binding: &ConnectorSourceBinding) -> Result<(), BoardError> {
+        if self
+            .connector_sync
+            .get(binding.channel())
+            .and_then(|keys| keys.get(binding.key()))
+            != Some(binding.workload_id())
+        {
+            return Err(BoardError::ConnectorSourceOptInMissing);
+        }
+        Ok(())
+    }
+
+    fn check_connector_sync(&self, change: &ConnectorSyncGrant) -> Result<(), BoardError> {
+        if !self.channels.contains(&change.channel) {
+            return Err(BoardError::ConnectorSyncChannelMissing);
+        }
+        if self
+            .connector_sync
+            .get(&change.channel)
+            .and_then(|keys| keys.get(&change.key))
+            .is_some_and(|current| current != &change.workload_id)
+        {
+            return Err(BoardError::ConnectorSyncConflict);
+        }
+        Ok(())
     }
 
     fn connector_source_channel(
@@ -610,7 +627,6 @@ impl BoardView {
     fn decide(&self, action: &BoardAction) -> Result<BoardEvent, BoardError> {
         match action {
             BoardAction::Create { .. } if self.name.is_some() => Err(BoardError::BoardExists),
-            BoardAction::Create { name } if name.trim().is_empty() => Err(BoardError::EmptyName),
             BoardAction::Create { name } => Ok(board_event(v1::Created { name: name.clone() })),
             _ if self.name.is_none() => Err(BoardError::BoardMissing),
             BoardAction::CreateChannel { path } if self.channels.contains(path) => Err(BoardError::ChannelExists),
@@ -618,12 +634,6 @@ impl BoardView {
                 path: channel_path_to_proto(path).into(),
             })),
             BoardAction::Grant(grant) if self.has_grant(&grant.id) => Err(BoardError::GrantExists),
-            BoardAction::Grant(grant)
-                if grant.id.trim().is_empty()
-                    || matches!(&grant.grantee, Grantee::Group(group) if group.trim().is_empty()) =>
-            {
-                Err(BoardError::EmptyName)
-            }
             BoardAction::Grant(grant) => Ok(board_event(v1::Granted {
                 grant: grant_to_proto(grant).into(),
             })),
@@ -631,18 +641,7 @@ impl BoardView {
                 grant_id: grant_id.clone(),
             })),
             BoardAction::SetConnectorSync(change) => {
-                if !self.channels.contains(&change.channel) {
-                    return Err(BoardError::ConnectorSyncChannelMissing);
-                }
-                if !ConnectorSyncGrant::valid_key(&change.key) {
-                    return Err(BoardError::InvalidConnectorSyncKey);
-                }
-                if self
-                    .connector_sync_workload(&change.channel, &change.key)
-                    .is_some_and(|current| current != change.workload_id)
-                {
-                    return Err(BoardError::ConnectorSyncConflict);
-                }
+                self.check_connector_sync(change)?;
                 Ok(board_event(v1::ConnectorSyncChanged {
                     change: connector_sync_grant_to_proto(change).into(),
                 }))
@@ -652,11 +651,8 @@ impl BoardView {
                 if !self.channels.contains(binding.channel()) {
                     return Err(BoardError::ConnectorSyncChannelMissing);
                 }
-                if matches!(change, ConnectorSourceChange::Bind(_))
-                    && self.connector_sync_workload(binding.channel(), binding.key())
-                        != Some(binding.workload_id().clone())
-                {
-                    return Err(BoardError::ConnectorSourceOptInMissing);
+                if matches!(change, ConnectorSourceChange::Bind(_)) {
+                    self.require_connector_opt_in(binding)?;
                 }
                 if self
                     .connector_source_channel(
@@ -673,7 +669,6 @@ impl BoardView {
                 }))
             }
             BoardAction::RegisterWatcher(watcher) => {
-                watcher.validate()?;
                 if self.watchers.contains_key(&watcher.id) {
                     return Err(WatcherError::Exists.into());
                 }
@@ -689,181 +684,6 @@ impl BoardView {
             }
             BoardAction::Revoke { .. } => Err(BoardError::GrantMissing),
         }
-    }
-
-    fn apply(&mut self, event: &BoardEvent) -> Result<(), BoardStateError> {
-        match event.event.as_ref().ok_or(BoardStateError::MissingField("event"))? {
-            BoardEventCase::Created(event) => {
-                if event.name.trim().is_empty() {
-                    return Err(BoardError::EmptyName.into());
-                }
-                self.name = Some(event.name.clone());
-            }
-            BoardEventCase::ChannelCreated(event) => {
-                self.channels.insert(
-                    event
-                        .path
-                        .as_option()
-                        .ok_or(BoardStateError::MissingField("channel_created.path"))?
-                        .try_into()?,
-                );
-            }
-            BoardEventCase::Granted(event) => {
-                let grant = Grant::try_from(
-                    event
-                        .grant
-                        .as_option()
-                        .ok_or(BoardStateError::MissingField("granted.grant"))?,
-                )?;
-                if grant.id.trim().is_empty()
-                    || matches!(&grant.grantee, Grantee::Group(group) if group.trim().is_empty())
-                {
-                    return Err(BoardError::EmptyName.into());
-                }
-                self.grants.insert(grant.id.clone(), grant);
-            }
-            BoardEventCase::GrantBundleCreated(event) => {
-                let grant = GrantBundle::try_from(
-                    event
-                        .grant
-                        .as_option()
-                        .ok_or(BoardStateError::MissingField("grant_bundle.grant"))?,
-                )?;
-                grant.validate()?;
-                self.grants.remove(&grant.id);
-                self.grant_bundles.insert(grant.id.clone(), grant);
-            }
-            BoardEventCase::GrantBundleUpdated(event) => {
-                let grant = GrantBundle::try_from(
-                    event
-                        .grant
-                        .as_option()
-                        .ok_or(BoardStateError::MissingField("grant_bundle.grant"))?,
-                )?;
-                grant.validate()?;
-                self.grants.remove(&grant.id);
-                self.grant_bundles.insert(grant.id.clone(), grant);
-            }
-            BoardEventCase::ConnectorSyncChanged(event) => {
-                let change = ConnectorSyncGrant::try_from(
-                    event
-                        .change
-                        .as_option()
-                        .ok_or(BoardStateError::MissingField("connector_sync.change"))?,
-                )?;
-                let channel = change.channel.clone();
-                let key = change.key.clone();
-                let workload_id = change.workload_id.clone();
-                if change.enabled {
-                    self.connector_sync
-                        .entry(channel.clone())
-                        .or_default()
-                        .insert(key.clone(), workload_id.clone());
-                } else if let Some(keys) = self.connector_sync.get_mut(&channel) {
-                    keys.remove(&key);
-                    if keys.is_empty() {
-                        self.connector_sync.remove(&channel);
-                    }
-                }
-                if !change.enabled
-                    && let Some(sources) = self.connector_sources.get_mut(&workload_id)
-                {
-                    sources.retain(|_, binding| binding.channel() != &channel || binding.key() != key);
-                    if sources.is_empty() {
-                        self.connector_sources.remove(&workload_id);
-                    }
-                }
-            }
-            BoardEventCase::ConnectorSourceChanged(event) => {
-                match ConnectorSourceChange::try_from(
-                    event
-                        .change
-                        .as_option()
-                        .ok_or(BoardStateError::MissingField("connector_source.change"))?,
-                )? {
-                    ConnectorSourceChange::Bind(binding) => {
-                        self.connector_sources
-                            .entry(binding.workload_id().clone())
-                            .or_default()
-                            .insert(binding.external_channel().clone(), binding);
-                    }
-                    ConnectorSourceChange::Unbind(binding) => {
-                        if let Some(sources) = self.connector_sources.get_mut(binding.workload_id()) {
-                            if sources
-                                .get(binding.external_channel())
-                                .is_some_and(|existing| existing.channel() == binding.channel())
-                            {
-                                sources.remove(binding.external_channel());
-                            }
-                            if sources.is_empty() {
-                                self.connector_sources.remove(binding.workload_id());
-                            }
-                        }
-                    }
-                }
-            }
-            BoardEventCase::WatcherRegistered(event) => {
-                let watcher = Watcher::try_from(
-                    event
-                        .watcher
-                        .as_option()
-                        .ok_or(BoardStateError::MissingField("watcher_registered.watcher"))?,
-                )?;
-                self.watchers.insert(watcher.id.clone(), watcher);
-            }
-            BoardEventCase::WatcherRevoked(event) => {
-                self.watchers.remove(&event.id);
-            }
-            BoardEventCase::SourceTransferAdmissionRecorded(event) => {
-                if self.source_admissions.contains_key(&event.transfer_id) || event.input_digest.len() != 32 {
-                    return Err(BoardError::InvalidState.into());
-                }
-                self.source_admissions.insert(event.transfer_id.clone(), *event.clone());
-            }
-            BoardEventCase::TransferPermitAcquired(event) => {
-                let permit = event
-                    .permit
-                    .as_option()
-                    .ok_or(BoardStateError::MissingField("transfer permit"))?;
-                if self.transfer_permits.contains_key(&permit.transfer_id)
-                    || self.released_transfer_permits.contains_key(&permit.transfer_id)
-                {
-                    return Err(BoardStateError::Duplicate("transfer permit"));
-                }
-                self.transfer_permits.insert(permit.transfer_id.clone(), permit.clone());
-            }
-            BoardEventCase::TransferPermitReleased(event) => {
-                let permit = self
-                    .transfer_permits
-                    .remove(&event.transfer_id)
-                    .ok_or(BoardStateError::MissingField("held transfer permit"))?;
-                self.released_transfer_permits.insert(event.transfer_id.clone(), permit);
-            }
-            BoardEventCase::AuthorizationChangePending(change) => {
-                self.enqueue_authorization_change(change)?;
-            }
-            BoardEventCase::AuthorizationChangeCompleted(change) => {
-                let pending = self
-                    .pending_changes
-                    .first_key_value()
-                    .filter(|(id, _)| **id == change.change_id)
-                    .ok_or(BoardError::InvalidState)?
-                    .1;
-                if pending
-                    .conflicting_transfers
-                    .iter()
-                    .any(|id| self.transfer_permits.contains_key(id))
-                {
-                    return Err(BoardError::InvalidState.into());
-                }
-                self.pending_changes.remove(&change.change_id);
-            }
-            BoardEventCase::Revoked(event) => {
-                self.grants.remove(&event.grant_id);
-                self.grant_bundles.remove(&event.grant_id);
-            }
-        }
-        Ok(())
     }
 
     fn admits_to_vercel_everyone(&self, caller: &AccessContext) -> bool {
@@ -1001,14 +821,15 @@ impl AsRef<Self> for Board {
     }
 }
 
-impl From<state_v1::BoardStateSnapshot> for Board {
-    fn from(state: state_v1::BoardStateSnapshot) -> Self {
-        let view = BoardView::try_from(&state);
-        Self {
+impl TryFrom<state_v1::BoardStateSnapshot> for Board {
+    type Error = BoardStateError;
+
+    fn try_from(state: state_v1::BoardStateSnapshot) -> Result<Self, Self::Error> {
+        let view = BoardView::try_from(&state)?;
+        Ok(Self {
             state: OnceLock::from(state),
-            valid: view.is_ok(),
-            view: view.unwrap_or_default(),
-        }
+            view,
+        })
     }
 }
 
@@ -1017,7 +838,6 @@ impl From<BoardView> for Board {
         Self {
             state: OnceLock::new(),
             view,
-            valid: true,
         }
     }
 }
@@ -1025,13 +845,166 @@ impl From<BoardView> for Board {
 impl Evolve<BoardEvent> for Board {
     type Error = BoardStateError;
 
-    fn evolve(mut self, event: &BoardEvent) -> Result<Self, Self::Error> {
-        self.apply(event)?;
-        Ok(self)
+    fn evolve(self, event: &BoardEvent) -> Result<Self, Self::Error> {
+        let mut next = self;
+        let view = &mut next.view;
+        match event.event.as_ref().ok_or(BoardStateError::MissingField("event"))? {
+            BoardEventCase::Created(event) => {
+                if event.name.trim().is_empty() {
+                    return Err(BoardError::EmptyName.into());
+                }
+                view.name = Some(event.name.clone());
+            }
+            BoardEventCase::ChannelCreated(event) => {
+                view.channels.insert(
+                    event
+                        .path
+                        .as_option()
+                        .ok_or(BoardStateError::MissingField("channel_created.path"))?
+                        .try_into()?,
+                );
+            }
+            change @ (BoardEventCase::Granted(_)
+            | BoardEventCase::GrantBundleCreated(_)
+            | BoardEventCase::GrantBundleUpdated(_)
+            | BoardEventCase::Revoked(_)) => AuthorizationChange::try_from(change)?.apply(view),
+            BoardEventCase::ConnectorSyncChanged(event) => {
+                let change = ConnectorSyncGrant::try_from(
+                    event
+                        .change
+                        .as_option()
+                        .ok_or(BoardStateError::MissingField("connector_sync.change"))?,
+                )?;
+                view.check_connector_sync(&change)?;
+                let ConnectorSyncGrant {
+                    channel,
+                    key,
+                    workload_id,
+                    enabled,
+                } = change;
+                if enabled {
+                    view.connector_sync.entry(channel).or_default().insert(key, workload_id);
+                } else {
+                    if let Some(keys) = view.connector_sync.get_mut(&channel) {
+                        keys.remove(&key);
+                        if keys.is_empty() {
+                            view.connector_sync.remove(&channel);
+                        }
+                    }
+                    if let Some(sources) = view.connector_sources.get_mut(&workload_id) {
+                        sources.retain(|_, binding| binding.channel() != &channel || binding.key() != key);
+                        if sources.is_empty() {
+                            view.connector_sources.remove(&workload_id);
+                        }
+                    }
+                }
+            }
+            BoardEventCase::ConnectorSourceChanged(event) => {
+                match ConnectorSourceChange::try_from(
+                    event
+                        .change
+                        .as_option()
+                        .ok_or(BoardStateError::MissingField("connector_source.change"))?,
+                )? {
+                    ConnectorSourceChange::Bind(binding) => {
+                        view.require_connector_opt_in(&binding)?;
+                        view.connector_sources
+                            .entry(binding.workload_id().clone())
+                            .or_default()
+                            .insert(binding.external_channel().clone(), binding);
+                    }
+                    ConnectorSourceChange::Unbind(binding) => {
+                        if let Some(sources) = view.connector_sources.get_mut(binding.workload_id()) {
+                            if sources
+                                .get(binding.external_channel())
+                                .is_some_and(|existing| existing.channel() == binding.channel())
+                            {
+                                sources.remove(binding.external_channel());
+                            }
+                            if sources.is_empty() {
+                                view.connector_sources.remove(binding.workload_id());
+                            }
+                        }
+                    }
+                }
+            }
+            BoardEventCase::WatcherRegistered(event) => {
+                let watcher = Watcher::try_from(
+                    event
+                        .watcher
+                        .as_option()
+                        .ok_or(BoardStateError::MissingField("watcher_registered.watcher"))?,
+                )?;
+                view.watchers.insert(watcher.id.clone(), watcher);
+            }
+            BoardEventCase::WatcherRevoked(event) => {
+                view.watchers.remove(&event.id);
+            }
+            BoardEventCase::SourceTransferAdmissionRecorded(event) => {
+                if event.input_digest.len() != 32 {
+                    return Err(BoardStateError::InvalidAdmissionDigest);
+                }
+                if view.source_admissions.contains_key(&event.transfer_id) {
+                    return Err(BoardStateError::Duplicate("source transfer admission"));
+                }
+                view.source_admissions.insert(event.transfer_id.clone(), *event.clone());
+            }
+            BoardEventCase::TransferPermitAcquired(event) => {
+                let permit = event
+                    .permit
+                    .as_option()
+                    .ok_or(BoardStateError::MissingField("transfer permit"))?;
+                if view.transfer_permits.contains_key(&permit.transfer_id)
+                    || view.released_transfer_permits.contains_key(&permit.transfer_id)
+                {
+                    return Err(BoardStateError::Duplicate("transfer permit"));
+                }
+                view.transfer_permits
+                    .insert(permit.transfer_id.clone(), permit.try_into()?);
+            }
+            BoardEventCase::TransferPermitReleased(event) => {
+                let permit = view
+                    .transfer_permits
+                    .remove(&event.transfer_id)
+                    .ok_or(BoardStateError::MissingField("held transfer permit"))?;
+                view.released_transfer_permits
+                    .insert(event.transfer_id.clone(), permit.raw);
+            }
+            BoardEventCase::AuthorizationChangePending(change) => {
+                view.enqueue_authorization_change(change)?;
+            }
+            BoardEventCase::AuthorizationChangeCompleted(change) => {
+                let pending = view
+                    .pending_changes
+                    .first_key_value()
+                    .filter(|(id, _)| **id == change.change_id)
+                    .ok_or(BoardStateError::InvalidAuthorizationChange)?
+                    .1;
+                if pending
+                    .raw
+                    .conflicting_transfers
+                    .iter()
+                    .any(|id| view.transfer_permits.contains_key(id))
+                {
+                    return Err(BoardStateError::InvalidAuthorizationChange);
+                }
+                view.pending_changes.remove(&change.change_id);
+            }
+        }
+        next.state.take();
+        Ok(next)
     }
 }
 
-impl Decider for BoardCommand {
+impl Terminal for Board {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
+    }
+}
+
+impl Decider for BoardCommand<'_> {
     type StreamId = str;
     type State = Board;
     type Event = BoardEvent;
@@ -1039,10 +1012,10 @@ impl Decider for BoardCommand {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
-        &self.board_id
+        self.board_id
     }
-    fn decide(state: &Board, command: &Self) -> Result<Decision<Self>, BoardError> {
-        state.decide(&command.action).map(Decision::event)
+    fn decide(state: Active<Board>, command: &Self) -> Result<Decision<Self>, BoardError> {
+        state.decide(*command).map(Decision::event)
     }
 }
 

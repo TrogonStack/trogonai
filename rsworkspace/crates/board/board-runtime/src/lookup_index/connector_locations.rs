@@ -106,10 +106,7 @@ impl ProjectionApply for Apply<'_> {
     async fn apply(&mut self, stored: StreamEvent) -> Result<CheckpointSequence, Self::Error> {
         // Copied history keeps its original board's claims.
         if stored.event.headers.get_str(ORIGINAL_RECORDED_AT).is_none()
-            && let Some(event) = stored
-                .decode::<ThreadEvent>()
-                .map_err(anyhow::Error::from)?
-                .into_decoded()
+            && let Some(event) = stored.decode::<ThreadEvent>().map_err(anyhow::Error::from)?
         {
             let seq = stored.stream_position.as_u64();
             for location in locations(&event) {

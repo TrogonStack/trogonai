@@ -15,7 +15,7 @@ use crate::headers::Headers;
 
 pub use stream_event::StreamEvent;
 pub use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventId, EventIdentity, EventPayloadError, EventType,
+    EventData, EventDecode, EventEncode, EventId, EventIdentity, EventPayloadError, EventType,
 };
 
 /// A stored event envelope: a decoded event's stable type name, encoded

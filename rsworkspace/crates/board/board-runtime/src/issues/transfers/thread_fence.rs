@@ -3,8 +3,8 @@ use board_domain::{
     issue_book::TransferId,
     thread::{ThreadChange, ThreadChangeCase, ThreadError, ThreadEvent, ThreadState},
 };
-use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_board_threads_proto::threads::v1::{
     TransferFenceAcquired, TransferFenceDeclined, TransferFenceReleased, transfer_fence_declined::Reason,
 };
@@ -41,7 +41,7 @@ impl Decider for Fence<'_> {
         self.thread
     }
 
-    fn decide(state: &ThreadState, cmd: &Self) -> Result<Decision<Self>, ThreadError> {
+    fn decide(state: Active<ThreadState>, cmd: &Self) -> Result<Decision<Self>, ThreadError> {
         let owner = cmd.owner.as_str();
         if let Some(prior) = state
             .declined_transfer_fences
@@ -117,8 +117,8 @@ impl Store {
                 Some(prior) => Err(refusal(prior.reason).into()),
                 None => Ok(()),
             },
-            Err(CommandError::Decide(ThreadError::NoChange)) => Ok(()),
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(ThreadError::NoChange))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

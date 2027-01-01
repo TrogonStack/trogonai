@@ -11,11 +11,11 @@ use anyhow::{Result, ensure};
 use board_domain::board::{Board, Permission};
 use board_domain::issue::{Issue, IssueStatus};
 use board_domain::project::{
-    CreateProject, Project, ProjectCommand, ProjectError, ProjectHealth, ProjectHealthUpdate, ProjectIntent,
-    ProjectLifecycle, ProjectMembership, ProjectMilestone, ProjectProgress, ProjectState,
+    CreateProject, Project, ProjectCommand, ProjectError, ProjectHealth, ProjectHealthUpdate, ProjectInput,
+    ProjectIntent, ProjectLifecycle, ProjectMembership, ProjectMilestone, ProjectProgress, ProjectState,
 };
 use std::collections::BTreeMap;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 
 pub use board_domain::project::{
     PROJECT_CALCULATION_SCOPE_VISIBLE_MEMBERS, ProjectHealth as Health, ProjectLifecycle as Lifecycle,
@@ -83,18 +83,18 @@ impl Store {
             .await
     }
 
-    async fn run_project_command(&self, command: &ProjectCommand) -> Result<Option<Project>> {
+    async fn run_project_command(&self, input: ProjectInput) -> Result<()> {
+        let command = ProjectCommand::try_from(input)?;
         let store = self.tenant_store().projects.store()?;
         let result = Box::pin(
-            CommandExecution::new(&store, command)
+            CommandExecution::new(&store, &command)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
                 .execute(),
         )
         .await;
         match result {
-            Ok(executed) => Ok(executed.state.project(&command.project_id).cloned()),
-            Err(CommandError::Decide(ProjectError::Unchanged)) => Ok(None),
-            Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Err(error.into()),
+            Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(ProjectError::Unchanged))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
@@ -228,7 +228,7 @@ impl Store {
     pub async fn list_projects(&self, callers: &impl BoardCallers, viewer: &Caller) -> Result<Vec<ProjectView>> {
         let state = self.project_state().await?;
         let mut views = Vec::new();
-        for project in state.projects.into_values() {
+        for project in state.into_projects() {
             let rights = self.project_rights(callers, viewer, &project).await?;
             if rights.can_view {
                 views.push(self.project_view_with_rights(callers, project, rights).await?);
@@ -293,16 +293,15 @@ impl Store {
             ensure!(same, ProjectError::AlreadyExists);
             return self.get_project(callers, viewer, &id).await;
         }
-        let command = ProjectCommand {
+        let input = ProjectInput {
             parent: self.parent().to_owned(),
             project_id: id.clone(),
             expected_revision: 0,
-            actor: viewer.actor(),
             can_edit: true,
             now: clock_ms()?,
             intent: ProjectIntent::Create(create),
         };
-        self.run_project_command(&command).await?;
+        self.run_project_command(input).await?;
         self.get_project(callers, viewer, &id).await
     }
 
@@ -316,11 +315,10 @@ impl Store {
     ) -> Result<ProjectView> {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
-        let command = ProjectCommand {
+        let input = ProjectInput {
             parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
-            actor: viewer.actor(),
             can_edit: true,
             now: clock_ms()?,
             intent: ProjectIntent::UpdateDetails {
@@ -331,7 +329,7 @@ impl Store {
                 target_date: update.target_date,
             },
         };
-        self.run_project_command(&command).await?;
+        self.run_project_command(input).await?;
         self.get_project(callers, viewer, project_id).await
     }
 
@@ -364,18 +362,17 @@ impl Store {
             };
             memberships.insert(membership.coordinate(), membership);
         }
-        let command = ProjectCommand {
+        let input = ProjectInput {
             parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
-            actor: viewer.actor(),
             can_edit: true,
             now,
             intent: ProjectIntent::LinkMemberships {
                 memberships: memberships.into_values().collect(),
             },
         };
-        self.run_project_command(&command).await?;
+        self.run_project_command(input).await?;
         self.get_project(callers, viewer, project_id).await
     }
 
@@ -395,11 +392,10 @@ impl Store {
         ensure!(target.parent() == project.parent, ProjectError::TenantMismatch);
         let caller = callers.caller(board_id_to_unlink).await?.ok_or(ProjectError::Missing)?;
         let issue_id = target.readable_issue_id(board_id_to_unlink, &caller, issue_id).await?;
-        let command = ProjectCommand {
+        let input = ProjectInput {
             parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
-            actor: viewer.actor(),
             can_edit: true,
             now: clock_ms()?,
             intent: ProjectIntent::UnlinkMembership {
@@ -407,7 +403,7 @@ impl Store {
                 issue_id,
             },
         };
-        self.run_project_command(&command).await?;
+        self.run_project_command(input).await?;
         self.get_project(callers, viewer, project_id).await
     }
 
@@ -429,16 +425,15 @@ impl Store {
             occurred_on: request.occurred_on,
             created_at_ms: clock_ms()?,
         };
-        let command = ProjectCommand {
+        let input = ProjectInput {
             parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
-            actor: viewer.actor(),
             can_edit: true,
             now: clock_ms()?,
             intent: ProjectIntent::PostHealthUpdate { update },
         };
-        self.run_project_command(&command).await?;
+        self.run_project_command(input).await?;
         self.get_project(callers, viewer, project_id).await
     }
 
@@ -452,16 +447,15 @@ impl Store {
     ) -> Result<ProjectView> {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
-        let command = ProjectCommand {
+        let input = ProjectInput {
             parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
-            actor: viewer.actor(),
             can_edit: true,
             now: clock_ms()?,
             intent: ProjectIntent::SetLifecycle { lifecycle },
         };
-        self.run_project_command(&command).await?;
+        self.run_project_command(input).await?;
         self.get_project(callers, viewer, project_id).await
     }
 
@@ -475,16 +469,15 @@ impl Store {
     ) -> Result<ProjectView> {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
-        let command = ProjectCommand {
+        let input = ProjectInput {
             parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
-            actor: viewer.actor(),
             can_edit: true,
             now: clock_ms()?,
             intent: ProjectIntent::SaveMilestone { milestone },
         };
-        self.run_project_command(&command).await?;
+        self.run_project_command(input).await?;
         self.get_project(callers, viewer, project_id).await
     }
 
@@ -498,18 +491,17 @@ impl Store {
     ) -> Result<ProjectView> {
         let (project, rights) = self.require_project_view(callers, viewer, project_id).await?;
         ensure!(rights.can_edit, AccessError::Denied);
-        let command = ProjectCommand {
+        let input = ProjectInput {
             parent: project.parent,
             project_id: project_id.into(),
             expected_revision,
-            actor: viewer.actor(),
             can_edit: true,
             now: clock_ms()?,
             intent: ProjectIntent::RemoveMilestone {
                 milestone_id: milestone_id.into(),
             },
         };
-        self.run_project_command(&command).await?;
+        self.run_project_command(input).await?;
         self.get_project(callers, viewer, project_id).await
     }
 }

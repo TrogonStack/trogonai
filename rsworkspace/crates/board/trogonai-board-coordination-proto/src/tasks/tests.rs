@@ -59,8 +59,6 @@ fn task_plan_events_round_trip_through_their_codec() {
     let kind = event.event_type().unwrap();
     assert_eq!(kind, "trogonai.board.tasks.v1.TaskPlanRecorded");
     let payload = EventEncode::encode(&event).unwrap();
-    let decoded = <v1::TaskPlanEvent as EventDecode>::decode(EventData::new(kind, &payload))
-        .unwrap()
-        .into_decoded();
+    let decoded = <v1::TaskPlanEvent as EventDecode>::decode(EventData::new(kind, &payload)).unwrap();
     assert_eq!(decoded, Some(event));
 }

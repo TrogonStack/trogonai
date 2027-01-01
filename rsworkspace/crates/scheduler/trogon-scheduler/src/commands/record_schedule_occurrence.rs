@@ -1,10 +1,9 @@
 use chrono::{DateTime, Utc};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, Events, FrequencySnapshot, WritePrecondition};
-use trogonai_base_proto::convert::TimestampConversionError;
-use trogonai_scheduler_proto::{state_v1, v1};
+use trogon_decider_runtime::{Active, Decider, Decision, Events, WritePrecondition};
+use trogonai_scheduler_proto::v1;
 
 use super::domain::{
-    OccurrenceCursor, Recurrence, RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence,
+    OccurrenceCursor, RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence,
     ScheduleOccurrenceSequenceError,
 };
 
@@ -20,8 +19,6 @@ pub struct RecordScheduleOccurrence {
 pub enum RecordScheduleOccurrenceError {
     #[error("schedule '{id}' does not exist")]
     ScheduleNotFound { id: ScheduleId },
-    #[error("schedule '{id}' was deleted")]
-    ScheduleDeleted { id: ScheduleId },
     #[error("schedule '{id}' already recorded occurrence at {last_recorded_at}")]
     OccurrenceAlreadyRecorded {
         id: ScheduleId,
@@ -34,37 +31,16 @@ pub enum RecordScheduleOccurrenceError {
         occurrence_at: DateTime<Utc>,
         pending_occurrence_at: Option<DateTime<Utc>>,
     },
-    #[error("schedule '{id}' is missing its recurrence definition")]
-    MissingSchedule { id: ScheduleId },
-    #[error("last recorded occurrence timestamp is invalid: {source}")]
-    LastRecordedAt {
-        #[source]
-        source: TimestampConversionError,
-    },
-    #[error("pending occurrence timestamp is invalid: {source}")]
-    PendingOccurrenceAt {
-        #[source]
-        source: TimestampConversionError,
-    },
     #[error("schedule occurrence sequence could not advance: {source}")]
     OccurrenceSequence {
         #[from]
         source: ScheduleOccurrenceSequenceError,
-    },
-    #[error("schedule catch-up window is invalid: {source}")]
-    CatchupWindow {
-        #[from]
-        source: trogonai_base_proto::convert::StdDurationConversionError,
     },
     #[error("next recurrence occurrence could not be calculated: {source}")]
     NextOccurrence {
         #[from]
         source: RecurrenceError,
     },
-    #[error("state value is missing")]
-    MissingStateValue,
-    #[error("unknown state value: {value}")]
-    UnknownStateValue { value: i32 },
 }
 
 impl RecordScheduleOccurrence {
@@ -79,7 +55,7 @@ impl RecordScheduleOccurrence {
 
 impl Decider for RecordScheduleOccurrence {
     type StreamId = ScheduleId;
-    type State = trogon_scheduler_domain::ScheduleState;
+    type State = super::OccurrenceState;
     type Event = v1::ScheduleEvent;
     type DecideError = RecordScheduleOccurrenceError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
@@ -88,108 +64,72 @@ impl Decider for RecordScheduleOccurrence {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let Some(value) = state.state.as_ref() else {
-            return Err(RecordScheduleOccurrenceError::MissingStateValue);
-        };
-        let Some(current_state) = value.as_known() else {
-            return Err(RecordScheduleOccurrenceError::UnknownStateValue { value: value.to_i32() });
-        };
-        match current_state {
-            state_v1::StateValue::STATE_VALUE_MISSING => {
-                Err(RecordScheduleOccurrenceError::ScheduleNotFound { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_DELETED => {
-                Err(RecordScheduleOccurrenceError::ScheduleDeleted { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED | state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED => {
-                if let Some(last_recorded_at) = state.last_occurrence_at.as_option() {
-                    let last_recorded_at = trogonai_base_proto::convert::datetime_from_timestamp(last_recorded_at)
-                        .map_err(|source| RecordScheduleOccurrenceError::LastRecordedAt { source })?;
-                    if last_recorded_at >= command.occurrence_at {
-                        return Err(RecordScheduleOccurrenceError::OccurrenceAlreadyRecorded {
-                            id: command.id.clone(),
-                            occurrence_at: command.occurrence_at,
-                            last_recorded_at,
-                        });
-                    }
-                }
-
-                // A matching pending occurrence proves this wakeup was armed before
-                // pause/remove races. Paused aggregates record that progress without
-                // planning another wakeup.
-                let pending_occurrence_at = match state.pending_occurrence_at.as_option() {
-                    Some(pending) => Some(
-                        trogonai_base_proto::convert::datetime_from_timestamp(pending)
-                            .map_err(|source| RecordScheduleOccurrenceError::PendingOccurrenceAt { source })?,
-                    ),
-                    None => None,
-                };
-                if pending_occurrence_at != Some(command.occurrence_at) {
-                    return Err(RecordScheduleOccurrenceError::OccurrenceNotPending {
-                        id: command.id.clone(),
-                        occurrence_at: command.occurrence_at,
-                        pending_occurrence_at,
-                    });
-                }
-
-                let occurrence_sequence =
-                    ScheduleOccurrenceSequence::next_after(state.last_occurrence_sequence.unwrap_or(0))?;
-
-                let schedule = state
-                    .schedule
-                    .as_option()
-                    .ok_or_else(|| RecordScheduleOccurrenceError::MissingSchedule { id: command.id.clone() })?;
-                let window = schedule
-                    .catchup_window
-                    .as_option()
-                    .map(trogonai_base_proto::convert::std_from_duration)
-                    .transpose()?
-                    .unwrap_or(crate::constants::DEFAULT_CATCHUP_WINDOW);
-                let expired = (command.recorded_at - command.occurrence_at)
-                    .to_std()
-                    .is_ok_and(|lateness| lateness > window);
-                let recorded = v1::ScheduleEvent {
-                    event: Some(
-                        v1::ScheduleOccurrenceRecorded {
-                            expired: expired.then_some(true),
-                            schedule_id: command.id.to_string(),
-                            occurrence_sequence: Some(occurrence_sequence.as_u64()),
-                            occurrence_at: buffa::MessageField::some(
-                                trogonai_base_proto::convert::timestamp_from_datetime(&command.occurrence_at),
-                            ),
-                            recorded_at: buffa::MessageField::some(
-                                trogonai_base_proto::convert::timestamp_from_datetime(&command.recorded_at),
-                            ),
-                        }
-                        .into(),
-                    ),
-                };
-                let recurrence = Recurrence::try_from(schedule)?;
-                let step = recurrence.plan_next(OccurrenceCursor::after(command.occurrence_at))?;
-
-                // A paused schedule never arms the next wakeup, but an exhausted
-                // recurrence is still finished: it must still complete, just without
-                // planning a follow-up occurrence.
-                if current_state == state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED
-                    && matches!(step, RecurrenceStep::Occurrence { .. })
-                {
-                    return Ok(Decision::event(recorded));
-                }
-
-                let follow_up = recurrence_event(
-                    &command.id.to_string(),
-                    step,
-                    occurrence_sequence.as_u64(),
-                    command.recorded_at,
-                )?;
-
-                Ok(Decision::events(Events::from_first(recorded, vec![follow_up])))
-            }
-            state_v1::StateValue::STATE_VALUE_UNSPECIFIED => {
-                Err(RecordScheduleOccurrenceError::UnknownStateValue { value: 0 })
-            }
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let definition = state
+            .definition()
+            .ok_or_else(|| RecordScheduleOccurrenceError::ScheduleNotFound { id: command.id.clone() })?;
+        if let Some(last_recorded_at) = state.last()
+            && last_recorded_at >= command.occurrence_at
+        {
+            return Err(RecordScheduleOccurrenceError::OccurrenceAlreadyRecorded {
+                id: command.id.clone(),
+                occurrence_at: command.occurrence_at,
+                last_recorded_at,
+            });
         }
+
+        // A matching pending occurrence proves that the wakeup was armed before a pause.
+        let pending_occurrence_at = state.pending();
+        if pending_occurrence_at != Some(command.occurrence_at) {
+            return Err(RecordScheduleOccurrenceError::OccurrenceNotPending {
+                id: command.id.clone(),
+                occurrence_at: command.occurrence_at,
+                pending_occurrence_at,
+            });
+        }
+
+        let occurrence_sequence = ScheduleOccurrenceSequence::next_after(state.last_sequence())?;
+        let window = definition
+            .catchup_window
+            .unwrap_or(crate::constants::DEFAULT_CATCHUP_WINDOW);
+        let expired = (command.recorded_at - command.occurrence_at)
+            .to_std()
+            .is_ok_and(|lateness| lateness > window);
+        let recorded = v1::ScheduleEvent {
+            event: Some(
+                v1::ScheduleOccurrenceRecorded {
+                    expired: expired.then_some(true),
+                    schedule_id: command.id.to_string(),
+                    occurrence_sequence: Some(occurrence_sequence.as_u64()),
+                    occurrence_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                        &command.occurrence_at,
+                    )),
+                    recorded_at: buffa::MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(
+                        &command.recorded_at,
+                    )),
+                }
+                .into(),
+            ),
+        };
+        let step = definition
+            .recurrence
+            .plan_next(OccurrenceCursor::after(command.occurrence_at))?;
+
+        // A paused schedule never arms the next wakeup, but an exhausted
+        // recurrence is still finished: it must still complete, just without
+        // planning a follow-up occurrence.
+        if state.paused() && matches!(step, RecurrenceStep::Occurrence { .. }) {
+            return Ok(Decision::event(recorded));
+        }
+
+        let follow_up = recurrence_event(
+            &command.id.to_string(),
+            step,
+            occurrence_sequence.as_u64(),
+            command.recorded_at,
+        )?;
+
+        Ok(Decision::events(Events::from_first(recorded, vec![follow_up])))
     }
 }
 
@@ -223,11 +163,6 @@ fn recurrence_event(
     };
 
     Ok(v1::ScheduleEvent { event: Some(event) })
-}
-
-impl CommandSnapshotPolicy for RecordScheduleOccurrence {
-    type SnapshotPolicy = FrequencySnapshot;
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::COMMAND_SNAPSHOT_POLICY;
 }
 
 #[cfg(test)]

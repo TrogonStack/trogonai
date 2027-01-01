@@ -13,7 +13,7 @@ use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
 use trogonai_connections_proto::connections::v1alpha1::{AuthorizationRecord, ConnectionLifecycle};
 use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
-use trogonai_secrets_credentials_proto::state::v1alpha1::{Credential, State, state};
+use trogonai_secrets_credentials_proto::state::v1alpha1::Credential;
 use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialConnectionSubject, CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialSubject,
     credential_subject,
@@ -226,9 +226,7 @@ fn credential_state() -> Credential {
 
 fn snapshot(credential: Credential) -> CredentialHistorySnapshot {
     CredentialHistorySnapshot {
-        state: CredentialHistoryState(State {
-            state: Some(state::State::Present(Box::new(credential))),
-        }),
+        state: CredentialHistoryState::from_query_fixture(credential),
         revision: None,
         stream_id: "credential-stream".to_owned(),
     }

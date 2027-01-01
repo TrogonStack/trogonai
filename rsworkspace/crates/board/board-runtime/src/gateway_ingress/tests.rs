@@ -69,23 +69,23 @@ fn unprivileged() -> Caller {
 
 async fn create_board(store: &crate::Store, board: &str) -> Result<()> {
     store
-        .board(&BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::Create {
+        .board(&BoardCommand::new(
+            board,
+            &BoardAction::Create {
                 name: "Operations".into(),
             },
-        })
+        )?)
         .await?;
     store
-        .board(&BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::Grant(Grant {
+        .board(&BoardCommand::new(
+            board,
+            &BoardAction::Grant(Grant {
                 id: "gateway-admin".into(),
                 pattern: ChannelPattern::Everywhere,
                 grantee: Grantee::Individual(Principal::Person("admin".to_owned().try_into().unwrap())),
                 permissions: [Permission::Read, Permission::Post, Permission::Manage].into(),
             }),
-        })
+        )?)
         .await?;
     Ok(())
 }

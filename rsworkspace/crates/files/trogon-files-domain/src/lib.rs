@@ -11,8 +11,8 @@ pub use authorization::{FileImportAuthorizer, FilesCommand, FilesPrincipals, Fil
 pub use commands::domain;
 pub use commands::{
     AbandonFileImportAttempt, AbandonFileImportAttemptError, CommandWireError, EvolveError, FileImportState,
-    ImportFile, ImportFileError, RecordFileFetchFailure, RecordFileFetchFailureError, RecordFileStored,
-    RecordFileStoredError, RetryFileImport, RetryFileImportError, StartFileImportAttempt, StartFileImportAttemptError,
-    StateInvariantError, evolve,
+    ForeignStorageRefError, ImportFile, ImportFileError, RecordFileFetchFailure, RecordFileFetchFailureError,
+    RecordFileStored, RecordFileStoredError, RetryFileImport, RetryFileImportError, StartFileImportAttempt,
+    StartFileImportAttemptError, StateInvariantError, evolve,
 };
 pub use queries::{GetFileImport, GetFileImportError};

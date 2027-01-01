@@ -119,7 +119,7 @@ fn definition() -> catalog_v1::ConnectorDefinition {
 fn publish_release() -> PublishRelease {
     let definition = definition();
     let bytes = definition.encode_to_vec();
-    PublishRelease(catalog_v1::PublishConnectorRelease {
+    PublishRelease::try_from(catalog_v1::PublishConnectorRelease {
         release_id: types::ConnectorReleaseId { value: "v1".to_owned() }.into(),
         definition: definition.into(),
         definition_digest: types::Digest {
@@ -136,6 +136,7 @@ fn publish_release() -> PublishRelease {
         }
         .into(),
     })
+    .expect("valid command")
 }
 
 fn project_parent() -> types::ProviderAppParent {
@@ -152,7 +153,7 @@ fn project_parent() -> types::ProviderAppParent {
 }
 
 fn reserve_app() -> ReserveApp {
-    ReserveApp(apps_v1::ReserveProviderApp {
+    ReserveApp::try_from(apps_v1::ReserveProviderApp {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
         }
@@ -168,10 +169,11 @@ fn reserve_app() -> ReserveApp {
         .into(),
         resource_parent: project_parent().into(),
     })
+    .expect("valid command")
 }
 
 fn activate_app() -> UpdateApp {
-    UpdateApp::Activate(apps_v1::ActivateProviderApp {
+    UpdateApp::try_from(apps_v1::ActivateProviderApp {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
         }
@@ -197,6 +199,7 @@ fn activate_app() -> UpdateApp {
         discovery: Default::default(),
         resource_parent: project_parent().into(),
     })
+    .expect("valid command")
 }
 
 #[tokio::test]
@@ -252,7 +255,7 @@ async fn runtime_persists_release_and_app_streams() {
     .expect("protected runtime");
 
     let publish = publish_release();
-    let parent = publish.0.resource_parent.as_option().expect("release parent");
+    let parent = publish.as_ref().resource_parent.as_option().expect("release parent");
     let revision = runtime.publish_release(&publish).await.expect("publish");
     assert!(revision > 0);
     let (release, loaded_revision) = runtime.load_release(parent, "v1").await.expect("load release");
@@ -285,8 +288,8 @@ async fn runtime_persists_release_and_app_streams() {
             .into(),
             connector_release_ref: types::ConnectorReleaseRef {
                 resource_parent: parent.clone().into(),
-                release_id: publish.0.release_id.clone(),
-                definition_digest: publish.0.definition_digest.clone(),
+                release_id: publish.as_ref().release_id.clone(),
+                definition_digest: publish.as_ref().definition_digest.clone(),
             }
             .into(),
         }
@@ -351,7 +354,7 @@ async fn runtime_persists_release_and_app_streams() {
         .expect("list releases");
     assert_eq!(releases.len(), 1);
 
-    let mut another = publish_release();
+    let mut another = publish_release().as_ref().clone();
     let another_parent = types::ConnectorReleaseParent {
         connector_id: types::ConnectorId {
             value: "another".into(),
@@ -364,9 +367,9 @@ async fn runtime_persists_release_and_app_streams() {
         .expect("load absent release");
     assert!(absent.present().is_none());
     assert_eq!(absent_revision, None);
-    another.0.resource_parent = another_parent.clone().into();
+    another.resource_parent = another_parent.clone().into();
     let another_revision = runtime
-        .publish_release(&another)
+        .publish_release(&PublishRelease::try_from(another).expect("other release"))
         .await
         .expect("same version in another connector");
     let (another_release, loaded_revision) = runtime
@@ -398,10 +401,10 @@ async fn runtime_persists_release_and_app_streams() {
 
     let (apps, _) = runtime.list_apps(&project_parent(), 50, None).await.expect("list apps");
     assert_eq!(apps.len(), 1);
-    let mut second_release = publish.clone();
-    second_release.0.release_id = types::ConnectorReleaseId { value: "v2".into() }.into();
+    let mut second_release = publish.as_ref().clone();
+    second_release.release_id = types::ConnectorReleaseId { value: "v2".into() }.into();
     runtime
-        .publish_release(&second_release)
+        .publish_release(&PublishRelease::try_from(second_release).expect("second release"))
         .await
         .expect("publish second release");
 
@@ -413,7 +416,7 @@ async fn runtime_persists_release_and_app_streams() {
         KvAdminRequests::new(requests),
         trogon_connector_control::PageCursorKey::new(zeroize::Zeroizing::new([0; 32])),
     ));
-    let mut reserve = reserve_app().0;
+    let mut reserve = reserve_app().as_ref().clone();
     reserve.provider_app_id = types::ProviderAppId {
         value: "app2".to_owned(),
     }
@@ -586,23 +589,26 @@ async fn runtime_persists_release_and_app_streams() {
         value: "status-fixture".into(),
     };
     let connection_revision = control_runtime
-        .reserve_connection(&ReserveConnection(connections_v1::ReserveConnection {
-            connection_id: connection_id.clone().into(),
-            owner: types::ConnectionOwner {
-                owner: Some(types::connection_owner::Owner::Project(Box::new(types::ProjectOwner {
-                    project_id: project.project_id.clone(),
-                }))),
-            }
-            .into(),
-            connector_release_ref: types::ConnectorReleaseRef {
-                release_id: publish.0.release_id.clone(),
-                definition_digest: publish.0.definition_digest.clone(),
-                resource_parent: publish.0.resource_parent.clone(),
-            }
-            .into(),
-            resource_parent: project.clone().into(),
-            ..Default::default()
-        }))
+        .reserve_connection(
+            &ReserveConnection::try_from(connections_v1::ReserveConnection {
+                connection_id: connection_id.clone().into(),
+                owner: types::ConnectionOwner {
+                    owner: Some(types::connection_owner::Owner::Project(Box::new(types::ProjectOwner {
+                        project_id: project.project_id.clone(),
+                    }))),
+                }
+                .into(),
+                connector_release_ref: types::ConnectorReleaseRef {
+                    release_id: publish.as_ref().release_id.clone(),
+                    definition_digest: publish.as_ref().definition_digest.clone(),
+                    resource_parent: publish.as_ref().resource_parent.clone(),
+                }
+                .into(),
+                resource_parent: project.clone().into(),
+                ..Default::default()
+            })
+            .expect("valid command"),
+        )
         .await
         .expect("reserve Connection");
     let request_id = control_v1::ControlRequestId {

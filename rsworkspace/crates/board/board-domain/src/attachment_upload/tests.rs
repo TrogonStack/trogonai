@@ -1,6 +1,6 @@
 use super::*;
-use trogon_decider::testing::TestCase;
 use trogon_decider_runtime::SnapshotPayloadData;
+use trogon_decider_testing::{TestCase, terminal_reason};
 
 const OBJECT: &str = "brd/direct/att/one";
 
@@ -71,7 +71,7 @@ fn an_unknown_ticket_admits_no_payload() {
 }
 
 #[test]
-fn finishing_publishes_only_the_selected_object_once() {
+fn finishing_requires_the_selected_object() {
     TestCase::<UploadCommand>::new()
         .given([started(&ticket())])
         .when(finish(OBJECT))
@@ -84,10 +84,22 @@ fn finishing_publishes_only_the_selected_object_once() {
         .given([started(&ticket()), selected(OBJECT)])
         .when(finish("brd/direct/att/two"))
         .then_error(UploadError::OtherObject);
-    TestCase::<UploadCommand>::new()
-        .given([started(&ticket()), selected(OBJECT), finished(OBJECT)])
-        .when(finish(OBJECT))
-        .then_error(UploadError::AlreadyFinished);
+}
+
+#[test]
+fn every_command_after_finish_is_terminal() {
+    let other = "brd/direct/att/two";
+    for next in [
+        command(UploadAction::Start(ticket())),
+        select(other),
+        finish(OBJECT),
+        finish(other),
+    ] {
+        TestCase::<UploadCommand>::new()
+            .given([started(&ticket()), selected(OBJECT), finished(OBJECT)])
+            .when(next)
+            .then_terminal(AttachmentUploadTerminalReason::Finished);
+    }
 }
 
 #[test]
@@ -108,5 +120,9 @@ fn every_stage_survives_a_snapshot() {
         let encoded = SnapshotPayloadEncode::encode(&state).unwrap();
         let decoded = <UploadState as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
         assert_eq!(decoded, state);
+        assert_eq!(
+            terminal_reason(&decoded),
+            (applied == history.len()).then_some(AttachmentUploadTerminalReason::Finished)
+        );
     }
 }

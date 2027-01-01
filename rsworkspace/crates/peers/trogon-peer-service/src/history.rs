@@ -53,7 +53,6 @@ pub(crate) fn validate<ReadError>(read: &ReadStreamResponse) -> Result<PeerHisto
         let decoded = event
             .decode::<PeerEvent>()
             .map_err(HistoryError::Decode)?
-            .into_decoded()
             .ok_or(HistoryError::UnknownEvent)?;
         result = result.evolve(&decoded).map_err(HistoryError::Evolve)?;
     }

@@ -355,7 +355,7 @@ where
                 self.as_jetstream(),
                 subject_state.subject,
                 expected_last_subject_sequence,
-                &events,
+                events,
             )
             .await;
             metrics()

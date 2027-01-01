@@ -1,5 +1,5 @@
 use buffa::Message as _;
-use trogon_decider_codec::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
+use trogon_decider_codec::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 
 use super::{PeerEventCase, v1alpha1};
 use trogon_decider_codec::protobuf::{decode_event_case, event_type};
@@ -20,11 +20,8 @@ impl EventEncode for v1alpha1::PeerEvent {
 impl EventDecode for v1alpha1::PeerEvent {
     type Error = PeerEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        match decode_peer_event_case(event)? {
-            Some(event) => Ok(EventDecodeOutcome::Decoded(v1alpha1::PeerEvent { event: Some(event) })),
-            None => Ok(EventDecodeOutcome::Skipped),
-        }
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(decode_peer_event_case(event)?.map(|event| Self { event: Some(event) }))
     }
 }
 

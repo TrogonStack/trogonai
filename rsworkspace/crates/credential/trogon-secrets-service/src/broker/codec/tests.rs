@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, CredentialOperationId, ProjectResourceParent,
@@ -37,7 +37,7 @@ fn acquisition_event_round_trips() {
     let encoded = event.encode().expect("encode");
     let event_type = event.event_type().expect("type");
     let decoded = AcquisitionEvent::decode(EventData::new(event_type, &encoded)).expect("decode");
-    assert_eq!(decoded, EventDecodeOutcome::Decoded(event));
+    assert_eq!(decoded, Some(event));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn custody_event_round_trips_the_whole_envelope() {
     let encoded = event.encode().expect("encode");
     let event_type = event.event_type().expect("type");
     let decoded = CustodyOperationEventEnvelope::decode(EventData::new(event_type, &encoded)).expect("decode");
-    let EventDecodeOutcome::Decoded(decoded) = decoded else {
+    let Some(decoded) = decoded else {
         panic!("expected decoded");
     };
     assert_eq!(decoded.as_proto().operation.as_option(), Some(&operation));
@@ -69,9 +69,9 @@ fn custody_event_round_trips_the_whole_envelope() {
 #[test]
 fn unknown_event_types_are_skipped() {
     let decoded = AcquisitionEvent::decode(EventData::new("example.unknown", &[])).expect("decode");
-    assert_eq!(decoded, EventDecodeOutcome::Skipped);
+    assert_eq!(decoded, None);
     let decoded = CustodyOperationEventEnvelope::decode(EventData::new("example.unknown", &[])).expect("decode");
-    assert_eq!(decoded, EventDecodeOutcome::Skipped);
+    assert_eq!(decoded, None);
 }
 
 #[test]

@@ -12,7 +12,7 @@ use crate::{
     scoped_peer_store::ScopedPeerStore,
 };
 use buffa::MessageField;
-use trogon_decider_runtime::{CommandAuthorizer, CommandError, StreamAppend, StreamRead};
+use trogon_decider_runtime::{CommandAuthorizer, CommandError, DecisionError, StreamAppend, StreamRead};
 use trogon_peer::{BatchId, IdempotencyKey, MessageError, MessageId, PeerId, SendMessage, TrustedPeerOwner};
 use trogon_peer_context::PeerContext;
 use trogonai_base_proto::convert::timestamp_from_datetime;
@@ -53,9 +53,9 @@ where
             let batch_id = BatchId::new("b".repeat(MAX_BATCH_ID_BYTES))?;
             let admission_time = self.clock.now();
             if admission_time.timestamp_subsec_nanos() >= 1_000_000_000 {
-                return Err(PeerApplicationError::Evidence(trogon_peer::MessageError::InvalidState(
-                    trogon_peer::EvolveError::TimestampRange { field: "accepted_at" },
-                )));
+                return Err(PeerApplicationError::Evidence(
+                    trogon_peer::MessageError::TimestampRange { field: "accepted_at" },
+                ));
             }
             let mut admission_at = timestamp_from_datetime(&admission_time);
             admission_at.nanos = MAX_TIMESTAMP_NANOS;
@@ -87,7 +87,7 @@ where
         let authorized_at = self.live(owner, &reference, &sender)?;
         let message = match self
             .execute_message_with_builder(owner, authorized_at, |accepted_at| {
-                SendMessage::new(
+                Ok(SendMessage::new(
                     owner.clone(),
                     reference.clone(),
                     key.clone(),
@@ -97,7 +97,7 @@ where
                     binding.content().clone(),
                     reply.clone(),
                     accepted_at,
-                )
+                ))
             })
             .await
         {
@@ -108,9 +108,9 @@ where
                 .and_then(|e| e.message.as_option())
                 .cloned()
                 .ok_or(PeerApplicationError::Scope)?,
-            Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadyAccepted(entry)))) => {
-                entry.message.as_option().cloned().ok_or(PeerApplicationError::Scope)?
-            }
+            Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
+                MessageError::AlreadyAccepted(entry),
+            )))) => entry.message.as_option().cloned().ok_or(PeerApplicationError::Scope)?,
             Err(error) => return Err(error),
         };
         Ok(proto::SendResponse {
@@ -169,11 +169,11 @@ where
         if !(-62_135_596_800..=253_402_300_799).contains(&observed_at.timestamp())
             || observed_at.timestamp_subsec_nanos() >= 1_000_000_000
         {
-            return Err(PeerApplicationError::Evidence(trogon_peer::MessageError::InvalidState(
-                trogon_peer::EvolveError::TimestampRange {
+            return Err(PeerApplicationError::Evidence(
+                trogon_peer::MessageError::TimestampRange {
                     field: "status.observed_at",
                 },
-            )));
+            ));
         }
         Ok(proto::StatusResponse {
             message: MessageField::some(evidence.metadata().clone()),

@@ -1095,7 +1095,7 @@ async fn relay_journal_config_fences_history_with_the_independent_epoch() {
 
     let key = RelayInvocationKey::new(TENANT, "session-project", "grant-1", "invocation-1").unwrap();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7).unwrap())
         .await
         .unwrap();
     assert_eq!(journal.load(&key).await.unwrap().restore_epoch(), 1);

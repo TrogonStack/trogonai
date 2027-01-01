@@ -5,19 +5,19 @@ use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
     task::{TaskCommand, TaskError, VercelTaskCommand},
     task_graph::{GraphError, TaskGraph, TaskGraphCommand},
-    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
+    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, ThreadWrite},
 };
 use std::collections::BTreeSet;
 use trogon_decider::{EventData, EventDecode, Events, Evolve};
 use trogon_decider_nats::{TROGON_EVENT_TYPE, subject_current_position};
-use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult, Headers, StreamPosition};
+use trogon_decider_runtime::{CommandSuccess, ConflictRetryLimit, Headers, StreamPosition};
 use trogonai_board_coordination_proto::tasks::v1::{self, __buffa::oneof::task_graph_event::Event};
 
 fn graph_error(error: &anyhow::Error) -> Option<&GraphError> {
     error.chain().find_map(|cause| cause.downcast_ref::<GraphError>())
 }
 
-type ThreadResult = ExecutionResult<ThreadState, ThreadEvent>;
+type ThreadResult = CommandSuccess<ThreadState, ThreadEvent>;
 
 impl TaskQueue<'_> {
     async fn record_graph(&self, board: &str, event: impl Into<Event>) -> Result<()> {
@@ -83,7 +83,9 @@ impl TaskQueue<'_> {
         if result.is_none() {
             let seen = self.store.observe_thread(board, &p.task).await?;
             if seen.position == expected {
-                match seen.state.decide(&intent.command) {
+                match ThreadWrite::new(&intent.command, self.store.live_run_details)
+                    .and_then(|write| seen.state.decide(&write))
+                {
                     Ok(events) if !events.is_empty() => {
                         match self.store.append_thread(board, &intent.command, expected).await {
                             Ok(value) => result = Some(value),
@@ -192,7 +194,8 @@ impl TaskQueue<'_> {
                 }
                 _ => anyhow::bail!("expected dependency graph command"),
             };
-            ensure!(!seen.state.decide(&command)?.is_empty(), ThreadError::NoChange);
+            let write = ThreadWrite::new(&command, self.store.live_run_details)?;
+            ensure!(!seen.state.decide(&write)?.is_empty(), ThreadError::NoChange);
             self.check_needs_rows(board, &command.thread_id, &needs, vercel).await?;
             if !edit {
                 return self.store.append_thread(board, &command, seen.position).await;
@@ -267,11 +270,7 @@ impl TaskQueue<'_> {
 mod tests;
 
 impl TaskQueue<'_> {
-    async fn recovered_graph_result(
-        &self,
-        board: &str,
-        intent: &GraphIntent,
-    ) -> Result<Option<ExecutionResult<ThreadState, ThreadEvent>>> {
+    async fn recovered_graph_result(&self, board: &str, intent: &GraphIntent) -> Result<Option<ThreadResult>> {
         let subject = self.subject(board, &intent.command.thread_id).await?;
         let Some(last) = subject_current_position(self.store.stream(), &subject).await? else {
             return Ok(None);
@@ -310,11 +309,10 @@ impl TaskQueue<'_> {
                     .context("exhausted transfer fence sequence")?;
                 continue;
             }
-            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
-                .into_decoded()
-                .context("unknown graph event")?;
-            state = state.evolve(&event)?;
-            if raw.sequence > expected {
+            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?.context("unknown graph event")?;
+            if raw.sequence <= expected {
+                state = state.evolve(&event)?;
+            } else {
                 let found = event.actor == intent.command.actor
                     && event.receipt().is_some_and(|r| {
                         Some(&r.key) == intent.command.idempotency_key.as_ref()
@@ -322,11 +320,11 @@ impl TaskQueue<'_> {
                     });
                 batch.push(event);
                 if found {
-                    return Ok(Some(ExecutionResult {
-                        stream_position: StreamPosition::try_new(raw.sequence)?,
-                        events: Events::from_vec(batch).context("missing graph command events")?,
+                    return Ok(Some(CommandSuccess::recover(
                         state,
-                    }));
+                        Events::from_vec(batch).context("missing graph command events")?,
+                        StreamPosition::try_new(raw.sequence)?,
+                    )?));
                 }
                 if batch.last().is_some_and(|e| e.receipt().is_some()) {
                     return Ok(None);

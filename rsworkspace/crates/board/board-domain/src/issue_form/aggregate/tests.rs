@@ -1,7 +1,7 @@
 use super::*;
 use crate::issue_form::{FormElement, FormQuestion, Input};
 use std::collections::BTreeSet;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 fn channel(path: &str) -> ChannelPath {
     path.to_owned().try_into().unwrap()
@@ -43,10 +43,7 @@ fn deleted(revision: u64) -> v1::IssueFormEvent {
 }
 
 fn save(expected: u64, name: &str) -> SaveIssueForm {
-    SaveIssueForm {
-        expected,
-        form: form(0, name),
-    }
+    SaveIssueForm::new(expected, form(0, name)).unwrap()
 }
 
 fn delete(expected: u64) -> DeleteIssueForm {
@@ -89,8 +86,9 @@ fn save_rejects_a_stale_revision() {
 
 #[test]
 fn save_keeps_the_channel_immutable() {
-    let mut command = save(1, "Bug");
-    command.form.channel = channel("eng");
+    let mut input = form(0, "Bug");
+    input.channel = channel("eng");
+    let command = SaveIssueForm::new(1, input).unwrap();
     TestCase::<SaveIssueForm>::new()
         .given([saved(1, "Bug")])
         .when(command)
@@ -99,8 +97,9 @@ fn save_keeps_the_channel_immutable() {
 
 #[test]
 fn save_keeps_the_channel_bound_after_delete() {
-    let mut command = save(2, "Bug");
-    command.form.channel = channel("eng");
+    let mut input = form(0, "Bug");
+    input.channel = channel("eng");
+    let command = SaveIssueForm::new(2, input).unwrap();
     TestCase::<SaveIssueForm>::new()
         .given([saved(1, "Bug"), deleted(2)])
         .when(command)
@@ -117,12 +116,9 @@ fn save_recreates_a_deleted_form_at_the_next_revision() {
 
 #[test]
 fn save_rejects_an_invalid_form() {
-    let mut command = save(0, "Bug");
-    command.form.name = " ".into();
-    TestCase::<SaveIssueForm>::new()
-        .given_no_history()
-        .when(command.clone())
-        .then_error(command.form.validate().unwrap_err());
+    let invalid = form(0, " ");
+    let error = invalid.validate().unwrap_err();
+    assert_eq!(SaveIssueForm::new(0, invalid).unwrap_err(), error);
 }
 
 #[test]

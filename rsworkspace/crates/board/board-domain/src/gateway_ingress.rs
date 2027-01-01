@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -305,9 +305,20 @@ pub fn valid_poison_stream_id(value: &str) -> bool {
     valid_stream_id(value, GATEWAY_POISON_STREAM_PREFIX)
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum GatewaySnapshotDecodeError {
+    #[error(transparent)]
+    Binding(#[from] GatewayBindingStateSnapshotPayloadError),
+    #[error(transparent)]
+    Ingress(#[from] GatewayIngressStateSnapshotPayloadError),
+    #[error(transparent)]
+    Domain(#[from] GatewayIngressError),
+}
+
 /// Rebuildable state of one provider location's binding.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct GatewayBindingState(pub state_v1::GatewayBindingStateSnapshot);
+#[repr(transparent)]
+pub struct GatewayBindingState(state_v1::GatewayBindingStateSnapshot);
 
 impl GatewayBindingState {
     pub fn binding(&self) -> Result<Option<GatewayBinding>, GatewayIngressError> {
@@ -329,33 +340,32 @@ impl GatewayBindingState {
         GatewayBinding::new(integration, location, self.0.board_id.clone()).map(Some)
     }
 
-    pub fn matches(
-        &self,
-        integration: &GatewayIntegration,
-        location: &ProviderLocation,
-    ) -> Result<bool, GatewayIngressError> {
-        if self.0.integration.as_option().is_none() && self.0.location.as_option().is_none() {
-            return Ok(true);
-        }
-        let stored_integration: GatewayIntegration = self
-            .0
-            .integration
-            .as_option()
-            .ok_or(GatewayIngressError::InvalidEvent)?
-            .try_into()?;
-        let stored_location: ProviderLocation = self
-            .0
-            .location
-            .as_option()
-            .ok_or(GatewayIngressError::InvalidEvent)?
-            .try_into()?;
-        Ok(&stored_integration == integration && &stored_location == location)
+    pub fn matches(&self, integration: &GatewayIntegration, location: &ProviderLocation) -> bool {
+        self.matches_location(&integration.into(), &location.into())
+    }
+
+    fn matches_location(&self, integration: &v1::ProviderIntegration, location: &v1::ProviderLocation) -> bool {
+        !self.0.integration.is_set()
+            || (self.0.integration.as_option() == Some(integration) && self.0.location.as_option() == Some(location))
     }
 }
 
-impl From<state_v1::GatewayBindingStateSnapshot> for GatewayBindingState {
-    fn from(value: state_v1::GatewayBindingStateSnapshot) -> Self {
-        Self(value)
+impl TryFrom<state_v1::GatewayBindingStateSnapshot> for GatewayBindingState {
+    type Error = GatewayIngressError;
+
+    fn try_from(value: state_v1::GatewayBindingStateSnapshot) -> Result<Self, Self::Error> {
+        match (value.integration.as_option(), value.location.as_option()) {
+            (None, None) if value.board_id.is_empty() => {}
+            (Some(integration), Some(location)) => {
+                GatewayIntegration::try_from(integration)?;
+                ProviderLocation::try_from(location)?;
+                if !value.board_id.is_empty() && value.board_id.trim().is_empty() {
+                    return Err(GatewayIngressError::InvalidBoard);
+                }
+            }
+            _ => return Err(GatewayIngressError::InvalidEvent),
+        }
+        Ok(Self(value))
     }
 }
 
@@ -384,10 +394,12 @@ impl SnapshotPayloadEncode for GatewayBindingState {
 }
 
 impl SnapshotPayloadDecode for GatewayBindingState {
-    type Error = GatewayBindingStateSnapshotPayloadError;
+    type Error = GatewaySnapshotDecodeError;
 
     fn decode(data: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        <state_v1::GatewayBindingStateSnapshot as SnapshotPayloadDecode>::decode(data).map(Self)
+        Ok(Self::try_from(
+            <state_v1::GatewayBindingStateSnapshot as SnapshotPayloadDecode>::decode(data)?,
+        )?)
     }
 }
 
@@ -402,10 +414,11 @@ impl SnapshotType for GatewayBindingState {
 impl Evolve<GatewayBindingEvent> for GatewayBindingState {
     type Error = GatewayIngressError;
 
-    fn evolve(mut self, event: &GatewayBindingEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &GatewayBindingEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
             Some(GatewayBindingEventCase::LocationBound(bound)) => {
-                if !self.0.board_id.is_empty() {
+                if !state.0.board_id.is_empty() {
                     return Err(GatewayIngressError::AlreadyBound);
                 }
                 if bound.board_id.trim().is_empty() {
@@ -413,20 +426,20 @@ impl Evolve<GatewayBindingEvent> for GatewayBindingState {
                 }
                 let integration = bound.integration.as_option().ok_or(GatewayIngressError::InvalidEvent)?;
                 let location = bound.location.as_option().ok_or(GatewayIngressError::InvalidEvent)?;
-                GatewayIntegration::try_from(integration)?;
-                ProviderLocation::try_from(location)?;
-                self.0 = state_v1::GatewayBindingStateSnapshot {
+                if !state.matches_location(integration, location) {
+                    return Err(GatewayIngressError::StreamMismatch);
+                }
+                Self::try_from(state_v1::GatewayBindingStateSnapshot {
                     integration: bound.integration.clone(),
                     location: bound.location.clone(),
                     board_id: bound.board_id.clone(),
-                };
-                Ok(self)
+                })
             }
             Some(GatewayBindingEventCase::LocationUnbound(unbound)) => {
-                if self.0.board_id.is_empty() {
+                if state.0.board_id.is_empty() {
                     return Err(GatewayIngressError::NotBound);
                 }
-                if unbound.board_id != self.0.board_id {
+                if unbound.board_id != state.0.board_id {
                     return Err(GatewayIngressError::WrongBoard);
                 }
                 let integration = unbound
@@ -434,35 +447,51 @@ impl Evolve<GatewayBindingEvent> for GatewayBindingState {
                     .as_option()
                     .ok_or(GatewayIngressError::InvalidEvent)?;
                 let location = unbound.location.as_option().ok_or(GatewayIngressError::InvalidEvent)?;
-                if !self.matches(&integration.try_into()?, &location.try_into()?)? {
+                if !state.matches_location(integration, location) {
                     return Err(GatewayIngressError::StreamMismatch);
                 }
-                self.0.board_id.clear();
-                Ok(self)
+                state.0.board_id.clear();
+                Ok(state)
             }
             None => Err(GatewayIngressError::InvalidEvent),
         }
     }
 }
 
+impl Terminal for GatewayBindingState {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
+    }
+}
+
 /// Binds one provider location to a Board.
 #[derive(Clone, Debug)]
 pub struct BindGatewayLocation {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub location: ProviderLocation,
-    pub board_id: String,
+    stream_id: String,
+    integration: GatewayIntegration,
+    location: ProviderLocation,
+    board_id: String,
 }
 
 impl BindGatewayLocation {
-    pub fn new(integration: GatewayIntegration, location: ProviderLocation, board_id: impl Into<String>) -> Self {
+    pub fn new(
+        integration: GatewayIntegration,
+        location: ProviderLocation,
+        board_id: impl Into<String>,
+    ) -> Result<Self, GatewayIngressError> {
+        let board_id = board_id.into();
+        if board_id.trim().is_empty() {
+            return Err(GatewayIngressError::InvalidBoard);
+        }
         let stream_id = gateway_binding_stream_id(&integration, &location);
-        Self {
+        Ok(Self {
             stream_id,
             integration,
             location,
-            board_id: board_id.into(),
-        }
+            board_id,
+        })
     }
 }
 
@@ -477,14 +506,10 @@ impl Decider for BindGatewayLocation {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.board_id.trim().is_empty() {
-            return Err(GatewayIngressError::InvalidBoard);
-        }
-        if command.stream_id != gateway_binding_stream_id(&command.integration, &command.location) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
-        if !state.matches(&command.integration, &command.location)? {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let integration = v1::ProviderIntegration::from(&command.integration);
+        let location = v1::ProviderLocation::from(&command.location);
+        if !state.matches_location(&integration, &location) {
             return Err(GatewayIngressError::StreamMismatch);
         }
         if !state.0.board_id.is_empty() {
@@ -493,8 +518,8 @@ impl Decider for BindGatewayLocation {
         Ok(Decision::event(GatewayBindingEvent {
             event: Some(GatewayBindingEventCase::LocationBound(Box::new(
                 v1::GatewayLocationBound {
-                    integration: v1::ProviderIntegration::from(&command.integration).into(),
-                    location: v1::ProviderLocation::from(&command.location).into(),
+                    integration: integration.into(),
+                    location: location.into(),
                     board_id: command.board_id.clone(),
                 },
             ))),
@@ -505,21 +530,29 @@ impl Decider for BindGatewayLocation {
 /// Removes a provider location's Board binding.
 #[derive(Clone, Debug)]
 pub struct UnbindGatewayLocation {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub location: ProviderLocation,
-    pub board_id: String,
+    stream_id: String,
+    integration: GatewayIntegration,
+    location: ProviderLocation,
+    board_id: String,
 }
 
 impl UnbindGatewayLocation {
-    pub fn new(integration: GatewayIntegration, location: ProviderLocation, board_id: impl Into<String>) -> Self {
+    pub fn new(
+        integration: GatewayIntegration,
+        location: ProviderLocation,
+        board_id: impl Into<String>,
+    ) -> Result<Self, GatewayIngressError> {
+        let board_id = board_id.into();
+        if board_id.trim().is_empty() {
+            return Err(GatewayIngressError::InvalidBoard);
+        }
         let stream_id = gateway_binding_stream_id(&integration, &location);
-        Self {
+        Ok(Self {
             stream_id,
             integration,
             location,
-            board_id: board_id.into(),
-        }
+            board_id,
+        })
     }
 }
 
@@ -534,24 +567,23 @@ impl Decider for UnbindGatewayLocation {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.stream_id != gateway_binding_stream_id(&command.integration, &command.location) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.0.board_id.is_empty() {
             return Err(GatewayIngressError::NotBound);
         }
         if command.board_id != state.0.board_id {
             return Err(GatewayIngressError::WrongBoard);
         }
-        if !state.matches(&command.integration, &command.location)? {
+        let integration = v1::ProviderIntegration::from(&command.integration);
+        let location = v1::ProviderLocation::from(&command.location);
+        if !state.matches_location(&integration, &location) {
             return Err(GatewayIngressError::StreamMismatch);
         }
         Ok(Decision::event(GatewayBindingEvent {
             event: Some(GatewayBindingEventCase::LocationUnbound(Box::new(
                 v1::GatewayLocationUnbound {
-                    integration: v1::ProviderIntegration::from(&command.integration).into(),
-                    location: v1::ProviderLocation::from(&command.location).into(),
+                    integration: integration.into(),
+                    location: location.into(),
                     board_id: command.board_id.clone(),
                 },
             ))),
@@ -561,7 +593,8 @@ impl Decider for UnbindGatewayLocation {
 
 /// Rebuildable state of one integration's poison records.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct GatewayIngressState(pub state_v1::GatewayIngressStateSnapshot);
+#[repr(transparent)]
+pub struct GatewayIngressState(state_v1::GatewayIngressStateSnapshot);
 
 impl GatewayIngressState {
     pub fn records(&self) -> &[state_v1::GatewayPoisonRecord] {
@@ -644,11 +677,10 @@ impl GatewayIngressState {
     }
 
     fn check_integration(&self, integration: &GatewayIntegration) -> Result<(), GatewayIngressError> {
-        if let Some(existing) = self.0.integration.as_option() {
-            let existing = GatewayIntegration::try_from(existing)?;
-            if &existing != integration {
-                return Err(GatewayIngressError::StreamMismatch);
-            }
+        if let Some(existing) = self.0.integration.as_option()
+            && (existing.source != integration.source() || existing.integration_id != integration.integration_id())
+        {
+            return Err(GatewayIngressError::StreamMismatch);
         }
         Ok(())
     }
@@ -670,9 +702,28 @@ pub fn poison_record_replayable(record: &state_v1::GatewayPoisonRecord) -> bool 
     record.payload_retained || record.stream_sequence != 0
 }
 
-impl From<state_v1::GatewayIngressStateSnapshot> for GatewayIngressState {
-    fn from(value: state_v1::GatewayIngressStateSnapshot) -> Self {
-        Self(value)
+impl TryFrom<state_v1::GatewayIngressStateSnapshot> for GatewayIngressState {
+    type Error = GatewayIngressError;
+
+    fn try_from(value: state_v1::GatewayIngressStateSnapshot) -> Result<Self, Self::Error> {
+        if let Some(integration) = value.integration.as_option() {
+            GatewayIntegration::try_from(integration)?;
+        } else if !value.poison_records.is_empty() {
+            return Err(GatewayIngressError::InvalidEvent);
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for record in &value.poison_records {
+            if record.delivery_id.trim().is_empty()
+                || record.payload_sha256.trim().is_empty()
+                || record.resolution.as_known().is_none()
+            {
+                return Err(GatewayIngressError::InvalidEvent);
+            }
+            if !ids.insert(&record.delivery_id) {
+                return Err(GatewayIngressError::AlreadyRecorded);
+            }
+        }
+        Ok(Self(value))
     }
 }
 
@@ -701,10 +752,12 @@ impl SnapshotPayloadEncode for GatewayIngressState {
 }
 
 impl SnapshotPayloadDecode for GatewayIngressState {
-    type Error = GatewayIngressStateSnapshotPayloadError;
+    type Error = GatewaySnapshotDecodeError;
 
     fn decode(data: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        <state_v1::GatewayIngressStateSnapshot as SnapshotPayloadDecode>::decode(data).map(Self)
+        Ok(Self::try_from(
+            <state_v1::GatewayIngressStateSnapshot as SnapshotPayloadDecode>::decode(data)?,
+        )?)
     }
 }
 
@@ -719,26 +772,28 @@ impl SnapshotType for GatewayIngressState {
 impl Evolve<GatewayIngressEvent> for GatewayIngressState {
     type Error = GatewayIngressError;
 
-    fn evolve(mut self, event: &GatewayIngressEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &GatewayIngressEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
             Some(GatewayIngressEventCase::PoisonRecorded(record)) => {
                 let integration = record
                     .integration
                     .as_option()
                     .ok_or(GatewayIngressError::InvalidEvent)?;
+                GatewayIntegration::try_from(integration)?;
                 if record.delivery_id.trim().is_empty() || record.payload_sha256.trim().is_empty() {
                     return Err(GatewayIngressError::InvalidEvent);
                 }
-                if self.is_recorded(&record.delivery_id) {
+                if state.is_recorded(&record.delivery_id) {
                     return Err(GatewayIngressError::AlreadyRecorded);
                 }
-                if let Some(existing) = self.0.integration.as_option()
+                if let Some(existing) = state.0.integration.as_option()
                     && existing != integration
                 {
                     return Err(GatewayIngressError::StreamMismatch);
                 }
-                self.0.integration = record.integration.clone();
-                self.0.poison_records.push(state_v1::GatewayPoisonRecord {
+                state.0.integration = record.integration.clone();
+                state.0.poison_records.push(state_v1::GatewayPoisonRecord {
                     delivery_id: record.delivery_id.clone(),
                     subject: record.subject.clone(),
                     reason: record.reason.clone(),
@@ -749,64 +804,73 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
                     payload_retained: record.payload_retained,
                     ..Default::default()
                 });
-                Ok(self)
+                Ok(state)
             }
             Some(GatewayIngressEventCase::PoisonDismissed(dismissed)) => {
-                let record = self.record_mut(&dismissed.delivery_id)?;
+                let record = state.record_mut(&dismissed.delivery_id)?;
                 check_recorded_at(record, dismissed.recorded_at_ms)?;
                 if poison_record_resolved(record) {
                     return Err(GatewayIngressError::AlreadyResolved);
                 }
                 record.resolution = state_v1::GatewayPoisonResolution::GATEWAY_POISON_RESOLUTION_DISMISSED.into();
                 record.resolved_at_ms = dismissed.dismissed_at_ms;
-                Ok(self)
+                Ok(state)
             }
             Some(GatewayIngressEventCase::PoisonReplayed(replayed)) => {
-                let record = self.record_mut(&replayed.delivery_id)?;
+                let record = state.record_mut(&replayed.delivery_id)?;
                 check_recorded_at(record, replayed.recorded_at_ms)?;
                 if poison_record_resolved(record) {
                     return Err(GatewayIngressError::AlreadyResolved);
                 }
-                if replayed.attempt != record.replay_attempts + 1 {
+                if Some(replayed.attempt) != record.replay_attempts.checked_add(1) {
                     return Err(GatewayIngressError::ReplayAttemptConflict);
                 }
                 record.resolution = state_v1::GatewayPoisonResolution::GATEWAY_POISON_RESOLUTION_REPLAYED.into();
                 record.resolved_at_ms = replayed.replayed_at_ms;
-                Ok(self)
+                Ok(state)
             }
             Some(GatewayIngressEventCase::PoisonReplayFailed(failed)) => {
-                let record = self.record_mut(&failed.delivery_id)?;
+                let record = state.record_mut(&failed.delivery_id)?;
                 check_recorded_at(record, failed.recorded_at_ms)?;
                 if poison_record_resolved(record) {
                     return Err(GatewayIngressError::AlreadyResolved);
                 }
-                if failed.attempt != record.replay_attempts + 1 {
+                if Some(failed.attempt) != record.replay_attempts.checked_add(1) {
                     return Err(GatewayIngressError::ReplayAttemptConflict);
                 }
                 record.replay_attempts = failed.attempt;
                 record.reason = failed.reason.clone();
-                Ok(self)
+                Ok(state)
             }
             Some(GatewayIngressEventCase::PoisonExpired(expired)) => {
-                let before = self.0.poison_records.len();
-                self.0
+                let before = state.0.poison_records.len();
+                state
+                    .0
                     .poison_records
                     .retain(|record| record.delivery_id != expired.delivery_id);
-                if self.0.poison_records.len() == before {
+                if state.0.poison_records.len() == before {
                     return Err(GatewayIngressError::NotRecorded);
                 }
-                Ok(self)
+                Ok(state)
             }
             Some(GatewayIngressEventCase::PoisonLocated(located)) => {
-                let record = self.record_mut(&located.delivery_id)?;
+                let record = state.record_mut(&located.delivery_id)?;
                 if located.event_sequence == 0 || record.recorded_at_ms != located.recorded_at_ms {
                     return Err(GatewayIngressError::InvalidEvent);
                 }
                 record.recorded_event_sequence = located.event_sequence;
-                Ok(self)
+                Ok(state)
             }
             None => Err(GatewayIngressError::InvalidEvent),
         }
+    }
+}
+
+impl Terminal for GatewayIngressState {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 
@@ -871,12 +935,12 @@ pub fn gateway_payload_sha256(payload: &[u8]) -> String {
 /// elapsed.
 #[derive(Clone, Debug)]
 pub struct RecordGatewayPoison {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub delivery: GatewayPoisonDelivery,
-    pub reason: String,
-    pub recorded_at_ms: u64,
-    pub retention: Duration,
+    stream_id: String,
+    integration: GatewayIntegration,
+    delivery: GatewayPoisonDelivery,
+    reason: String,
+    recorded_at_ms: u64,
+    retention: Duration,
 }
 
 impl RecordGatewayPoison {
@@ -886,16 +950,19 @@ impl RecordGatewayPoison {
         reason: impl Into<String>,
         recorded_at_ms: u64,
         retention: Duration,
-    ) -> Self {
+    ) -> Result<Self, GatewayIngressError> {
+        if delivery.delivery_id.trim().is_empty() || retention.is_zero() {
+            return Err(GatewayIngressError::InvalidEvent);
+        }
         let stream_id = gateway_poison_stream_id(&integration);
-        Self {
+        Ok(Self {
             stream_id,
             integration,
             delivery,
             reason: reason.into(),
             recorded_at_ms,
             retention,
-        }
+        })
     }
 
     fn expires_at_ms(&self) -> u64 {
@@ -915,13 +982,8 @@ impl Decider for RecordGatewayPoison {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.delivery.delivery_id.trim().is_empty() || command.retention.is_zero() {
-            return Err(GatewayIngressError::InvalidEvent);
-        }
-        if command.stream_id != gateway_poison_stream_id(&command.integration) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         if state
             .record(&command.delivery.delivery_id)
             .is_some_and(|record| !poison_record_expired(record, command.recorded_at_ms))
@@ -973,11 +1035,11 @@ impl Decider for RecordGatewayPoison {
 /// same delivery never resolves a later one.
 #[derive(Clone, Debug)]
 pub struct DismissGatewayPoison {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub delivery_id: String,
-    pub recorded_at_ms: u64,
-    pub now_ms: u64,
+    stream_id: String,
+    integration: GatewayIntegration,
+    delivery_id: String,
+    recorded_at_ms: u64,
+    now_ms: u64,
 }
 
 impl DismissGatewayPoison {
@@ -1008,10 +1070,8 @@ impl Decider for DismissGatewayPoison {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.stream_id != gateway_poison_stream_id(&command.integration) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         state.check_integration(&command.integration)?;
         state.check_named_record(&command.delivery_id, command.recorded_at_ms)?;
         state.open_record(&command.delivery_id, command.now_ms)?;
@@ -1043,13 +1103,13 @@ pub enum GatewayPoisonReplayOutcome {
 /// same delivery never settles a later one.
 #[derive(Clone, Debug)]
 pub struct ReplayGatewayPoison {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub delivery_id: String,
-    pub recorded_at_ms: u64,
-    pub attempt: u64,
-    pub outcome: GatewayPoisonReplayOutcome,
-    pub now_ms: u64,
+    stream_id: String,
+    integration: GatewayIntegration,
+    delivery_id: String,
+    recorded_at_ms: u64,
+    attempt: u64,
+    outcome: GatewayPoisonReplayOutcome,
+    now_ms: u64,
 }
 
 impl ReplayGatewayPoison {
@@ -1084,17 +1144,15 @@ impl Decider for ReplayGatewayPoison {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.stream_id != gateway_poison_stream_id(&command.integration) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         state.check_integration(&command.integration)?;
         state.check_named_record(&command.delivery_id, command.recorded_at_ms)?;
         let record = state.open_record(&command.delivery_id, command.now_ms)?;
         if !poison_record_replayable(record) {
             return Err(GatewayIngressError::NotReplayable);
         }
-        if command.attempt != record.replay_attempts + 1 {
+        if Some(command.attempt) != record.replay_attempts.checked_add(1) {
             return Err(GatewayIngressError::ReplayAttemptConflict);
         }
         let event = match &command.outcome {
@@ -1126,9 +1184,9 @@ impl Decider for ReplayGatewayPoison {
 /// backlog.
 #[derive(Clone, Debug)]
 pub struct ExpireGatewayPoison {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub now_ms: u64,
+    stream_id: String,
+    integration: GatewayIntegration,
+    now_ms: u64,
 }
 
 impl ExpireGatewayPoison {
@@ -1152,10 +1210,8 @@ impl Decider for ExpireGatewayPoison {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.stream_id != gateway_poison_stream_id(&command.integration) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         state.check_integration(&command.integration)?;
         Events::from_vec(expired_events(state, command.now_ms, None))
             .map(Decision::events)
@@ -1167,11 +1223,11 @@ impl Decider for ExpireGatewayPoison {
 /// reads that one event directly.
 #[derive(Clone, Debug)]
 pub struct LocateGatewayPoison {
-    pub stream_id: String,
-    pub integration: GatewayIntegration,
-    pub delivery_id: String,
-    pub recorded_at_ms: u64,
-    pub event_sequence: u64,
+    stream_id: String,
+    integration: GatewayIntegration,
+    delivery_id: String,
+    recorded_at_ms: u64,
+    event_sequence: u64,
 }
 
 impl LocateGatewayPoison {
@@ -1180,14 +1236,17 @@ impl LocateGatewayPoison {
         delivery_id: impl Into<String>,
         recorded_at_ms: u64,
         event_sequence: u64,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, GatewayIngressError> {
+        if event_sequence == 0 {
+            return Err(GatewayIngressError::InvalidEvent);
+        }
+        Ok(Self {
             stream_id: gateway_poison_stream_id(&integration),
             integration,
             delivery_id: delivery_id.into(),
             recorded_at_ms,
             event_sequence,
-        }
+        })
     }
 }
 
@@ -1202,13 +1261,7 @@ impl Decider for LocateGatewayPoison {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.stream_id != gateway_poison_stream_id(&command.integration) {
-            return Err(GatewayIngressError::StreamMismatch);
-        }
-        if command.event_sequence == 0 {
-            return Err(GatewayIngressError::InvalidEvent);
-        }
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.check_integration(&command.integration)?;
         let record = state
             .record(&command.delivery_id)

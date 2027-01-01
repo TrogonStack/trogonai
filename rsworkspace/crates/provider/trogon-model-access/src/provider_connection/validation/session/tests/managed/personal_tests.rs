@@ -320,7 +320,7 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
     let terms = grant.terms.get_or_insert_default();
     terms.connection_ref = personal.connection.clone().into();
     terms.resource_parent = current.resource_parent.clone();
-    terms.authorization_generation = 2;
+    terms.authorization_generation = current.authorization.authorization_generation;
     terms.mode = types::ConnectionUseMode::HttpProxy.into();
     terms.audience = grants_v1::ConnectionGrantAudience::HttpProxy.into();
     terms.proxy_binding = personal.binding.clone().into();

@@ -22,8 +22,8 @@ use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state
 
 use self::constants::MAX_TENANT_ENTRIES;
 use super::authentication::executable_authentication;
+use super::commands::ProviderConnectionState;
 use super::commands::domain::Sha256Digest;
-use super::commands::{ProviderConnectionState, validate_state};
 use super::constants::{CUSTODY_PREFIX, CUSTODY_STREAM, CUSTODY_SUBJECTS, MAX_CUSTODY_RECORD_BYTES};
 use super::credential_release::{ModelCredentialBinding, ModelCredentialMapping, ModelCredentialMappings};
 use super::managed_route::configuration_supports_scheme;
@@ -157,7 +157,6 @@ impl ProviderCustodyInventory {
         binding: &ModelCredentialBinding,
         state: &ProviderConnectionState,
     ) -> Result<ModelCredentialMappings, CustodyInventoryError> {
-        validate_state(state.as_ref()).map_err(|_| CustodyInventoryError::Denied)?;
         let denied = CustodyInventoryError::Denied;
         let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
             return Err(denied);

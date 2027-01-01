@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-#MISE description="Fail if a workspace member pins its own version of a crate the workspace already pins"
+#MISE description="Check shared dependency versions and test-only dependencies across workspace members"
 #MISE dir="rsworkspace"
 #
 # A member that pins `foo = "=1.2.3"` while the workspace pins foo too stops
 # resolving the moment Dependabot moves the workspace pin, which is how
 # Dependabot's #1745 broke. Members use `foo = { workspace = true }`, adding
-# features or `optional` as they need. Path dependencies are not checked.
+# features or `optional` as they need. Path dependencies skip the version check.
 set -euo pipefail
 
 exec python3 - "$@" <<'PY'
@@ -26,6 +26,8 @@ ALLOWED = {
     ("crates/scheduler/trogon-scheduler-domain/Cargo.toml", "uuid"): "turns default features off; the workspace entry turns them on",
 }
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
+# Direct evaluation is for tests. Applications must go through CommandExecution.
+DEV_ONLY = {"trogon-decider-testing"}
 
 root = pathlib.Path.cwd()
 pinned = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["dependencies"]
@@ -39,6 +41,10 @@ for package in meta["packages"]:
     manifest_path = pathlib.Path(package["manifest_path"])
     manifest = tomllib.loads(manifest_path.read_text())
     relative = manifest_path.relative_to(root).as_posix()
+    # Cargo resolves renamed and target-specific dependencies to their package names.
+    for dependency in package["dependencies"]:
+        if dependency["name"] in DEV_ONLY and dependency["kind"] != "dev":
+            violations.append(f"{relative}: {dependency['name']} belongs in [dev-dependencies]")
     tables = [(name, manifest.get(name, {})) for name in TABLES]
     for target, sections in manifest.get("target", {}).items():
         tables += [(f"target.{target}.{name}", sections.get(name, {})) for name in TABLES]
@@ -51,7 +57,7 @@ for package in meta["packages"]:
             violations.append(f"{relative} [{table}] {name}: use {name} = {{ workspace = true }}")
 
 if violations:
-    print("These members pin their own version of a crate the workspace pins:", file=sys.stderr)
+    print("Workspace dependency violations:", file=sys.stderr)
     print("\n".join(violations), file=sys.stderr)
     sys.exit(1)
 PY

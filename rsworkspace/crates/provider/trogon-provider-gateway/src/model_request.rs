@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, HeaderValue, Request, Uri};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use trogon_credential_domain::{AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, RuntimeServiceId};
-use trogon_decider::{Decider, evaluate_decision};
+use trogon_decider::Decider;
 use trogon_model_access::provider_connection::commands::domain::{
     CredentialBindingId, ProviderConnectionId, Sha256Digest,
 };
@@ -85,7 +85,7 @@ impl Route {
         if command.stream_id() != &self.connection_id {
             return Err(PendingRouteError::ConnectionMismatch);
         }
-        let (pending, _) = evaluate_decision(ProviderConnectionState::default(), command)
+        let pending = ProviderConnectionState::try_from(command.registration())
             .map_err(|_| PendingRouteError::InvalidRegistration)?;
         // Refused here so no custody record is read for a binding that cannot be served.
         check_pending_authentication(&pending)?;
@@ -421,7 +421,7 @@ fn validate_request(bytes: &[u8], model: &str) -> Result<(), ModelRequestError> 
     Ok(())
 }
 
-fn responses_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
+fn responses_uri(state: &state_v1::State, model: &str) -> Result<Uri, ModelRequestError> {
     let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
         return Err(ModelRequestError::RouteDenied);
     };
@@ -431,7 +431,7 @@ fn responses_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, Mo
     configured_responses_uri(state, model)
 }
 
-pub(crate) fn configured_responses_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
+fn configured_responses_uri(state: &state_v1::State, model: &str) -> Result<Uri, ModelRequestError> {
     let uri = configured_uri(state, model, false)?;
     if !configured_protocol(state, v1alpha1::ProviderProtocol::OpenaiResponses) {
         return Err(ModelRequestError::RouteDenied);
@@ -439,7 +439,7 @@ pub(crate) fn configured_responses_uri(state: &ProviderConnectionState, model: &
     Ok(uri)
 }
 
-fn configured_anthropic_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
+fn configured_anthropic_uri(state: &state_v1::State, model: &str) -> Result<Uri, ModelRequestError> {
     let uri = configured_uri(state, model, false)?;
     if !configured_protocol(state, v1alpha1::ProviderProtocol::AnthropicMessages) {
         return Err(ModelRequestError::RouteDenied);
@@ -447,7 +447,7 @@ fn configured_anthropic_uri(state: &ProviderConnectionState, model: &str) -> Res
     Ok(uri)
 }
 
-fn configured_google_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
+fn configured_google_uri(state: &state_v1::State, model: &str) -> Result<Uri, ModelRequestError> {
     let uri = configured_uri(state, model, false)?;
     if !configured_protocol(state, v1alpha1::ProviderProtocol::GeminiGenerateContent) {
         return Err(ModelRequestError::RouteDenied);
@@ -455,7 +455,7 @@ fn configured_google_uri(state: &ProviderConnectionState, model: &str) -> Result
     Ok(uri)
 }
 
-fn configured_chat_completions_uri(state: &ProviderConnectionState, model: &str) -> Result<Uri, ModelRequestError> {
+fn configured_chat_completions_uri(state: &state_v1::State, model: &str) -> Result<Uri, ModelRequestError> {
     let uri = configured_uri(state, model, false)?;
     if !configured_protocol(state, v1alpha1::ProviderProtocol::OpenaiChatCompletions) {
         return Err(ModelRequestError::RouteDenied);
@@ -463,11 +463,11 @@ fn configured_chat_completions_uri(state: &ProviderConnectionState, model: &str)
     Ok(uri)
 }
 
-fn configured_protocol(state: &ProviderConnectionState, expected: v1alpha1::ProviderProtocol) -> bool {
+fn configured_protocol(state: &state_v1::State, expected: v1alpha1::ProviderProtocol) -> bool {
     configured_protocol_value(state).is_ok_and(|actual| actual == expected)
 }
 
-fn configured_protocol_value(state: &ProviderConnectionState) -> Result<v1alpha1::ProviderProtocol, ModelRequestError> {
+fn configured_protocol_value(state: &state_v1::State) -> Result<v1alpha1::ProviderProtocol, ModelRequestError> {
     let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
         return Err(ModelRequestError::RouteDenied);
     };
@@ -480,7 +480,7 @@ fn configured_protocol_value(state: &ProviderConnectionState) -> Result<v1alpha1
     protocol.as_known().ok_or(ModelRequestError::RouteDenied)
 }
 
-fn chat_output_limit_field(state: &ProviderConnectionState) -> Option<chat_completions::OutputLimitField> {
+fn chat_output_limit_field(state: &state_v1::State) -> Option<chat_completions::OutputLimitField> {
     let state_v1::state::State::Present(connection) = state.state.as_ref()? else {
         return None;
     };
@@ -495,7 +495,7 @@ fn chat_output_limit_field(state: &ProviderConnectionState) -> Option<chat_compl
 }
 
 fn request_endpoint(
-    state: &ProviderConnectionState,
+    state: &state_v1::State,
     model: &str,
     request: &[u8],
 ) -> Result<(Uri, axum::http::HeaderMap), ModelRequestError> {
@@ -551,7 +551,7 @@ fn streaming_headers() -> HeaderMap {
 // The operator streaming command supports the managed Responses and Anthropic
 // Messages boundaries. Management also verifies the exact provider destination
 // before checking a pending binding.
-fn configured_uri(state: &ProviderConnectionState, model: &str, management: bool) -> Result<Uri, ModelRequestError> {
+fn configured_uri(state: &state_v1::State, model: &str, management: bool) -> Result<Uri, ModelRequestError> {
     let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
         return Err(ModelRequestError::RouteDenied);
     };

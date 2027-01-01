@@ -3,7 +3,7 @@
 //! The stream's expected version serializes racing subscribe and unsubscribe requests, so the
 //! notification floor is always the position recorded by the latest subscription.
 use std::convert::Infallible;
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -40,25 +40,34 @@ impl SubscriptionState {
 impl Evolve<v1::SubscriptionEvent> for SubscriptionState {
     type Error = SubscriptionError;
 
-    fn evolve(mut self, event: &v1::SubscriptionEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::SubscriptionEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event
             .event
             .as_ref()
             .ok_or(SubscriptionError::Invalid("subscription event"))?
         {
             SubscriptionEventCase::Subscribed(subscribed) => {
-                if self.position.is_some() {
+                if state.position.is_some() {
                     return Err(SubscriptionError::AlreadySubscribed);
                 }
-                self.position = Some(subscribed.position);
+                state.position = Some(subscribed.position);
             }
             SubscriptionEventCase::Unsubscribed(_) => {
-                if self.position.take().is_none() {
+                if state.position.take().is_none() {
                     return Err(SubscriptionError::NotSubscribed);
                 }
             }
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for SubscriptionState {
+    type Reason = Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 
@@ -80,7 +89,7 @@ impl Decider for Subscribe {
         &self.subscription
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.position.is_some() {
             return Err(SubscriptionError::AlreadySubscribed);
         }
@@ -109,7 +118,7 @@ impl Decider for Unsubscribe {
         &self.subscription
     }
 
-    fn decide(state: &Self::State, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.position.is_none() {
             return Err(SubscriptionError::NotSubscribed);
         }

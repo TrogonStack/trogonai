@@ -338,7 +338,7 @@ The mapping from the runtime's error taxonomy is total:
 | undecodable request, unparseable field | service error | `INVALID_ARGUMENT` | `COMMAND_REQUEST_MALFORMED` | No |
 | `PreconditionConflict` | service error | `INVALID_ARGUMENT` | `EXPECTED_REVISION_UNSATISFIABLE` | No; no stream state satisfies the revision the caller asserted |
 | optimistic concurrency conflict | service error | `ABORTED` | `STREAM_WRITE_CONFLICT` | Yes; a retry replays the stream as it now stands |
-| `Faulted`, `Trap`, `EmptyDecision`, `Evolve`, `StreamId`, `Instantiate` | service error | `INTERNAL` | `GUEST_FAULT` | No; a retry repeats the same guest call |
+| `Faulted`, `Trap`, `EmptyDecision`, `InvalidSnapshot`, `Evolve`, `StreamId`, `Instantiate` | service error | `INTERNAL` | `GUEST_FAULT` | No; a retry repeats the same guest call |
 | `DeadlineExceeded` | service error | `DEADLINE_EXCEEDED` | `GUEST_DEADLINE_EXCEEDED` | Only once the load that slowed the guest has passed |
 | `ReadSnapshot`, `ReadStream`, `Append` | service error | `UNAVAILABLE` | `STORAGE_UNAVAILABLE` | Yes, once storage recovers |
 | `ReplayLimitExceeded`, `SnapshotAheadOfStream`, `ReadAfterOverflow`, `Blocking` | service error | `INTERNAL` | `HOST_INTERNAL` | No |
@@ -347,6 +347,12 @@ Query handlers use the same service error shape and host domain.
 `QUERY_REQUEST_MALFORMED` reports an invalid content type or payload with
 `INVALID_ARGUMENT`. `QUERY_UNROUTABLE` reports a service and method the host
 cannot route with `UNIMPLEMENTED`. Both reasons are declared in `faults.proto`.
+
+When the guest supplies a structured fault, `ErrorInfo.metadata["guestCode"]`
+identifies the cause under the host's `GUEST_FAULT` reason. For snapshot
+restoration the host maps `decode-failed` to `snapshot-decode-failed` and
+`invalid-state` to `invalid-snapshot-state`. Event replay retains the codes
+`decode-failed`, `evolve-failed` and `invalid-session`.
 
 Where an error has a cause chain, it travels as `google.rpc.DebugInfo`, whose
 `stack_entries` is ordered outermost cause first. A guest's chain crossed the WIT

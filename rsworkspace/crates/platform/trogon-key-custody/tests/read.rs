@@ -71,7 +71,7 @@ async fn commit_registration_and_default(stores: &KeyCustodyStores) -> Result<()
         "backend-1",
         "key-ref-1",
         "purpose-1",
-        openbao_locator(),
+        &openbao_locator(),
         vec![pb::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )?;

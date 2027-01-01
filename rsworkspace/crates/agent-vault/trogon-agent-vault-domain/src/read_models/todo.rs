@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
+use trogon_decider::Evolve;
 
 use trogonai_agent_vault_proto::v1alpha1;
 
 use super::ReadModelError;
 use super::items::ItemTable;
-use crate::attempt::{AttemptState, AttemptStatus, event_attempt_id, evolve as evolve_attempt};
+use crate::attempt::{AttemptState, AttemptStatus, event_attempt_id};
 use crate::domain::{AttemptId, ItemId, ItemKind, UseKind};
 use crate::item::{CardStage, ItemLifecycle};
 
@@ -45,8 +46,8 @@ impl VaultUseTodo {
         if current.is_none() {
             self.order.push(id.clone());
         }
-        let next = evolve_attempt(current.map(Into::into).unwrap_or_default(), event)?;
-        self.attempts.insert(id, AttemptState::from(next));
+        let next = current.unwrap_or_default().evolve(event)?;
+        self.attempts.insert(id, next);
         Ok(())
     }
 

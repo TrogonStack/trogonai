@@ -10,10 +10,9 @@ use trogon_secret_store::{
 use trogon_std::SecretString;
 use zeroize::Zeroizing;
 
-const OPENBAO_IMAGE: &str = "openbao/openbao";
-const OPENBAO_IMAGE_TAG: &str = "2.5.5";
-const OPENBAO_DEV_ROOT_TOKEN: &str = "dev-only-token";
-const OPENBAO_PORT: u16 = 8200;
+#[path = "openbao/constants.rs"]
+mod openbao_constants;
+use openbao_constants::{OPENBAO_DEV_ROOT_TOKEN, OPENBAO_IMAGE, OPENBAO_IMAGE_TAG, OPENBAO_PORT};
 
 pub(crate) type OpenBaoContainer = Option<ContainerAsync<GenericImage>>;
 
@@ -105,6 +104,19 @@ pub(crate) async fn scoped_token(
     .expect("create scoped token")
 }
 
+#[derive(serde::Serialize)]
+struct PolicyRequest<'a> {
+    policy: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct IssueTokenRequest<'a> {
+    policies: [&'a str; 1],
+    no_default_policy: bool,
+    ttl: u64,
+    renewable: bool,
+}
+
 pub(crate) async fn scoped_token_with_admin(
     client: &reqwest::Client,
     address: &str,
@@ -116,7 +128,7 @@ pub(crate) async fn scoped_token_with_admin(
     client
         .put(format!("{address}/v1/sys/policies/acl/{policy}"))
         .header("X-Vault-Token", admin)
-        .json(&serde_json::json!({"policy": rules}))
+        .json(&PolicyRequest { policy: rules })
         .send()
         .await
         .map_err(|_| ())?
@@ -135,7 +147,12 @@ pub(crate) async fn scoped_token_with_admin(
     let response: Issued = client
         .post(format!("{address}/v1/auth/token/create"))
         .header("X-Vault-Token", admin)
-        .json(&serde_json::json!({"policies": [policy], "no_default_policy": true, "ttl": lifetime.as_secs(), "renewable": false}))
+        .json(&IssueTokenRequest {
+            policies: [policy],
+            no_default_policy: true,
+            ttl: lifetime.as_secs(),
+            renewable: false,
+        })
         .send()
         .await
         .map_err(|_| ())?
@@ -147,6 +164,13 @@ pub(crate) async fn scoped_token_with_admin(
     Ok(Zeroizing::new(response.auth.client_token.as_str().to_owned()))
 }
 
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(super) enum TransitRequest {
+    Type { r#type: &'static str },
+    Configure { disable_upsert: bool },
+}
+
 #[allow(dead_code)]
 pub(crate) async fn provision_transit(client: &reqwest::Client, address: &str) {
     provision_transit_with_admin(client, address, OPENBAO_DEV_ROOT_TOKEN).await;
@@ -154,14 +178,17 @@ pub(crate) async fn provision_transit(client: &reqwest::Client, address: &str) {
 
 pub(crate) async fn provision_transit_with_admin(client: &reqwest::Client, address: &str, admin: &str) {
     for (route, payload) in [
-        ("/v1/sys/mounts/token-set-test", serde_json::json!({"type": "transit"})),
+        (
+            "/v1/sys/mounts/token-set-test",
+            TransitRequest::Type { r#type: "transit" },
+        ),
         (
             "/v1/token-set-test/config/keys",
-            serde_json::json!({"disable_upsert": true}),
+            TransitRequest::Configure { disable_upsert: true },
         ),
         (
             "/v1/token-set-test/keys/sealing",
-            serde_json::json!({"type": "aes256-gcm96"}),
+            TransitRequest::Type { r#type: "aes256-gcm96" },
         ),
     ] {
         client

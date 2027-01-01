@@ -14,15 +14,15 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa::{Message as _, MessageField};
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve,
-    WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventPayloadError, EventType, Evolve, Terminal,
+    TerminalCheck, WritePrecondition,
 };
 use trogon_decider_nats::{
     EnsureStreamError, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectState, ensure_stream, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, EventId, ExecutionResult, ReadFrom, ReadStreamRequest, StreamAppend,
+    CommandError, CommandExecution, CommandId, CommandSuccess, EventId, ReadFrom, ReadStreamRequest, StreamAppend,
     StreamPosition, StreamRead,
 };
 use trogon_key_management::{
@@ -103,7 +103,7 @@ impl EventEncode for DefaultKeyEvent {
 impl EventDecode for DefaultKeyEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != DEFAULT_KEY_EVENT_TYPE {
             return Err(EventPayloadError::unknown_event_type(event.event_type));
         }
@@ -111,7 +111,7 @@ impl EventDecode for DefaultKeyEvent {
         if decoded.event.is_none() {
             return Err(EventPayloadError::MissingEvent);
         }
-        Ok(EventDecodeOutcome::Decoded(Self(decoded)))
+        Ok(Some(Self(decoded)))
     }
 }
 
@@ -162,10 +162,19 @@ pub enum DefaultKeyEvolveError {
     IdentityMismatch,
 }
 
+impl Terminal for DefaultKeyState {
+    type Reason = Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
+    }
+}
+
 impl Evolve<DefaultKeyEvent> for DefaultKeyState {
     type Error = DefaultKeyEvolveError;
 
-    fn evolve(mut self, event: &DefaultKeyEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &DefaultKeyEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         let pb::default_key_event::Event::DefaultKeySet(inner) =
             event.0.event.as_ref().ok_or(DefaultKeyEvolveError::MissingEvent)?;
         let tenant = inner
@@ -187,17 +196,17 @@ impl Evolve<DefaultKeyEvent> for DefaultKeyState {
             .filter(|key_ref| !key_ref.is_empty())
             .ok_or(DefaultKeyEvolveError::MissingField("key_ref"))?;
 
-        if let Some(current) = &self.current
+        if let Some(current) = &state.current
             && (current.tenant != tenant || current.purpose != purpose)
         {
             return Err(DefaultKeyEvolveError::IdentityMismatch);
         }
-        self.current = Some(DefaultKey {
+        state.current = Some(DefaultKey {
             tenant,
             purpose,
             key_ref,
         });
-        Ok(self)
+        Ok(state)
     }
 }
 
@@ -275,7 +284,7 @@ impl Decider for SetDefaultKeyCommand {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.initial_only && state.current().is_some() {
             return Err(SetDefaultKeyDecideError::AlreadyInitialized);
         }
@@ -332,10 +341,11 @@ pub type DefaultKeyCommandError<ReadError, AppendError> = CommandError<
     EventPayloadError<buffa::DecodeError>,
     EventPayloadError<buffa::DecodeError>,
     EventPayloadError<buffa::DecodeError>,
+    DefaultKeyState,
 >;
 
 /// Successful default-key command execution result.
-pub type DefaultKeyExecution = ExecutionResult<DefaultKeyState, DefaultKeyEvent>;
+pub type DefaultKeyExecution = CommandSuccess<DefaultKeyState, DefaultKeyEvent>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadedDefaultKey {
@@ -413,7 +423,7 @@ where
         let mut previous = None;
         let mut receipt = None;
         for stored in &response.events {
-            if let Some(event) = stored.decode::<DefaultKeyEvent>()?.into_decoded() {
+            if let Some(event) = stored.decode::<DefaultKeyEvent>()? {
                 state = state.evolve(&event)?;
                 let current = state.current().ok_or(DefaultKeyEvolveError::MissingEvent)?;
                 if default_key_stream_id(&current.tenant, &current.purpose) != stream_id {

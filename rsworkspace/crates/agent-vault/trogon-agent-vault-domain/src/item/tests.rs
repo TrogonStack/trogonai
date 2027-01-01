@@ -1,4 +1,5 @@
-use trogon_decider::{Evolve, TestCase};
+use trogon_decider::Evolve;
+use trogon_decider_testing::TestCase;
 use trogonai_agent_vault_proto::{VaultItemEventCase, v1alpha1};
 
 use super::*;
@@ -13,12 +14,7 @@ fn websites() -> Websites {
 }
 
 fn add_login(item_id: &ItemId) -> AddLogin {
-    AddLogin {
-        evidence: admission(item_id, ItemKind::Login, None),
-        profile_id: profile(),
-        websites: websites(),
-        usage_hint: None,
-    }
+    AddLogin::new(admission(item_id, ItemKind::Login, None), profile(), websites(), None).unwrap()
 }
 
 fn card_token() -> ProcessorTokenRef {
@@ -59,9 +55,14 @@ fn owner_saves_a_login() {
 #[test]
 fn a_login_carries_its_hint() {
     let id = item(1);
-    let mut command = add_login(&id);
-    command.usage_hint = Some(UsageHint::parse("use for the billing portal").unwrap());
-    let (_, events) = trogon_decider::evaluate_decision::<AddLogin>(ItemState::default(), &command).unwrap();
+    let command = AddLogin::new(
+        admission(&id, ItemKind::Login, None),
+        profile(),
+        websites(),
+        Some(UsageHint::parse("use for the billing portal").unwrap()),
+    )
+    .unwrap();
+    let (_, events) = trogon_decider_testing::evaluate_decision::<AddLogin>(ItemState::default(), &command).unwrap();
     let events = events.into_vec();
     let Some(VaultItemEventCase::LoginReserved(reserved)) = events[0].event.clone() else {
         panic!("expected LoginReserved");
@@ -89,16 +90,14 @@ fn reject_adding_an_item_that_already_has_a_stream() {
 #[test]
 fn reject_adding_an_item_as_a_kind_it_was_not_admitted_as() {
     let id = item(1);
-    let mut command = add_login(&id);
-    command.evidence = admission(&id, ItemKind::Contact, None);
-    TestCase::<AddLogin>::new()
-        .given_no_history()
-        .when(command)
-        .then_error(AddItemError::KindMismatch {
-            item_id: id.clone(),
+    assert_eq!(
+        AddLogin::new(admission(&id, ItemKind::Contact, None), profile(), websites(), None),
+        Err(AddItemError::KindMismatch {
+            item_id: id,
             admitted: "contact",
             requested: "login",
-        });
+        })
+    );
 }
 
 #[test]
@@ -106,24 +105,28 @@ fn owner_saves_an_environment_secret() {
     let id = item(2);
     TestCase::<AddEnvironmentSecret>::new()
         .given_no_history()
-        .when(AddEnvironmentSecret {
-            evidence: admission(&id, ItemKind::EnvironmentSecret, Some("OPENAI_API_KEY")),
-            label: None,
-            usage_hint: None,
-        })
+        .when(
+            AddEnvironmentSecret::new(
+                admission(&id, ItemKind::EnvironmentSecret, Some("OPENAI_API_KEY")),
+                None,
+                None,
+            )
+            .unwrap(),
+        )
         .then([env_reserved(&id, "OPENAI_API_KEY")]);
 }
 
 #[test]
 fn an_environment_secret_keeps_its_label() {
     let id = item(2);
-    let command = AddEnvironmentSecret {
-        evidence: admission(&id, ItemKind::EnvironmentSecret, Some("OPENAI_API_KEY")),
-        label: Some(Label::parse("OpenAI").unwrap()),
-        usage_hint: None,
-    };
+    let command = AddEnvironmentSecret::new(
+        admission(&id, ItemKind::EnvironmentSecret, Some("OPENAI_API_KEY")),
+        Some(Label::parse("OpenAI").unwrap()),
+        None,
+    )
+    .unwrap();
     let (_, events) =
-        trogon_decider::evaluate_decision::<AddEnvironmentSecret>(ItemState::default(), &command).unwrap();
+        trogon_decider_testing::evaluate_decision::<AddEnvironmentSecret>(ItemState::default(), &command).unwrap();
     let events = events.into_vec();
     let Some(VaultItemEventCase::EnvironmentSecretReserved(reserved)) = events[0].event.clone() else {
         panic!("expected EnvironmentSecretReserved");
@@ -132,16 +135,16 @@ fn an_environment_secret_keeps_its_label() {
 }
 
 #[test]
-fn reject_an_environment_secret_admitted_without_a_variable_name() {
+fn reject_an_environment_secret_admitted_as_a_login() {
     let id = item(2);
-    TestCase::<AddEnvironmentSecret>::new()
-        .given_no_history()
-        .when(AddEnvironmentSecret {
-            evidence: admission(&id, ItemKind::EnvironmentSecret, None),
-            label: None,
-            usage_hint: None,
+    assert_eq!(
+        AddEnvironmentSecret::new(admission(&id, ItemKind::Login, None), None, None),
+        Err(AddItemError::KindMismatch {
+            item_id: id,
+            admitted: "login",
+            requested: "environment_secret",
         })
-        .then_error(AddItemError::MissingVariableName { item_id: id.clone() });
+    );
 }
 
 #[test]
@@ -149,12 +152,15 @@ fn owner_starts_card_capture() {
     let id = item(3);
     TestCase::<AddPaymentCard>::new()
         .given_no_history()
-        .when(AddPaymentCard {
-            evidence: admission(&id, ItemKind::PaymentCard, None),
-            profile_id: profile(),
-            capture_ref: Some(crate::domain::CaptureRef::parse("capture-1").unwrap()),
-            usage_hint: None,
-        })
+        .when(
+            AddPaymentCard::new(
+                admission(&id, ItemKind::PaymentCard, None),
+                profile(),
+                Some(crate::domain::CaptureRef::parse("capture-1").unwrap()),
+                None,
+            )
+            .unwrap(),
+        )
         .then([card_reserved(&id)]);
 }
 
@@ -163,11 +169,7 @@ fn a_contact_is_reserved_and_activated_in_one_decision() {
     let id = item(4);
     TestCase::<AddContact>::new()
         .given_no_history()
-        .when(AddContact {
-            evidence: admission(&id, ItemKind::Contact, None),
-            profile_id: profile(),
-            usage_hint: None,
-        })
+        .when(AddContact::new(admission(&id, ItemKind::Contact, None), profile(), None).unwrap())
         .then([contact_reserved(&id), activated(&id)]);
 }
 
@@ -649,10 +651,7 @@ fn a_destroyed_item_cannot_move_again() {
     TestCase::<EnableVaultItem>::new()
         .given(history)
         .when(EnableVaultItem { item_id: id.clone() })
-        .then_error(ItemCommandError::WrongLifecycle {
-            item_id: id.clone(),
-            lifecycle: "destroyed",
-        });
+        .then_terminal(VaultItemTerminalReason::Destroyed);
 }
 
 #[test]
@@ -665,6 +664,10 @@ fn destruction_clears_the_references() {
                 .chain([disabled(&id), destruction_scheduled(&id), destroyed(&id)]),
         );
     assert_eq!(state.lifecycle(), Some(ItemLifecycle::Destroyed));
+    assert_eq!(
+        trogon_decider_testing::terminal_reason(&state),
+        Some(VaultItemTerminalReason::Destroyed)
+    );
     assert!(!state.secret_stored());
     assert!(state.secret_ref.is_none());
 }
@@ -741,10 +744,6 @@ fn every_rejection_has_a_stable_reason_code() {
             }
             .reason_code(),
             "ITEM_KIND_MISMATCH",
-        ),
-        (
-            AddItemError::MissingVariableName { item_id: id }.reason_code(),
-            "VARIABLE_NAME_MISSING",
         ),
     ];
     for (actual, expected) in codes {
@@ -1072,7 +1071,7 @@ fn reject_replacing_a_card_that_is_not_active() {
     TestCase::<ReplacePaymentCard>::new()
         .given(removed)
         .when(replace_card(&id, "capture-2"))
-        .then_error(wrong("destroyed"));
+        .then_terminal(VaultItemTerminalReason::Destroyed);
     let mut disabled_card = active_card(&id);
     disabled_card.push(disabled(&id));
     TestCase::<ReplacePaymentCard>::new()
@@ -1513,4 +1512,54 @@ fn evolve_refuses_out_of_order_replacement_events() {
             .unwrap_err(),
         EvolveError::ReplacementOutOfOrder
     );
+}
+
+#[test]
+fn an_active_login_requires_a_stored_secret_during_replay_and_restore() {
+    let id = item(1);
+    assert_eq!(
+        replay([login_reserved(&id), activated(&id)]),
+        Err(EvolveError::InvalidState(crate::StateInvariantError("secret_stored")))
+    );
+    let active = item_with(active_login(&id));
+    let mut snapshot = active.as_ref().clone();
+    assert_eq!(ItemState::try_from(snapshot.clone()), Ok(active));
+    snapshot.secret_ref = None;
+    assert_eq!(
+        ItemState::try_from(snapshot),
+        Err(crate::StateInvariantError("secret_stored"))
+    );
+}
+
+#[test]
+fn a_card_snapshot_cannot_drop_its_lifecycle_or_restore_a_partial_replacement() {
+    let card = item_with(active_card(&item(1)));
+    let mut snapshot = card.as_ref().clone();
+    snapshot.lifecycle = None;
+    assert_eq!(
+        ItemState::try_from(snapshot),
+        Err(crate::StateInvariantError("lifecycle"))
+    );
+    let mut snapshot = card.as_ref().clone();
+    snapshot.replacement_number = Some(1);
+    snapshot.replacement_token_ref = Some("replacement".to_owned());
+    assert_eq!(
+        ItemState::try_from(snapshot),
+        Err(crate::StateInvariantError("replacement details"))
+    );
+}
+
+#[test]
+fn exhausted_secret_versions_cannot_wrap_to_the_first_version() {
+    let id = item(1);
+    let mut snapshot = item_with(active_login(&id)).as_ref().clone();
+    snapshot.secret_version = Some(u32::MAX);
+    TestCase::<ReplaceVaultItemSecret>::new()
+        .given_state(ItemState::try_from(snapshot).unwrap())
+        .when(ReplaceVaultItemSecret {
+            item_id: id.clone(),
+            secret_ref: SecretRef::parse("next").unwrap(),
+            version: SecretVersion::FIRST,
+        })
+        .then_error(ItemCommandError::SecretVersionsExhausted { item_id: id });
 }

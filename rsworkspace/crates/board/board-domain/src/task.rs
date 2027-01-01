@@ -91,6 +91,52 @@ pub struct VercelInitialClaim {
     pub now_ms: u64,
 }
 
+fn lease_deadline(now_ms: u64, duration: u64) -> Result<u64, TaskError> {
+    now_ms
+        .checked_add(duration)
+        .filter(|end| *end > now_ms)
+        .ok_or(TaskError::InvalidDuration)
+}
+
+impl VercelTaskStart {
+    /// A new task has no earlier lease or attempt to recover.
+    pub(crate) fn initial_claim<'a>(&'a self, actor: &'a str) -> Result<Option<InitialClaim<'a>>, TaskError> {
+        let Some(claim) = &self.claim else {
+            return Ok(None);
+        };
+        if self.needs != self.completed {
+            return Err(TaskError::ClaimWaiting);
+        }
+        if self.assignee.as_deref().is_some_and(|assignee| assignee != actor) {
+            return Err(TaskError::ClaimAssigned);
+        }
+        Ok(Some(InitialClaim {
+            actor,
+            token_hash: &claim.token_hash,
+            expires_at_ms: lease_deadline(claim.now_ms, claim.lease_ms)?,
+        }))
+    }
+}
+
+pub(crate) struct InitialClaim<'a> {
+    actor: &'a str,
+    token_hash: &'a ClaimTokenHash,
+    expires_at_ms: u64,
+}
+
+impl InitialClaim<'_> {
+    pub(crate) fn apply(self, task: &mut Task) -> TaskEvent {
+        let event = claimed_event(Lease {
+            holder: self.actor.to_owned(),
+            epoch: 1,
+            expires_at_ms: self.expires_at_ms,
+        });
+        task.apply(&event);
+        task.claim_token_hash = Some(self.token_hash.0.to_vec());
+        event
+    }
+}
+
 pub trait LeaseExt {
     fn held_by(&self, actor: &str, epoch: u64, now_ms: u64) -> bool;
 }
@@ -266,9 +312,6 @@ impl TaskCommand {
 }
 
 pub trait TaskExt {
-    fn start_vercel(start: &VercelTaskStart) -> Result<Self, TaskError>
-    where
-        Self: Sized;
     fn create(needs: BTreeSet<String>) -> Self;
     fn status(&self) -> &TaskStatus;
     fn queue_state_at(&self, now_ms: u64) -> &'static str;
@@ -326,16 +369,6 @@ impl TaskStatusExt for TaskStatus {
 }
 
 impl TaskExt for Task {
-    fn start_vercel(start: &VercelTaskStart) -> Result<Self, TaskError> {
-        if !start.completed.is_subset(&start.needs) {
-            return Err(TaskError::InvalidDependencies);
-        }
-        let mut task = Self::create(start.needs.clone());
-        task.completed_needs = string_set(start.completed.clone()).into();
-        task.assignee.clone_from(&start.assignee);
-        Ok(task)
-    }
-
     fn create(needs: BTreeSet<String>) -> Self {
         let status = if needs.is_empty() {
             ready_status()
@@ -894,21 +927,15 @@ impl TaskExt for Task {
         if actor.trim().is_empty() {
             return Err(TaskError::InvalidActor);
         }
-        let deadline = |duration: u64| {
-            now_ms
-                .checked_add(duration)
-                .filter(|end| *end > now_ms)
-                .ok_or(TaskError::InvalidDuration)
-        };
         let event = match command {
             TaskCommand::Claim { lease_ms } if self.can_claim(actor) => claimed_event(Lease {
                 holder: actor.to_owned(),
                 epoch: self.attempts.checked_add(1).ok_or(TaskError::TooManyAttempts)?,
-                expires_at_ms: deadline(*lease_ms)?,
+                expires_at_ms: lease_deadline(now_ms, *lease_ms)?,
             }),
             TaskCommand::Renew { epoch, lease_ms } => {
                 let current = require_lease(self, actor, *epoch, now_ms, token_hash)?;
-                let expires_at_ms = deadline(*lease_ms)?;
+                let expires_at_ms = lease_deadline(now_ms, *lease_ms)?;
                 if token_hash.is_none() && expires_at_ms <= current.expires_at_ms {
                     return Err(TaskError::InvalidDuration);
                 }

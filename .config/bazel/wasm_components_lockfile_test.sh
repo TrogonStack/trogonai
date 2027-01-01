@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fails when the wasm components' crate_universe lockfile pins a registry crate
 # at a version the workspace Cargo.lock does not, so the Bazel wasm build keeps
-# the dependency versions `cargo component build` uses.
+# the dependency versions `cargo build --target wasm32-unknown-unknown` uses.
 set -euo pipefail
 
 wasm_lock="$1"

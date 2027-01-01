@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use buffa::MessageField;
-use trogon_decider::{Evolve, TestCase};
+use trogon_decider::Evolve;
 use trogon_decider_runtime::CommandPrincipal;
+use trogon_decider_testing::TestCase;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_scheduler::ScheduleOwner;
 use trogonai_t3code_tasks_proto::{TaskEventCase, TaskRunStartedSource, TimerStatusKind, v1alpha1};
@@ -194,7 +195,52 @@ fn a_task_id_is_used_once() {
     TestCase::<CreateTask>::new()
         .given([created(true), removed()])
         .when(create(true))
-        .then_error(TaskRefusalError::Removed);
+        .then_terminal(state::TaskTerminalReason::Removed);
+}
+
+#[test]
+fn restoring_a_task_preserves_its_timing_and_terminal_reason() {
+    let present = state::TaskStateView::default().evolve(&created(true)).unwrap();
+    let restored = state::TaskStateView::try_from(present.as_ref().clone()).unwrap();
+    let renamed = definition("renamed", interval(60));
+    TestCase::<UpdateTask>::new()
+        .given_state(restored)
+        .when(UpdateTask {
+            stream: key(),
+            definition: renamed.clone(),
+        })
+        .then([updated(&renamed, 1, false)]);
+
+    let tombstone = present.evolve(&removed()).unwrap();
+    TestCase::<CreateTask>::new()
+        .given_state(state::TaskStateView::try_from(tombstone.as_ref().clone()).unwrap())
+        .when(create(true))
+        .then_terminal(state::TaskTerminalReason::Removed);
+}
+
+#[test]
+fn restoring_a_task_rejects_unknown_lifecycle_and_invalid_timing() {
+    let present = state::TaskStateView::default().evolve(&created(true)).unwrap();
+    let mut payload = present.as_ref().clone();
+    payload.lifecycle = Some(buffa::EnumValue::from(-7));
+    assert_eq!(
+        state::TaskStateView::try_from(payload),
+        Err(state::EvolveError::InvalidField("lifecycle"))
+    );
+
+    let mut payload = present.as_ref().clone();
+    payload.definition.as_option_mut().unwrap().trigger = MessageField::none();
+    let invalid = wrap(v1alpha1::TaskUpdated {
+        task_id: id(),
+        definition: payload.definition.clone(),
+        timer_revision: 2,
+        timing_changed: true,
+    });
+    let expected = Err(state::EvolveError::Definition(DefinitionError::Trigger(
+        TriggerError::Missing,
+    )));
+    assert_eq!(state::TaskStateView::try_from(payload), expected);
+    assert_eq!(present.evolve(&invalid), expected);
 }
 
 #[test]
@@ -233,11 +279,11 @@ fn commands_on_a_missing_or_removed_task_are_refused() {
     TestCase::<DisableTask>::new()
         .given([created(true), removed()])
         .when(DisableTask { stream: key() })
-        .then_error(TaskRefusalError::Removed);
+        .then_terminal(state::TaskTerminalReason::Removed);
     TestCase::<RemoveTask>::new()
         .given([created(true), removed()])
         .when(RemoveTask { stream: key() })
-        .then_error(TaskRefusalError::Removed);
+        .then_terminal(state::TaskTerminalReason::Removed);
     TestCase::<BindTaskThread>::new()
         .given_no_history()
         .when(BindTaskThread {
@@ -248,7 +294,7 @@ fn commands_on_a_missing_or_removed_task_are_refused() {
     TestCase::<StartTaskRun>::new()
         .given([created(true), removed()])
         .when(start(RUN_1, RunSource::Manual))
-        .then_error(TaskRefusalError::Removed);
+        .then_terminal(state::TaskTerminalReason::Removed);
     TestCase::<FinishTaskRun>::new()
         .given_no_history()
         .when(finish(RUN_1))
@@ -561,6 +607,7 @@ fn a_recorded_identity_is_replayed_as_written() {
     identity.id = "tsk_0190b6a0-0000-7000-8000-000000000009".to_owned();
     let state = replay(Some(identity.clone())).unwrap();
     assert_eq!(state.identity.as_option(), Some(&identity));
+    assert_eq!(TaskStateView::try_from(state.as_ref().clone()).unwrap(), state);
 
     assert_eq!(replay(None).unwrap_err(), EvolveError::MissingField("identity"));
     for unknown in [0, 2] {
@@ -568,6 +615,12 @@ fn a_recorded_identity_is_replayed_as_written() {
         assert_eq!(
             replay(Some(identity.clone())).unwrap_err(),
             EvolveError::UnknownIdentityVersion
+        );
+        let mut snapshot = state.as_ref().clone();
+        snapshot.identity = MessageField::some(identity.clone());
+        assert_eq!(
+            TaskStateView::try_from(snapshot),
+            Err(EvolveError::UnknownIdentityVersion)
         );
     }
 }

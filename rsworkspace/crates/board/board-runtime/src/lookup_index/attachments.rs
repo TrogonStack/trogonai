@@ -16,10 +16,7 @@ impl ProjectionApply for Apply<'_> {
     type Error = ProjectionError;
 
     async fn apply(&mut self, record: StreamEvent) -> Result<CheckpointSequence, Self::Error> {
-        if let Some(event) = record
-            .decode::<ThreadEvent>()
-            .map_err(anyhow::Error::from)?
-            .into_decoded()
+        if let Some(event) = record.decode::<ThreadEvent>().map_err(anyhow::Error::from)?
             && posted(&event)
             && let Some(content) = event.message().and_then(|message| message.content.as_option())
         {

@@ -19,8 +19,10 @@ pub enum BoardError {
     BoardExists,
     #[error("board does not exist")]
     BoardMissing,
-    #[error("board state is invalid")]
-    InvalidState,
+    #[error("invalid proposed authorization change")]
+    InvalidAuthorizationChange,
+    #[error("authorization change id exhausted")]
+    AuthorizationChangeIdExhausted,
     #[error("channel already exists")]
     ChannelExists,
     #[error("grant id already exists")]

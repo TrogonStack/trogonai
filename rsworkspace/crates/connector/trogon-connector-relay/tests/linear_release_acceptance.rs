@@ -19,8 +19,8 @@ use trogon_connector_relay::{
     BrokerServiceXkey, ClaimInvocation, DeciderJournal, ExecutorXkey, FenceOwner, HttpEffectPort, HttpEffectResponse,
     HttpInvocationDenial, HttpInvocationRevalidator, JournaledHttpExecutor, JournaledHttpOutcome,
     LinearProviderTransport, LinearReadClient, ProviderHttpResponse, RecordAcceptance, RecordSendIntent,
-    RecordTerminal, RelayInvocationKey, RelayInvocationState, RelayJournal, RelayPhase, RevalidatedAuthority,
-    RevalidationRequest, SendAuthorization, TerminalOutcome,
+    RecordTerminal, RelayCompletionDetails, RelayInvocationKey, RelayInvocationState, RelayJournal, RelayPhase,
+    RevalidatedAuthority, RevalidationRequest, SendAuthorization,
 };
 use trogon_decider_runtime::{InMemoryStore, StreamPosition};
 use trogon_nats::test_support::CoreTestServer;
@@ -844,7 +844,10 @@ async fn uncertain_send_is_terminal_and_never_retried() {
         .await
         .unwrap();
     assert_eq!(state.phase(), RelayPhase::OutcomeUnknown);
-    assert!(matches!(state.terminal(), Some(TerminalOutcome::OutcomeUnknown { .. })));
+    assert!(matches!(
+        state.completion().map(|completion| &completion.details),
+        Some(RelayCompletionDetails::OutcomeUnknown { .. })
+    ));
 
     let replay = exec.execute(&invocation, LinearReadRequest, OWNER_FENCE).await.unwrap();
     assert_eq!(

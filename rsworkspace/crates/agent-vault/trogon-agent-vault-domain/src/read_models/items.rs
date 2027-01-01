@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
+use trogon_decider::Evolve;
 
 use trogonai_agent_vault_proto::v1alpha1;
 
 use super::ReadModelError;
 use crate::domain::{ItemId, ItemKind, ReplacementFailureReason, VaultId};
-use crate::item::{CardStage, ItemLifecycle, ItemState, event_item_id, evolve as evolve_item};
-use crate::vault::{VaultState, evolve as evolve_vault};
+use crate::item::{CardStage, ItemLifecycle, ItemState, event_item_id};
+use crate::vault::VaultState;
 
 /// The item states of many streams, keyed by item id, in first-seen order.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -25,8 +26,8 @@ impl ItemTable {
         if current.is_none() {
             self.order.push(id.clone());
         }
-        let next = evolve_item(current.map(Into::into).unwrap_or_default(), event)?;
-        self.states.insert(id, ItemState::from(next));
+        let next = current.unwrap_or_default().evolve(event)?;
+        self.states.insert(id, next);
         Ok(())
     }
 
@@ -191,8 +192,7 @@ pub struct AgentVaultSummary {
 
 impl AgentVaultSummary {
     pub fn apply_vault(&mut self, event: &v1alpha1::AgentVaultEvent) -> Result<(), ReadModelError> {
-        let next = evolve_vault(std::mem::take(&mut self.vault).into(), event)?;
-        self.vault = next.into();
+        self.vault = std::mem::take(&mut self.vault).evolve(event)?;
         Ok(())
     }
 

@@ -8,7 +8,7 @@
 //! thread ids back, and any other fingerprint is refused.
 
 use sha2::{Digest, Sha256};
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_board_coordination_proto::tasks::{
     state_v1::TaskPlanStateSnapshot,
     v1::{__buffa::oneof::task_plan_event::Event, TaskPlanEvent, TaskPlanRecorded},
@@ -26,29 +26,52 @@ pub fn plan_id(actor: &str, key: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PlanError {
-    /// The key already records a plan with the same fingerprint. No event is emitted; callers use
-    /// the recorded thread ids. `Events` cannot be empty, so an idempotent replay is a typed outcome.
-    #[error("plan already recorded")]
-    AlreadyRecorded { threads: Vec<String> },
     #[error("plan idempotency key reused for a different plan")]
     KeyConflict,
     #[error("invalid task plan receipt")]
     Invalid,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskPlanTerminalReason {
+    Recorded,
+}
+
 /// The recorded receipt for one plan key, if any.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct TaskPlanState(pub TaskPlanStateSnapshot);
+pub struct TaskPlanState(TaskPlanStateSnapshot);
 
 impl TaskPlanState {
     pub fn recorded(&self) -> Option<&TaskPlanRecorded> {
         self.0.recorded.as_option()
     }
+
+    pub fn into_recorded(self) -> Option<TaskPlanRecorded> {
+        self.0.recorded.into_option()
+    }
 }
 
-impl From<TaskPlanStateSnapshot> for TaskPlanState {
-    fn from(value: TaskPlanStateSnapshot) -> Self {
-        Self(value)
+fn validate_receipt(receipt: &TaskPlanRecorded) -> Result<(), PlanError> {
+    let mut seen = std::collections::BTreeSet::new();
+    if receipt.actor.is_empty()
+        || receipt.key.trim().is_empty()
+        || receipt.fingerprint.len() != 32
+        || receipt.threads.is_empty()
+        || !receipt.threads.iter().all(|thread| seen.insert(thread.as_str()))
+    {
+        return Err(PlanError::Invalid);
+    }
+    Ok(())
+}
+
+impl TryFrom<TaskPlanStateSnapshot> for TaskPlanState {
+    type Error = PlanError;
+
+    fn try_from(value: TaskPlanStateSnapshot) -> Result<Self, Self::Error> {
+        if let Some(receipt) = value.recorded.as_option() {
+            validate_receipt(receipt)?;
+        }
+        Ok(Self(value))
     }
 }
 
@@ -65,32 +88,54 @@ impl StateSnapshot for TaskPlanState {
 impl Evolve<TaskPlanEvent> for TaskPlanState {
     type Error = PlanError;
 
-    fn evolve(mut self, event: &TaskPlanEvent) -> Result<Self, PlanError> {
+    fn evolve(self, event: &TaskPlanEvent) -> Result<Self, PlanError> {
+        let mut state = self;
         match event.event.as_ref().ok_or(PlanError::Invalid)? {
             Event::Recorded(recorded) => {
-                if self.recorded().is_some() {
+                if state.recorded().is_some() {
                     return Err(PlanError::Invalid);
                 }
-                self.0.recorded = Some(recorded.as_ref().clone()).into();
-                Ok(self)
+                validate_receipt(recorded)?;
+                state.0.recorded = Some(recorded.as_ref().clone()).into();
+                Ok(state)
             }
         }
+    }
+}
+
+impl Terminal for TaskPlanState {
+    type Reason = TaskPlanTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.recorded().map(|_| TaskPlanTerminalReason::Recorded)
     }
 }
 
 /// Records `receipt` as the plan for its actor and key, unless the key already holds one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordTaskPlan {
-    pub plan_id: String,
-    pub receipt: TaskPlanRecorded,
+    plan_id: String,
+    receipt: TaskPlanRecorded,
 }
 
 impl RecordTaskPlan {
-    pub fn new(receipt: TaskPlanRecorded) -> Self {
-        Self {
+    /// Resolve a retry against the winning receipt before returning its thread ids.
+    pub fn resolve(&self, recorded: TaskPlanRecorded) -> Result<Vec<String>, PlanError> {
+        if recorded.actor != self.receipt.actor || recorded.key != self.receipt.key {
+            return Err(PlanError::Invalid);
+        }
+        if recorded.fingerprint != self.receipt.fingerprint {
+            return Err(PlanError::KeyConflict);
+        }
+        Ok(recorded.threads)
+    }
+
+    pub fn new(receipt: TaskPlanRecorded) -> Result<Self, PlanError> {
+        validate_receipt(&receipt)?;
+        Ok(Self {
             plan_id: plan_id(&receipt.actor, &receipt.key),
             receipt,
-        }
+        })
     }
 }
 
@@ -105,34 +150,9 @@ impl Decider for RecordTaskPlan {
         &self.plan_id
     }
 
-    fn decide(state: &TaskPlanState, command: &Self) -> Result<Decision<Self>, PlanError> {
-        let receipt = &command.receipt;
-        if command.plan_id != plan_id(&receipt.actor, &receipt.key) {
-            return Err(PlanError::Invalid);
-        }
-        if let Some(recorded) = state.recorded() {
-            if recorded.actor != receipt.actor || recorded.key != receipt.key {
-                return Err(PlanError::Invalid);
-            }
-            return Err(if recorded.fingerprint == receipt.fingerprint {
-                PlanError::AlreadyRecorded {
-                    threads: recorded.threads.clone(),
-                }
-            } else {
-                PlanError::KeyConflict
-            });
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        if receipt.actor.is_empty()
-            || receipt.key.trim().is_empty()
-            || receipt.fingerprint.len() != 32
-            || receipt.threads.is_empty()
-            || !receipt.threads.iter().all(|thread| seen.insert(thread.as_str()))
-        {
-            return Err(PlanError::Invalid);
-        }
+    fn decide(_: Active<TaskPlanState>, command: &Self) -> Result<Decision<Self>, PlanError> {
         Ok(Decision::event(TaskPlanEvent {
-            event: Some(receipt.clone().into()),
+            event: Some(command.receipt.clone().into()),
         }))
     }
 }

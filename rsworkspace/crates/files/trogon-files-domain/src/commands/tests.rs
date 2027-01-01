@@ -79,14 +79,15 @@ pub(crate) fn import_file(requester_name: &str, connection_id: &str) -> ImportFi
 }
 
 pub(crate) fn record_stored(number: u32) -> RecordFileStored {
-    RecordFileStored {
-        file_import_id: file_import_id(),
-        attempt: attempt(number),
-        claim_check: claim_check(number),
-        size: 1024,
-        media_type: Some("application/pdf".to_owned()),
-        stored_at: at(30),
-    }
+    RecordFileStored::new(
+        file_import_id(),
+        attempt(number),
+        claim_check(number),
+        1024,
+        Some("application/pdf".to_owned()),
+        at(30),
+    )
+    .unwrap()
 }
 
 fn event(case: impl Into<Option<trogonai_files_proto::imports::FileImportEventCase>>) -> v1alpha1::FileImportEvent {

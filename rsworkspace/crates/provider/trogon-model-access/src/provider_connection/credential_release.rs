@@ -18,8 +18,8 @@ use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
 use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::authentication::{RefusedAuthenticationError, executable_authentication};
+use super::commands::ProviderConnectionState;
 use super::commands::domain::{CredentialBindingId, ProviderConnectionId, Sha256Digest};
-use super::commands::{ProviderConnectionState, ProviderConnectionValidationError, validate_state};
 use super::managed_route::configuration_supports_scheme;
 
 /// Tenant and exact Provider Connection binding selected by trusted route admission.
@@ -144,7 +144,6 @@ impl ModelCredentialMappings {
         approved_destination: &ReleaseDestination,
         purpose: CredentialUse<'_>,
     ) -> Result<AuthorizedCredential<'_>, ModelCredentialReleaseError> {
-        validate_state(state.as_ref())?;
         let Some(state_v1::state::State::Present(connection)) = state.state.as_ref() else {
             return Err(ModelCredentialReleaseError::IneligibleBinding);
         };
@@ -210,8 +209,6 @@ pub enum ModelCredentialMappingError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelCredentialReleaseError {
-    #[error("invalid provider connection state")]
-    InvalidState(#[from] ProviderConnectionValidationError),
     #[error("provider connection or credential binding is not eligible for this request")]
     IneligibleBinding,
     #[error("provider binding does not use a stored API key scheme supported for its provider and protocol")]

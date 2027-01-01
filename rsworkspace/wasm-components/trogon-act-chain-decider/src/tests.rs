@@ -1,12 +1,12 @@
 use buffa::{DecodeError, Message};
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 use super::*;
 use __trogon_decider_bindings::WritePrecondition as GuestWritePrecondition;
-use __trogon_decider_bindings::{CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy};
+use __trogon_decider_bindings::{CommandEnvelope, DecideError, Guest, GuestSession, SnapshotRestoreError};
 
 #[test]
-fn descriptor_keeps_the_act_commands_native_policies() {
+fn descriptor_keeps_the_act_commands_native_write_precondition() {
     let descriptor = Component::descriptor();
     assert_eq!(descriptor.commands.len(), 1);
     let command = &descriptor.commands[0];
@@ -15,7 +15,6 @@ fn descriptor_keeps_the_act_commands_native_policies() {
         command.write_precondition,
         GuestWritePrecondition::StreamUnchanged
     ));
-    assert!(matches!(command.snapshot_policy, SnapshotPolicy::NoSnapshot));
 }
 
 fn plan_envelope() -> CommandEnvelope {
@@ -29,35 +28,36 @@ fn plan_envelope() -> CommandEnvelope {
 }
 
 #[test]
-fn exported_session_keeps_decisions_uncommitted_until_replay_and_restores_snapshots() -> Result<(), DecideError> {
-    assert_eq!(
-        Component::stream_id(plan_envelope()).map_err(DecideError::Faulted)?,
-        "plan-7"
-    );
-    let session = Session::new(None);
+fn exported_session_applies_the_whole_act_once_and_restores_its_snapshot() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(Component::stream_id(plan_envelope())?, "plan-7");
+    let session = Session::new(None)?;
     let initial = session.snapshot();
     let events = session.decide(plan_envelope())?;
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].type_, constants::STEP_ONE_EVENT_TYPE);
     assert_eq!(events[1].type_, constants::STEP_TWO_EVENT_TYPE);
     assert_eq!(events[1].payload, 1_u32.to_le_bytes());
-    assert_eq!(session.snapshot(), initial);
-
-    session.evolve(events).map_err(DecideError::Faulted)?;
     let persisted = session.snapshot();
     assert!(persisted.is_some());
-    let restored = Session::new(persisted);
-    assert!(matches!(
-        restored.decide(plan_envelope()),
-        Err(DecideError::Rejected(_))
-    ));
+    assert_ne!(persisted, initial);
+    let replay = Session::new(None)?;
+    replay.evolve(events)?;
+    assert_eq!(replay.snapshot(), persisted);
+    let restored = Session::new(persisted)?;
     assert_eq!(restored.snapshot(), session.snapshot());
+    for completed in [session, restored] {
+        assert!(matches!(
+            completed.decide(plan_envelope()),
+            Err(DecideError::Rejected(error)) if error.code == "already-terminal"
+        ));
+        assert_eq!(completed.snapshot(), None);
+    }
     Ok(())
 }
 
 #[test]
-fn exported_command_admission_rejects_unknown_types_and_malformed_payloads() {
-    let session = Session::new(None);
+fn exported_command_admission_rejects_unknown_types_and_malformed_payloads() -> Result<(), SnapshotRestoreError> {
+    let session = Session::new(None)?;
     let initial = session.snapshot();
     for (type_url, payload) in [
         ("future.plan.Command", Vec::new()),
@@ -79,6 +79,7 @@ fn exported_command_admission_rejects_unknown_types_and_malformed_payloads() {
         ));
     }
     assert_eq!(session.snapshot(), initial);
+    Ok(())
 }
 
 #[test]
@@ -87,7 +88,8 @@ fn the_second_step_observes_state_evolved_by_the_first() {
         stream_id: "plan-7".to_owned(),
     };
     assert_eq!(command.stream_id(), "plan-7");
-    TestCase::<RunTwoStepPlan>::new()
+    assert_eq!(trogon_decider_testing::terminal_reason(&PlanState::default()), None);
+    let completed = TestCase::<RunTwoStepPlan>::new()
         .given_no_history()
         .when(command)
         .then([
@@ -96,6 +98,11 @@ fn the_second_step_observes_state_evolved_by_the_first() {
                 steps_observed_before: 1,
             },
         ]);
+    assert_eq!(completed.resulting_state().steps_applied, 2);
+    assert_eq!(
+        trogon_decider_testing::terminal_reason(completed.resulting_state()),
+        Some(TwoStepPlanTerminalReason::Applied)
+    );
 }
 
 #[test]
@@ -105,7 +112,7 @@ fn replay_prevents_running_a_plan_again() {
         .when(RunTwoStepPlan {
             stream_id: "plan-7".to_owned(),
         })
-        .then_error(PlanDecideError::AlreadyRan);
+        .then_terminal(TwoStepPlanTerminalReason::Applied);
 }
 
 #[test]
@@ -185,14 +192,9 @@ fn plan_events_have_stable_type_names_and_little_endian_payloads() -> Result<(),
     ] {
         assert_eq!(event.event_type(), Ok(event_type));
         assert_eq!(event.encode(), Ok(payload.clone()));
-        assert!(
-            matches!(PlanEvent::decode(EventData::new(event_type, &payload))?, EventDecodeOutcome::Decoded(decoded) if decoded == event)
-        );
+        assert_eq!(PlanEvent::decode(EventData::new(event_type, &payload))?, Some(event));
     }
-    assert!(matches!(
-        PlanEvent::decode(EventData::new("future.event", b"\xff"))?,
-        EventDecodeOutcome::Skipped
-    ));
+    assert_eq!(PlanEvent::decode(EventData::new("future.event", b"\xff"))?, None);
     for payload in [b"".as_slice(), b"\x01\x02\x03", b"\x01\x02\x03\x04\x05"] {
         assert_eq!(
             PlanEvent::decode(EventData::new(constants::STEP_TWO_EVENT_TYPE, payload))

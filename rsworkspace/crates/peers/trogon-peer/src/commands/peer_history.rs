@@ -1,14 +1,16 @@
+use trogon_decider::Evolve;
+use trogonai_peers_proto::{PeerEventCase, v1alpha1::PeerEvent};
+
 use super::accepted_outbox::AcceptedOutbox;
 use super::domain::IdempotencyKey;
-use super::state::PeerState;
-use super::state::{self, ProjectionUpdate};
+use super::inbox_replacement::InboxReplacement;
+use super::message_rules;
+use super::state::{self, PeerState};
 use super::{AcceptedMessage, EnrollmentFacts, EvolveError, IntakenMessage};
-use trogonai_peers_proto::v1alpha1::PeerEvent;
 
 #[derive(Debug, Clone)]
 pub struct PeerHistory {
     state: PeerState,
-    enrollment: Option<EnrollmentFacts>,
     accepted: Vec<AcceptedOutbox>,
     inbox: Vec<IntakenMessage>,
 }
@@ -17,35 +19,42 @@ impl PeerHistory {
     pub fn initial() -> Self {
         Self {
             state: state::initial_state(),
-            enrollment: None,
             accepted: Vec::new(),
             inbox: Vec::new(),
         }
     }
 
     pub fn evolve(self, event: &PeerEvent) -> Result<Self, EvolveError> {
-        let transition = state::transition(self.state, event)?;
-        let mut enrollment = self.enrollment;
-        let mut accepted = self.accepted;
-        let mut inbox = self.inbox;
-        match transition.update {
-            Some(ProjectionUpdate::Enrolled(facts)) => enrollment = Some(facts),
-            Some(ProjectionUpdate::Accepted(message)) => accepted.push(*message),
-            Some(ProjectionUpdate::Intaken(message)) => inbox.push(*message),
-            Some(ProjectionUpdate::InboxReplacements(replacements)) => {
-                for replacement in replacements {
-                    // Receipt slots belong to this cursor's push-only inbox; no raw-state input can change its alignment.
-                    inbox[replacement.slot].entry = replacement.entry;
-                }
+        let mut history = self;
+        match event.event.as_ref() {
+            Some(PeerEventCase::PeerMessageAccepted(accepted)) => {
+                history
+                    .accepted
+                    .push(message_rules::fold_accepted(&mut history.state, accepted)?);
             }
-            None => {}
+            Some(PeerEventCase::PeerMessageIntakeRecorded(intake)) => {
+                history
+                    .inbox
+                    .push(message_rules::fold_intake(&mut history.state, intake)?);
+            }
+            Some(PeerEventCase::PeerMessageDisposed(disposed)) => {
+                let replacements = message_rules::fold_disposed(&mut history.state, disposed)?;
+                history.replace_inbox_entries(replacements);
+            }
+            Some(PeerEventCase::PeerBatchPrepared(prepared)) => {
+                let replacements = message_rules::fold_prepared(&mut history.state, prepared)?;
+                history.replace_inbox_entries(replacements);
+            }
+            _ => history.state = history.state.evolve(event)?,
         }
-        Ok(Self {
-            state: transition.state,
-            enrollment,
-            accepted,
-            inbox,
-        })
+        Ok(history)
+    }
+
+    fn replace_inbox_entries(&mut self, replacements: Vec<InboxReplacement>) {
+        for replacement in replacements {
+            // Receipt slots belong to this cursor's push-only inbox; no raw-state input can change its alignment.
+            self.inbox[replacement.slot].entry = replacement.entry;
+        }
     }
 
     pub fn state(&self) -> &PeerState {
@@ -53,7 +62,7 @@ impl PeerHistory {
     }
 
     pub fn enrollment(&self) -> Option<&EnrollmentFacts> {
-        self.enrollment.as_ref()
+        self.state.facts.as_ref()
     }
 
     pub fn accepted(&self, key: &IdempotencyKey) -> Option<&AcceptedMessage> {

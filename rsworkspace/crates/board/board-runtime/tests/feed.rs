@@ -25,13 +25,7 @@ const THREAD: &str = "thr_01jd0000000000000000000001";
 const REPLY: &str = "msg_01jd0000000000000000000002";
 
 async fn board(store: &Store, action: BoardAction) {
-    store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action,
-        })
-        .await
-        .unwrap();
+    store.board(&BoardCommand::new(BOARD, &action).unwrap()).await.unwrap();
 }
 
 async fn thread(store: &Store, action: ThreadAction) {

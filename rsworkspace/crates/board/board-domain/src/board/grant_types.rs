@@ -64,8 +64,6 @@ pub enum GrantWriteError {
     NotInGrant,
     #[error("the update would remove every recipient; revoke the grant instead")]
     Empty,
-    #[error("board state is invalid")]
-    InvalidState,
 }
 
 pub fn is_project_id(project: &str) -> bool {

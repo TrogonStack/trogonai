@@ -76,6 +76,7 @@ trogon-decider-guest-macros = { path = "crates/decider/trogon-decider-guest-macr
 trogon-decider-guest-sdk = { path = "crates/decider/trogon-decider-guest-sdk" }
 trogon-decider-sim = { path = "crates/decider/trogon-decider-sim" }
 trogon-decider-test = { path = "cli/trogon-decider-test" }
+trogon-decider-testing = { path = "crates/decider/trogon-decider-testing" }
 trogon-decider-runtime = { path = "crates/decider/trogon-decider-runtime" }
 trogon-decider-wasm-runtime = { path = "crates/decider/trogon-decider-wasm-runtime" }
 trogon-files-domain = { path = "crates/files/trogon-files-domain" }

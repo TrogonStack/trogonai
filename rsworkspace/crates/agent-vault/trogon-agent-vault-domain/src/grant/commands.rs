@@ -1,12 +1,11 @@
 //! Grant-stream commands. A grant stream id is derived from item, agent and use
 //! kind, so one live grant per combination is a stream rule.
 
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::GrantState;
-use crate::constants::COMMAND_SNAPSHOT_CADENCE;
-use crate::domain::{AgentId, GrantId, ItemKind, UseKind};
+use crate::domain::{AgentId, GrantId, UseKind};
 use crate::evidence::GrantEvidence;
 
 fn grant_event(payload: impl Into<trogonai_agent_vault_proto::VaultUseGrantEventCase>) -> v1alpha1::VaultUseGrantEvent {
@@ -22,17 +21,22 @@ pub struct GrantVaultUse {
     grant_id: GrantId,
     evidence: GrantEvidence,
     agent_id: AgentId,
-    use_kind: UseKind,
 }
 
 impl GrantVaultUse {
-    pub fn new(evidence: GrantEvidence, agent_id: AgentId, use_kind: UseKind) -> Self {
-        Self {
+    pub fn new(evidence: GrantEvidence, agent_id: AgentId, use_kind: UseKind) -> Result<Self, GrantVaultUseError> {
+        let kind = evidence.kind();
+        if kind.use_kind() != use_kind {
+            return Err(GrantVaultUseError::UseKindMismatch {
+                use_kind: use_kind.as_str(),
+                item_kind: kind.as_str(),
+            });
+        }
+        Ok(Self {
             grant_id: GrantId::derive(evidence.item_id(), use_kind, &agent_id),
             evidence,
             agent_id,
-            use_kind,
-        }
+        })
     }
 
     pub fn grant_id(&self) -> &GrantId {
@@ -66,20 +70,12 @@ impl Decider for GrantVaultUse {
     type Event = v1alpha1::VaultUseGrantEvent;
     type DecideError = GrantVaultUseError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.grant_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let kind: ItemKind = command.evidence.kind();
-        if kind.use_kind() != command.use_kind {
-            return Err(GrantVaultUseError::UseKindMismatch {
-                use_kind: command.use_kind.as_str(),
-                item_kind: kind.as_str(),
-            });
-        }
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.is_live() {
             return Err(GrantVaultUseError::AlreadyGranted {
                 grant_id: command.grant_id.clone(),
@@ -91,7 +87,7 @@ impl Decider for GrantVaultUse {
             project_id: command.evidence.project_id().to_proto().into(),
             item_id: command.evidence.item_id().to_proto().into(),
             agent_id: command.agent_id.to_proto().into(),
-            use_kind: command.use_kind.to_proto(),
+            use_kind: command.evidence.kind().use_kind().to_proto(),
             identity_version: Some(GrantId::IDENTITY_VERSION.into()),
         })))
     }
@@ -124,13 +120,12 @@ impl Decider for RevokeVaultUseGrant {
     type Event = v1alpha1::VaultUseGrantEvent;
     type DecideError = RevokeVaultUseGrantError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.grant_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !state.is_live() {
             return Err(RevokeVaultUseGrantError::NotLive {
                 grant_id: command.grant_id.clone(),

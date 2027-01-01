@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, TimeZone, Utc};
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, AuthorizationDeniedError, CommandAuthorizer,
-    CommandError, CommandPrincipal, InMemoryStore, PrincipalKind, ReadFrom, ReadStreamRequest, ReadStreamResponse,
-    StreamAppend, StreamRead, UnauthorizedError,
+    AdmissionError, AppendFailure, AppendStreamRequest, AppendStreamResponse, AuthorizationDeniedError,
+    CommandAuthorizer, CommandError, CommandPrincipal, DecisionError, InMemoryStore, PrincipalKind, ReadFrom,
+    ReadStreamRequest, ReadStreamResponse, ReplayError, StoreError, StreamAppend, StreamRead, UnauthorizedError,
 };
 use trogon_peer::{
     CallerId, CollaborationRef, Enroll, EnrollmentIdentity, InstallationId, NativeSessionId, PeerId, PeerValueError,
@@ -196,11 +196,7 @@ async fn authorized_enrollment_persists_core_events_with_trusted_owner_and_servi
         .await
         .expect("inspect persisted core enrollment");
     assert_eq!(read.events.len(), 2);
-    let enrolled = read.events[0]
-        .decode::<proto::PeerEvent>()
-        .unwrap()
-        .into_decoded()
-        .unwrap();
+    let enrolled = read.events[0].decode::<proto::PeerEvent>().unwrap().unwrap();
     assert!(matches!(
         enrolled.event,
         Some(PeerEventCase::PeerEnrolled(ref fact))
@@ -208,11 +204,7 @@ async fn authorized_enrollment_persists_core_events_with_trusted_owner_and_servi
                 && fact.enrollment.caller_id.as_deref() == Some("caller_alpha")
                 && fact.enrollment.native_session_id.as_deref() == Some("session_alpha")
     ));
-    let attached = read.events[1]
-        .decode::<proto::PeerEvent>()
-        .unwrap()
-        .into_decoded()
-        .unwrap();
+    let attached = read.events[1].decode::<proto::PeerEvent>().unwrap().unwrap();
     assert!(matches!(attached.event, Some(PeerEventCase::PeerAttached(_))));
 }
 
@@ -227,8 +219,8 @@ async fn collaboration_denial_precedes_every_store_read_and_write() {
 
     assert!(matches!(
         result,
-        Err(EnrollServiceError::Execution(CommandError::Unauthorized(
-            UnauthorizedError::Denied(_)
+        Err(EnrollServiceError::Execution(CommandError::Admission(
+            AdmissionError::Unauthorized(UnauthorizedError::Denied(_))
         )))
     ));
     assert_eq!(observed_principals.lock().unwrap().len(), 1);
@@ -483,7 +475,8 @@ async fn live_connector_resume_refuses_valid_history_beyond_the_4096_event_ceili
         reference,
         trogon_peer::PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None).unwrap(),
         now(),
-    );
+    )
+    .unwrap();
     trogon_decider_runtime::CommandExecution::new(&store, &heartbeat)
         .with_principal(CommandPrincipal::new(
             PrincipalKind::Agent,
@@ -502,12 +495,7 @@ async fn live_connector_resume_refuses_valid_history_beyond_the_4096_event_ceili
         .unwrap();
     let real_heartbeat = before.events.last().unwrap();
     assert!(matches!(
-        real_heartbeat
-            .decode::<proto::PeerEvent>()
-            .unwrap()
-            .into_decoded()
-            .unwrap()
-            .event,
+        real_heartbeat.decode::<proto::PeerEvent>().unwrap().unwrap().event,
         Some(PeerEventCase::PeerHeartbeatRecorded(_))
     ));
     let padding = 4097usize.checked_sub(before.events.len()).unwrap();
@@ -536,7 +524,7 @@ async fn live_connector_resume_refuses_valid_history_beyond_the_4096_event_ceili
     assert_eq!(full.events.len(), 4097);
     let mut valid_state = trogon_peer::commands::state::initial_state();
     for event in &full.events {
-        let decoded = event.decode::<proto::PeerEvent>().unwrap().into_decoded().unwrap();
+        let decoded = event.decode::<proto::PeerEvent>().unwrap().unwrap();
         valid_state = trogon_peer::commands::state::evolve(valid_state, &decoded).unwrap();
     }
     assert_eq!(valid_state.enrollment.peer_id, enrolled.peer_id);
@@ -546,8 +534,8 @@ async fn live_connector_resume_refuses_valid_history_beyond_the_4096_event_ceili
     assert!(
         match &result {
             Err(EnrollServiceError::History(trogon_peer_service::HistoryError::Limit)) => true,
-            Err(EnrollServiceError::Execution(CommandError::ReplayLimitExceeded(detail)))
-            | Err(EnrollServiceError::Attach(CommandError::ReplayLimitExceeded(detail))) => {
+            Err(EnrollServiceError::Execution(CommandError::Replay(ReplayError::LimitExceeded(detail))))
+            | Err(EnrollServiceError::Attach(CommandError::Replay(ReplayError::LimitExceeded(detail)))) => {
                 assert_eq!(detail.limit.as_u64(), 4096);
                 assert_eq!(detail.replayed_event_count, 4097);
                 true
@@ -611,7 +599,6 @@ async fn live_connector_resume_refuses_an_unknown_authority_event_without_append
             .unwrap()
             .decode::<proto::PeerEvent>()
             .unwrap()
-            .into_decoded()
             .is_none()
     );
     let appends = store.appends.load(Ordering::SeqCst);
@@ -674,7 +661,9 @@ async fn a_create_conflict_cannot_bypass_separate_resume_authorization() {
         .await;
     assert!(matches!(
         denied,
-        Err(EnrollServiceError::Attach(CommandError::Unauthorized(_)))
+        Err(EnrollServiceError::Attach(CommandError::Admission(
+            AdmissionError::Unauthorized(_)
+        )))
     ));
     assert_eq!(
         store.reads.load(Ordering::SeqCst),
@@ -832,9 +821,9 @@ async fn a_future_generation_cannot_detach_the_current_attachment() {
         service
             .detach(&owner(), proto::DetachRequest { attachment_ref: future })
             .await,
-        Err(trogon_peer_service::PeerApplicationError::Detach(CommandError::Decide(
-            _
-        )))
+        Err(trogon_peer_service::PeerApplicationError::Detach(
+            CommandError::Decision(DecisionError::Rejected(_))
+        ))
     ));
     assert_eq!(store.appends.load(Ordering::SeqCst), appends);
     let heartbeat = service
@@ -863,8 +852,8 @@ async fn second_live_connector_is_refused_and_different_native_identity_gets_a_n
     competing.connector_id = Some("other_connector".into());
     assert!(matches!(
         service.enroll(&owner(), competing).await,
-        Err(EnrollServiceError::Attach(CommandError::Decide(
-            trogon_peer::AttachError::InUse
+        Err(EnrollServiceError::Attach(CommandError::Decision(
+            DecisionError::Rejected(trogon_peer::AttachError::InUse)
         )))
     ));
     let mut other_session = request("collaboration_alpha");
@@ -966,7 +955,9 @@ async fn heartbeat_grant_cannot_authorize_another_peer_or_a_detach_operation() {
                 }
             )
             .await,
-        Err(PeerApplicationError::Detach(CommandError::Unauthorized(_)))
+        Err(PeerApplicationError::Detach(CommandError::Admission(
+            AdmissionError::Unauthorized(_)
+        )))
     ));
     let mut foreign = reference;
     foreign.as_option_mut().unwrap().peer_id = Some("f".repeat(64));
@@ -981,7 +972,9 @@ async fn heartbeat_grant_cannot_authorize_another_peer_or_a_detach_operation() {
                 }
             )
             .await,
-        Err(PeerApplicationError::Heartbeat(CommandError::Unauthorized(_)))
+        Err(PeerApplicationError::Heartbeat(CommandError::Admission(
+            AdmissionError::Unauthorized(_)
+        )))
     ));
     assert_eq!(store.reads.load(Ordering::SeqCst), reads);
     assert_eq!(store.appends.load(Ordering::SeqCst), appends);
@@ -1030,7 +1023,6 @@ async fn expired_resume_unknown_authority_history() -> (ObservedStore, PeerId, R
             .unwrap()
             .decode::<proto::PeerEvent>()
             .unwrap()
-            .into_decoded()
             .is_none()
     );
     (store, peer, history, expiry)
@@ -1083,7 +1075,9 @@ async fn denied_expired_replacement_does_not_read_unknown_authority_history() {
         .await;
     assert!(matches!(
         result,
-        Err(EnrollServiceError::Attach(CommandError::Unauthorized(_)))
+        Err(EnrollServiceError::Attach(CommandError::Admission(
+            AdmissionError::Unauthorized(_)
+        )))
     ));
     assert_eq!(store.reads.load(Ordering::SeqCst), reads);
     assert_eq!(store.appends.load(Ordering::SeqCst), appends + 1);
@@ -1141,7 +1135,6 @@ impl UnknownAuthorityAfterHistoryRead {
                     .unwrap()
                     .decode::<proto::PeerEvent>()
                     .unwrap()
-                    .into_decoded()
                     .is_none()
             );
             *self.injected_history.lock().unwrap() = Some(changed);
@@ -1210,9 +1203,9 @@ async fn expired_replacement_cannot_append_after_authority_changes_past_its_vali
     assert!(
         matches!(
             &result,
-            Err(EnrollServiceError::Attach(CommandError::ReadStream(
+            Err(EnrollServiceError::Attach(CommandError::Store(StoreError::ReadStream(
                 trogon_peer_service::HistoryError::UnknownEvent
-            )))
+            ))))
         ),
         "the command replay must reject a competing unknown authority event: {result:?}"
     );
@@ -1257,9 +1250,9 @@ async fn live_resume_rechecks_unknown_authority_that_raced_its_validated_history
         .await;
     assert!(matches!(
         result,
-        Err(EnrollServiceError::Attach(CommandError::ReadStream(
+        Err(EnrollServiceError::Attach(CommandError::Store(StoreError::ReadStream(
             trogon_peer_service::HistoryError::UnknownEvent
-        )))
+        ))))
     ));
     assert!(!store.armed.load(Ordering::SeqCst));
     assert_eq!(
@@ -1321,7 +1314,7 @@ async fn live_resume_refuses_detach_or_foreign_replacement_during_its_response_r
                 )
                 .unwrap();
                 let grant = ReloadDetachGrant(reference.clone());
-                let detach = trogon_peer::Detach::new(owner(), reference, now());
+                let detach = trogon_peer::Detach::new(owner(), reference, now()).unwrap();
                 trogon_decider_runtime::CommandExecution::new(&interleaved_store, &detach)
                     .with_principal(CommandPrincipal::new(
                         PrincipalKind::Agent,
@@ -1709,7 +1702,6 @@ async fn lifetime_refreshes_observation_after_a_later_heartbeat(detach: bool, be
         .unwrap()
         .decode::<proto::PeerEvent>()
         .unwrap()
-        .into_decoded()
         .unwrap();
     let observed = match last.event.as_ref() {
         Some(PeerEventCase::PeerHeartbeatRecorded(event)) if !detach => event.attachment.observed_at.as_option(),
@@ -1790,8 +1782,8 @@ async fn unchanged_history_preserves_true_lifetime_clock_regression_without_appe
                 .await;
             assert!(matches!(
                 result,
-                Err(PeerApplicationError::Detach(CommandError::Decide(
-                    trogon_peer::DetachError::ClockRegression
+                Err(PeerApplicationError::Detach(CommandError::Decision(
+                    DecisionError::Rejected(trogon_peer::DetachError::ClockRegression)
                 )))
             ));
         } else {
@@ -1807,8 +1799,8 @@ async fn unchanged_history_preserves_true_lifetime_clock_regression_without_appe
                 .await;
             assert!(matches!(
                 result,
-                Err(PeerApplicationError::Heartbeat(CommandError::Decide(
-                    trogon_peer::HeartbeatError::ClockRegression
+                Err(PeerApplicationError::Heartbeat(CommandError::Decision(
+                    DecisionError::Rejected(trogon_peer::HeartbeatError::ClockRegression)
                 )))
             ));
         }
@@ -2033,14 +2025,14 @@ async fn expired_resume_rejects_untrusted_command_replay(fault: ResumeReplayFaul
             (&fault, &result),
             (
                 ResumeReplayFault::MissingTail,
-                Err(EnrollServiceError::Attach(CommandError::ReadStream(
+                Err(EnrollServiceError::Attach(CommandError::Store(StoreError::ReadStream(
                     trogon_peer_service::HistoryError::Incomplete
-                )))
+                ))))
             ) | (
                 ResumeReplayFault::UnknownEvent,
-                Err(EnrollServiceError::Attach(CommandError::ReadStream(
+                Err(EnrollServiceError::Attach(CommandError::Store(StoreError::ReadStream(
                     trogon_peer_service::HistoryError::UnknownEvent
-                )))
+                ))))
             )
         ),
         "the actual command replay must be trusted before appending: {fault:?}: {result:?}"

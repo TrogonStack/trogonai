@@ -1,10 +1,12 @@
-use trogon_decider_runtime::{Decider, Decision, Events, WritePrecondition};
+use std::num::NonZeroU64;
+
+use trogon_decider_runtime::{Active, Decider, Decision, Events, WritePrecondition};
 use trogonai_connection_audit_proto::audit::v1alpha1::{ModelInferenceUse, WorkloadUse};
 
 use super::acknowledgement::RelayAuditAcknowledgement;
 use super::event::{AcceptanceRecorded, Claimed, OwnerFenced, RelayInvocationEvent, SendIntent, Terminal};
 use super::key::{RelayAuditEvent, RelayInvocationKey};
-use super::state::{RelayEvolveError, RelayInvocationState, RelayPhase, TerminalOutcome};
+use super::state::{RelayCompletionDetails, RelayInvocationState, RelayPhase};
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RelayCommandError {
@@ -22,8 +24,6 @@ pub enum RelayCommandError {
     OwnerFenceMismatch,
     #[error("restore epoch does not match the current authority")]
     RestoreEpochMismatch,
-    #[error("journal state is invalid: {0}")]
-    State(#[from] RelayEvolveError),
     #[error("command is not valid in the current phase")]
     InvalidPhase,
 }
@@ -31,8 +31,8 @@ pub enum RelayCommandError {
 #[derive(Clone, Debug)]
 pub struct ClaimInvocation {
     key: RelayInvocationKey,
-    pub binding_id: String,
-    pub owner_fence: u64,
+    binding_id: String,
+    owner_fence: NonZeroU64,
     pub restore_epoch: u64,
     pub max_acknowledged_expiry: Option<i64>,
     pub workload: bool,
@@ -40,17 +40,26 @@ pub struct ClaimInvocation {
 }
 
 impl ClaimInvocation {
-    pub fn new(key: RelayInvocationKey, binding_id: impl Into<String>, owner_fence: u64) -> Self {
+    pub fn new(
+        key: RelayInvocationKey,
+        binding_id: impl Into<String>,
+        owner_fence: u64,
+    ) -> Result<Self, RelayCommandError> {
+        let binding_id = binding_id.into();
+        if binding_id.is_empty() {
+            return Err(RelayCommandError::MissingBinding);
+        }
+        let owner_fence = NonZeroU64::new(owner_fence).ok_or(RelayCommandError::MissingOwnerFence)?;
         let stream_id = key.stream_id();
-        Self {
+        Ok(Self {
             key,
-            binding_id: binding_id.into(),
+            binding_id,
             owner_fence,
             restore_epoch: 0,
             max_acknowledged_expiry: None,
             workload: false,
             stream_id,
-        }
+        })
     }
 
     #[must_use]
@@ -90,15 +99,9 @@ impl Decider for ClaimInvocation {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.phase() != RelayPhase::Missing {
             return Err(RelayCommandError::InvalidPhase);
-        }
-        if command.binding_id.is_empty() {
-            return Err(RelayCommandError::MissingBinding);
-        }
-        if command.owner_fence == 0 {
-            return Err(RelayCommandError::MissingOwnerFence);
         }
         Ok(Decision::event(RelayInvocationEvent::Claimed(Claimed {
             tenant: command.key.tenant().to_owned(),
@@ -106,7 +109,7 @@ impl Decider for ClaimInvocation {
             grant: command.key.grant().to_owned(),
             invocation: command.key.invocation().to_owned(),
             binding_id: command.binding_id.clone(),
-            owner_fence: command.owner_fence,
+            owner_fence: command.owner_fence.get(),
             restore_epoch: command.restore_epoch,
             max_acknowledged_expiry: command.max_acknowledged_expiry,
             workload: command.workload,
@@ -117,7 +120,7 @@ impl Decider for ClaimInvocation {
 #[derive(Clone, Debug)]
 pub struct RecordAcceptance {
     key: RelayInvocationKey,
-    pub owner_fence: u64,
+    owner_fence: NonZeroU64,
     pub restore_epoch: u64,
     acknowledgement: RelayAuditAcknowledgement,
     input_rejected: bool,
@@ -131,18 +134,23 @@ impl RecordAcceptance {
         key: RelayInvocationKey,
         owner_fence: u64,
         acknowledgement: impl Into<RelayAuditAcknowledgement>,
-    ) -> Self {
+    ) -> Result<Self, RelayCommandError> {
+        let acknowledgement = acknowledgement.into();
+        if key.invocation() != acknowledgement.invocation_id().value {
+            return Err(RelayCommandError::InvalidAcceptance);
+        }
+        let owner_fence = NonZeroU64::new(owner_fence).ok_or(RelayCommandError::MissingOwnerFence)?;
         let stream_id = key.stream_id();
-        Self {
+        Ok(Self {
             key,
             owner_fence,
             restore_epoch: 0,
-            acknowledgement: acknowledgement.into(),
+            acknowledgement,
             input_rejected: false,
             workload_use: None,
             model_use: None,
             stream_id,
-        }
+        })
     }
 
     #[must_use]
@@ -158,16 +166,20 @@ impl RecordAcceptance {
         self
     }
 
-    #[must_use]
-    pub fn with_model_use(mut self, model_use: ModelInferenceUse) -> Self {
+    pub fn with_model_use(mut self, model_use: ModelInferenceUse) -> Result<Self, RelayCommandError> {
+        if self.workload_use.is_some() {
+            return Err(RelayCommandError::InvalidAcceptance);
+        }
         self.model_use = Some(model_use);
-        self
+        Ok(self)
     }
 
-    #[must_use]
-    pub fn with_workload_use(mut self, workload_use: WorkloadUse) -> Self {
+    pub fn with_workload_use(mut self, workload_use: WorkloadUse) -> Result<Self, RelayCommandError> {
+        if self.model_use.is_some() {
+            return Err(RelayCommandError::InvalidAcceptance);
+        }
         self.workload_use = Some(workload_use);
-        self
+        Ok(self)
     }
 }
 
@@ -193,22 +205,17 @@ impl Decider for RecordAcceptance {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.phase() != RelayPhase::Claimed {
             return Err(RelayCommandError::InvalidPhase);
-        }
-        if command.owner_fence == 0 {
-            return Err(RelayCommandError::MissingOwnerFence);
         }
         if state.restore_epoch() != command.restore_epoch {
             return Err(RelayCommandError::RestoreEpochMismatch);
         }
-        if state.owner_fence() != command.owner_fence {
+        if state.owner_fence() != command.owner_fence.get() {
             return Err(RelayCommandError::OwnerFenceMismatch);
         }
-        if command.key.invocation() != command.acknowledgement.invocation_id().value
-            || (command.model_use.is_some() && (!state.is_workload() || command.workload_use.is_some()))
-        {
+        if command.model_use.is_some() && !state.is_workload() {
             return Err(RelayCommandError::InvalidAcceptance);
         }
         let accepted = RelayInvocationEvent::AcceptanceRecorded(Box::new(AcceptanceRecorded {
@@ -218,7 +225,7 @@ impl Decider for RecordAcceptance {
             sequence: command.acknowledgement.sequence(),
             invocation_id: command.acknowledgement.invocation_id().value.clone(),
             correlation_id: command.acknowledgement.correlation_id().value.clone(),
-            owner_fence: command.owner_fence,
+            owner_fence: command.owner_fence.get(),
             restore_epoch: command.restore_epoch,
             workload_use: command.workload_use.clone(),
             model_use: command.model_use.clone(),
@@ -226,7 +233,7 @@ impl Decider for RecordAcceptance {
         if command.input_rejected {
             let rejected = RelayInvocationEvent::Terminal(Terminal::NotSent {
                 event_id: command.key.completion_event_id(),
-                owner_fence: command.owner_fence,
+                owner_fence: command.owner_fence.get(),
                 restore_epoch: command.restore_epoch,
                 reason: "INPUT_REJECTED".to_owned(),
             });
@@ -239,20 +246,21 @@ impl Decider for RecordAcceptance {
 #[derive(Clone, Debug)]
 pub struct RecordSendIntent {
     key: RelayInvocationKey,
-    pub owner_fence: u64,
+    owner_fence: NonZeroU64,
     pub restore_epoch: u64,
     stream_id: String,
 }
 
 impl RecordSendIntent {
-    pub fn new(key: RelayInvocationKey, owner_fence: u64) -> Self {
+    pub fn new(key: RelayInvocationKey, owner_fence: u64) -> Result<Self, RelayCommandError> {
+        let owner_fence = NonZeroU64::new(owner_fence).ok_or(RelayCommandError::MissingOwnerFence)?;
         let stream_id = key.stream_id();
-        Self {
+        Ok(Self {
             key,
             owner_fence,
             restore_epoch: 0,
             stream_id,
-        }
+        })
     }
 
     #[must_use]
@@ -280,21 +288,18 @@ impl Decider for RecordSendIntent {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.phase() != RelayPhase::Audited {
             return Err(RelayCommandError::InvalidPhase);
-        }
-        if command.owner_fence == 0 {
-            return Err(RelayCommandError::MissingOwnerFence);
         }
         if state.restore_epoch() != command.restore_epoch {
             return Err(RelayCommandError::RestoreEpochMismatch);
         }
-        if state.owner_fence() != command.owner_fence {
+        if state.owner_fence() != command.owner_fence.get() {
             return Err(RelayCommandError::OwnerFenceMismatch);
         }
         Ok(Decision::event(RelayInvocationEvent::SendIntent(SendIntent {
-            owner_fence: command.owner_fence,
+            owner_fence: command.owner_fence.get(),
             restore_epoch: command.restore_epoch,
         })))
     }
@@ -303,20 +308,21 @@ impl Decider for RecordSendIntent {
 #[derive(Clone, Debug)]
 pub struct FenceOwner {
     key: RelayInvocationKey,
-    pub owner_fence: u64,
+    owner_fence: NonZeroU64,
     pub restore_epoch: u64,
     stream_id: String,
 }
 
 impl FenceOwner {
-    pub fn new(key: RelayInvocationKey, owner_fence: u64) -> Self {
+    pub fn new(key: RelayInvocationKey, owner_fence: u64) -> Result<Self, RelayCommandError> {
+        let owner_fence = NonZeroU64::new(owner_fence).ok_or(RelayCommandError::MissingOwnerFence)?;
         let stream_id = key.stream_id();
-        Self {
+        Ok(Self {
             key,
             owner_fence,
             restore_epoch: 0,
             stream_id,
-        }
+        })
     }
 
     #[must_use]
@@ -344,24 +350,18 @@ impl Decider for FenceOwner {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if !matches!(
-            state.phase(),
-            RelayPhase::Claimed | RelayPhase::Audited | RelayPhase::SendIntent
-        ) {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        if state.phase() == RelayPhase::Missing {
             return Err(RelayCommandError::InvalidPhase);
-        }
-        if command.owner_fence == 0 {
-            return Err(RelayCommandError::MissingOwnerFence);
         }
         if state.restore_epoch() != command.restore_epoch {
             return Err(RelayCommandError::RestoreEpochMismatch);
         }
-        if command.owner_fence <= state.owner_fence() {
+        if command.owner_fence.get() <= state.owner_fence() {
             return Err(RelayCommandError::OwnerFenceMismatch);
         }
         Ok(Decision::event(RelayInvocationEvent::OwnerFenced(OwnerFenced {
-            owner_fence: command.owner_fence,
+            owner_fence: command.owner_fence.get(),
             restore_epoch: command.restore_epoch,
         })))
     }
@@ -370,26 +370,38 @@ impl Decider for FenceOwner {
 #[derive(Clone, Debug)]
 pub struct RecordTerminal {
     key: RelayInvocationKey,
-    pub owner_fence: u64,
+    owner_fence: NonZeroU64,
     pub restore_epoch: u64,
-    pub outcome: TerminalOutcome,
+    details: RelayCompletionDetails,
     provider_status: Option<u16>,
     provider_bytes_read: Option<u64>,
     stream_id: String,
 }
 
 impl RecordTerminal {
-    pub fn new(key: RelayInvocationKey, owner_fence: u64, outcome: TerminalOutcome) -> Self {
+    pub fn new(
+        key: RelayInvocationKey,
+        owner_fence: u64,
+        details: RelayCompletionDetails,
+    ) -> Result<Self, RelayCommandError> {
+        let result = match &details {
+            RelayCompletionDetails::Completed { result, .. } => result,
+            RelayCompletionDetails::NotSent { reason } | RelayCompletionDetails::OutcomeUnknown { reason } => reason,
+        };
+        if result.is_empty() {
+            return Err(RelayCommandError::MissingResult);
+        }
+        let owner_fence = NonZeroU64::new(owner_fence).ok_or(RelayCommandError::MissingOwnerFence)?;
         let stream_id = key.stream_id();
-        Self {
+        Ok(Self {
             key,
             owner_fence,
             restore_epoch: 0,
-            outcome,
+            details,
             provider_status: None,
             provider_bytes_read: None,
             stream_id,
-        }
+        })
     }
 
     #[must_use]
@@ -398,16 +410,20 @@ impl RecordTerminal {
         self
     }
 
-    #[must_use]
-    pub const fn with_provider_status(mut self, status: u16) -> Self {
+    pub fn with_provider_status(mut self, status: u16) -> Result<Self, RelayCommandError> {
+        if !matches!(self.details, RelayCompletionDetails::Completed { .. }) || !(200..=599).contains(&status) {
+            return Err(RelayCommandError::InvalidProviderStatus);
+        }
         self.provider_status = Some(status);
-        self
+        Ok(self)
     }
 
-    #[must_use]
-    pub const fn with_provider_bytes_read(mut self, bytes: u64) -> Self {
+    pub fn with_provider_bytes_read(mut self, bytes: u64) -> Result<Self, RelayCommandError> {
+        if !matches!(self.details, RelayCompletionDetails::Completed { .. }) {
+            return Err(RelayCommandError::InvalidProviderStatus);
+        }
         self.provider_bytes_read = Some(bytes);
-        self
+        Ok(self)
     }
 }
 
@@ -429,33 +445,19 @@ impl Decider for RecordTerminal {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if command.owner_fence == 0 {
-            return Err(RelayCommandError::MissingOwnerFence);
-        }
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.restore_epoch() != command.restore_epoch {
             return Err(RelayCommandError::RestoreEpochMismatch);
         }
-        if state.owner_fence() != command.owner_fence {
+        if state.owner_fence() != command.owner_fence.get() {
             return Err(RelayCommandError::OwnerFenceMismatch);
         }
-        let has_evidence = command.provider_status.is_some() || command.provider_bytes_read.is_some();
-        if (has_evidence && !matches!(command.outcome, TerminalOutcome::Completed { .. }))
-            || command
-                .provider_status
-                .is_some_and(|status| !(200..=599).contains(&status))
-        {
-            return Err(RelayCommandError::InvalidProviderStatus);
-        }
         let event_id = command.key.audit_event_id(RelayAuditEvent::Completion);
-        let terminal = match (&command.outcome, state.phase()) {
-            (TerminalOutcome::Completed { result, response_bytes }, RelayPhase::SendIntent) => {
-                if result.is_empty() {
-                    return Err(RelayCommandError::MissingResult);
-                }
+        let terminal = match (&command.details, state.phase()) {
+            (RelayCompletionDetails::Completed { result, response_bytes }, RelayPhase::SendIntent) => {
                 Terminal::Completed {
                     event_id,
-                    owner_fence: command.owner_fence,
+                    owner_fence: command.owner_fence.get(),
                     restore_epoch: command.restore_epoch,
                     result: result.clone(),
                     response_bytes: *response_bytes,
@@ -463,28 +465,20 @@ impl Decider for RecordTerminal {
                     provider_bytes_read: command.provider_bytes_read,
                 }
             }
-            (TerminalOutcome::NotSent { reason }, RelayPhase::Claimed | RelayPhase::Audited) => {
-                if reason.is_empty() {
-                    return Err(RelayCommandError::MissingResult);
-                }
+            (RelayCompletionDetails::NotSent { reason }, RelayPhase::Claimed | RelayPhase::Audited) => {
                 Terminal::NotSent {
                     event_id,
-                    owner_fence: command.owner_fence,
+                    owner_fence: command.owner_fence.get(),
                     restore_epoch: command.restore_epoch,
                     reason: reason.clone(),
                 }
             }
-            (TerminalOutcome::OutcomeUnknown { reason }, RelayPhase::SendIntent) => {
-                if reason.is_empty() {
-                    return Err(RelayCommandError::MissingResult);
-                }
-                Terminal::OutcomeUnknown {
-                    event_id,
-                    owner_fence: command.owner_fence,
-                    restore_epoch: command.restore_epoch,
-                    reason: reason.clone(),
-                }
-            }
+            (RelayCompletionDetails::OutcomeUnknown { reason }, RelayPhase::SendIntent) => Terminal::OutcomeUnknown {
+                event_id,
+                owner_fence: command.owner_fence.get(),
+                restore_epoch: command.restore_epoch,
+                reason: reason.clone(),
+            },
             _ => return Err(RelayCommandError::InvalidPhase),
         };
         Ok(Decision::event(RelayInvocationEvent::Terminal(terminal)))

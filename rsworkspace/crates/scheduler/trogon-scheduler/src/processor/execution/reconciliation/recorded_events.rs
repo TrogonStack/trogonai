@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use buffa_types::google::protobuf::{Duration as ProtoDuration, Timestamp};
 use chrono::{DateTime, Utc};
-use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
+use trogon_decider_runtime::StreamEvent;
 use trogonai_scheduler_proto::{DeliveryKind, ScheduleEventCase, ScheduleKind, ScheduleStatusKind, SourceKind, v1};
 
 use crate::commands::domain::{
@@ -134,20 +134,16 @@ pub enum ScheduleEventDecodeError {
 
 /// Decodes the schedule event payload of a [`StreamEvent`].
 ///
-/// Returns `Ok(None)` when the stored envelope belongs to another decider's
-/// event set, mirroring [`EventDecodeOutcome::Skipped`]. The stream id is the
-/// original `schedule_id`, but it is only used as a fallback: the schedule
-/// change derives its `schedule_id` from the persisted payload so the two stay
-/// consistent.
+/// Returns `Ok(None)` for events outside the schedule event set. Schedule
+/// changes use the ID in the payload so they agree with the recorded event.
 pub fn schedule_change_from_stream_event(
     stream_event: &StreamEvent,
 ) -> Result<Option<ScheduleChange>, ScheduleEventDecodeError> {
-    let outcome = stream_event.decode::<v1::ScheduleEvent>()?;
-
-    match outcome {
-        EventDecodeOutcome::Decoded(event) => decode_schedule_change(&event).map(Some),
-        EventDecodeOutcome::Skipped => Ok(None),
-    }
+    stream_event
+        .decode::<v1::ScheduleEvent>()?
+        .as_ref()
+        .map(decode_schedule_change)
+        .transpose()
 }
 
 fn stream_lane_id(stream_event: &StreamEvent) -> String {

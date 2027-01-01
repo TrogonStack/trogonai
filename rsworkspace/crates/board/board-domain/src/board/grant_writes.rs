@@ -4,6 +4,7 @@ use super::{
     Permissions, Principal, PrincipalId, board_event, grant_bundle_to_proto, v1,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use trogon_decider::Evolve;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrantRemoval {
@@ -71,9 +72,7 @@ impl Board {
         allow_lockout: bool,
         at: i64,
     ) -> Result<Vec<BoardEvent>, GrantWriteError> {
-        let projected = self
-            .after_pending_changes()
-            .map_err(|_| GrantWriteError::InvalidState)?;
+        let projected = self.after_pending_changes();
         let proposed = projected
             .view
             .decide_grant_change(caller, scope, change, allow_lockout, at)?;
@@ -184,10 +183,11 @@ impl BoardView {
                 }
             }
         }
-        let mut next = self.clone();
-        for event in &events {
-            next.apply(event).map_err(|_| GrantWriteError::InvalidState)?;
-        }
+        let next = events
+            .iter()
+            .try_fold(Board::from(self.clone()), Evolve::evolve)
+            .map_err(|_| GrantWriteError::Invalid)?
+            .view;
         let spots: BTreeSet<_> = self
             .grant_patterns()
             .chain(next.grant_patterns())

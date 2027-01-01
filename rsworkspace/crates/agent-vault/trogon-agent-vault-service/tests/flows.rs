@@ -777,6 +777,28 @@ async fn a_login_use_naming_another_origin_is_refused() {
 }
 
 #[tokio::test]
+async fn a_login_refuses_a_charge_before_starting_an_attempt() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let bot = agent("bot");
+    let vault = h.open(&alice).await;
+    let item = h.login(&alice, &vault, "example.com").await;
+    h.service.grant_use(&alice, &vault, &item, "bot").await.unwrap();
+    let amount = ChargeAmount {
+        amount_minor: 1250,
+        currency: "USD".into(),
+    };
+    let error = h
+        .service
+        .request_use(&bot, &vault, &item, "session-1", Some(amount))
+        .await
+        .unwrap_err();
+    assert!(refused(&error, "CHARGE_NOT_APPLICABLE"), "{error:?}");
+    h.pass().await;
+    assert_eq!(h.fakes.trusted_fill.sign_in_calls(), 0);
+}
+
+#[tokio::test]
 async fn a_card_use_charges_the_requested_amount() {
     let h = Harness::new();
     let alice = person("alice");

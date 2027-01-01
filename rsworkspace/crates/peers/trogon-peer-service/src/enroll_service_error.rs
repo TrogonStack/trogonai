@@ -1,26 +1,17 @@
-use std::convert::Infallible;
-
 use crate::execution_error::ExecutionError;
 use crate::history_error::HistoryError;
-use trogon_decider_runtime::{CommandError, PrincipalIdError};
-use trogon_peer::{AttachError, EnrollError, EvolveError, PeerValueError};
-use trogonai_peers_proto::{PeerEventPayloadError, v1alpha1};
+use trogon_decider_runtime::PrincipalIdError;
+use trogon_peer::{AttachError, EnrollError, PeerValueError};
+use trogonai_peers_proto::v1alpha1;
 
 use crate::EnrollmentField;
 
-pub type EnrollExecutionError<ReadError, AppendError> = CommandError<
-    EnrollError,
-    EvolveError,
-    Infallible,
-    ReadError,
-    AppendError,
-    PeerEventPayloadError,
-    PeerEventPayloadError,
-    PeerEventPayloadError,
->;
+pub type EnrollExecutionError<ReadError, AppendError> = ExecutionError<EnrollError, ReadError, AppendError>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EnrollServiceError<ReadError, AppendError> {
+    #[error(transparent)]
+    Time(#[from] trogon_peer::PeerTimeError),
     #[error("peer enrollment is outside the injected store tenant scope")]
     Scope,
     #[error("peer attachment changed during resume: {0}")]

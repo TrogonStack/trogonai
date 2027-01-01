@@ -31,6 +31,7 @@ use trogon_decider_nats_server::{
 };
 use trogon_decider_runtime::{
     AdmissionLimit, AuthorizationDeniedError, CommandAuthorizer, CommandPrincipal, PrincipalId, PrincipalKind,
+    SnapshotCadence,
 };
 use trogon_decider_wit::host::CommandEnvelope;
 use trogon_nats::test_support::JetStreamTestServer;
@@ -52,11 +53,11 @@ const FORGED_PRINCIPAL_HEADER: &str = "X-A2a-Caller-Id";
 const UNDECODABLE_PAYLOAD: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 
 fn module_path() -> PathBuf {
-    let relative = "../../../target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm";
+    let relative = "../../../target/components/decider/trogon_schedules_decider.wasm";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
     assert!(
         path.exists(),
-        "build trogon_schedules_decider.wasm for wasm32-unknown-unknown first (expected {})",
+        "run `mise run artifacts:wasm-components` to build trogon_schedules_decider.wasm (expected {})",
         path.display()
     );
     path
@@ -94,6 +95,7 @@ fn config(root: &Path, tenant: TenantPosition) -> ServerConfig {
         modules: vec![module_reference()],
         admission_limit: AdmissionLimit::try_new(4).expect("four is non-zero"),
         replay_limit: None,
+        snapshot_cadence: SnapshotCadence::Never,
         duplicate_window: DuplicateWindow::try_new(Duration::from_secs(120)).expect("two minutes is enforceable"),
     }
 }
@@ -217,6 +219,7 @@ impl QueryHandler for TestQuery {
 
 struct RunningHost {
     _server: JetStreamTestServer,
+    runtime: Arc<DeciderHost>,
     client: async_nats::Client,
     shutdown: CancellationToken,
     serving: tokio::task::JoinHandle<()>,
@@ -228,11 +231,16 @@ impl RunningHost {
     }
 
     async fn start_with(customize: impl FnOnce(DeciderHost) -> DeciderHost) -> Self {
+        Self::start_configured(SnapshotCadence::Never, customize).await
+    }
+
+    async fn start_configured(cadence: SnapshotCadence, customize: impl FnOnce(DeciderHost) -> DeciderHost) -> Self {
         let server = JetStreamTestServer::start().await;
         let client = server.client().await;
         let js = server.jetstream().await;
         let modules = module_store();
-        let config = config(modules.path(), TenantPosition::Absent);
+        let mut config = config(modules.path(), TenantPosition::Absent);
+        config.snapshot_cadence = cadence;
 
         let host = Arc::new(customize(
             DeciderHost::start(&config, &FileModuleSource::new(modules.path()), js)
@@ -241,6 +249,7 @@ impl RunningHost {
         ));
         let shutdown = CancellationToken::new();
         let serving = tokio::spawn({
+            let host = Arc::clone(&host);
             let client = client.clone();
             let shutdown = shutdown.clone();
             async move {
@@ -256,6 +265,7 @@ impl RunningHost {
 
         Self {
             _server: server,
+            runtime: host,
             client,
             shutdown,
             serving,
@@ -397,6 +407,24 @@ async fn a_command_is_decided_and_its_events_land_in_jetstream() {
     );
 
     host.stop().await;
+}
+
+#[tokio::test]
+async fn the_host_controls_snapshot_writes_for_the_same_guest_and_command() {
+    for (cadence, expected_keys) in [(SnapshotCadence::Never, 0), (SnapshotCadence::every_events(1), 1)] {
+        let host = RunningHost::start_configured(cadence, |host| host).await;
+        let accepted = response(&host.decide(&create_schedule(SCHEDULE_ID)).await);
+        assert_eq!(accepted.stream_position, 1);
+        host.runtime.drain().await;
+
+        let snapshots = jetstream::new(host.client.clone())
+            .get_key_value(SNAPSHOT_BUCKET)
+            .await
+            .unwrap();
+        let keys: Vec<String> = snapshots.keys().await.unwrap().try_collect().await.unwrap();
+        assert_eq!(keys.len(), expected_keys, "cadence {cadence:?}");
+        host.stop().await;
+    }
 }
 
 #[tokio::test]

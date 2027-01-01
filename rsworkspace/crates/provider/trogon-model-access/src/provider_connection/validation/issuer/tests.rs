@@ -97,7 +97,7 @@ fn admits_only_a_dated_model_in_the_independent_catalog() {
         catalog_model_id: &approved.catalog_model_id,
         catalog_version: &approved.catalog_version,
         catalog_digest: approved.catalog_digest.clone(),
-        provider_subject: SubjectEvidence::Unavailable,
+        provider_subject: None,
         output_limit_field: None,
     };
     assert!(approved.permits(&route));
@@ -115,9 +115,7 @@ fn admits_only_a_dated_model_in_the_independent_catalog() {
     route.catalog_digest = Sha256Digest::of(b"uncatalogued definition");
     assert!(!approved.permits(&route));
     route.catalog_digest = approved.catalog_digest.clone();
-    route.provider_subject = SubjectEvidence::Fingerprint {
-        value: "configured-subject".to_owned(),
-    };
+    route.provider_subject = Some("configured-subject");
     assert!(!approved.permits(&route));
 }
 

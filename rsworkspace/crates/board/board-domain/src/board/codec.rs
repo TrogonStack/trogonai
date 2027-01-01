@@ -391,7 +391,7 @@ impl TryFrom<&v1::Grant> for Grant {
     type Error = BoardStateError;
 
     fn try_from(value: &v1::Grant) -> Result<Self, Self::Error> {
-        Ok(Self {
+        let grant = Self {
             id: value.id.clone(),
             pattern: value
                 .pattern
@@ -409,7 +409,11 @@ impl TryFrom<&v1::Grant> for Grant {
                     .as_option()
                     .ok_or(BoardStateError::MissingField("grant.permissions"))?,
             )?,
-        })
+        };
+        if grant.id.trim().is_empty() || matches!(&grant.grantee, Grantee::Group(group) if group.trim().is_empty()) {
+            return Err(BoardError::EmptyName.into());
+        }
+        Ok(grant)
     }
 }
 
@@ -625,7 +629,9 @@ fn connector_sync_from_proto(
             .as_option()
             .ok_or(BoardStateError::MissingField("connector_sync.workload_id"))?
             .try_into()?;
-        bindings.insert(binding.key.clone(), workload);
+        if bindings.insert(binding.key.clone(), workload).is_some() {
+            return Err(BoardStateError::Duplicate("connector sync binding"));
+        }
     }
     Ok((channel, bindings))
 }
@@ -644,7 +650,9 @@ fn connector_sources_from_proto(
         if binding.workload_id() != &workload {
             return Err(BoardStateError::MismatchedConnectorSource);
         }
-        bindings.insert(binding.external_channel().clone(), binding);
+        if bindings.insert(binding.external_channel().clone(), binding).is_some() {
+            return Err(BoardStateError::Duplicate("connector source binding"));
+        }
     }
     Ok((workload, bindings))
 }
@@ -660,7 +668,7 @@ impl TryFrom<&state_v1::BoardStateSnapshot> for BoardView {
         for permit in &value.transfer_permits {
             if view
                 .transfer_permits
-                .insert(permit.transfer_id.clone(), permit.clone())
+                .insert(permit.transfer_id.clone(), permit.try_into()?)
                 .is_some()
             {
                 return Err(BoardStateError::Duplicate("transfer permit"));
@@ -677,11 +685,13 @@ impl TryFrom<&state_v1::BoardStateSnapshot> for BoardView {
             }
         }
         for admission in &value.source_admissions {
-            if admission.input_digest.len() != 32
-                || view
-                    .source_admissions
-                    .insert(admission.transfer_id.clone(), admission.clone())
-                    .is_some()
+            if admission.input_digest.len() != 32 {
+                return Err(BoardStateError::InvalidAdmissionDigest);
+            }
+            if view
+                .source_admissions
+                .insert(admission.transfer_id.clone(), admission.clone())
+                .is_some()
             {
                 return Err(BoardStateError::Duplicate("source transfer admission"));
             }
@@ -691,7 +701,7 @@ impl TryFrom<&state_v1::BoardStateSnapshot> for BoardView {
             if pending.change_id > view.last_change_id
                 || view
                     .pending_changes
-                    .insert(pending.change_id, pending.clone())
+                    .insert(pending.change_id, pending.try_into()?)
                     .is_some()
             {
                 return Err(BoardStateError::Duplicate("pending authorization change"));
@@ -738,6 +748,9 @@ impl TryFrom<&state_v1::BoardStateSnapshot> for BoardView {
         }
         for entry in &value.connector_sync {
             let (channel, bindings) = connector_sync_from_proto(entry)?;
+            if !view.channels.contains(&channel) {
+                return Err(BoardError::ConnectorSyncChannelMissing.into());
+            }
             if view.connector_sync.insert(channel, bindings).is_some() {
                 return Err(BoardStateError::Duplicate("connector sync"));
             }
@@ -745,14 +758,7 @@ impl TryFrom<&state_v1::BoardStateSnapshot> for BoardView {
         for entry in &value.connector_sources {
             let (workload, bindings) = connector_sources_from_proto(entry)?;
             for binding in bindings.values() {
-                if view
-                    .connector_sync
-                    .get(binding.channel())
-                    .and_then(|keys| keys.get(binding.key()))
-                    != Some(&workload)
-                {
-                    return Err(BoardError::ConnectorSourceOptInMissing.into());
-                }
+                view.require_connector_opt_in(binding)?;
             }
             if view.connector_sources.insert(workload, bindings).is_some() {
                 return Err(BoardStateError::Duplicate("connector source"));
@@ -769,10 +775,18 @@ pub(super) fn board_state_to_proto(value: &BoardView) -> state_v1::BoardStateSna
     state_v1::BoardStateSnapshot {
         name: value.name.clone(),
         released_transfer_permits: value.released_transfer_permits.values().cloned().collect(),
-        transfer_permits: value.transfer_permits.values().cloned().collect(),
+        transfer_permits: value
+            .transfer_permits
+            .values()
+            .map(|permit| permit.raw.clone())
+            .collect(),
         last_change_id: value.last_change_id,
         source_admissions: value.source_admissions.values().cloned().collect(),
-        pending_changes: value.pending_changes.values().cloned().collect(),
+        pending_changes: value
+            .pending_changes
+            .values()
+            .map(|pending| pending.raw.clone())
+            .collect(),
         channels: value.channels.iter().map(channel_path_to_proto).collect(),
         grants: value
             .grants

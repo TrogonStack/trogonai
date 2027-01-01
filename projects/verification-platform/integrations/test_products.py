@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -33,7 +34,33 @@ class Receipts(unittest.TestCase):
         self.assertEqual(deleted["given"][:-1], paused["given"])
         self.assertEqual(deleted["given"][-1]["event"]["id"]["slug"], "schedule.removed")
         self.assertEqual(deleted["reject"]["reasonCode"], "SCHEDULE_DELETED")
+        self.assertEqual(deleted["reject"]["doc"], "DecisionError::Terminal { state, reason: ScheduleTerminalReason::Removed }")
         self.assertEqual(paused["emit"]["events"][0]["event"]["id"]["slug"], "schedule.resumed")
+
+    def test_rehearsal_requires_both_the_decision_and_the_admission_guard(self):
+        seen = []
+        approved = candidate.SOURCE.read_bytes()
+        original = candidate.STATE.read_bytes()
+
+        def prepare(workspace):
+            for path, data in ((candidate.DECIDE, approved), (candidate.EVOLVE, original),
+                               (candidate.DECIDE.with_suffix("") / "tests.rs", candidate.TESTS.read_bytes())):
+                (workspace / path).parent.mkdir(parents=True, exist_ok=True)
+                (workspace / path).write_bytes(data)
+
+        def run(workspace, variant):
+            seen.append((variant, (workspace / candidate.DECIDE).read_bytes() == approved,
+                         (workspace / candidate.EVOLVE).read_bytes() == original))
+            return {}
+
+        with (patch.object(candidate, "prepare", prepare), patch.object(candidate, "regression", run),
+              patch.object(candidate, "harness", return_value=(approved, {}))):
+            candidate.execute(self.state, "launch", lambda: None)
+        self.assertEqual(seen, [("acceptDeleted", False, False), ("admitDeleted", True, False),
+                                ("restored", True, True)])
+        write(self.state / "controls.json", {"acceptDeleted": {}, "restored": {}})
+        with self.assertRaisesRegex(ValueError, "missing control"):
+            candidate.inspect(self.state, "launch", {})
 
     def test_stage_order_and_scope(self):
         with self.assertRaises(ValueError):

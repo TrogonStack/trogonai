@@ -66,7 +66,7 @@ Wait for the operator's workflow to record the build request and return the `bui
 
 Send the request through the approved release channel. The builder must check the project, journal incarnation, plan, commit, source receipt and builder public key against the reviewed release.
 
-Use the trusted repository root on a dedicated builder. Preinstall the repository toolchain, the `wasm32-unknown-unknown` Rust target, cargo-component, OpenSSH with SSH signature support and the locked Cargo dependencies. Use the repository's Python version for the tar extraction data filter. The builder needs its own Ed25519 signing identity in an isolated SSH agent. The agent must correspond to the public key file pinned at registration. Never give that agent to the operator, reviewer or candidate workspace.
+Use the trusted repository root on a dedicated builder. Preinstall the repository toolchain, the `wasm32-unknown-unknown` Rust target, `wasm-tools`, OpenSSH with SSH signature support and the locked Cargo dependencies. Use the repository's Python version for the tar extraction data filter. The builder needs its own Ed25519 signing identity in an isolated SSH agent. The agent must correspond to the public key file pinned at registration. Never give that agent to the operator, reviewer or candidate workspace.
 
 ```sh
 python3 -B projects/verification-platform/integrations/build.py compile \

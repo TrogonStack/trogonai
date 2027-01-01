@@ -27,7 +27,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Mutex;
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::ensure_stream;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 pub use worker::RetryPolicy;
 
 /// One watcher lane step and what it needs to run its command.
@@ -158,10 +158,7 @@ impl Watchers {
                 .headers
                 .get(trogon_decider_nats::TROGON_EVENT_TYPE)
                 .context("missing watcher event type")?;
-            match BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?
-                .into_decoded()
-                .and_then(|event| event.event)
-            {
+            match BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?.and_then(|event| event.event) {
                 Some(BoardEventCase::WatcherRegistered(event)) => {
                     let watcher =
                         Watcher::try_from(event.watcher.as_option().context("watcher event missing watcher")?)?;
@@ -484,7 +481,10 @@ impl Watchers {
         let execution = CommandExecution::new(&self.dead_letters, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(DEAD_LETTER_RETRIES)?);
         match Box::pin(execution.execute()).await {
-            Ok(_) | Err(CommandError::Decide(DeadLetterDecideError::AlreadyDeadLettered)) => Ok(()),
+            Ok(_)
+            | Err(CommandError::Decision(DecisionError::Rejected(DeadLetterDecideError::AlreadyDeadLettered))) => {
+                Ok(())
+            }
             Err(error) => Err(error.into()),
         }
     }

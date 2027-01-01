@@ -9,7 +9,7 @@ use crate::domain::{
 };
 use crate::grant::GrantState;
 use crate::item::ItemState;
-use crate::vault::VaultState;
+use crate::vault::{Admission, VaultState};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EvidenceError {
@@ -49,11 +49,15 @@ impl EvidenceError {
 /// The vault admitted this item, so its stream may be created.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmissionEvidence {
-    vault_id: VaultId,
-    project_id: ProjectId,
-    item_id: ItemId,
-    kind: ItemKind,
-    variable_name: Option<VariableName>,
+    item: AdmittedItem,
+    admission: Admission,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AdmittedItem {
+    pub vault_id: VaultId,
+    pub project_id: ProjectId,
+    pub item_id: ItemId,
 }
 
 impl AdmissionEvidence {
@@ -64,38 +68,44 @@ impl AdmissionEvidence {
         if !vault.is_open() {
             return Err(EvidenceError::VaultNotOpen);
         }
-        let kind = vault
-            .admitted_kind(item_id)
-            .ok_or_else(|| EvidenceError::ItemNotAdmitted {
-                item_id: item_id.clone(),
-            })?;
-        Ok(Self {
-            vault_id,
-            project_id,
+        let admission = vault.admission(item_id).ok_or_else(|| EvidenceError::ItemNotAdmitted {
             item_id: item_id.clone(),
-            kind,
-            variable_name: vault.admitted_variable_name(item_id),
+        })?;
+        Ok(Self {
+            item: AdmittedItem {
+                vault_id,
+                project_id,
+                item_id: item_id.clone(),
+            },
+            admission,
         })
     }
 
+    pub(crate) fn into_admission(self) -> (AdmittedItem, Admission) {
+        (self.item, self.admission)
+    }
+
     pub fn vault_id(&self) -> &VaultId {
-        &self.vault_id
+        &self.item.vault_id
     }
 
     pub fn project_id(&self) -> &ProjectId {
-        &self.project_id
+        &self.item.project_id
     }
 
     pub fn item_id(&self) -> &ItemId {
-        &self.item_id
+        &self.item.item_id
     }
 
     pub const fn kind(&self) -> ItemKind {
-        self.kind
+        self.admission.kind()
     }
 
     pub fn variable_name(&self) -> Option<&VariableName> {
-        self.variable_name.as_ref()
+        match &self.admission {
+            Admission::EnvironmentSecret(name) => Some(name),
+            _ => None,
+        }
     }
 }
 

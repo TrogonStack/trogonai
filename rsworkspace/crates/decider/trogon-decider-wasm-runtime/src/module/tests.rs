@@ -1,4 +1,4 @@
-use trogon_decider_runtime::{SnapshotCadence, WritePrecondition};
+use trogon_decider_runtime::WritePrecondition;
 use trogon_decider_wit::host;
 
 use super::*;
@@ -58,12 +58,10 @@ fn duplicate_command_type_error_names_the_offending_type() {
             host::CommandSpec {
                 command_type: "Foo".to_string(),
                 write_precondition: host::WritePrecondition::StreamUnchanged,
-                snapshot_policy: host::SnapshotPolicy::NoSnapshot,
             },
             host::CommandSpec {
                 command_type: "Foo".to_string(),
                 write_precondition: host::WritePrecondition::StreamUnchanged,
-                snapshot_policy: host::SnapshotPolicy::NoSnapshot,
             },
         ],
     };
@@ -78,14 +76,13 @@ fn duplicate_command_type_error_names_the_offending_type() {
 }
 
 #[test]
-fn unique_command_types_carry_their_declared_policies_through_validation() {
+fn validation_preserves_the_declared_write_precondition() {
     let descriptor = ModuleDescriptor {
         name: "module".to_string(),
         version: "1.0.0".to_string(),
         commands: vec![host::CommandSpec {
             command_type: "Foo".to_string(),
             write_precondition: host::WritePrecondition::StreamExists,
-            snapshot_policy: host::SnapshotPolicy::Frequency(64),
         }],
     };
 
@@ -93,7 +90,6 @@ fn unique_command_types_carry_their_declared_policies_through_validation() {
     assert_eq!(commands.len(), 1);
     assert_eq!(commands[0].command_type().as_str(), "Foo");
     assert_eq!(commands[0].write_precondition(), WritePrecondition::StreamExists);
-    assert_eq!(commands[0].snapshot_cadence(), SnapshotCadence::every_events(64));
 }
 
 #[test]
@@ -104,7 +100,6 @@ fn an_invalid_command_type_preserves_the_validation_source() {
         commands: vec![host::CommandSpec {
             command_type: String::new(),
             write_precondition: host::WritePrecondition::StreamUnchanged,
-            snapshot_policy: host::SnapshotPolicy::NoSnapshot,
         }],
     };
 

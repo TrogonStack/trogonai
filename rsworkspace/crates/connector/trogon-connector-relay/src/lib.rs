@@ -67,9 +67,10 @@ pub use execution::{
 pub use execution::{MAX_NATIVE_RESPONSES_ERROR_BYTES, is_native_responses_content_type};
 pub use journal::{
     ClaimInvocation, DeciderJournal, FenceOwner, JetStreamRelayJournal, JournalError, RecordAcceptance,
-    RecordSendIntent, RecordTerminal, RelayCommandError, RelayEvolveError, RelayInvocationEvent, RelayInvocationKey,
-    RelayInvocationKeyError, RelayInvocationState, RelayJournal, RelayJournalError, RelayPhase, RelaySubjects,
-    TerminalOutcome, jetstream_journal, protected_relay_stream_config, provision_jetstream_journal,
+    RecordSendIntent, RecordTerminal, RelayCommandError, RelayCompletion, RelayCompletionDetails, RelayEvolveError,
+    RelayInvocationEvent, RelayInvocationKey, RelayInvocationKeyError, RelayInvocationState,
+    RelayInvocationTerminalReason, RelayJournal, RelayJournalError, RelayPhase, RelaySubjects, jetstream_journal,
+    protected_relay_stream_config, provision_jetstream_journal,
 };
 pub use linear::{
     LINEAR_IDENTITY_QUERY, LinearIdentity, LinearProviderTransport, LinearReadClient, LinearReadError,

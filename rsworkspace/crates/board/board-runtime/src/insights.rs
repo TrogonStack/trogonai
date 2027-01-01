@@ -92,7 +92,6 @@ impl Store {
                 position = sequence;
                 let Some(event) = record
                     .decode::<LedgerEvent>()?
-                    .into_decoded()
                     .as_ref()
                     .map(proto::decode_issue)
                     .transpose()?

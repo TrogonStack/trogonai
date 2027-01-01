@@ -5,7 +5,9 @@
 //! owner snapshot exactly aligned with the registration facts that were
 //! authorized.
 
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use std::convert::Infallible;
+
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 
 use super::{AuthoritativeExecutorRegistration, ExecutorProjectScope, ExecutorRegistrationKey};
 
@@ -103,9 +105,24 @@ pub enum ExecutorRegistrationCommandError {
 /// Issues or renews the complete authoritative registration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IssueExecutorRegistration {
-    pub stream_id: String,
-    pub expected_revision: u64,
-    pub registration: AuthoritativeExecutorRegistration,
+    stream_id: String,
+    expected_revision: u64,
+    registration: AuthoritativeExecutorRegistration,
+}
+
+impl IssueExecutorRegistration {
+    pub fn new(
+        stream_id: String,
+        expected_revision: u64,
+        registration: AuthoritativeExecutorRegistration,
+    ) -> Result<Self, ExecutorRegistrationCommandError> {
+        validate_registration(&registration)?;
+        Ok(Self {
+            stream_id,
+            expected_revision,
+            registration,
+        })
+    }
 }
 
 impl Decider for IssueExecutorRegistration {
@@ -120,8 +137,8 @@ impl Decider for IssueExecutorRegistration {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        validate_registration(&command.registration)?;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         require_stream_scope(state, &command.registration)?;
         require_expected_revision(state, command.expected_revision)?;
 
@@ -155,9 +172,24 @@ impl Decider for IssueExecutorRegistration {
 /// Withdraws the exact live registration observed by the caller.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WithdrawExecutorRegistration {
-    pub stream_id: String,
-    pub expected_revision: u64,
-    pub registration: AuthoritativeExecutorRegistration,
+    stream_id: String,
+    expected_revision: u64,
+    registration: AuthoritativeExecutorRegistration,
+}
+
+impl WithdrawExecutorRegistration {
+    pub fn new(
+        stream_id: String,
+        expected_revision: u64,
+        registration: AuthoritativeExecutorRegistration,
+    ) -> Result<Self, ExecutorRegistrationCommandError> {
+        validate_registration(&registration)?;
+        Ok(Self {
+            stream_id,
+            expected_revision,
+            registration,
+        })
+    }
 }
 
 impl Decider for WithdrawExecutorRegistration {
@@ -172,7 +204,8 @@ impl Decider for WithdrawExecutorRegistration {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let current = match state {
             ExecutorRegistrationState::Missing => return Err(ExecutorRegistrationCommandError::Missing),
             ExecutorRegistrationState::Withdrawn(_) => {
@@ -180,13 +213,21 @@ impl Decider for WithdrawExecutorRegistration {
             }
             ExecutorRegistrationState::Live(current) => current,
         };
-        validate_registration(&command.registration)?;
         require_stream_scope(state, &command.registration)?;
         require_expected_revision(state, command.expected_revision)?;
         if command.registration != *current {
             return Err(ExecutorRegistrationCommandError::ConflictingLiveRegistration);
         }
         Ok(Decision::event(ExecutorRegistrationEvent::Withdrawn(current.clone())))
+    }
+}
+
+impl Terminal for ExecutorRegistrationState {
+    type Reason = Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        // A withdrawn registration can be reissued at a higher revision.
+        None
     }
 }
 
@@ -210,7 +251,7 @@ impl Evolve<ExecutorRegistrationEvent> for ExecutorRegistrationState {
                 if current != *registration {
                     return Err(Self::Error::ScopeMismatch);
                 }
-                Ok(Self::Withdrawn(registration.clone()))
+                Ok(Self::Withdrawn(current))
             }
             (Self::Withdrawn(_), ExecutorRegistrationEvent::Withdrawn(_)) => Err(Self::Error::AlreadyWithdrawn),
         }

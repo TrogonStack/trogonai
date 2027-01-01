@@ -19,7 +19,6 @@ mod event_reader;
 mod family_guard;
 #[cfg(test)]
 mod fixture_events;
-mod on_empty;
 mod relationship_graph;
 mod relationship_scope;
 mod reservation;
@@ -78,16 +77,16 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, kv};
 use board_domain::board::{Board, BoardCommand, BoardEvent, valid_board_id, valid_prefixed_ulid as valid_id};
 use board_domain::task::TaskCommand;
-use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState};
+use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState, ThreadWrite};
 use futures_util::StreamExt;
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{Decider, Evolve, SnapshotRestoreError, StateSnapshot};
 use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, ensure_bucket,
     ensure_stream, subject_current_position,
 };
 use trogon_decider_runtime::{
-    ConflictRetryLimit, EventDecode, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest,
-    SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, StreamRead,
+    CommandSuccess, ConflictRetryLimit, EventDecode, ReadFrom, ReadStreamRequest, SnapshotPayloadDecode,
+    SnapshotPayloadEncode, SnapshotType, StreamRead,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -531,14 +530,14 @@ impl Store {
         }
     }
 
-    pub async fn board(&self, cmd: &BoardCommand) -> Result<ExecutionResult<Board, BoardEvent>> {
-        let adapter = self.aggregate(&cmd.board_id, Family::Board)?;
-        let snapshots = self.snapshot(&cmd.board_id);
+    pub async fn board(&self, cmd: &BoardCommand<'_>) -> Result<CommandSuccess<Board, BoardEvent>> {
+        let adapter = self.aggregate(cmd.stream_id(), Family::Board)?;
+        let snapshots = self.snapshot(cmd.stream_id());
         let execution = snapshots.command(&adapter, cmd);
         Ok(Box::pin(execution.execute()).await?)
     }
 
-    pub async fn thread(&self, board: &str, cmd: &ThreadCommand) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    pub async fn thread(&self, board: &str, cmd: &ThreadCommand) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         thread_id(&cmd.thread_id)?;
         ensure!(
             !matches!(
@@ -576,7 +575,7 @@ impl Store {
         board: &str,
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         Box::pin(self.append_thread_recorded(board, cmd, expected, None)).await
     }
 
@@ -588,7 +587,7 @@ impl Store {
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         self.append_thread_recorded_with_ids(
             board,
             cmd,
@@ -606,33 +605,24 @@ impl Store {
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
         ids: connector_write::ConnectorWriteIds,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
-        if matches!(
-            &cmd.action,
-            board_domain::thread::ThreadAction::Post { .. }
-                | board_domain::thread::ThreadAction::PostWithSync { .. }
-                | board_domain::thread::ThreadAction::ImportSlackRoot { .. }
-                | board_domain::thread::ThreadAction::ImportConnectorRoot { .. }
-                | board_domain::thread::ThreadAction::CreateTask { .. }
-                | board_domain::thread::ThreadAction::StartVercelTask { root: Some(_), .. }
-        ) {
-            let state = self.thread_state(board, &cmd.thread_id).await?;
-            if state.decide(cmd).is_ok() {
-                Box::pin(self.reserve_native_root(board, &cmd.thread_id, cmd.fingerprint()?)).await?;
-            }
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
+        let write = ThreadWrite::new(cmd, self.live_run_details)?;
+        if write.creates_root() && self.thread_state(board, &cmd.thread_id).await?.can_reserve_root(&write) {
+            Box::pin(self.reserve_native_root(board, &cmd.thread_id, write.fingerprint()?)).await?;
         }
-        self.execute_thread_command(board, cmd, expected, recorded_actor, ids)
+        self.execute_thread_command(board, &write, expected, recorded_actor, ids)
             .await
     }
 
     async fn execute_thread_command(
         &self,
         board: &str,
-        cmd: &ThreadCommand,
+        write: &ThreadWrite<'_>,
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
         ids: connector_write::ConnectorWriteIds,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
+        let cmd = write.command();
         if !self.supervision_writes
             && matches!(
                 &cmd.action,
@@ -648,13 +638,9 @@ impl Store {
         {
             return Err(SupervisionWritesDisabledError.into());
         }
-        let write = board_domain::thread::ThreadWrite {
-            command: cmd,
-            live_run_details: self.live_run_details,
-        };
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
-        let mut execution = snapshots.command(&adapter, &write).with_expected_revision(expected);
+        let mut execution = snapshots.command(&adapter, write).with_expected_revision(expected);
         // Live reports, renewal, cancellation and decisions can race on the same
         // thread. Re-decide against the winner so the lease and call fences
         // still apply. Never relax an explicit revision supplied by a caller.
@@ -746,6 +732,7 @@ impl Store {
     async fn state<S, E>(&self, board: &str, family: Family, id: &str) -> Result<S>
     where
         S: Default + Evolve<E> + StateSnapshot,
+        SnapshotRestoreError<S>: std::error::Error + Send + Sync + 'static,
         S::Payload: SnapshotPayloadDecode + SnapshotPayloadEncode + SnapshotType,
         E: EventDecode,
         <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
@@ -760,6 +747,7 @@ impl Store {
     async fn state_at<S, E>(&self, board: &str, family: Family, id: &str) -> Result<(S, u64)>
     where
         S: Default + Evolve<E> + StateSnapshot,
+        SnapshotRestoreError<S>: std::error::Error + Send + Sync + 'static,
         S::Payload: SnapshotPayloadDecode + SnapshotPayloadEncode + SnapshotType,
         E: EventDecode,
         <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
@@ -811,8 +799,7 @@ impl Store {
                     position = event.stream_position.as_u64();
                     continue;
                 }
-                let EventDecodeOutcome::Decoded(decoded) = event.decode::<E>().context("invalid aggregate event")?
-                else {
+                let Some(decoded) = event.decode::<E>().context("invalid aggregate event")? else {
                     anyhow::bail!("unexpected event type in aggregate stream");
                 };
                 state = state.evolve(&decoded)?;

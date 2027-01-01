@@ -10,6 +10,7 @@ workspace_crate(
     integration_tests = {
         "parity_schedules": {"data": ["//rsworkspace/cli/trogon-decider-test:schedules.yaml"]},
     },
+    library_visibility = ["//rsworkspace/cli/trogon-decider-test:__pkg__"],
     # SimFixture and the parity test resolve the component and schedules.yaml
     # through CARGO_MANIFEST_DIR, relative to the runfiles root at run time.
     rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},

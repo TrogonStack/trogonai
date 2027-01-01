@@ -3,7 +3,7 @@ use crate::admin::AdminNamespace;
 use crate::admin_requests::InMemoryAdminMutations;
 use crate::authorization_attempts::AuthorizationAttemptState;
 use std::sync::{Arc, Mutex};
-use trogonai_connections_proto::authorization_attempts::state::v1alpha1 as attempt_state_v1;
+use trogon_decider::Evolve as _;
 use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
 use trogonai_connections_proto::connections::state::v1alpha1 as state_v1;
 use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
@@ -100,8 +100,8 @@ impl ConnectionControlStore for FakeStore {
         if *revision != expected_revision {
             return Err(FakeError::Conflict);
         }
-        match &command {
-            UpdateConnection::Revoke(revoke) => {
+        match command.action() {
+            crate::connections::ConnectionAction::Revoke(revoke) => {
                 if connection.lifecycle.to_i32() == connections_v1::ConnectionLifecycle::Revoked as i32 {
                     return Err(FakeError::Conflict);
                 }
@@ -112,7 +112,7 @@ impl ConnectionControlStore for FakeStore {
                 }
                 .into();
             }
-            UpdateConnection::Abort(abort) => {
+            crate::connections::ConnectionAction::Abort(abort) => {
                 if connection.lifecycle.to_i32() != connections_v1::ConnectionLifecycle::Pending as i32 {
                     return Err(FakeError::Conflict);
                 }
@@ -425,7 +425,7 @@ fn control_with_cursor(
 }
 
 fn authorization_attempt() -> AuthorizationAttemptState {
-    let attempt = attempt_state_v1::AuthorizationAttempt {
+    let begun = attempts_v1::AuthorizationBegun {
         attempt_id: types::AuthorizationAttemptId {
             value: "attempt".to_owned(),
         }
@@ -437,20 +437,58 @@ fn authorization_attempt() -> AuthorizationAttemptState {
             .into(),
             owner: project_owner("project").into(),
             connector_release: release_ref().into(),
-            provider_app: Default::default(),
+            provider_app: types::ProviderAppRef {
+                provider_app_id: types::ProviderAppId {
+                    value: "app".to_owned(),
+                }
+                .into(),
+                resource_parent: types::ProviderAppParent {
+                    scope: Some(types::provider_app_parent::Scope::Project(Box::new(project_parent(
+                        "project",
+                    )))),
+                }
+                .into(),
+            }
+            .into(),
             reconnect: None.into(),
             resource_parent: project_parent("project").into(),
             own_grant: None.into(),
         }
         .into(),
-        phase: attempts_v1::AuthorizationAttemptPhase::AwaitingConsent.into(),
+        request: attempts_v1::AuthorizationRequest {
+            authority: attempts_v1::RequestedAuthority::default().into(),
+            redirect_uri: attempts_v1::RedirectUri {
+                value: "https://console.example.invalid/callback".to_owned(),
+            }
+            .into(),
+            expected_issuer: types::Issuer {
+                value: "https://issuer.example.invalid".to_owned(),
+            }
+            .into(),
+            ..Default::default()
+        }
+        .into(),
+        callback: attempts_v1::CallbackBinding {
+            state_nonce_id: attempts_v1::StateNonceId {
+                value: "nonce".to_owned(),
+            }
+            .into(),
+            state_signing_version: attempts_v1::StateSigningKeyVersion { value: 1 }.into(),
+            browser_binding_digest: attempts_v1::BrowserBindingDigest { value: vec![1; 32] }.into(),
+            initiator_binding: attempts_v1::SessionInitiatorBinding {
+                key_version: 1,
+                digest: vec![2; 32],
+            }
+            .into(),
+        }
+        .into(),
+        capsule_ref: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef { id: "a".repeat(43) }.into(),
         expires_at: timestamp(NOW + 600).into(),
         resource_parent: project_parent("project").into(),
-        ..Default::default()
     };
-    AuthorizationAttemptState(attempt_state_v1::State {
-        state: Some(attempt_state_v1::state::State::Present(Box::new(attempt))),
-    })
+    AuthorizationAttemptState::default()
+        .evolve(&begun.into())
+        .expect("valid authorization attempt")
 }
 
 fn authorization_status_request() -> control_v1::GetAuthorizationStatusRequest {
@@ -771,8 +809,8 @@ async fn disconnect_revokes_a_live_connection() {
     assert_eq!(status.stream_revision, 5);
     let updates = store.updates();
     assert_eq!(updates.len(), 1);
-    match &updates[0].0 {
-        UpdateConnection::Revoke(revoke) => {
+    match updates[0].0.action() {
+        crate::connections::ConnectionAction::Revoke(revoke) => {
             assert_eq!(
                 revoke.trigger.as_known(),
                 Some(connections_v1::RevocationTrigger::Disconnect)
@@ -806,8 +844,8 @@ async fn disconnect_aborts_a_pending_connection() {
     assert_eq!(status.authorization_generation, None);
     let updates = store.updates();
     assert_eq!(updates.len(), 1);
-    match &updates[0].0 {
-        UpdateConnection::Abort(abort) => assert_eq!(
+    match updates[0].0.action() {
+        crate::connections::ConnectionAction::Abort(abort) => assert_eq!(
             abort.reason.as_known(),
             Some(connections_v1::AbortReason::AuthorizationUncompleted)
         ),

@@ -143,7 +143,7 @@ where
             .map_err(TokenSetKeyHistoryError::Read)?;
         let mut entries = Vec::new();
         for stored in &response.events {
-            let Some(event) = stored.decode::<DefaultKeyEvent>()?.into_decoded() else {
+            let Some(event) = stored.decode::<DefaultKeyEvent>()? else {
                 continue;
             };
             let Some(pb::default_key_event::Event::DefaultKeySet(set)) = event.as_proto().event.as_ref() else {

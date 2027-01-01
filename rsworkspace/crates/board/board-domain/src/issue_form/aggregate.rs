@@ -5,7 +5,7 @@ use crate::{board::ChannelPath, issue::IssueError};
 use buffa::MessageField;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -64,35 +64,55 @@ impl IssueFormState {
 impl Evolve<v1::IssueFormEvent> for IssueFormState {
     type Error = IssueError;
 
-    fn evolve(mut self, event: &v1::IssueFormEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::IssueFormEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref().ok_or(IssueError::Invalid("issue form event"))? {
             IssueFormEventCase::Saved(saved) => {
                 let form = IssueForm::try_from(saved.form.as_option().ok_or(IssueError::Invalid("saved form"))?)?;
-                if Some(form.revision) != self.revision.checked_add(1) {
+                if Some(form.revision) != state.revision.checked_add(1) {
                     return Err(IssueError::Invalid("saved form revision"));
                 }
-                self.archive_current();
-                self.revision = form.revision;
-                self.channel = Some(form.channel.clone());
-                self.form = Some(form);
+                state.archive_current();
+                state.revision = form.revision;
+                state.channel = Some(form.channel.clone());
+                state.form = Some(form);
             }
             IssueFormEventCase::Deleted(deleted) => {
-                if self.form.is_none() || Some(deleted.revision) != self.revision.checked_add(1) {
+                if state.form.is_none() || Some(deleted.revision) != state.revision.checked_add(1) {
                     return Err(IssueError::Invalid("deleted form revision"));
                 }
-                self.archive_current();
-                self.revision = deleted.revision;
+                state.archive_current();
+                state.revision = deleted.revision;
             }
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for IssueFormState {
+    type Reason = Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 
 /// Creates or edits a form. `expected` is the revision the caller last read.
 #[derive(Clone, Debug)]
 pub struct SaveIssueForm {
-    pub expected: u64,
-    pub form: IssueForm,
+    expected: u64,
+    form: IssueForm,
+}
+
+impl SaveIssueForm {
+    pub fn new(expected: u64, form: IssueForm) -> Result<Self, IssueError> {
+        form.validate()?;
+        Ok(Self { expected, form })
+    }
+
+    pub fn form(&self) -> &IssueForm {
+        &self.form
+    }
 }
 
 impl Decider for SaveIssueForm {
@@ -106,8 +126,7 @@ impl Decider for SaveIssueForm {
         &self.form.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        command.form.validate()?;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let revision = state.next_revision(command.expected)?;
         if state
             .channel
@@ -144,7 +163,7 @@ impl Decider for DeleteIssueForm {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let revision = state.next_revision(command.expected)?;
         if state.form.is_none() {
             return Err(IssueError::Missing);

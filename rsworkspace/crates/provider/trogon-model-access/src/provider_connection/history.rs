@@ -1,7 +1,7 @@
 use async_nats::jetstream::stream::{Config, InfoError, Stream};
 use async_nats::subject::SubjectError;
-use buffa::{Message, MessageName};
-use trogon_decider::Evolve;
+use buffa::MessageName;
+use trogon_decider::{EventPayloadError, Evolve};
 use trogon_decider_nats::{
     ProtectedHistoryError, StreamStoreError, StreamSubject, SubjectScope, SubjectScopeError,
     read_subject_stream_bounded, require_protected_history, subject_current_position,
@@ -213,21 +213,19 @@ pub(super) fn fold_events(
 
 fn decode_event(stored: &StreamEvent) -> Result<v1alpha1::ProviderConnectionEvent, ProviderConnectionHistoryError> {
     let position = stored.stream_position;
-    let payload = &stored.event.content;
-    let case = match stored.event.r#type.as_str() {
-        v1alpha1::ProviderConnectionRegistered::FULL_NAME => {
-            v1alpha1::ProviderConnectionRegistered::decode_from_slice(payload).map(Event::from)
-        }
-        v1alpha1::ProviderConnectionActivated::FULL_NAME => {
-            v1alpha1::ProviderConnectionActivated::decode_from_slice(payload).map(Event::from)
-        }
-        v1alpha1::ProviderConnectionRevoked::FULL_NAME => {
-            v1alpha1::ProviderConnectionRevoked::decode_from_slice(payload).map(Event::from)
-        }
-        _ => return Err(ProviderConnectionHistoryError::EventType { position }),
+    if !matches!(
+        stored.event.r#type.as_str(),
+        v1alpha1::ProviderConnectionRegistered::FULL_NAME
+            | v1alpha1::ProviderConnectionActivated::FULL_NAME
+            | v1alpha1::ProviderConnectionRevoked::FULL_NAME
+    ) {
+        return Err(ProviderConnectionHistoryError::EventType { position });
     }
-    .map_err(|source| ProviderConnectionHistoryError::Decode { position, source })?;
-    Ok(v1alpha1::ProviderConnectionEvent { event: Some(case) })
+    match stored.decode() {
+        Ok(Some(event)) => Ok(event),
+        Err(EventPayloadError::Decode(source)) => Err(ProviderConnectionHistoryError::Decode { position, source }),
+        _ => Err(ProviderConnectionHistoryError::EventType { position }),
+    }
 }
 
 #[cfg(test)]

@@ -261,9 +261,9 @@ where
     #[error("the provider key state does not permit binding")]
     KeyState,
     #[error("bind command is invalid: {0}")]
-    Command(#[from] crate::commands::KeyCustodyDecideError),
+    Command(#[from] crate::commands::KeyCustodyInputError),
     #[error("registration append failed: {0}")]
-    Append(#[source] CustodyCommandError<ReadError, AppendError>),
+    Append(#[source] Box<CustodyCommandError<ReadError, AppendError>>),
     #[error("registration stream has no position")]
     MissingStreamPosition,
     #[error("binding was appended but the projection kept the original route")]
@@ -484,7 +484,7 @@ where
             request.key_backend_id.clone(),
             key_ref.as_str(),
             request.purpose.as_str(),
-            request.locator.clone(),
+            &request.locator,
             request
                 .required_capabilities
                 .iter()
@@ -500,7 +500,7 @@ where
             .repository
             .execute_with_command_id(&command, stream_position, request.command_id)
             .await
-            .map_err(BindExternalKeyError::Append)?;
+            .map_err(|error| BindExternalKeyError::Append(Box::new(error)))?;
         let committed = CommittedBinding {
             key_ref: key_ref.clone(),
             key_backend_id: request.key_backend_id.clone(),

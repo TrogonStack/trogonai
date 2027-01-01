@@ -9,7 +9,7 @@
 use anyhow::{Context, Result, bail};
 use buffa::type_registry::TypeRegistry;
 use serde::Deserialize;
-use trogon_decider_sim::{ExpectedOutcome, ScenarioIr, ScenarioStep};
+use trogon_decider_sim::{ScenarioIr, ScenarioStep, StepExpectation};
 
 use crate::codec;
 
@@ -112,7 +112,7 @@ impl From<&BudgetOverrides> for trogon_decider_sim::BudgetOverrides {
 pub struct Step {
     /// The command decided against the state accumulated so far.
     pub when: serde_json::Value,
-    /// The outcome this step's command is expected to produce.
+    /// The assertion checked after the command runs.
     pub then: Then,
 }
 
@@ -154,11 +154,11 @@ impl Scenario {
                         .iter()
                         .map(|value| codec::json_any_to_envelope(registry, value))
                         .collect::<Result<Vec<_>>>()?;
-                    ExpectedOutcome::Events(events)
+                    StepExpectation::Events(events)
                 }
-                Then::Rejected { rejected: true } => ExpectedOutcome::Rejected,
-                Then::Rejected { rejected: false } => ExpectedOutcome::Accepted,
-                Then::Error { error } => ExpectedOutcome::Error(error.expected()?),
+                Then::Rejected { rejected: true } => StepExpectation::Rejected,
+                Then::Rejected { rejected: false } => StepExpectation::Accepted,
+                Then::Error { error } => StepExpectation::Error(error.expected()?),
                 Then::Trap { trap: true } => {
                     if !self.budget.as_ref().is_some_and(BudgetOverrides::starves_a_resource) {
                         bail!(
@@ -169,7 +169,7 @@ impl Scenario {
                             self.name
                         );
                     }
-                    ExpectedOutcome::Trap
+                    StepExpectation::Trap
                 }
                 Then::Trap { trap: false } => bail!(
                     "scenario '{}': `then.trap: false` is not a meaningful expectation; use \

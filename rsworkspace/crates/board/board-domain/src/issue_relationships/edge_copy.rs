@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use super::{IssueGraph, RelationshipError, RelationshipEvent, RelationshipEventCase};
-use trogon_decider::Evolve;
+use super::{GraphIndex, IssueGraph, RelationshipError, RelationshipEvent, RelationshipEventCase, v1};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EdgeKey {
@@ -27,13 +26,59 @@ pub struct RefusedEdge {
     pub conflicting_path: Vec<String>,
 }
 
+pub struct ChildOrder<'a> {
+    pub parent: &'a str,
+    pub desired: &'a [String],
+    pub baseline: Option<&'a [String]>,
+}
+
 #[derive(Default)]
 pub struct CopiedEdges {
+    index: GraphIndex,
     pub applied: Vec<RelationshipEvent>,
     pub quarantined: Vec<RefusedEdge>,
 }
 
-fn dependency_path(graph: &IssueGraph, from: &str, to: &str) -> Vec<String> {
+impl CopiedEdges {
+    /// Preserve the destination order if the source kept its shared children in the same order.
+    pub(super) fn reorder(&mut self, order: ChildOrder<'_>) -> Result<(), RelationshipError> {
+        let desired: Vec<_> = order
+            .desired
+            .iter()
+            .filter(|id| self.index.parent(id) == Some(order.parent))
+            .collect();
+        if let Some(prior) = order.baseline {
+            let before = prior.iter().filter(|id| desired.contains(id));
+            let after = desired.iter().copied().filter(|id| prior.contains(id));
+            if before.eq(after) {
+                return Ok(());
+            }
+        }
+        // Place each child before its already ordered successor, working from right to left.
+        for position in (0..desired.len()).rev() {
+            let siblings = self
+                .index
+                .children
+                .get(order.parent)
+                .ok_or(RelationshipError::ParentChanged)?;
+            if siblings.iter().filter(|id| desired.contains(id)).nth(position) == Some(desired[position]) {
+                continue;
+            }
+            let change = RelationshipEventCase::ChildPlaced(Box::new(v1::ChildPlaced {
+                child_issue_id: desired[position].clone(),
+                parent_issue_id: order.parent.into(),
+                before_issue_id: desired.get(position + 1).copied().cloned(),
+                previous_parent_issue_id: Some(order.parent.into()),
+            }));
+            self.index.validate(&change)?;
+            self.index.apply(&change);
+            self.applied.push(RelationshipEvent { event: Some(change) });
+        }
+        Ok(())
+    }
+}
+
+fn dependency_path(graph: &GraphIndex, from: &str, to: &str) -> Vec<String> {
     let mut previous = BTreeMap::new();
     let mut queue = VecDeque::from([from.to_owned()]);
     let mut seen = BTreeSet::from([from.to_owned()]);
@@ -57,7 +102,7 @@ fn dependency_path(graph: &IssueGraph, from: &str, to: &str) -> Vec<String> {
     Vec::new()
 }
 
-fn cycle_path(graph: &IssueGraph, event: &RelationshipEvent) -> Vec<String> {
+fn cycle_path(graph: &GraphIndex, event: &RelationshipEvent) -> Vec<String> {
     match event.event.as_ref() {
         Some(RelationshipEventCase::DependencyAdded(edge)) => {
             dependency_path(graph, &edge.blocker_issue_id, &edge.blocked_issue_id)
@@ -81,23 +126,23 @@ fn cycle_path(graph: &IssueGraph, event: &RelationshipEvent) -> Vec<String> {
     }
 }
 
-pub fn copy_edges(graph: &IssueGraph, edges: Vec<RelationshipEvent>) -> Result<CopiedEdges, RelationshipError> {
-    let mut ordered: Vec<_> = edges
-        .into_iter()
-        .map(|event| (EdgeKey::from_event(&event), event))
-        .collect();
+pub fn copy_edges(graph: &IssueGraph, edges: &[RelationshipEvent]) -> Result<CopiedEdges, RelationshipError> {
+    let mut ordered: Vec<_> = edges.iter().map(|event| (EdgeKey::from_event(event), event)).collect();
     ordered.sort_by(|(left, _), (right, _)| left.cmp(right));
-    let mut current = graph.clone();
-    let mut result = CopiedEdges::default();
+    let mut result = CopiedEdges {
+        index: GraphIndex::from(graph),
+        ..Default::default()
+    };
     for (edge, event) in ordered {
-        match current.clone().evolve(&event) {
-            Ok(next) => {
-                result.applied.push(event);
-                current = next;
+        let change = event.event.as_ref().ok_or(RelationshipError::InvalidEvent)?;
+        match result.index.validate(change) {
+            Ok(()) => {
+                result.index.apply(change);
+                result.applied.push(event.clone());
             }
             Err(RelationshipError::AlreadyExists) => {}
             Err(RelationshipError::Cycle) => {
-                let conflicting_path = cycle_path(&current, &event);
+                let conflicting_path = cycle_path(&result.index, event);
                 if conflicting_path.is_empty() {
                     return Err(RelationshipError::InvalidEvent);
                 }

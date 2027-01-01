@@ -465,16 +465,12 @@ async fn fold_catch_up_message(
         }
     };
     let decoded = match event.decode::<v1::ScheduleEvent>() {
-        Ok(decoded) => decoded,
+        Ok(Some(decoded)) => decoded,
+        Ok(None) => return Ok(()),
         Err(source) => {
             tracing::warn!(%source, "skipping unparseable schedule event during read-model catch-up");
             return Ok(());
         }
-    };
-    let Some(decoded) = decoded.into_decoded() else {
-        // A foreign or newer-than-this-deploy event type: not part of this
-        // read model, skip without disturbing state.
-        return Ok(());
     };
     let subject_schedule_id = match schedule_id_from_event_subject(event.stream_id()) {
         Ok(token) => token,
@@ -518,10 +514,11 @@ pub(crate) async fn project_appended_events(
     }
 
     for event in events {
-        let decoded = v1::ScheduleEvent::decode(EventData::new(&event.r#type, &event.content)).map_err(|source| {
-            SchedulerError::event_source("failed to decode schedule event for schedules read model", source)
-        })?;
-        let Some(decoded) = decoded.into_decoded() else {
+        let Some(decoded) =
+            v1::ScheduleEvent::decode(EventData::new(&event.r#type, &event.content)).map_err(|source| {
+                SchedulerError::event_source("failed to decode schedule event for schedules read model", source)
+            })?
+        else {
             continue;
         };
         let change = apply_event_to_read_model_state(&mut states, job_id, &decoded)?;

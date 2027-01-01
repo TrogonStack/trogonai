@@ -1,8 +1,8 @@
-use trogon_decider::{Decider, Decision, Events, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, AttemptNumberError, ConnectionResourceName, FileImportId, RequesterRef};
-use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_status};
+use super::state::{AttemptStatus, FileImportState};
 
 /// Opens the attempt after `failed_attempt`. `failed_attempt` is the attempt
 /// the caller last saw fail; the retry opens a new attempt only while that
@@ -37,8 +37,6 @@ pub enum RetryFileImportError {
     },
     #[error(transparent)]
     AttemptsExhausted(#[from] AttemptNumberError),
-    #[error(transparent)]
-    CorruptState(#[from] StateInvariantError),
 }
 
 impl RetryFileImportError {
@@ -54,7 +52,6 @@ impl RetryFileImportError {
             Self::NotFound { .. } => "FILE_IMPORT_NOT_FOUND",
             Self::UnknownRequester { .. } => "UNKNOWN_REQUESTER",
             Self::AttemptsExhausted(_) => "ATTEMPTS_EXHAUSTED",
-            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
         }
     }
 }
@@ -65,28 +62,25 @@ impl Decider for RetryFileImport {
     type Event = v1alpha1::FileImportEvent;
     type DecideError = RetryFileImportError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.file_import_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if !state.is_requested() {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let Some(latest) = state.latest_attempt() else {
             return Err(RetryFileImportError::NotFound {
                 file_import_id: command.file_import_id.clone(),
             });
-        }
-        state.check_invariants()?;
+        };
         if !state.has_requester(&command.requester) {
             return Err(RetryFileImportError::UnknownRequester {
                 file_import_id: command.file_import_id.clone(),
                 requester: command.requester.clone(),
             });
         }
-        let latest = state.latest_attempt()?;
-        let retries_floor = latest.number == command.failed_attempt.get()
-            && matches!(attempt_status(latest)?, AttemptStatus::Failed(_));
+        let retries_floor =
+            latest.number == command.failed_attempt.get() && matches!(latest.status, AttemptStatus::Failed(_));
         if !retries_floor {
             return Err(RetryFileImportError::NoChange {
                 file_import_id: command.file_import_id.clone(),
@@ -97,7 +91,7 @@ impl Decider for RetryFileImport {
 
         let file_import_id = command.file_import_id.to_proto();
         let mut events = Vec::with_capacity(2);
-        if state.latest_failed_for_connection()? && !state.has_connection(&command.connection) {
+        if state.latest_failed_for_connection() && !state.has_connection(&command.connection) {
             events.push(v1alpha1::FileImportEvent {
                 event: v1alpha1::FileImportConnectionChanged {
                     file_import_id: file_import_id.clone().into(),

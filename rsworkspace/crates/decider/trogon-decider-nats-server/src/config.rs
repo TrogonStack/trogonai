@@ -12,16 +12,17 @@ use std::time::Duration;
 
 use clap::Parser;
 use trogon_decider_nats::{DuplicateWindow, InvalidDuplicateWindowError};
-use trogon_decider_runtime::{AdmissionLimit, ReplayLimit};
+use trogon_decider_runtime::{AdmissionLimit, ReplayLimit, SnapshotCadence};
 use trogon_nats::{NatsConfig, SubjectTokenViolationError};
 use trogon_std::ParseArgs;
 use trogon_std::env::ReadEnv;
 
 use crate::constants::{
     DEFAULT_ADMISSION_LIMIT, DEFAULT_DUPLICATE_WINDOW_SECS, DEFAULT_EVENTS_STREAM, DEFAULT_MODULE_BUCKET,
-    DEFAULT_QUEUE_GROUP, DEFAULT_SNAPSHOT_BUCKET, DEFAULT_SUBJECT_PREFIX, ENV_DECIDER_ADMISSION_LIMIT,
-    ENV_DECIDER_DUPLICATE_WINDOW_SECS, ENV_DECIDER_EVENTS_STREAM, ENV_DECIDER_MODULE_STORE, ENV_DECIDER_MODULES,
-    ENV_DECIDER_QUEUE_GROUP, ENV_DECIDER_REPLAY_LIMIT, ENV_DECIDER_SNAPSHOT_BUCKET, ENV_DECIDER_SUBJECT_PREFIX,
+    DEFAULT_QUEUE_GROUP, DEFAULT_SNAPSHOT_BUCKET, DEFAULT_SNAPSHOT_EVERY_EVENTS, DEFAULT_SUBJECT_PREFIX,
+    ENV_DECIDER_ADMISSION_LIMIT, ENV_DECIDER_DUPLICATE_WINDOW_SECS, ENV_DECIDER_EVENTS_STREAM,
+    ENV_DECIDER_MODULE_STORE, ENV_DECIDER_MODULES, ENV_DECIDER_QUEUE_GROUP, ENV_DECIDER_REPLAY_LIMIT,
+    ENV_DECIDER_SNAPSHOT_BUCKET, ENV_DECIDER_SNAPSHOT_EVERY_EVENTS, ENV_DECIDER_SUBJECT_PREFIX,
     ENV_DECIDER_TENANT_POSITION, MODULE_STORE_DIRECTORY_SCHEME, MODULE_STORE_OBJECT_SCHEME,
 };
 use crate::endpoint::{CommandEndpoint, CommandEndpointError, SubjectPrefix};
@@ -42,6 +43,9 @@ pub struct Args {
     pub events_stream: Option<String>,
     #[arg(long = "snapshot-bucket")]
     pub snapshot_bucket: Option<String>,
+    /// Persist a snapshot after this many events. Zero disables writes and keeps reads enabled.
+    #[arg(long = "snapshot-every-events")]
+    pub snapshot_every_events: Option<u64>,
     #[arg(long = "module-store")]
     pub module_store: Option<String>,
     #[arg(long = "module")]
@@ -65,6 +69,8 @@ pub struct ServerConfig {
     pub events_stream: String,
     /// Key/Value bucket holding decider snapshots.
     pub snapshot_bucket: String,
+    /// Snapshot write policy shared by the modules on this host.
+    pub snapshot_cadence: SnapshotCadence,
     /// Store the host resolves its module references against, per ADR#0058.
     pub module_store: ModuleStore,
     /// Modules to activate at startup, named as `{name}@{version}`.
@@ -108,6 +114,11 @@ fn config_from_args<E: ReadEnv>(args: Args, env: &E) -> Result<(ServerConfig, Na
         .snapshot_bucket
         .or_else(|| env.var(ENV_DECIDER_SNAPSHOT_BUCKET).ok())
         .unwrap_or_else(|| DEFAULT_SNAPSHOT_BUCKET.to_owned());
+
+    let snapshot_every_events = match args.snapshot_every_events {
+        Some(events) => events,
+        None => parse_env(env, ENV_DECIDER_SNAPSHOT_EVERY_EVENTS)?.unwrap_or(DEFAULT_SNAPSHOT_EVERY_EVENTS),
+    };
 
     let module_store = args
         .module_store
@@ -163,6 +174,7 @@ fn config_from_args<E: ReadEnv>(args: Args, env: &E) -> Result<(ServerConfig, Na
         queue_group,
         events_stream,
         snapshot_bucket,
+        snapshot_cadence: SnapshotCadence::every_events(snapshot_every_events),
         module_store,
         modules,
         admission_limit,

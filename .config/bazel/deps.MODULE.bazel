@@ -428,7 +428,7 @@ http_archive(
 # every member, which pulls host-only dependencies into the guest. This one
 # holds the external dependencies of the crates a component reaches, declared
 # as their Cargo manifests declare them, so Cargo resolves the same features it
-# does for `cargo component build`. The cargo_workspace extension lists which
+# does for `cargo build --target wasm32-unknown-unknown`. The cargo_workspace extension lists which
 # of these each crate uses. Its lockfile keeps the versions rsworkspace/Cargo.lock
 # pins, which //.config/bazel:wasm_components_lockfile_test checks.
 crate.from_specs(

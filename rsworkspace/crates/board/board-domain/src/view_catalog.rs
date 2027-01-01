@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -116,8 +116,9 @@ impl ViewCatalogState {
 impl Evolve<v1::ViewCatalogEvent> for ViewCatalogState {
     type Error = ViewCatalogError;
 
-    fn evolve(mut self, event: &v1::ViewCatalogEvent) -> Result<Self, Self::Error> {
-        let catalog = &mut self.catalog;
+    fn evolve(self, event: &v1::ViewCatalogEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
+        let catalog = &mut state.catalog;
         match event.event.as_ref().ok_or(ViewCatalogError::Invalid("view event"))? {
             ViewCatalogEventCase::Saved(saved) => {
                 let view = view_from_proto(saved.saved_view.as_option().ok_or(ViewCatalogError::Invalid("view"))?)?;
@@ -132,7 +133,15 @@ impl Evolve<v1::ViewCatalogEvent> for ViewCatalogState {
                 catalog.pins = pins_from_proto(&replaced.pins);
             }
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for ViewCatalogState {
+    type Reason = Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 
@@ -158,7 +167,7 @@ impl Decider for SaveView {
         &self.catalog
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.catalog.views.get(&command.id);
         if current.map_or(0, |view| view.revision) != command.expected {
             return Err(ViewCatalogError::Conflict);
@@ -213,7 +222,7 @@ impl Decider for RemoveView {
         &self.catalog
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.catalog.views.get(&command.id).ok_or(ViewCatalogError::Missing)?;
         if current.revision != command.expected {
             return Err(ViewCatalogError::Conflict);
@@ -249,7 +258,7 @@ impl Decider for DuplicateView {
         &self.catalog
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let views = &state.catalog.views;
         let source = views.get(&command.source).ok_or(ViewCatalogError::Missing)?;
         if source.revision != command.expected || views.contains_key(&command.id) {
@@ -316,7 +325,7 @@ impl Decider for PinView {
         &self.catalog
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let catalog = &state.catalog;
         let (coordinate, incarnation) = match &command.target {
             PinTarget::Own { id, expected } => {

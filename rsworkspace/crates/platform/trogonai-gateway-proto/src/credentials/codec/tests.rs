@@ -1,7 +1,6 @@
 use buffa::MessageField;
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
 };
 
 use super::*;
@@ -35,7 +34,6 @@ fn write_requested() -> v1::CredentialWriteRequested {
 fn decode(event_type: &str, payload: &[u8]) -> v1::CredentialEvent {
     <v1::CredentialEvent as EventDecode>::decode(EventData::new(event_type, payload))
         .unwrap()
-        .into_decoded()
         .unwrap()
 }
 
@@ -148,7 +146,7 @@ fn event_decode_dispatches_all_lifecycle_event_types() {
 fn event_decode_skips_unknown_event_type() {
     assert!(matches!(
         <v1::CredentialEvent as EventDecode>::decode(EventData::new("trogonai.gateway.credentials.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

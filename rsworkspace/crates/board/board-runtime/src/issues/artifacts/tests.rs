@@ -1,5 +1,5 @@
 use super::*;
-use board_domain::artifact::{ArtifactKind, NewArtifact};
+use board_domain::artifact::{ArtifactKind, NewArtifact, digest::request_fingerprint};
 use sha2::{Digest, Sha256};
 
 fn create(kind: ArtifactKind) -> ArtifactRequest {

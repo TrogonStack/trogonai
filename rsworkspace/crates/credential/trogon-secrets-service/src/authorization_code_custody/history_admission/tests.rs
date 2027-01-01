@@ -2,10 +2,6 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use buffa::MessageField;
 use nkeys::KeyPair;
-use trogon_connector_control::authorization_attempts::{
-    AttemptStore, AttemptTransition, AuthorizationAttemptState, BeginAuthorization,
-};
-use trogon_decider_runtime::CommandId;
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptId, ClientAuthenticationMethod, ConnectorId, ConnectorReleaseId,
@@ -13,7 +9,7 @@ use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ProjectResourceParent, ProviderAppId, ProviderAppParent, ProviderScope, provider_app_parent,
 };
 use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_connections_proto::authorization_attempts::state::v1alpha1::{AuthorizationAttempt, State, state};
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
 use trogonai_connections_proto::authorization_attempts::v1alpha1::{
     AuthorizationAttemptPhase, AuthorizationRequest, DiscoveryPin, ExchangeOrigin, RedirectUri, RequestedAuthority,
 };
@@ -295,52 +291,24 @@ fn attempt(phase: AuthorizationAttemptPhase) -> AuthorizationAttempt {
     }
 }
 
-fn present(attempt: AuthorizationAttempt) -> AuthorizationAttemptState {
-    AuthorizationAttemptState(State {
-        state: Some(state::State::Present(Box::new(attempt))),
-    })
-}
-
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("fake attempt store failure")]
 struct FakeAttemptError;
 
 #[derive(Clone)]
 struct FakeAttempts {
-    result: Result<(AuthorizationAttemptState, Option<u64>), FakeAttemptError>,
+    result: Result<(Option<AuthorizationAttempt>, Option<u64>), FakeAttemptError>,
 }
 
-impl AttemptStore for FakeAttempts {
+impl ConnectorAttemptReader for FakeAttempts {
     type Error = FakeAttemptError;
 
-    async fn load_attempt(
+    async fn read_attempt(
         &self,
         _parent: &ProjectResourceParent,
         _attempt_id: &str,
-    ) -> Result<(AuthorizationAttemptState, Option<u64>), Self::Error> {
+    ) -> Result<(Option<AuthorizationAttempt>, Option<u64>), Self::Error> {
         self.result.clone()
-    }
-
-    async fn begin_attempt(&self, _command_id: CommandId, _command: BeginAuthorization) -> Result<u64, Self::Error> {
-        Err(FakeAttemptError)
-    }
-
-    async fn transition_attempt(
-        &self,
-        _command_id: CommandId,
-        _command: AttemptTransition,
-        _expected_revision: u64,
-    ) -> Result<u64, Self::Error> {
-        Err(FakeAttemptError)
-    }
-
-    async fn recover_attempt_command(
-        &self,
-        _parent: &ProjectResourceParent,
-        _attempt_id: &str,
-        _command_id: CommandId,
-    ) -> Result<Option<u64>, Self::Error> {
-        Err(FakeAttemptError)
     }
 }
 
@@ -527,7 +495,7 @@ async fn the_attempt_source_is_scoped_and_can_require_the_exchange_stage() {
         tenant(),
         parent(),
         FakeAttempts {
-            result: Ok((present(attempt(AuthorizationAttemptPhase::Exchanging)), Some(4))),
+            result: Ok((Some(attempt(AuthorizationAttemptPhase::Exchanging)), Some(4))),
         },
     );
 
@@ -560,7 +528,7 @@ async fn the_attempt_source_is_scoped_and_can_require_the_exchange_stage() {
         tenant(),
         parent(),
         FakeAttempts {
-            result: Ok((present(attempt(AuthorizationAttemptPhase::AwaitingConsent)), Some(2))),
+            result: Ok((Some(attempt(AuthorizationAttemptPhase::AwaitingConsent)), Some(2))),
         },
     );
     assert!(awaiting.load(&tenant(), &attempt_ref()).await.expect("load").is_none());
@@ -569,7 +537,7 @@ async fn the_attempt_source_is_scoped_and_can_require_the_exchange_stage() {
         tenant(),
         parent(),
         FakeAttempts {
-            result: Ok((present(attempt(AuthorizationAttemptPhase::AwaitingConsent)), Some(2))),
+            result: Ok((Some(attempt(AuthorizationAttemptPhase::AwaitingConsent)), Some(2))),
         },
     );
     assert!(any_stage.load(&tenant(), &attempt_ref()).await.expect("load").is_some());
@@ -916,6 +884,6 @@ fn connector_runtime_is_the_production_history() {
 
 #[test]
 fn the_attempt_store_is_the_production_attempt_history() {
-    fn assert_store<T: AttemptStore>() {}
+    fn assert_store<T: ConnectorAttemptReader>() {}
     assert_store::<trogon_connector_control::authorization_attempts::AuthorizationAttemptStore>();
 }

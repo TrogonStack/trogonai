@@ -107,10 +107,10 @@ async fn claimed(store: &Store, who: &Caller) -> Result<String> {
 
 /// The command a retry builds from the claimed thread it read before the
 /// first completion committed.
-fn completion(who: &Caller, issue: &str) -> Result<CompleteTaskWithOutputs> {
+fn completion(who: &Caller, issue: &str) -> Result<(ThreadCommand, TaskOutputIntent)> {
     let now = now_ms()?;
-    Ok(CompleteTaskWithOutputs {
-        command: ThreadCommand {
+    Ok((
+        ThreadCommand {
             thread_id: THREAD.into(),
             actor: who.actor(),
             actor_profile: None,
@@ -122,13 +122,13 @@ fn completion(who: &Caller, issue: &str) -> Result<CompleteTaskWithOutputs> {
                 now_ms: now,
             },
         },
-        outputs: TaskOutputIntent {
+        TaskOutputIntent {
             issue_id: issue.into(),
             created_at_ms: now,
             linked_issue_ids: vec![issue.into()],
             outputs: outputs(),
         },
-    })
+    ))
 }
 
 #[tokio::test]
@@ -137,7 +137,8 @@ async fn a_completion_decided_after_the_same_completion_landed_gathers_again() -
     let store = Store::open(server.jetstream().await).await?;
     let who = holder();
     let issue = claimed(&store, &who).await?;
-    let retry = completion(&who, &issue)?;
+    let (command, intent) = completion(&who, &issue)?;
+    let retry = CompleteTaskWithOutputs::new(&command, intent)?;
     let first = store
         .complete_task_with_artifacts(BOARD, &who, &issue, TASK, 1, outputs())
         .await?;
@@ -157,7 +158,8 @@ async fn a_rejected_completion_without_accepted_outputs_stays_rejected() -> Resu
     let store = Store::open(server.jetstream().await).await?;
     let who = holder();
     let issue = claimed(&store, &who).await?;
-    let retry = completion(&who, &issue)?;
+    let (command, intent) = completion(&who, &issue)?;
+    let retry = CompleteTaskWithOutputs::new(&command, intent)?;
     task(&store, &who, TaskCommand::Complete { epoch: 1 }, "plain").await?;
     let error = store.commit_task_completion(BOARD, &retry).await.unwrap_err();
     assert!(

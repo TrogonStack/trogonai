@@ -21,9 +21,9 @@ use trogonai_credential_broker_proto::state::v1alpha1::acquisition::Phase;
 use trogonai_credential_broker_proto::state::v1alpha1::successful_acquisition::Reply;
 use trogonai_credential_broker_proto::v1alpha1::{
     AbortedAcquisitionDispatch, AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionEvidence,
-    AcquisitionFailure, AcquisitionFailureReason, AcquisitionFailureRecord, AcquisitionId, AcquisitionRef,
-    AcquisitionStatus, CustodyAcquisitionFailure, GetCredentialAcquisitionRequest, ReplyWithholdingReason,
-    SealedCredentialReply, acquisition_failure_record,
+    AcquisitionFailure, AcquisitionFailureReason, AcquisitionId, AcquisitionRef, AcquisitionStatus,
+    CustodyAcquisitionFailure, GetCredentialAcquisitionRequest, ReplyWithholdingReason, SealedCredentialReply,
+    acquisition_failure_record,
 };
 
 use super::acquisition::{
@@ -140,11 +140,8 @@ where
         let acceptance = admitted.acceptance;
         let lease = admitted.lease;
 
-        let accepted = AcceptAcquisition {
-            stream_id: stream_id.clone(),
-            acquisition_ref: context.acquisition_ref().clone(),
-            acceptance: acceptance.clone(),
-        };
+        let accepted = AcceptAcquisition::new(stream_id.clone(), context.acquisition_ref().clone(), acceptance.clone())
+            .map_err(|_| acquisition_failure(AcquisitionFailureReason::ACQUISITION_FAILURE_REASON_DENIED))?;
         if CommandExecution::new(&self.store, &accepted).execute().await.is_err() {
             return self.existing_status(&context, &stream_id).await;
         }
@@ -544,14 +541,10 @@ where
         let command = RecordFailed {
             stream_id: stream_id.to_owned(),
             acquisition_ref: acquisition_ref.clone(),
-            failure: AcquisitionFailureRecord {
-                origin: Some(acquisition_failure_record::Origin::Custody(Box::new(
-                    CustodyAcquisitionFailure {
-                        credential_operation_id: MessageField::some(operation_id),
-                        failure: MessageField::some(failure.clone()),
-                    },
-                ))),
-            },
+            origin: acquisition_failure_record::Origin::Custody(Box::new(CustodyAcquisitionFailure {
+                credential_operation_id: MessageField::some(operation_id),
+                failure: MessageField::some(failure.clone()),
+            })),
         };
         let _ = CommandExecution::new(&self.store, &command).execute().await;
     }
@@ -571,16 +564,12 @@ where
                 let command = RecordFailed {
                     stream_id: stream_id.to_owned(),
                     acquisition_ref: context.acquisition_ref().clone(),
-                    failure: AcquisitionFailureRecord {
-                        origin: Some(acquisition_failure_record::Origin::DispatchAborted(Box::new(
-                            AbortedAcquisitionDispatch {
-                                credential_operation_id: MessageField::some(operation_id),
-                                failure: MessageField::some(acquisition_failure(
-                                    AcquisitionFailureReason::ACQUISITION_FAILURE_REASON_DENIED,
-                                )),
-                            },
-                        ))),
-                    },
+                    origin: acquisition_failure_record::Origin::DispatchAborted(Box::new(AbortedAcquisitionDispatch {
+                        credential_operation_id: MessageField::some(operation_id),
+                        failure: MessageField::some(acquisition_failure(
+                            AcquisitionFailureReason::ACQUISITION_FAILURE_REASON_DENIED,
+                        )),
+                    })),
                 };
                 let _ = CommandExecution::new(&self.store, &command).execute().await;
             }
@@ -763,10 +752,8 @@ where
     }
 
     async fn record_withheld(&self, stream_id: &str, acquisition_ref: &AcquisitionRef, reason: ReplyWithholdingReason) {
-        let command = RecordReplyWithheld {
-            stream_id: stream_id.to_owned(),
-            acquisition_ref: acquisition_ref.clone(),
-            reason,
+        let Ok(command) = RecordReplyWithheld::new(stream_id.to_owned(), acquisition_ref.clone(), reason) else {
+            return;
         };
         let _ = CommandExecution::new(&self.store, &command).execute().await;
     }
@@ -777,10 +764,8 @@ where
         acquisition_ref: &AcquisitionRef,
         reason: ReplyWithholdingReason,
     ) {
-        let command = WithholdAwaitingReply {
-            stream_id: stream_id.to_owned(),
-            acquisition_ref: acquisition_ref.clone(),
-            reason,
+        let Ok(command) = WithholdAwaitingReply::new(stream_id.to_owned(), acquisition_ref.clone(), reason) else {
+            return;
         };
         let _ = CommandExecution::new(&self.store, &command).execute().await;
     }
