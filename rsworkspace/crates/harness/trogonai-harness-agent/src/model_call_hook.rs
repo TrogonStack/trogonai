@@ -15,6 +15,7 @@
 mod tests;
 
 use std::num::{NonZeroU32, NonZeroU64};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
@@ -111,6 +112,12 @@ pub trait ModelCallHook {
 
     /// A standalone runtime notice when generation reached the output limit.
     fn cutoff_notice(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The hook a child turn may run. The default withholds every hook, so a
+    /// session hook, a parent hook and a hosted approval stay off the child.
+    fn child_hook(&self) -> Option<Arc<dyn ModelCallHook>> {
         None
     }
 

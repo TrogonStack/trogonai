@@ -33,6 +33,7 @@ use crate::attempt_loop::TurnProviders;
 use crate::context_contract::Registry as ContextRegistry;
 use crate::context_contract::{ContextProvider, Interactivity, StaticContextInput, TransientContextInput};
 use crate::finalization::{FailedTurnCause, TurnClosing, TurnClosingError};
+use crate::model_call_hook::ModelCallHook;
 use crate::runtime_deps::{
     AuthorityUnreadableError, LiveToolAuthorityProvider, ParentTurnDeliveryAck, PreparedParentTurnContext,
     ReportedUsage, ResolvedLiveToolAuthority, SurfaceContext, UsageTally,
@@ -288,6 +289,10 @@ pub struct Config<'call> {
     /// The child is told it, less the share its parent keeps to use what it
     /// reports.
     pub run_clock: Option<crate::run_clock::RunClock>,
+    /// The hook this child's model calls run through, when the parent handed
+    /// one over. A child is given a hook of its own rather than the parent's,
+    /// so parent transcript state stays off the child.
+    pub model_call: Option<Arc<dyn ModelCallHook>>,
 }
 
 /// The parent session's call journal, and the parent turn a child's calls

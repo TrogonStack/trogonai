@@ -170,10 +170,14 @@ impl HostedCall {
         if let Some(current) = corrections.get(&replies) {
             messages.extend(current.iter().map(Message::user));
         }
-        let omitted = self
+        let policy = self.turn.as_ref().and_then(|turn| turn.requests.policy.as_deref());
+        let Some(omitted) = self
             .context
             .as_ref()
-            .map_or(0, |context| context.fit(&self.history, &messages));
+            .map_or(Some(0), |context| context.fit(&self.history, &messages, policy))
+        else {
+            return self.refuse();
+        };
         messages.splice(system.len()..system.len(), self.history[omitted..].iter().cloned());
         CallMessages::Replace(messages)
     }
@@ -239,10 +243,7 @@ impl ModelCallHook for HostedCall {
         if call.call.get() != 1 || call.attempt.get() != 1 || call.step.get() != 1 {
             return None;
         }
-        let opening = context.take_opening()?;
-        if !turn.requests.recover_overflow(error) {
-            return None;
-        }
+        let opening = context.take_opening(&turn.requests, error)?;
         // The ledger skips before_call for restored messages. Obtain a separate
         // approval, including any new corrections and Responses grant, here.
         let retry = ModelCallIndex {

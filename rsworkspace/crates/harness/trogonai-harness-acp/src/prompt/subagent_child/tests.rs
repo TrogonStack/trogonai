@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use trogonai_harness_agent::subagent_execution::tool_host_runtime::runtime::{ChildSessionStart, Runtime};
 use trogonai_harness_agent::subagent_execution::turn_context::SessionWrite;
 use trogonai_harness_contracts::permission::PermissionMode;
@@ -352,4 +354,148 @@ fn run_offline_child(ctx: &AcpContext<OfflineTransport>) -> Result<RunOutcome, S
     );
 
     futures_executor::block_on(runner.run(&mut turn, message, admission, &CancelToken::new(), &mut communication))
+}
+
+const CHILD_DONE_TURN: &str = concat!(
+    "data: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"done\"}\n\n",
+    "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"stop\"}}\n\n",
+    "data: [DONE]\n\n",
+);
+
+struct AppendNote;
+
+#[async_trait(?Send)]
+impl trogonai_harness_host::model_call_plugin::ModelCallConnector for AppendNote {
+    async fn before_call(
+        &self,
+        input: trogonai_harness_host::model_call_plugin::BeforeCall,
+    ) -> Result<
+        trogonai_harness_host::model_call_plugin::CallDecision,
+        trogonai_harness_host::model_call_plugin::ModelCallPluginError,
+    > {
+        input.check()?;
+        Ok(trogonai_harness_host::model_call_plugin::CallDecision::Append(
+            "plugin note".to_owned(),
+        ))
+    }
+
+    async fn after_call(
+        &self,
+        _input: trogonai_harness_host::model_call_plugin::AfterCall,
+    ) -> Result<Option<String>, trogonai_harness_host::model_call_plugin::ModelCallPluginError> {
+        Ok(None)
+    }
+}
+
+struct AbortSessionHook;
+
+#[async_trait(?Send)]
+impl trogonai_harness_agent::model_call_hook::ModelCallHook for AbortSessionHook {
+    async fn before_call(
+        &self,
+        _call: trogonai_harness_agent::model_call_hook::ModelCallIndex,
+        _assembled: &[trogonai_harness_types::Message],
+    ) -> trogonai_harness_agent::model_call_hook::CallMessages {
+        trogonai_harness_agent::model_call_hook::CallMessages::Abort
+    }
+}
+
+fn request_bodies(script: &trogonai_harness_host::memory::ScriptedTransport) -> Vec<String> {
+    script
+        .sent()
+        .into_iter()
+        .filter_map(|request| request.body.map(|body| String::from_utf8_lossy(&body).into_owned()))
+        .collect()
+}
+
+fn run_scripted_child(plugin: bool, session_abort: bool) -> (Result<RunOutcome, ServiceError>, Vec<String>) {
+    let script = Arc::new(
+        trogonai_harness_host::memory::ScriptedTransport::new()
+            .answering(trogonai_harness_host::memory::ScriptedReply::new(200).body(CHILD_DONE_TURN.as_bytes())),
+    );
+    let mut handles = crate::prompt::subagent_test_support::prompt_handles_with_subagent_store_over(
+        Arc::clone(&script),
+        Collected::default(),
+    );
+    handles.workspace_root = Some(WorkspaceRoot::new(PROJECT).expect("valid workspace root"));
+    handles.connection.borrow_mut().workspace_root = Some(WorkspaceRoot::new(PROJECT).expect("valid workspace root"));
+    if plugin {
+        let hook = trogonai_harness_agent::model_call_plugin::ModelCallPlugin::new(Arc::new(AppendNote)).hook(None);
+        Rc::get_mut(&mut handles.cfg)
+            .expect("the launch config is unique")
+            .model_call_hook = Some(hook);
+    }
+    if session_abort {
+        *handles.session.model_call_hook.borrow_mut() = Some(Arc::new(AbortSessionHook));
+    }
+    let ctx = crate::prompt::subagent_test_support::turn_ctx(handles);
+
+    let base_clock = FixedClock::new();
+    let timer: Arc<dyn Timer> = Arc::new(FixedTimer::on(base_clock.clone()));
+    let clock: Arc<dyn Clock> = Arc::new(base_clock);
+    let entropy = NoEntropy;
+    let cancel = CancelToken::new();
+    let tracer = Arc::new(Tracer::disabled());
+    let host = SessionHost {
+        clock: &clock,
+        timer: timer.as_ref(),
+        entropy: &entropy,
+        cancel: &cancel,
+        tracer: &tracer,
+    };
+    let (sessions, mut opened) = store_and_opened_child(&clock, &timer, &cancel, &host);
+    let start = ChildSessionStart {
+        options: SessionLogOptions::default(),
+        wait: HeldCommitWait {
+            within: std::time::Duration::from_millis(2000),
+            clock: Arc::clone(&clock),
+            timer: Arc::clone(&timer),
+            cancel: cancel.clone(),
+        },
+    };
+    let runtime = Runtime::new(
+        &sessions,
+        &host,
+        SessionId::new(ROOT).expect("a session id"),
+        &NoHostAuthority,
+        &start,
+    );
+    let runner = SubagentChild::new(&ctx);
+    runner.bind(&runtime);
+    let options = SessionLogOptions::default();
+    let write = SessionWrite {
+        options: &options,
+        host: &host,
+    };
+    let mut turn = TurnContext::new(&mut opened, 8, write, Arc::new(Tracer::disabled()))
+        .expect("a turn over a fresh session")
+        .running_work(trogonai_harness_types::WorkId::new("r-work").expect("a work id"));
+    let admission = AdmissionSnapshot::captured(AdmissionInput::new(ROOT, CHILD, "anthropic/claude-opus-5"))
+        .expect("a parent, a source and a model is enough");
+    let message = QueuedMessage::new(
+        OperationId::new("r-work").expect("an operation name"),
+        SessionId::new(ROOT).expect("a session id"),
+        "do the thing",
+        UnixMillis::new(1),
+    );
+    let outcome = futures_executor::block_on(runner.run(&mut turn, message, admission, &CancelToken::new(), &mut None));
+    (outcome, request_bodies(&script))
+}
+
+#[test]
+fn a_native_acp_child_without_a_plugin_sends_no_plugin_note() {
+    let (outcome, bodies) = run_scripted_child(false, false);
+    assert_eq!(outcome, Ok(RunOutcome::Completed), "{bodies:?}");
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert!(!bodies[0].contains("[model-call-plugin]"), "{}", bodies[0]);
+}
+
+#[test]
+fn a_native_acp_child_runs_the_launch_plugin_and_not_the_session_hook() {
+    let (outcome, bodies) = run_scripted_child(true, true);
+    assert_eq!(outcome, Ok(RunOutcome::Completed), "{bodies:?}");
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert!(bodies[0].contains("[model-call-plugin] plugin note"), "{}", bodies[0]);
+    assert!(bodies[0].contains("do the thing"), "{}", bodies[0]);
+    assert!(!bodies[0].contains("rust-fixture-key"), "{}", bodies[0]);
 }

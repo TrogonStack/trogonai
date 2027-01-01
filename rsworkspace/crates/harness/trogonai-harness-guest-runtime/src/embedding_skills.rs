@@ -86,22 +86,11 @@ struct WitHostSkillTool {
 
 impl WitHostSkillTool {
     fn new() -> Self {
-        let input_schema = serde_json::json!({
-            "type": "object",
-            "properties": {
-                "name": { "type": "string", "description": "From the available skills list." },
-                "location": { "type": "string", "description": "As advertised." },
-                "resource": { "type": "string", "description": "Relative resource; defaults to SKILL.md." },
-                "offset": { "type": "integer", "description": "Byte offset from next_offset." }
-            },
-            "required": ["name"],
-            "additionalProperties": true
-        });
         Self {
             spec: ToolSpec {
                 name: const { ToolName::from_static("skill") },
                 description: SKILL_TOOL_DESCRIPTION.into(),
-                input_schema,
+                input_schema: trogonai_harness_tools::skill::host_skill_input_schema(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
                 permission_category: None,

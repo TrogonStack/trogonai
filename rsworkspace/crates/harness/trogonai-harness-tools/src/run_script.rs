@@ -53,6 +53,7 @@ pub fn script_callable(tool: &dyn Tool) -> bool {
 pub struct ScriptReach {
     mcp: bool,
     language_services: bool,
+    language_by_position: bool,
     /// The names a program calls as `tools.<name>`, in advertised order.
     tools: Vec<ToolName>,
     /// Whether one of `tools` changes files.
@@ -77,6 +78,7 @@ impl ScriptReach {
             }
             if spec.name.as_str() == LSP {
                 reach.language_services = true;
+                reach.language_by_position = spec.input_schema.pointer("/properties/column").is_some();
             } else {
                 reach.changes_files |= tool.declared_file_change().is_some();
                 if tool.script_commands().is_some() {
@@ -129,7 +131,9 @@ impl ScriptReach {
             });
         }
         if self.language_services {
-            text.push_str(if self.commands.is_some() {
+            text.push_str(if self.language_by_position {
+                constants::CODE_LSP_POSITION
+            } else if self.commands.is_some() {
                 CODE_LSP_SHORT
             } else {
                 CODE_LSP

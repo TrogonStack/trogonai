@@ -31,6 +31,8 @@ pub(super) const FULL_CONFIG_COMMANDS: [&str; 4] = ["ask", "acp", "pr", "issue"]
 
 pub(super) const HOSTED_PROXY_KEY_VARIABLE: &str = "TROGONAI_HOSTED_PROXY_KEY";
 
+pub(super) const HOSTED_POLICY_VARIABLE: &str = "TROGONAI_HOSTED_POLICY_COMPONENT";
+
 /// Names the `hosted-acp` component a hosted launch runs its turn in.
 pub(super) const HOSTED_COMPONENT_VARIABLE: &str = "TROGONAI_HOSTED_COMPONENT";
 

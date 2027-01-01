@@ -2231,9 +2231,8 @@ impl EntryDeps {
             run_ask: {
                 let deps = self.clone();
                 Rc::new(move |args, cfg, context_registry, tool_registry| {
-                    let model_call = model_call_component::select(deps.machine.environment.as_ref())
-                        .map_err(io::Error::other)?
-                        .map(|plugin| plugin.hook(None));
+                    let model_call =
+                        model_call_component::select(deps.machine.environment.as_ref()).map_err(io::Error::other)?;
                     crate::ask::run::run(
                         args,
                         cfg,

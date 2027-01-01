@@ -47,7 +47,11 @@ imports.
 `hosted-model` import accepts headers and a request body. The host owns the
 destination, credential and approval for each POST. The `hosted-hooks`
 import offers the lifecycle events of the isolated hook the launcher
-selected. Without a hook the guest receives an empty event list. See the
+selected. Without a hook the guest receives an empty event list.
+The `hosted-policy` import lets the launcher reduce the history budget or
+stop an opening overflow retry. The optional `hosted-policy-plugin` world
+exports those decisions and has no imports. It receives numeric limits,
+message counts and HTTP status codes. See the
 [hosted launcher](../../docs/reference/harness/hosted-wasm.md).
 
 First-party packages live under `wit/deps/trogonstack-trogonai-*-0.1.0/` so they
