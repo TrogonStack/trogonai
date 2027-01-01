@@ -4,7 +4,9 @@ use anyhow::{Context, Result, ensure};
 use board_domain::{
     board::ChannelPath,
     emoji::Emoji,
-    thread::{ConnectorActor, ConnectorLink, Content, ThreadAction, ThreadCommand, ThreadError, ThreadState},
+    thread::{
+        ConnectorActor, ConnectorLink, Content, ThreadAction, ThreadCommand, ThreadError, ThreadState, ThreadWrite,
+    },
 };
 
 use crate::{
@@ -460,7 +462,7 @@ impl Store {
             self.authorize_connector(board, caller, &located.channel, key.as_str())
                 .await?;
             let seen = self.observe_thread(board, &command.thread_id).await?;
-            match seen.state.decide(&command) {
+            match seen.state.decide(&ThreadWrite::new(&command, self.live_run_details)?) {
                 Ok(_) => {}
                 Err(ThreadError::NoChange) => {
                     if let Some(intake) = intake {

@@ -14,7 +14,9 @@ use async_nats::HeaderMap;
 use chrono::{DateTime, Utc};
 use tracing::Instrument;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
-use trogon_decider_runtime::{CommandError, CommandExecution, CommandId, StreamAppend, StreamEvent, StreamRead};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, CommandId, DecisionError, StreamAppend, StreamEvent, StreamRead,
+};
 
 use crate::commands::domain::{Delivery, MessageContent, Schedule, ScheduleHeaders, ScheduleId, ScheduleMessage};
 use crate::commands::{ScheduleNextOccurrence, ScheduleNextOccurrenceError};
@@ -579,11 +581,14 @@ where
             .execute()
             .await
         {
-            Ok(_) => Ok(()),
-            Err(CommandError::Decide(rejection)) => match rejection {
-                // The event that removed the schedule comes later in the stream and purges its timer.
-                ScheduleNextOccurrenceError::ScheduleDeleted { .. }
-                | ScheduleNextOccurrenceError::AlreadyArmed { .. }
+            // A later removal in the stream purges the timer.
+            Ok(_)
+            | Err(CommandError::Decision(DecisionError::Terminal {
+                reason: crate::ScheduleTerminalReason::Removed,
+                ..
+            })) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Rejected(rejection))) => match rejection {
+                ScheduleNextOccurrenceError::AlreadyArmed { .. }
                 | ScheduleNextOccurrenceError::AlreadyCompleted { .. }
                 | ScheduleNextOccurrenceError::SchedulePaused { .. } => Ok(()),
                 other => Err(RetryableError::ArmSchedule {

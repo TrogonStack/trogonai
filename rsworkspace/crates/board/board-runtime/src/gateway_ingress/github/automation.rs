@@ -106,7 +106,7 @@ impl Store {
         let mut links = Vec::new();
         let mut visible_issues = BTreeSet::new();
         let mut visible_pulls = BTreeSet::new();
-        for link in state.links.values() {
+        for link in state.links().values() {
             let issue = match self.get_issue(board, caller, &link.issue_id).await {
                 Ok(issue) => issue,
                 Err(error) if recovery::is_unavailable(&error) => continue,
@@ -124,37 +124,34 @@ impl Store {
             links.push(link.clone());
         }
         Ok(GitHubAutomationSnapshot {
-            rule: state.rule.clone(),
+            rule: state.rule().cloned(),
             links,
             pull_requests: state
-                .pull_requests
+                .pull_requests()
                 .values()
                 .filter(|facts| visible_pulls.contains(&facts.key()))
                 .cloned()
                 .collect(),
             pending_verifications: state
-                .pending_verifications
+                .pending_verifications()
                 .values()
                 .filter(|pending| visible_pulls.contains(&pending.key()))
                 .cloned()
                 .collect(),
             audits: state
-                .audits
+                .audits()
                 .iter()
                 .filter(|audit| visible_issues.contains(&audit.issue_id))
                 .cloned()
                 .rev()
                 .collect(),
             notifications: state
-                .notifications
+                .notifications()
                 .values()
                 .filter(|notification| visible_issues.contains(&notification.issue_id))
                 .cloned()
                 .collect(),
-            target_references: state
-                .rule
-                .as_ref()
-                .map_or_else(Vec::new, |rule| rule.target_references()),
+            target_references: state.rule().map_or_else(Vec::new, |rule| rule.target_references()),
         })
     }
 
@@ -182,7 +179,7 @@ impl Store {
         let state = self
             .run_github_automation_intent(board, intent::save_rule(expected_revision, rule))
             .await?;
-        let saved = state.rule.context("automation rule was not saved")?;
+        let saved = state.into_rule().context("automation rule was not saved")?;
         self.sync_github_automation_references(board, caller, &saved).await?;
         Ok(saved)
     }
@@ -254,7 +251,7 @@ impl Store {
         let pull_number = parse_pull_number(request.pull_number)?;
         let role = IssueLinkRole::parse(&request.role).context("unknown GitHub link role")?;
         let state = self.github_automation_state(board).await?;
-        if let Some(rule) = &state.rule {
+        if let Some(rule) = state.rule() {
             ensure!(
                 !request.confirmed || rule.repository_id == repository_id,
                 "confirmed link must use the rule repository"
@@ -279,7 +276,11 @@ impl Store {
             )
             .await?;
         let key = board_domain::github_automation::link_key(repository_id, pull_number, &request.issue_id);
-        state.links.get(&key).cloned().context("automation link was not saved")
+        state
+            .links()
+            .get(&key)
+            .cloned()
+            .context("automation link was not saved")
     }
 
     pub async fn revoke_github_automation_link(
@@ -318,14 +319,14 @@ impl Store {
         }
         let state = self.github_automation_state(board).await?;
         let links: Vec<_> = state
-            .links
+            .links()
             .values()
             .filter(|link| issue_id.is_none_or(|id| link.issue_id == id))
             .cloned()
             .collect();
-        let rule = state.rule.clone();
-        let integration_id = rule.as_ref().map_or("", |rule| rule.integration_id.as_str());
-        let repository_bound = match &rule {
+        let rule = state.rule();
+        let integration_id = rule.map_or("", |rule| rule.integration_id.as_str());
+        let repository_bound = match rule {
             Some(rule) => self.github_rule_bound(board, rule).await?,
             None => false,
         };
@@ -545,7 +546,7 @@ impl Store {
         let actor = caller.actor();
         let state = self.github_automation_state(board).await?;
         let operation_ids: Vec<_> = state
-            .operations
+            .operations()
             .values()
             .filter(|operation| operation.state == OperationState::Pending && operation.blocked_reason.is_none())
             .filter(|operation| scope.includes_issue(&operation.issue_id))
@@ -554,7 +555,7 @@ impl Store {
             .collect();
         for operation_id in operation_ids {
             let state = self.github_automation_state(board).await?;
-            let Some(operation) = state.operations.get(&operation_id).cloned() else {
+            let Some(operation) = state.operations().get(&operation_id).cloned() else {
                 continue;
             };
             if operation.state != OperationState::Pending || operation.blocked_reason.is_some() {
@@ -677,7 +678,7 @@ impl Store {
         state: &'a GitHubAutomationState,
         operation: &TransitionOperation,
     ) -> Result<recovery::RecoveryContext<'a>> {
-        let link = state.links.get(&operation.link_key);
+        let link = state.links().get(&operation.link_key);
         let workflow = self.board_workflow_snapshot(board).await?;
         let mut issue_facts = None;
         let mut issue_denied = false;
@@ -718,14 +719,14 @@ impl Store {
             }
             Err(error) => return Err(error),
         }
-        let repository_bound = match state.rule.as_ref() {
+        let repository_bound = match state.rule() {
             Some(rule) => self.github_rule_bound(board, rule).await?,
             None => false,
         };
         Ok(recovery::RecoveryContext {
             workflow,
             state,
-            rule: state.rule.as_ref(),
+            rule: state.rule(),
             link,
             issue: issue_facts,
             issue_denied,
@@ -750,13 +751,12 @@ impl Store {
     ) -> Result<()> {
         let state = self.github_automation_state(board).await?;
         for notification in state
-            .notifications
+            .notifications()
             .values()
             .filter(|notification| !notification.sent && scope.includes_notification(notification))
         {
             let rule_is_current = state
-                .rule
-                .as_ref()
+                .rule()
                 .is_some_and(|rule| rule.enabled && rule.repository_id == notification.repository_id);
             if !rule_is_current {
                 self.run_github_automation_intent(board, intent::mark_notification_sent(notification.id.clone()))
@@ -768,7 +768,7 @@ impl Store {
                 notification.pull_number,
                 &notification.issue_id,
             );
-            let Some(link) = state.links.get(&link_key).filter(|link| link.confirmed) else {
+            let Some(link) = state.links().get(&link_key).filter(|link| link.confirmed) else {
                 self.run_github_automation_intent(board, intent::mark_notification_sent(notification.id.clone()))
                     .await?;
                 continue;
@@ -778,7 +778,7 @@ impl Store {
             }
             let pull_key =
                 board_domain::github_automation::pull_key(notification.repository_id, notification.pull_number);
-            let Some(facts) = state.pull_requests.get(&pull_key) else {
+            let Some(facts) = state.pull_requests().get(&pull_key) else {
                 continue;
             };
             if facts.state != "closed" || facts.merged {

@@ -2,29 +2,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use buffa::MessageField;
 use nkeys::KeyPair;
-use trogon_connector_control::authorization_attempts::AuthorizationAttemptState;
-use trogon_connector_control::connections::ConnectionState;
-use trogon_connector_control::provider_account_claims::{ProviderAccountClaimState, claim_id_for_fingerprint};
+use trogon_connector_control::provider_account_claims::claim_id_for_fingerprint;
 use trogon_credential_domain::RuntimeServiceId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, CredentialBinding, CredentialRoleName,
     GrantedAuthority, ProjectResourceParent, ProviderAccount, ProviderAccountClaimId, ProviderAccountFingerprint,
     StageDiscardTerminalOutcome, StagePromotionBinding, StagePromotionProtection,
 };
-use trogonai_connections_proto::account_claims::state::v1alpha1::{
-    ProviderAccountClaim, State as ClaimState, state as claim_state,
-};
 use trogonai_connections_proto::account_claims::v1alpha1::ProviderAccountClaimLifecycle;
-use trogonai_connections_proto::authorization_attempts::state::v1alpha1::{
-    AuthorizationAttempt, State as AttemptState, state as attempt_state,
-};
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
 use trogonai_connections_proto::authorization_attempts::v1alpha1::{
     AuthorizationAttemptPhase, AuthorizationTarget, BrowserBindingDigest, CallbackBinding, CapturedAuthority,
     Reconnect, SessionInitiatorBinding, StateNonceId, StateSigningKeyVersion,
 };
-use trogonai_connections_proto::connections::state::v1alpha1::{
-    Connection, State as ConnectionStateProto, state as connection_state,
-};
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
 use trogonai_connections_proto::connections::v1alpha1::{AuthorizationRecord, ConnectionLifecycle};
 use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
@@ -32,9 +23,9 @@ use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVers
 use super::*;
 use crate::capsule::{CapsuleRegistryError, CapsuleServiceRegistry, RegisteredCapsuleBroker, RegisteredCapsuleService};
 
-type AttemptRead = (AuthorizationAttemptState, Option<u64>);
-type ConnectionRead = (ConnectionState, Option<u64>);
-type ClaimRead = (ProviderAccountClaimState, Option<u64>);
+type AttemptRead = (Option<AuthorizationAttempt>, Option<u64>);
+type ConnectionRead = (Option<Connection>, Option<u64>);
+type ClaimRead = (Option<ProviderAccountClaim>, Option<u64>);
 type Shared<T> = Arc<Mutex<Option<T>>>;
 
 #[derive(Clone, Default)]
@@ -46,10 +37,10 @@ struct FakeHistory {
 
 impl FakeHistory {
     fn new(
-        attempt: AuthorizationAttemptState,
+        attempt: Option<AuthorizationAttempt>,
         revision: u64,
-        connection: ConnectionState,
-        claim: ProviderAccountClaimState,
+        connection: Option<Connection>,
+        claim: Option<ProviderAccountClaim>,
     ) -> Self {
         Self {
             attempt: Arc::new(Mutex::new(Some((attempt, Some(revision))))),
@@ -59,7 +50,7 @@ impl FakeHistory {
     }
 
     fn without_claim(mut self) -> Self {
-        self.claim = Arc::new(Mutex::new(Some((ProviderAccountClaimState::default(), None))));
+        self.claim = Arc::new(Mutex::new(Some((None, None))));
         self
     }
 }
@@ -69,7 +60,7 @@ impl StageAuthorityHistory for FakeHistory {
         &self,
         _parent: &ProjectResourceParent,
         _attempt_id: &str,
-    ) -> Result<(AuthorizationAttemptState, Option<u64>), StageError> {
+    ) -> Result<(Option<AuthorizationAttempt>, Option<u64>), StageError> {
         Ok(self
             .attempt
             .lock()
@@ -82,7 +73,7 @@ impl StageAuthorityHistory for FakeHistory {
         &self,
         _parent: &ProjectResourceParent,
         _connection_id: &str,
-    ) -> Result<(ConnectionState, Option<u64>), StageError> {
+    ) -> Result<(Option<Connection>, Option<u64>), StageError> {
         Ok(self
             .connection
             .lock()
@@ -95,7 +86,7 @@ impl StageAuthorityHistory for FakeHistory {
         &self,
         _parent: &ProjectResourceParent,
         _claim_id: &ProviderAccountClaimId,
-    ) -> Result<(ProviderAccountClaimState, Option<u64>), StageError> {
+    ) -> Result<(Option<ProviderAccountClaim>, Option<u64>), StageError> {
         Ok(self
             .claim
             .lock()
@@ -262,12 +253,6 @@ fn attempt(
     }
 }
 
-fn attempt_state(attempt: AuthorizationAttempt) -> AuthorizationAttemptState {
-    AuthorizationAttemptState(AttemptState {
-        state: Some(attempt_state::State::Present(Box::new(attempt))),
-    })
-}
-
 fn connection(lifecycle: ConnectionLifecycle, authorization: Option<AuthorizationRecord>) -> Connection {
     Connection {
         id: MessageField::some(connection_id()),
@@ -276,12 +261,6 @@ fn connection(lifecycle: ConnectionLifecycle, authorization: Option<Authorizatio
         resource_parent: MessageField::some(project()),
         ..Default::default()
     }
-}
-
-fn connection_state(connection: Connection) -> ConnectionState {
-    ConnectionState(ConnectionStateProto {
-        state: Some(connection_state::State::Present(Box::new(connection))),
-    })
 }
 
 fn claim(lifecycle: ProviderAccountClaimLifecycle, holding_attempt: bool) -> ProviderAccountClaim {
@@ -298,12 +277,6 @@ fn claim(lifecycle: ProviderAccountClaimLifecycle, holding_attempt: bool) -> Pro
         resource_parent: MessageField::some(project()),
         ..Default::default()
     }
-}
-
-fn claim_state(claim: ProviderAccountClaim) -> ProviderAccountClaimState {
-    ProviderAccountClaimState(ClaimState {
-        state: Some(claim_state::State::Present(Box::new(claim))),
-    })
 }
 
 fn protection(generation: u64) -> StagePromotionProtection {
@@ -357,14 +330,14 @@ fn authority_for(
 async fn admit_binds_the_registered_service_and_returns_exact_fresh_facts() {
     let tenant = tenant_account();
     let history = FakeHistory::new(
-        attempt_state(attempt(
+        Some(attempt(
             AuthorizationAttemptPhase::Exchanging,
             fresh_target(),
             Some(captured()),
         )),
         4,
-        connection_state(connection(ConnectionLifecycle::Pending, None)),
-        claim_state(claim(ProviderAccountClaimLifecycle::Held, true)),
+        Some(connection(ConnectionLifecycle::Pending, None)),
+        Some(claim(ProviderAccountClaimLifecycle::Held, true)),
     );
     let authority = authority_for(tenant.clone(), history, FakeRegistry::service("connections"));
 
@@ -389,14 +362,14 @@ async fn admit_binds_the_registered_service_and_returns_exact_fresh_facts() {
 async fn admit_rejects_unregistered_service_wrong_tenant_and_wrong_project() {
     let tenant = tenant_account();
     let history = FakeHistory::new(
-        attempt_state(attempt(
+        Some(attempt(
             AuthorizationAttemptPhase::Exchanging,
             fresh_target(),
             Some(captured()),
         )),
         4,
-        connection_state(connection(ConnectionLifecycle::Pending, None)),
-        claim_state(claim(ProviderAccountClaimLifecycle::Held, true)),
+        Some(connection(ConnectionLifecycle::Pending, None)),
+        Some(claim(ProviderAccountClaimLifecycle::Held, true)),
     );
     let authority = authority_for(tenant.clone(), history.clone(), FakeRegistry::service("connections"));
     assert_eq!(
@@ -436,17 +409,17 @@ async fn admit_rejects_unregistered_service_wrong_tenant_and_wrong_project() {
 async fn reconnect_facts_use_attempt_generation_not_credential_binding_generation() {
     let tenant = tenant_account();
     let history = FakeHistory::new(
-        attempt_state(attempt(
+        Some(attempt(
             AuthorizationAttemptPhase::Exchanging,
             reconnect_target(7),
             Some(captured()),
         )),
         4,
-        connection_state(connection(
+        Some(connection(
             ConnectionLifecycle::Active,
             Some(authorization(7, &protection(8))),
         )),
-        claim_state(claim(ProviderAccountClaimLifecycle::Bound, false)),
+        Some(claim(ProviderAccountClaimLifecycle::Bound, false)),
     );
     let authority = authority_for(tenant.clone(), history, FakeRegistry::service("connections"));
 
@@ -471,14 +444,14 @@ async fn reconnect_facts_use_attempt_generation_not_credential_binding_generatio
 async fn a_terminal_attempt_exposes_terminal_facts_but_cannot_be_protected() {
     let tenant = tenant_account();
     let history = FakeHistory::new(
-        attempt_state(attempt(
+        Some(attempt(
             AuthorizationAttemptPhase::Failed,
             fresh_target(),
             Some(captured()),
         )),
         9,
-        connection_state(connection(ConnectionLifecycle::Pending, None)),
-        claim_state(claim(ProviderAccountClaimLifecycle::Bound, false)),
+        Some(connection(ConnectionLifecycle::Pending, None)),
+        Some(claim(ProviderAccountClaimLifecycle::Bound, false)),
     );
     let authority = authority_for(tenant.clone(), history, FakeRegistry::service("connections"));
 
@@ -509,17 +482,17 @@ async fn activation_requires_exact_committed_evidence_and_live_binding() {
     let tenant = tenant_account();
     let protection = protection(1);
     let history = FakeHistory::new(
-        attempt_state(attempt(
+        Some(attempt(
             AuthorizationAttemptPhase::OutcomeUnknown,
             fresh_target(),
             Some(captured()),
         )),
         4,
-        connection_state(connection(
+        Some(connection(
             ConnectionLifecycle::Active,
             Some(authorization(1, &protection)),
         )),
-        claim_state(claim(ProviderAccountClaimLifecycle::Bound, false)),
+        Some(claim(ProviderAccountClaimLifecycle::Bound, false)),
     );
     let authority = authority_for(tenant, history, FakeRegistry::service("connections"));
 
@@ -553,14 +526,14 @@ async fn activation_rejects_mixed_live_bindings_and_unbound_claims() {
         borrowed: false,
     });
     let history = FakeHistory::new(
-        attempt_state(attempt(
+        Some(attempt(
             AuthorizationAttemptPhase::OutcomeUnknown,
             fresh_target(),
             Some(captured()),
         )),
         4,
-        connection_state(connection(ConnectionLifecycle::Active, Some(committed))),
-        claim_state(claim(ProviderAccountClaimLifecycle::Bound, false)),
+        Some(connection(ConnectionLifecycle::Active, Some(committed))),
+        Some(claim(ProviderAccountClaimLifecycle::Bound, false)),
     );
     let authority = authority_for(tenant.clone(), history, FakeRegistry::service("connections"));
     assert!(matches!(
@@ -569,17 +542,17 @@ async fn activation_rejects_mixed_live_bindings_and_unbound_claims() {
     ));
 
     let history = FakeHistory::new(
-        attempt_state(attempt(
+        Some(attempt(
             AuthorizationAttemptPhase::OutcomeUnknown,
             fresh_target(),
             Some(captured()),
         )),
         4,
-        connection_state(connection(
+        Some(connection(
             ConnectionLifecycle::Active,
             Some(authorization(1, &protection)),
         )),
-        claim_state(claim(ProviderAccountClaimLifecycle::Held, true)),
+        Some(claim(ProviderAccountClaimLifecycle::Held, true)),
     );
     let authority = authority_for(tenant, history, FakeRegistry::service("connections"));
     assert!(authority.activation(&protection).await.expect("activation").is_none());
@@ -589,17 +562,17 @@ async fn activation_rejects_mixed_live_bindings_and_unbound_claims() {
 async fn a_stale_reconnect_target_fails_closed() {
     let tenant = tenant_account();
     let history = FakeHistory::new(
-        attempt_state(attempt(
+        Some(attempt(
             AuthorizationAttemptPhase::Exchanging,
             reconnect_target(2),
             Some(captured()),
         )),
         4,
-        connection_state(connection(
+        Some(connection(
             ConnectionLifecycle::Active,
             Some(authorization(9, &protection(10))),
         )),
-        claim_state(claim(ProviderAccountClaimLifecycle::Bound, false)),
+        Some(claim(ProviderAccountClaimLifecycle::Bound, false)),
     );
     let authority = authority_for(tenant.clone(), history, FakeRegistry::service("connections"));
     assert!(matches!(
@@ -614,10 +587,10 @@ async fn an_incomplete_callback_nonce_binding_fails_closed() {
     let mut attempt = attempt(AuthorizationAttemptPhase::Exchanging, fresh_target(), Some(captured()));
     attempt.callback.as_option_mut().expect("callback").state_nonce_id = MessageField::none();
     let history = FakeHistory::new(
-        attempt_state(attempt),
+        Some(attempt),
         4,
-        connection_state(connection(ConnectionLifecycle::Pending, None)),
-        claim_state(claim(ProviderAccountClaimLifecycle::Held, true)),
+        Some(connection(ConnectionLifecycle::Pending, None)),
+        Some(claim(ProviderAccountClaimLifecycle::Held, true)),
     );
     let authority = authority_for(tenant.clone(), history, FakeRegistry::service("connections"));
     assert!(matches!(
@@ -630,14 +603,14 @@ async fn an_incomplete_callback_nonce_binding_fails_closed() {
 async fn a_missing_claim_is_missing_not_an_implicit_allow() {
     let tenant = tenant_account();
     let history = FakeHistory::new(
-        attempt_state(attempt(
+        Some(attempt(
             AuthorizationAttemptPhase::Exchanging,
             fresh_target(),
             Some(captured()),
         )),
         4,
-        connection_state(connection(ConnectionLifecycle::Pending, None)),
-        ProviderAccountClaimState::default(),
+        Some(connection(ConnectionLifecycle::Pending, None)),
+        None,
     )
     .without_claim();
     let authority = authority_for(tenant.clone(), history, FakeRegistry::service("connections"));
@@ -652,17 +625,17 @@ async fn a_missing_claim_is_missing_not_an_implicit_allow() {
 async fn activation_rejects_zero_generation_and_revision() {
     let tenant = tenant_account();
     let history = FakeHistory::new(
-        attempt_state(attempt(
+        Some(attempt(
             AuthorizationAttemptPhase::OutcomeUnknown,
             fresh_target(),
             Some(captured()),
         )),
         4,
-        connection_state(connection(
+        Some(connection(
             ConnectionLifecycle::Active,
             Some(authorization(1, &protection(1))),
         )),
-        claim_state(claim(ProviderAccountClaimLifecycle::Bound, false)),
+        Some(claim(ProviderAccountClaimLifecycle::Bound, false)),
     );
     let authority = authority_for(tenant, history, FakeRegistry::service("connections"));
     let mut zero = protection(1);

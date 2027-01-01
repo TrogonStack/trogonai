@@ -1,13 +1,14 @@
 use crate::constants::{CONFLICT_RETRY_LIMIT, PEER_REPLAY_LIMIT};
 use crate::scoped_peer_store::ScopedPeerStore;
 use trogon_decider_runtime::{
-    CommandAuthorizer, CommandExecution, CommandPrincipal, PrincipalId, PrincipalKind, StreamAppend, StreamRead,
+    AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, DecisionError, PrincipalId,
+    PrincipalKind, StoreError, StreamAppend, StreamRead,
 };
 use trogon_peer::{
     Attach, AttachError, CollaborationRef, ConnectorId, Enroll, EnrollmentIdentity, InstallationId, NativeSessionId,
     PeerDisplayName, PeerId, TrustedPeerOwner,
 };
-use trogonai_peers_proto::v1alpha1;
+use trogonai_peers_proto::{state_v1alpha1, v1alpha1};
 
 use crate::{EnrollResult, EnrollServiceError, EnrollmentField, PeerClock};
 
@@ -77,7 +78,7 @@ where
             source,
         })?;
         let identity = EnrollmentIdentity::new(owner.clone(), installation, native_session);
-        let command = Enroll::new(identity, connector, collaboration, display_name, self.clock.now());
+        let command = Enroll::new(identity, connector, collaboration, display_name, self.clock.now())?;
         let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(owner.caller().as_str())?);
         let result = CommandExecution::new(&self.store, &command)
             .with_principal(principal.clone())
@@ -91,7 +92,7 @@ where
             Err(error)
                 if matches!(
                     &error,
-                    trogon_decider_runtime::CommandError::Append(source)
+                    CommandError::Store(StoreError::Append(source))
                         if self.store.classify_append_failure(source) == trogon_decider_runtime::AppendFailure::WriteConflict
                 ) =>
             {
@@ -100,11 +101,11 @@ where
                     command.connector_id().clone(),
                     command.collaboration().clone(),
                     self.clock.now(),
-                );
+                )?;
                 self.authorizer
                     .authorize_execution(Some(&principal), &attach)
                     .map_err(|error| {
-                        EnrollServiceError::Attach(trogon_decider_runtime::CommandError::Unauthorized(error))
+                        EnrollServiceError::Attach(CommandError::Admission(AdmissionError::Unauthorized(error)))
                     })?;
                 let (_, validated_position) =
                     crate::history::load_with_position(&self.store, command.identity().peer_id())
@@ -121,7 +122,7 @@ where
                     .await
                 {
                     Ok(result) => result.state,
-                    Err(trogon_decider_runtime::CommandError::Decide(AttachError::AlreadyAttached)) => {
+                    Err(CommandError::Decision(DecisionError::Rejected(AttachError::AlreadyAttached))) => {
                         let current = crate::history::load(&self.store, command.identity().peer_id())
                             .await
                             .map_err(EnrollServiceError::History)?;
@@ -140,14 +141,15 @@ where
                         .map_err(EnrollServiceError::ResumeGuard)?;
                         current
                     }
-                    Err(error) => return Err(EnrollServiceError::Attach(error)),
+                    Err(error) => return Err(EnrollServiceError::Attach(error.without_terminal_state())),
                 }
             }
-            Err(error) => return Err(EnrollServiceError::Execution(error)),
+            Err(error) => return Err(EnrollServiceError::Execution(error.without_terminal_state())),
         };
+        let state = state_v1alpha1::PeerState::from(state);
         Ok(v1alpha1::EnrollResponse {
-            peer_id: state.enrollment.peer_id.clone(),
-            attachment: state.attachment.clone(),
+            peer_id: state.enrollment.into_option().and_then(|enrollment| enrollment.peer_id),
+            attachment: state.attachment,
         })
     }
 }

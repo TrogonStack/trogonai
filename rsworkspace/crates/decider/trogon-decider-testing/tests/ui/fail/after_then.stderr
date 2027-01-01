@@ -1,0 +1,5 @@
+error[E0599]: no method named `when` found for struct `ThenEvents<Event, State>` in the current scope
+  --> tests/ui/fail/after_then.rs:13:15
+   |
+13 |     completed.when(TestCommand);
+   |               ^^^^ method not found in `ThenEvents<TestEvent, TestState>`

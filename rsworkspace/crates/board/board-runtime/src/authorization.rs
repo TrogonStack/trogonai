@@ -70,10 +70,8 @@ impl Store {
     }
 
     pub(crate) async fn record_channel(&self, board: &str, path: ChannelPath, actor: &str) -> Result<()> {
-        let command = board_domain::board::BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::CreateChannel { path: path.clone() },
-        };
+        let action = BoardAction::CreateChannel { path: path.clone() };
+        let command = board_domain::board::BoardCommand::new(board, &action)?;
         let adapter = self.aggregate(board, Family::Board)?;
         let snapshots = self.snapshot(board);
         let execution = snapshots

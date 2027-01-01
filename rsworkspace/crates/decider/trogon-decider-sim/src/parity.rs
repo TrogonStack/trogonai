@@ -6,7 +6,7 @@
 //! one of the two paths surfaces as silent drift rather than a failing assertion.
 
 use crate::host::SimInstance;
-use crate::ir::{ScenarioIr, StepOutcome, StreamIdOutcome};
+use crate::ir::{ScenarioIr, StepOutcome, StreamIdResolution};
 use crate::native::{NativeDeciderBundle, NativeRunError, run_native};
 use crate::scenario::ScenarioError;
 
@@ -31,27 +31,25 @@ pub enum ParityError {
         #[source]
         source: Box<ScenarioError>,
     },
-    /// The native and wasm runners produced diverging stream-id outcomes for the scenario's
-    /// first command, including one runner producing an outcome the other did not.
+    /// The runners disagreed when resolving the first command's stream ID.
     #[error("{scenario}: stream id mismatch: native={native:?}, wasm={wasm:?}")]
     StreamIdMismatch {
         /// The scenario's name.
         scenario: String,
-        /// The native runner's stream-id outcome, if it produced one.
-        native: Option<Box<StreamIdOutcome>>,
-        /// The wasm runner's stream-id outcome, if it produced one.
-        wasm: Option<Box<StreamIdOutcome>>,
+        /// The native runner's stream ID resolution, if it produced one.
+        native: Option<Box<StreamIdResolution>>,
+        /// The wasm runner's stream ID resolution, if it produced one.
+        wasm: Option<Box<StreamIdResolution>>,
     },
-    /// Both runners agreed on a stream-id outcome, but it was not a resolution matching the
-    /// scenario's declared [`ScenarioIr::stream_id`].
-    #[error("{scenario}: declared stream id '{declared}' does not match outcome {outcome:?}")]
+    /// Both runners agreed, but the resolution differed from [`ScenarioIr::stream_id`].
+    #[error("{scenario}: declared stream id '{declared}' does not match resolution {resolution:?}")]
     StreamIdDeclaredMismatch {
         /// The scenario's name.
         scenario: String,
         /// The scenario's declared stream id.
         declared: String,
-        /// The outcome both runners agreed on instead of resolving the declared id.
-        outcome: Box<StreamIdOutcome>,
+        /// The resolution both runners reported.
+        resolution: Box<StreamIdResolution>,
     },
     /// The native and wasm runners produced a different number of step outcomes.
     #[error("{scenario}: native produced {native_len} step outcome(s), wasm produced {wasm_len}")]
@@ -105,21 +103,15 @@ pub fn assert_parity<N: NativeDeciderBundle, T>(
     compare_outcomes(&scenario.name, native.steps, wasm.steps)
 }
 
-/// Compares a native and a wasm run's stream-id outcome, independent of how each was produced.
-///
-/// One runner producing an outcome the other did not is a divergence, the same as two different
-/// outcomes. Neither runner producing one (a scenario with no commands) is the only silent case:
-/// with nothing resolved, a declared [`ScenarioIr::stream_id`] has nothing to be checked against.
-///
-/// Kept separate from [`assert_parity`] so the comparison itself can be exercised without a real
-/// native decider or wasm component instance, the same way [`compare_outcomes`] is.
+/// Compare both resolutions before checking the declared ID. An empty scenario
+/// has no command to resolve, so both runners must report `None`.
 fn compare_stream_ids(
     scenario_name: &str,
     declared: Option<&str>,
-    native: Option<&StreamIdOutcome>,
-    wasm: Option<&StreamIdOutcome>,
+    native: Option<&StreamIdResolution>,
+    wasm: Option<&StreamIdResolution>,
 ) -> Result<(), ParityError> {
-    let outcome = match (native, wasm) {
+    let resolution = match (native, wasm) {
         (None, None) => None,
         (Some(native), Some(wasm)) if native == wasm => Some(native),
         (native, wasm) => {
@@ -131,14 +123,14 @@ fn compare_stream_ids(
         }
     };
 
-    if let (Some(declared), Some(outcome)) = (declared, outcome) {
-        match outcome {
-            StreamIdOutcome::Resolved(resolved) if resolved == declared => {}
-            outcome => {
+    if let (Some(declared), Some(resolution)) = (declared, resolution) {
+        match resolution {
+            StreamIdResolution::Resolved(resolved) if resolved == declared => {}
+            resolution => {
                 return Err(ParityError::StreamIdDeclaredMismatch {
                     scenario: scenario_name.to_string(),
                     declared: declared.to_string(),
-                    outcome: Box::new(outcome.clone()),
+                    resolution: Box::new(resolution.clone()),
                 });
             }
         }

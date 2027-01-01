@@ -1,8 +1,7 @@
 use buffa::Message as _;
 use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
-    SnapshotTypeName, StateSnapshot,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, InvalidSnapshotTypeNameError,
+    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{BoardEventCase, state_v1, v1};
@@ -71,11 +70,8 @@ impl EventEncode for v1::BoardEvent {
 impl EventDecode for v1::BoardEvent {
     type Error = BoardEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        match decode_board_event_case(event)? {
-            Some(event) => Ok(EventDecodeOutcome::Decoded(v1::BoardEvent { event: Some(event) })),
-            None => Ok(EventDecodeOutcome::Skipped),
-        }
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(decode_board_event_case(event)?.map(|event| Self { event: Some(event) }))
     }
 }
 

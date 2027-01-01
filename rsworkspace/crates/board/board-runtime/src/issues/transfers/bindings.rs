@@ -5,12 +5,20 @@ use trogonai_board_issues_proto::v1::TransferStep;
 use anyhow::Result;
 use buffa::Message;
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
+    WritePrecondition,
 };
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity, Headers};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, EventIdentity, Headers,
+};
 use trogonai_board_issues_proto::v1;
 
 use crate::{Family, Store};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IssueHomeBindingTerminalReason {
+    Bound,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 enum Binding {
@@ -64,12 +72,11 @@ pub(super) fn validate_home(home: &v1::IssueLocation) -> Result<(), BindingError
 
 impl EventDecode for Binding {
     type Error = BindingError;
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let event = match data.event_type {
-            "issue.home" => Self::Home(
-                <v1::IssueLocation as buffa::Message>::decode_from_slice(data.payload)
-                    .map_err(|_| BindingError::Invalid)?,
-            ),
+            "issue.home" => {
+                Self::Home(v1::IssueLocation::decode_from_slice(data.payload).map_err(|_| BindingError::Invalid)?)
+            }
             "issue.owner" => Self::Owner(Box::new(
                 <v1::Transfer as buffa::Message>::decode_from_slice(data.payload).map_err(|_| BindingError::Invalid)?,
             )),
@@ -81,7 +88,7 @@ impl EventDecode for Binding {
                 crate::issues::proto::transfer_from_proto(owner).map_err(|_| BindingError::Invalid)?;
             }
         }
-        Ok(EventDecodeOutcome::Decoded(event))
+        Ok(Some(event))
     }
 }
 
@@ -106,13 +113,25 @@ impl Bound {
 
 impl Evolve<Binding> for Bound {
     type Error = BindingError;
-    fn evolve(mut self, event: &Binding) -> Result<Self, BindingError> {
-        match self.compare(event) {
-            Ok(()) => self.0 = Some(event.clone()),
+    fn evolve(self, event: &Binding) -> Result<Self, BindingError> {
+        let mut state = self;
+        match state.compare(event) {
+            Ok(()) => state.0 = Some(event.clone()),
             Err(BindingError::AlreadyBound | BindingError::Stale) => {}
             Err(error) => return Err(error),
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for Bound {
+    type Reason = IssueHomeBindingTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        match state.0.as_ref()? {
+            Binding::Home(_) => Some(IssueHomeBindingTerminalReason::Bound),
+            Binding::Owner(_) => None,
+        }
     }
 }
 
@@ -130,7 +149,7 @@ impl Decider for Bind<'_> {
     fn stream_id(&self) -> &str {
         self.issue
     }
-    fn decide(state: &Bound, cmd: &Self) -> Result<Decision<Self>, BindingError> {
+    fn decide(state: Active<Bound>, cmd: &Self) -> Result<Decision<Self>, BindingError> {
         state.compare(&cmd.binding)?;
         Ok(Decision::event(cmd.binding.clone()))
     }
@@ -150,8 +169,18 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decide(BindingError::AlreadyBound | BindingError::Stale)) => Ok(()),
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            Ok(_)
+            | Err(CommandError::Decision(DecisionError::Rejected(BindingError::AlreadyBound | BindingError::Stale))) => {
+                Ok(())
+            }
+            Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
+                if state.0.as_ref() == Some(&command.binding) {
+                    Ok(())
+                } else {
+                    Err(BindingError::Conflict.into())
+                }
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

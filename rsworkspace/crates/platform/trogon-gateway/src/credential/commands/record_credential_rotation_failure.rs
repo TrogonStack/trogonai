@@ -1,9 +1,9 @@
-use trogon_credential_aggregate::proto::{active_credential_ref, decode_message_field, rotation_failed_to_proto};
+use trogon_credential_aggregate::proto::rotation_failed_to_proto;
 use trogon_credential_domain::{CredentialFailureReason, CredentialKey, CredentialRef};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, v1};
+use trogon_decider_runtime::{Active, Decider, Decision, WritePrecondition};
+use trogonai_gateway_proto::credentials::v1;
 
-use super::state::{CredentialDecideError, ensure_recorded_ref};
+use super::state::{CredentialDecideError, CredentialPhase, ensure_recorded_ref};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordCredentialRotationFailure {
@@ -34,24 +34,16 @@ impl Decider for RecordCredentialRotationFailure {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
-        let CredentialStateSnapshotCase::RotationPending(rotation) = current else {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let current = state.phase();
+        let CredentialPhase::RotationPending(current_ref) = current else {
             return Err(CredentialDecideError::CredentialRotationNotPending {
                 credential_id: command.credential_ref.id().clone(),
             });
         };
-        let active = decode_message_field("rotation_pending.active", &rotation.active)?;
-        let current_ref = active_credential_ref(active)?;
-        ensure_recorded_ref(&current_ref, &command.credential_ref)?;
+        ensure_recorded_ref(current_ref, &command.credential_ref)?;
         Ok(Decision::event(v1::CredentialEvent {
             event: Some(rotation_failed_to_proto(&command.credential_ref, &command.reason).into()),
         }))
     }
-}
-
-impl CommandSnapshotPolicy for RecordCredentialRotationFailure {
-    type SnapshotPolicy = FrequencySnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 }

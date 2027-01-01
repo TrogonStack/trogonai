@@ -19,9 +19,7 @@ use trogonai_secrets_credentials_proto::v1alpha1::{
     PromoteTokenBundle, TokenBundle, credential_subject,
 };
 
-use crate::broker_credential_history::{
-    CredentialHistoryStore, CredentialHistoryStoreConfig, PromoteTokenSet, credential_history_stream_id,
-};
+use crate::broker_credential_history::{CredentialHistoryStore, CredentialHistoryStoreConfig, PromoteTokenSet};
 
 use super::*;
 use crate::broker_material::OAuthCredentialStateSource;
@@ -249,9 +247,9 @@ fn promotion_for(project: ProjectResourceParent, version: u64) -> PromoteTokenSe
         value: "connection-1".to_owned(),
     };
     let parent = parent_for(project);
-    PromoteTokenSet {
-        stream_id: credential_history_stream_id(&parent, &secret()).unwrap(),
-        command: PromoteTokenBundle {
+    PromoteTokenSet::new(
+        &parent,
+        PromoteTokenBundle {
             secret_ref: MessageField::some(secret()),
             connection_id: MessageField::some(connection.clone()),
             attempt_ref: MessageField::some(attempt.clone()),
@@ -268,7 +266,7 @@ fn promotion_for(project: ProjectResourceParent, version: u64) -> PromoteTokenSe
                 }),
                 ..Default::default()
             }),
-            resource_parent: MessageField::some(parent),
+            resource_parent: MessageField::some(parent.clone()),
             promotion_protection: MessageField::some(StagePromotionProtection {
                 binding: MessageField::some(StagePromotionBinding {
                     attempt_ref: MessageField::some(attempt),
@@ -279,7 +277,8 @@ fn promotion_for(project: ProjectResourceParent, version: u64) -> PromoteTokenSe
                 stage_stream_revision: 1,
             }),
         },
-    }
+    )
+    .expect("valid command")
 }
 
 fn request(version: u64) -> TenantBoundSecretVersion {

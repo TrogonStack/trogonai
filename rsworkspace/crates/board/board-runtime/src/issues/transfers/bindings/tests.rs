@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::Server;
 use board_domain::issue_book::{IssueLocation, Transfer, TransferIdentity, TransferReceipt};
 use tokio::sync::Barrier;
+use trogon_decider_testing::terminal_reason;
 
 const BOARD: &str = "brd_01jd0000000000000000000060";
 const ROOT: &str = "iss_01jd000000brd0000000000000";
@@ -94,6 +95,20 @@ fn owner(revision: u64, destination: &str) -> Binding {
     Binding::Owner(Box::new(crate::issues::proto::transfer_to_proto(&transfer)))
 }
 
+#[test]
+fn only_home_bindings_are_permanent() {
+    let state = Bound::default();
+    assert_eq!(terminal_reason(&state), None);
+    let home_state = state.evolve(&home(BOARD)).unwrap();
+    assert_eq!(
+        terminal_reason(&home_state),
+        Some(IssueHomeBindingTerminalReason::Bound)
+    );
+    assert_eq!(home_state.0, Some(home(BOARD)));
+    let owner_state = Bound::default().evolve(&owner(1, BOARD)).unwrap();
+    assert_eq!(terminal_reason(&owner_state), None);
+}
+
 #[tokio::test]
 async fn owner_revision_is_monotonic_across_concurrent_writes_and_retries() -> Result<()> {
     let server = Server::start().await;
@@ -115,7 +130,7 @@ async fn owner_revision_is_monotonic_across_concurrent_writes_and_retries() -> R
     let subject = format!("trogonai.board.v1.events.{BOARD}.issue_owner.{ROOT}");
     let before = store.stream().get_last_raw_message_by_subject(&subject).await?;
     assert_eq!(
-        Binding::decode(EventData::new("issue.owner", &before.payload))?.into_decoded(),
+        Binding::decode(EventData::new("issue.owner", &before.payload))?,
         Some(owner(4, BOARD))
     );
     store.bind_issue_record(BOARD, "actor", ROOT, owner(4, BOARD)).await?;

@@ -1,10 +1,10 @@
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_base_proto::convert::timestamp_from_datetime;
 use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{AttemptNumber, DeliveryBudget, DeliveryBudgetError, FileImportId};
-use super::state::{AttemptStatus, FileImportState, StateInvariantError, attempt_status};
+use super::state::{AttemptStatus, FileImportState};
 
 /// Starts the open attempt's deadline when a worker takes a fetch slot. The
 /// deadline is `started_at` plus the worker consumer's whole delivery budget,
@@ -37,8 +37,6 @@ pub enum StartFileImportAttemptError {
     },
     #[error(transparent)]
     Deadline(#[from] DeliveryBudgetError),
-    #[error(transparent)]
-    CorruptState(#[from] StateInvariantError),
 }
 
 impl StartFileImportAttemptError {
@@ -54,7 +52,6 @@ impl StartFileImportAttemptError {
             Self::UnknownAttempt { .. } => "UNKNOWN_ATTEMPT",
             Self::AttemptClosed { .. } => "ATTEMPT_CLOSED",
             Self::Deadline(_) => "ATTEMPT_DEADLINE_OUT_OF_RANGE",
-            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
         }
     }
 }
@@ -65,21 +62,19 @@ impl Decider for StartFileImportAttempt {
     type Event = v1alpha1::FileImportEvent;
     type DecideError = StartFileImportAttemptError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.file_import_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        state.check_invariants()?;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let Some(attempt) = state.attempt(command.attempt) else {
             return Err(StartFileImportAttemptError::UnknownAttempt {
                 file_import_id: command.file_import_id.clone(),
                 attempt: command.attempt,
             });
         };
-        match attempt_status(attempt)? {
+        match attempt.status {
             AttemptStatus::Started { .. } => Err(StartFileImportAttemptError::NoChange {
                 file_import_id: command.file_import_id.clone(),
                 attempt: command.attempt,

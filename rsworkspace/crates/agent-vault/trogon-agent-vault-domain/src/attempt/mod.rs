@@ -8,7 +8,7 @@ pub use commands::{
     CompleteLoginSignIn, CompletePaymentCardCharge, CompleteUseError, EnvironmentBinding, RequestVaultItemUse,
     RequestVaultItemUseError, UseOutcome,
 };
-pub use state::{AttemptState, AttemptStatus, EvolveError, event_attempt_id, evolve};
+pub use state::{AttemptState, AttemptStatus, EvolveError, VaultUseAttemptTerminalReason, event_attempt_id, evolve};
 
 #[cfg(test)]
 mod tests;

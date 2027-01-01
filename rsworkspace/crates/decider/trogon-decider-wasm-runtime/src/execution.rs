@@ -11,14 +11,9 @@
 //!
 //! # Snapshot and decide ordering
 //!
-//! The guest macro's generated `decide` export only reads session state; it
-//! never folds its own newly decided events back into that state (verified
-//! against `trogon-decider-guest-macros`: `evolve` mutates the session's
-//! `RefCell<State>`, while `decide` only borrows it). A snapshot captured
-//! immediately after `decide` would therefore silently drop this command's
-//! own events. This execution evolves the session with the decided events
-//! before calling `snapshot`, so a session resumed from that snapshot ends up
-//! in the same state as a full replay from the beginning of the stream.
+//! A successful guest decision includes application of its events. The session
+//! holds that provisional state until the host takes a snapshot or drops it.
+//! The host persists a snapshot only after the guarded append succeeds.
 //!
 //! # Guest calls run off the async executor
 //!
@@ -41,11 +36,11 @@ use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, CommandAdmission, CommandAuthorizer, CommandId, CommandPrincipal,
     ConflictRetryLimit, DiscardAndReplaySnapshotFailure, Event, EventId, FailOnSnapshotFailure, Headers,
     OverloadedError, PreconditionConflictError, ReadAfterOverflowError, ReadFrom, ReadSnapshotRequest,
-    ReadStreamRequest, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, ReplayLimitExceeded, Snapshot,
-    SnapshotAheadOfStream, SnapshotCadence, SnapshotFailure, SnapshotFailureDecision, SnapshotRead,
-    SnapshotTaskScheduler, SnapshotWrite, StreamAppend, StreamEvent, StreamPosition, StreamRead, UnauthorizedError,
-    WithoutAdmission, WithoutAuthorization, WritePrecondition, WriteSnapshotRequest, ensure_replay_within_limit,
-    read_stream_for_execution, resolve_write_precondition,
+    ReadStreamRequest, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, ReplayLimitExceededError, Snapshot,
+    SnapshotAheadOfStreamError, SnapshotCadence, SnapshotFailure, SnapshotFailureDecision, SnapshotRead,
+    SnapshotTaskScheduler, SnapshotWrite, StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    StreamWritePrecondition, UnauthorizedError, WithoutAdmission, WithoutAuthorization, WritePrecondition,
+    WriteSnapshotRequest, ensure_replay_within_limit, read_stream_for_execution, resolve_write_precondition,
 };
 use trogon_decider_wit::host::{self, AnyEnvelope, CommandEnvelope, DecideError};
 use trogon_semconv::{attribute, metric, span};
@@ -54,7 +49,8 @@ use wasmtime::Store;
 
 use crate::constants::METER_NAME;
 use crate::{
-    GuestDomainError, OpaqueSnapshotPayload, WasmCommandSpec, WasmDeciderEngine, WasmDeciderModule, WasmSnapshotId,
+    EvolveError, GuestCommandDiagnostic, OpaqueSnapshotPayload, SnapshotRestoreError, WasmCommandSpec,
+    WasmDeciderEngine, WasmDeciderModule, WasmSnapshotId,
 };
 
 struct WasmExecutionMetrics {
@@ -145,17 +141,13 @@ fn trap_classification(error: &wasmtime::Error) -> attribute::TrapClassification
     }
 }
 
-/// Result of a successful WASM command execution.
+/// The appended events and stream position returned by [`WasmCommandExecution::execute`] on success.
 #[derive(Debug, Clone)]
-pub struct WasmExecutionResult {
-    /// The stream high-watermark after the command append completed.
+#[non_exhaustive]
+pub struct WasmCommandSuccess {
+    /// The stream position after the append.
     pub stream_position: StreamPosition,
-    /// Domain events emitted by the guest decider and appended to the stream.
-    ///
-    /// The appended [`Event`]s rather than the guest's raw envelopes, so the
-    /// event ids the host minted for the append survive into the result. A
-    /// caller applying this result and also consuming the event stream needs
-    /// those ids to recognize the two as the same events.
+    /// The appended events, including the IDs minted by the host.
     pub events: Vec<Event>,
 }
 
@@ -164,27 +156,27 @@ pub struct WasmExecutionResult {
 pub enum WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError> {
     /// The guest rejected the command as a domain failure.
     #[error("command rejected: {0}")]
-    Rejected(#[source] GuestDomainError),
+    Rejected(GuestCommandDiagnostic),
     /// The guest faulted while deciding the command.
     #[error("command faulted: {0}")]
-    Faulted(#[source] GuestDomainError),
+    Faulted(GuestCommandDiagnostic),
     /// The guest's `decide` call reported success but returned zero events,
     /// violating the WIT `decide` contract's non-empty invariant (see
     /// `world.wit`). Rejected before the session is folded, snapshotted, or
     /// appended, the same as [`Self::Rejected`] and [`Self::Faulted`].
     #[error("command decided no events")]
     EmptyDecision,
-    /// The guest could not evolve session state from a replayed or decided event.
-    #[error("command state evolution failed: {0}")]
-    Evolve(#[source] GuestDomainError),
+    /// The guest could not apply a recorded event during replay.
+    #[error("command state evolution failed: {}", .0.diagnostic().message)]
+    Evolve(#[source] EvolveError),
     /// The guest could not compute the command's stream id.
     #[error("command stream id resolution failed: {0}")]
-    StreamId(#[source] GuestDomainError),
+    StreamId(GuestCommandDiagnostic),
     /// A guest call trapped (fuel exhaustion, memory limit, or ABI failure).
     ///
-    /// Distinct from [`Self::Faulted`]: a trap is a host-level wasmtime
-    /// failure, not a domain error the guest chose to report. Distinct from
-    /// [`Self::DeadlineExceeded`]: this variant is every other trap cause.
+    /// Wasmtime reports a trap at the host boundary. A guest can return a
+    /// structured error through [`Self::Faulted`]. Epoch interruptions use
+    /// [`Self::DeadlineExceeded`].
     #[error("guest call trapped")]
     Trap(#[source] wasmtime::Error),
     /// A guest call exceeded its wall-clock epoch deadline.
@@ -201,6 +193,9 @@ pub enum WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>
     /// Snapshot loading failed before replaying stream history.
     #[error("command snapshot read failed: {0}")]
     ReadSnapshot(#[source] ReadSnapshotError),
+    /// The guest could not decode or restore the supplied snapshot.
+    #[error("invalid command snapshot: {}", .0.diagnostic().message)]
+    InvalidSnapshot(#[source] SnapshotRestoreError),
     /// Stream history loading failed.
     #[error("command stream read failed: {0}")]
     ReadStream(#[source] ReadStreamError),
@@ -209,14 +204,14 @@ pub enum WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>
     Append(#[source] AppendStreamError),
     /// The loaded snapshot claims a position newer than the stream can prove.
     #[error("{0}")]
-    SnapshotAheadOfStream(SnapshotAheadOfStream),
+    SnapshotAheadOfStream(SnapshotAheadOfStreamError),
     /// The snapshot's recorded position cannot be advanced (u64 overflow).
     #[error("{0}")]
     ReadAfterOverflow(#[source] ReadAfterOverflowError),
     /// The stream read for this command returned more events than the
     /// configured [`ReplayLimit`] allows to replay into the guest session.
     #[error("{0}")]
-    ReplayLimitExceeded(ReplayLimitExceeded),
+    ReplayLimitExceeded(ReplayLimitExceededError),
     /// The caller's expected revision cannot be reconciled with the write
     /// precondition the module declares for this command.
     #[error("{0}")]
@@ -253,7 +248,7 @@ pub struct WasmSnapshotFailureContext<'a, ReadSnapshotError> {
     /// Stream id the command resolved before loading its snapshot.
     pub stream_id: &'a str,
     /// The failure the policy must decide how to handle.
-    pub failure: SnapshotFailure<'a, ReadSnapshotError>,
+    pub failure: SnapshotFailure<'a, ReadSnapshotError, SnapshotRestoreError>,
 }
 
 /// Chooses how a [`WasmCommandExecution`] reacts to a snapshot it cannot trust.
@@ -294,11 +289,11 @@ impl<ReadSnapshotError> WasmSnapshotFailurePolicy<ReadSnapshotError> for Discard
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WithoutSnapshotStore;
 
-/// Snapshot store, best-effort task scheduler, and snapshot failure policy
-/// attached to an execution.
+/// The host's snapshot store, write cadence, task scheduler and failure policy.
 pub struct WithSnapshotStore<'a, S, Sched, F = FailOnSnapshotFailure> {
     store: &'a S,
     task_scheduler: &'a Sched,
+    cadence: SnapshotCadence,
     failure_policy: F,
 }
 
@@ -312,7 +307,6 @@ pub struct WasmCommandExecution<'a, E, Snapshots, G, A = WithoutAdmission, Auth 
     replay_limit: Option<ReplayLimit>,
     replay_chunk_size: Option<ReplayChunkSize>,
     conflict_retry_limit: Option<ConflictRetryLimit>,
-    snapshot_cadence: Option<SnapshotCadence>,
     headers: Headers,
     command_id: Option<CommandId>,
     event_id_generator: G,
@@ -333,7 +327,6 @@ impl<'a, E> WasmCommandExecution<'a, E, WithoutSnapshotStore, trogon_std::UuidV7
             replay_limit: None,
             replay_chunk_size: None,
             conflict_retry_limit: None,
-            snapshot_cadence: None,
             headers: Headers::empty(),
             command_id: None,
             event_id_generator: trogon_std::UuidV7Generator,
@@ -345,16 +338,16 @@ impl<'a, E> WasmCommandExecution<'a, E, WithoutSnapshotStore, trogon_std::UuidV7
 }
 
 impl<'a, E, G, A, Auth> WasmCommandExecution<'a, E, WithoutSnapshotStore, G, A, Auth> {
-    /// Attaches a snapshot store and best-effort snapshot task scheduler.
+    /// Attaches a snapshot store, task scheduler and write cadence for this execution.
     ///
-    /// Defaults to [`FailOnSnapshotFailure`], which fails the command on an
-    /// untrusted snapshot exactly as before this policy existed. Chain
-    /// [`WasmCommandExecution::with_snapshot_failure_policy`] to recover
-    /// instead.
+    /// [`SnapshotCadence::Never`] permits reads and skips all writes, including repairs.
+    /// Untrusted snapshots fail the command unless
+    /// [`WasmCommandExecution::with_snapshot_failure_policy`] selects recovery.
     pub fn with_snapshot_store<S, Sched>(
         self,
         snapshot_store: &'a S,
         snapshot_task_scheduler: &'a Sched,
+        cadence: SnapshotCadence,
     ) -> WasmCommandExecution<'a, E, WithSnapshotStore<'a, S, Sched, FailOnSnapshotFailure>, G, A, Auth> {
         WasmCommandExecution {
             module: self.module,
@@ -363,13 +356,13 @@ impl<'a, E, G, A, Auth> WasmCommandExecution<'a, E, WithoutSnapshotStore, G, A, 
             snapshots: WithSnapshotStore {
                 store: snapshot_store,
                 task_scheduler: snapshot_task_scheduler,
+                cadence,
                 failure_policy: FailOnSnapshotFailure,
             },
             expected_revision: self.expected_revision,
             replay_limit: self.replay_limit,
             replay_chunk_size: self.replay_chunk_size,
             conflict_retry_limit: self.conflict_retry_limit,
-            snapshot_cadence: self.snapshot_cadence,
             command_id: self.command_id,
             headers: self.headers,
             event_id_generator: self.event_id_generator,
@@ -397,13 +390,13 @@ impl<'a, E, S, Sched, F, G, A, Auth> WasmCommandExecution<'a, E, WithSnapshotSto
             snapshots: WithSnapshotStore {
                 store: self.snapshots.store,
                 task_scheduler: self.snapshots.task_scheduler,
+                cadence: self.snapshots.cadence,
                 failure_policy,
             },
             expected_revision: self.expected_revision,
             replay_limit: self.replay_limit,
             replay_chunk_size: self.replay_chunk_size,
             conflict_retry_limit: self.conflict_retry_limit,
-            snapshot_cadence: self.snapshot_cadence,
             command_id: self.command_id,
             headers: self.headers,
             event_id_generator: self.event_id_generator,
@@ -481,22 +474,6 @@ impl<'a, E, Snapshots, G, A, Auth> WasmCommandExecution<'a, E, Snapshots, G, A, 
         self
     }
 
-    /// Overrides the snapshot cadence the module declares for this command.
-    ///
-    /// The descriptor's cadence is what keeps this path in parity with
-    /// [`trogon_decider_runtime::CommandExecution`], so prefer leaving it alone. This exists for
-    /// the same reason the native path accepts an explicit
-    /// [`Snapshots`](trogon_decider_runtime::Snapshots) policy instead of the decider's own:
-    /// cadence is a cost trade rather than a correctness one, so a host that knows its storage
-    /// costs better than the module's author does may set its own.
-    pub fn with_snapshot_cadence<S>(mut self, snapshot_cadence: S) -> Self
-    where
-        S: Into<Option<SnapshotCadence>>,
-    {
-        self.snapshot_cadence = snapshot_cadence.into();
-        self
-    }
-
     /// Attaches metadata headers propagated onto every appended event.
     pub fn with_headers(mut self, headers: Headers) -> Self {
         self.headers = headers;
@@ -539,7 +516,6 @@ impl<'a, E, Snapshots, G, A, Auth> WasmCommandExecution<'a, E, Snapshots, G, A, 
             replay_limit: self.replay_limit,
             replay_chunk_size: self.replay_chunk_size,
             conflict_retry_limit: self.conflict_retry_limit,
-            snapshot_cadence: self.snapshot_cadence,
             command_id: self.command_id,
             headers: self.headers,
             event_id_generator,
@@ -573,7 +549,6 @@ impl<'a, E, Snapshots, G, A, Auth> WasmCommandExecution<'a, E, Snapshots, G, A, 
             replay_limit: self.replay_limit,
             replay_chunk_size: self.replay_chunk_size,
             conflict_retry_limit: self.conflict_retry_limit,
-            snapshot_cadence: self.snapshot_cadence,
             command_id: self.command_id,
             headers: self.headers,
             event_id_generator: self.event_id_generator,
@@ -628,7 +603,6 @@ impl<'a, E, Snapshots, G, A, Auth> WasmCommandExecution<'a, E, Snapshots, G, A, 
             replay_limit: self.replay_limit,
             replay_chunk_size: self.replay_chunk_size,
             conflict_retry_limit: self.conflict_retry_limit,
-            snapshot_cadence: self.snapshot_cadence,
             command_id: self.command_id,
             headers: self.headers,
             event_id_generator: self.event_id_generator,
@@ -650,6 +624,31 @@ pub struct ReplayContext {
     stream_events: Vec<StreamEvent>,
     current_position: Option<StreamPosition>,
     snapshot_bytes: Option<Vec<u8>>,
+    discarded_snapshot: bool,
+}
+
+impl ReplayContext {
+    async fn from_beginning<E: StreamRead<str>>(
+        event_store: &E,
+        stream_id: &str,
+        bounds: ReplayBounds,
+    ) -> Result<Self, E::Error> {
+        let read = read_stream_for_execution(
+            event_store,
+            ReadStreamRequest {
+                stream_id,
+                from: ReadFrom::Beginning,
+            },
+            bounds.read_bound(0),
+        )
+        .await?;
+        Ok(Self {
+            stream_events: read.events,
+            current_position: read.current_position,
+            snapshot_bytes: None,
+            discarded_snapshot: false,
+        })
+    }
 }
 
 mod sealed;
@@ -667,7 +666,7 @@ pub enum WasmLoadReplayError<ReadSnapshotError, ReadStreamError> {
     ReadStream(#[source] ReadStreamError),
     /// A snapshot claimed a position the stream cannot prove, and the failure policy chose to fail.
     #[error("{0}")]
-    SnapshotAheadOfStream(SnapshotAheadOfStream),
+    SnapshotAheadOfStream(SnapshotAheadOfStreamError),
     /// A snapshot's position cannot be advanced to the first event after it.
     #[error("{0}")]
     ReadAfterOverflow(#[source] ReadAfterOverflowError),
@@ -714,12 +713,19 @@ pub trait WasmExecutionSnapshots: sealed::Sealed {
     where
         E: StreamRead<str>;
 
-    /// Narrows the cadence the module declares to the one this configuration can honor.
-    ///
-    /// Without a store nothing would ever read a snapshot, so the guest is not asked to fold its
-    /// decided events back in or to serialize itself: both would burn fuel producing bytes that go
-    /// nowhere.
-    fn snapshot_cadence(&self, declared: SnapshotCadence) -> SnapshotCadence;
+    /// Decides whether to start a full replay after the guest refused a snapshot.
+    fn on_invalid_snapshot(
+        &self,
+        _module: &WasmDeciderModule,
+        _command: &CommandEnvelope,
+        _stream_id: &str,
+        _error: &SnapshotRestoreError,
+    ) -> SnapshotFailureDecision {
+        SnapshotFailureDecision::Fail
+    }
+
+    /// The host's write cadence, or [`SnapshotCadence::Never`] without a store.
+    fn snapshot_cadence(&self) -> SnapshotCadence;
 
     /// Persists the bytes the guest serialized itself into, if there is a store to persist them to.
     fn store(&self, module: &WasmDeciderModule, stream_id: &str, stream_position: StreamPosition, bytes: Vec<u8>);
@@ -741,25 +747,12 @@ impl WasmExecutionSnapshots for WithoutSnapshotStore {
     where
         E: StreamRead<str>,
     {
-        let stream_read = read_stream_for_execution(
-            event_store,
-            ReadStreamRequest {
-                stream_id,
-                from: ReadFrom::Beginning,
-            },
-            bounds.read_bound(0),
-        )
-        .await
-        .map_err(WasmLoadReplayError::ReadStream)?;
-
-        Ok(ReplayContext {
-            stream_events: stream_read.events,
-            current_position: stream_read.current_position,
-            snapshot_bytes: None,
-        })
+        ReplayContext::from_beginning(event_store, stream_id, bounds)
+            .await
+            .map_err(WasmLoadReplayError::ReadStream)
     }
 
-    fn snapshot_cadence(&self, _declared: SnapshotCadence) -> SnapshotCadence {
+    fn snapshot_cadence(&self) -> SnapshotCadence {
         SnapshotCadence::Never
     }
 
@@ -773,7 +766,7 @@ impl<S, Sched, F> WithSnapshotStore<'_, S, Sched, F> {
         module: &'ctx WasmDeciderModule,
         command: &'ctx CommandEnvelope,
         stream_id: &'ctx str,
-        failure: SnapshotFailure<'ctx, ReadSnapshotError>,
+        failure: SnapshotFailure<'ctx, ReadSnapshotError, SnapshotRestoreError>,
     ) -> WasmSnapshotFailureContext<'ctx, ReadSnapshotError> {
         WasmSnapshotFailureContext {
             module_name: module.name().as_str(),
@@ -820,81 +813,81 @@ where
         E: StreamRead<str>,
     {
         let snapshot_id = WasmSnapshotId::new(module.name(), module.version(), stream_id);
-        let (snapshot_position, mut snapshot_bytes) =
-            match <S as SnapshotRead<OpaqueSnapshotPayload, str>>::read_snapshot(
-                self.store,
-                ReadSnapshotRequest {
-                    snapshot_id: snapshot_id.as_str(),
-                },
-            )
-            .await
-            {
-                Ok(response) => match response.snapshot {
-                    Some(snapshot) => (Some(snapshot.position), Some(snapshot.payload.into_bytes())),
-                    None => (None, None),
-                },
-                Err(error) => {
-                    let context =
-                        Self::snapshot_failure_context(module, command, stream_id, SnapshotFailure::ReadFailed(&error));
-                    match self.failure_policy.decide_snapshot_failure(context) {
-                        SnapshotFailureDecision::Fail => return Err(WasmLoadReplayError::ReadSnapshot(error)),
-                        SnapshotFailureDecision::DiscardAndReplay => (None, None),
+        let read = <S as SnapshotRead<OpaqueSnapshotPayload, str>>::read_snapshot(
+            self.store,
+            ReadSnapshotRequest {
+                snapshot_id: snapshot_id.as_str(),
+            },
+        )
+        .await;
+        match read {
+            Ok(response) => {
+                let Some(snapshot) = response.snapshot else {
+                    return ReplayContext::from_beginning(event_store, stream_id, bounds)
+                        .await
+                        .map_err(WasmLoadReplayError::ReadStream);
+                };
+                let from = ReadFrom::after(snapshot.position).map_err(WasmLoadReplayError::ReadAfterOverflow)?;
+                let suffix =
+                    read_stream_for_execution(event_store, ReadStreamRequest { stream_id, from }, bounds.read_bound(0))
+                        .await
+                        .map_err(WasmLoadReplayError::ReadStream)?;
+                match ensure_snapshot_not_ahead(snapshot.position, suffix.current_position) {
+                    Ok(()) => {
+                        return Ok(ReplayContext {
+                            stream_events: suffix.events,
+                            current_position: suffix.current_position,
+                            snapshot_bytes: Some(snapshot.payload.into_bytes()),
+                            discarded_snapshot: false,
+                        });
+                    }
+                    Err(ahead) => {
+                        let context = Self::snapshot_failure_context(
+                            module,
+                            command,
+                            stream_id,
+                            SnapshotFailure::AheadOfStream(ahead),
+                        );
+                        if self.failure_policy.decide_snapshot_failure(context) == SnapshotFailureDecision::Fail {
+                            return Err(WasmLoadReplayError::SnapshotAheadOfStream(ahead));
+                        }
                     }
                 }
-            };
-
-        let from = match snapshot_position {
-            Some(position) => ReadFrom::after(position).map_err(WasmLoadReplayError::ReadAfterOverflow)?,
-            None => ReadFrom::Beginning,
-        };
-        let stream_read =
-            read_stream_for_execution(event_store, ReadStreamRequest { stream_id, from }, bounds.read_bound(0))
-                .await
-                .map_err(WasmLoadReplayError::ReadStream)?;
-        let mut current_position = stream_read.current_position;
-        let mut stream_events = stream_read.events;
-
-        if let Some(position) = snapshot_position
-            && let Err(ahead_of_stream) = ensure_snapshot_not_ahead(position, current_position)
-        {
-            let context = Self::snapshot_failure_context(
-                module,
-                command,
-                stream_id,
-                SnapshotFailure::AheadOfStream(ahead_of_stream),
-            );
-            match self.failure_policy.decide_snapshot_failure(context) {
-                SnapshotFailureDecision::Fail => {
-                    return Err(WasmLoadReplayError::SnapshotAheadOfStream(ahead_of_stream));
-                }
-                SnapshotFailureDecision::DiscardAndReplay => {
-                    snapshot_bytes = None;
-
-                    let replay = read_stream_for_execution(
-                        event_store,
-                        ReadStreamRequest {
-                            stream_id,
-                            from: ReadFrom::Beginning,
-                        },
-                        bounds.read_bound(0),
-                    )
-                    .await
-                    .map_err(WasmLoadReplayError::ReadStream)?;
-                    current_position = replay.current_position;
-                    stream_events = replay.events;
+            }
+            Err(error) => {
+                let context =
+                    Self::snapshot_failure_context(module, command, stream_id, SnapshotFailure::ReadFailed(&error));
+                if self.failure_policy.decide_snapshot_failure(context) == SnapshotFailureDecision::Fail {
+                    return Err(WasmLoadReplayError::ReadSnapshot(error));
                 }
             }
         }
 
-        Ok(ReplayContext {
-            stream_events,
-            current_position,
-            snapshot_bytes,
-        })
+        let mut replay = ReplayContext::from_beginning(event_store, stream_id, bounds)
+            .await
+            .map_err(WasmLoadReplayError::ReadStream)?;
+        replay.discarded_snapshot = true;
+        Ok(replay)
     }
 
-    fn snapshot_cadence(&self, declared: SnapshotCadence) -> SnapshotCadence {
-        declared
+    fn on_invalid_snapshot(
+        &self,
+        module: &WasmDeciderModule,
+        command: &CommandEnvelope,
+        stream_id: &str,
+        error: &SnapshotRestoreError,
+    ) -> SnapshotFailureDecision {
+        self.failure_policy
+            .decide_snapshot_failure(Self::snapshot_failure_context(
+                module,
+                command,
+                stream_id,
+                SnapshotFailure::InvalidSnapshot(error),
+            ))
+    }
+
+    fn snapshot_cadence(&self) -> SnapshotCadence {
+        self.cadence
     }
 
     fn store(&self, module: &WasmDeciderModule, stream_id: &str, stream_position: StreamPosition, bytes: Vec<u8>) {
@@ -919,11 +912,10 @@ where
 {
     /// Runs the command against a fresh guest session and appends its decided events.
     ///
-    /// What [`with_snapshot_store`](WasmCommandExecution::with_snapshot_store) adds is the snapshot
-    /// half: the session resumes from stored bytes so only the events after them are replayed, and
-    /// the guest is asked to serialize itself again when the declared
-    /// [`SnapshotCadence`] falls due. Without a store the session starts empty and the guest is
-    /// never asked to serialize.
+    /// With a [snapshot store](WasmCommandExecution::with_snapshot_store), the session
+    /// resumes from stored bytes and replays the remaining history. The guest serializes
+    /// its updated state when the host's [`SnapshotCadence`] calls for a write.
+    /// Without a store the session starts empty and skips serialization.
     ///
     /// A [`with_admission`](Self::with_admission) limiter, if one is configured, gates all of that:
     /// the permit is taken before the first guest store exists and released when this future
@@ -933,7 +925,7 @@ where
     pub async fn execute(
         self,
     ) -> Result<
-        WasmExecutionResult,
+        WasmCommandSuccess,
         WasmCommandError<Sn::ReadError, <E as StreamRead<str>>::Error, <E as StreamAppend<str>>::Error>,
     > {
         // Held until this execution ends, so the slot covers the guest store's linear memory for
@@ -948,9 +940,15 @@ where
             .authorize_execution(self.principal.as_ref(), self.command)
             .map_err(WasmCommandError::Unauthorized)?;
 
-        let mut retries_left = self.resolved_conflict_retry_budget();
+        let declared = self
+            .module
+            .commands()
+            .iter()
+            .find(|spec| spec.command_type().as_str() == self.command.type_)
+            .map_or(WritePrecondition::StreamUnchanged, WasmCommandSpec::write_precondition);
+        let mut retries_left = self.resolved_conflict_retry_budget(declared);
         loop {
-            let result = self.attempt().await;
+            let result = self.attempt(declared).await;
 
             let WasmCommandError::Append(append_error) = (match result {
                 Err(ref error) => error,
@@ -984,9 +982,7 @@ where
     ///
     /// Resolved once rather than per attempt, because none of its inputs can change while the
     /// command runs.
-    fn resolved_conflict_retry_budget(&self) -> u32 {
-        let declared = command_spec(self.module, &self.command.type_)
-            .map_or(WritePrecondition::StreamUnchanged, WasmCommandSpec::write_precondition);
+    fn resolved_conflict_retry_budget(&self, declared: WritePrecondition) -> u32 {
         let retryable = declared == WritePrecondition::StreamUnchanged && self.expected_revision.is_none();
         match self.conflict_retry_limit {
             Some(limit) if retryable => limit.as_u32(),
@@ -995,55 +991,22 @@ where
     }
 
     #[allow(clippy::type_complexity)]
-    async fn attempt(
+    async fn start_replay(
         &self,
+        mut store: Store<crate::engine::GuestState>,
+        bindings: host::Decider,
+        declared: WritePrecondition,
+        replay: ReplayContext,
     ) -> Result<
-        WasmExecutionResult,
+        (GuestSession, ReplayCursor, StreamWritePrecondition),
         WasmCommandError<Sn::ReadError, <E as StreamRead<str>>::Error, <E as StreamAppend<str>>::Error>,
     > {
-        let engine = self.module.engine().clone();
-        let decider_pre = self.module.decider_pre().clone();
-        let command = self.command.clone();
-        let phase_context = GuestPhaseContext::new(self.module, self.command);
-        let (mut store, bindings, stream_id) = spawn_guest(move || {
-            let mut store = engine.new_store();
-            let bindings = instantiate(&mut store, &decider_pre, &engine, &phase_context)?;
-            let stream_id = call_stream_id(&mut store, &bindings, &engine, &command)?;
-            Ok((store, bindings, stream_id))
-        })
-        .await?;
-
-        let spec = command_spec(self.module, &self.command.type_);
-        let declared = spec.map_or(WritePrecondition::StreamUnchanged, WasmCommandSpec::write_precondition);
-        let snapshot_cadence = self.snapshots.snapshot_cadence(
-            self.snapshot_cadence
-                .unwrap_or_else(|| spec.map_or(SnapshotCadence::Never, WasmCommandSpec::snapshot_cadence)),
-        );
-
-        // A command that may only create its stream has no history to load: any history at all
-        // would already violate the precondition the append is about to be guarded on.
         let ReplayContext {
             stream_events,
             current_position,
             snapshot_bytes,
-        } = if declared == WritePrecondition::NoStream {
-            ReplayContext {
-                stream_events: Vec::new(),
-                current_position: None,
-                snapshot_bytes: None,
-            }
-        } else {
-            self.snapshots
-                .load_replay_context(
-                    self.module,
-                    self.command,
-                    self.event_store,
-                    stream_id.as_str(),
-                    self.replay_bounds(),
-                )
-                .await?
-        };
-
+            ..
+        } = replay;
         let mut cursor = ReplayCursor::new(self.replay_bounds(), current_position);
         let mut first_chunk = stream_events;
         cursor.truncate_to_tail(&mut first_chunk);
@@ -1056,7 +1019,7 @@ where
         let engine = self.module.engine().clone();
         let phase_context = GuestPhaseContext::new(self.module, self.command);
         let first_envelopes = to_any_envelopes(first_chunk);
-        let mut guest = spawn_guest(move || {
+        let guest = spawn_guest(move || {
             let session = create_session(
                 &mut store,
                 &bindings,
@@ -1084,6 +1047,80 @@ where
             }
         })
         .await?;
+
+        Ok((guest, cursor, precondition))
+    }
+
+    #[allow(clippy::type_complexity)]
+    async fn attempt(
+        &self,
+        declared: WritePrecondition,
+    ) -> Result<
+        WasmCommandSuccess,
+        WasmCommandError<Sn::ReadError, <E as StreamRead<str>>::Error, <E as StreamAppend<str>>::Error>,
+    > {
+        let engine = self.module.engine().clone();
+        let decider_pre = self.module.decider_pre().clone();
+        let command = self.command.clone();
+        let phase_context = GuestPhaseContext::new(self.module, self.command);
+        let (store, bindings, stream_id) = spawn_guest(move || {
+            let mut store = engine.new_store();
+            let bindings = instantiate(&mut store, &decider_pre, &engine, &phase_context)?;
+            let stream_id = call_stream_id(&mut store, &bindings, &engine, &command)?;
+            Ok((store, bindings, stream_id))
+        })
+        .await?;
+
+        // A command that may only create its stream has no history to load: any history at all
+        // would already violate the precondition the append is about to be guarded on.
+        let replay = if declared == WritePrecondition::NoStream {
+            ReplayContext {
+                stream_events: Vec::new(),
+                current_position: None,
+                snapshot_bytes: None,
+                discarded_snapshot: false,
+            }
+        } else {
+            self.snapshots
+                .load_replay_context(
+                    self.module,
+                    self.command,
+                    self.event_store,
+                    stream_id.as_str(),
+                    self.replay_bounds(),
+                )
+                .await?
+        };
+
+        let restoring = replay.snapshot_bytes.is_some();
+        let mut discarded_snapshot = replay.discarded_snapshot;
+        let (mut guest, mut cursor, precondition) = match self.start_replay(store, bindings, declared, replay).await {
+            Err(WasmCommandError::InvalidSnapshot(error)) if restoring => {
+                let decision = self
+                    .snapshots
+                    .on_invalid_snapshot(self.module, self.command, &stream_id, &error);
+                if decision == SnapshotFailureDecision::Fail {
+                    return Err(WasmCommandError::InvalidSnapshot(error));
+                }
+                // The suffix and its pinned tail belonged to the rejected snapshot.
+                // A fresh read also determines the replacement append precondition.
+                discarded_snapshot = true;
+                let full = ReplayContext::from_beginning(self.event_store, &stream_id, self.replay_bounds())
+                    .await
+                    .map_err(WasmCommandError::ReadStream)?;
+                let engine = self.module.engine().clone();
+                let decider_pre = self.module.decider_pre().clone();
+                let context = GuestPhaseContext::new(self.module, self.command);
+                let (store, bindings) = spawn_guest(move || {
+                    let mut store = engine.new_store();
+                    let bindings = instantiate(&mut store, &decider_pre, &engine, &context)?;
+                    Ok((store, bindings))
+                })
+                .await?;
+                self.start_replay(store, bindings, declared, full).await?
+            }
+            result => result?,
+        };
 
         // Everything that can go wrong from here to the end of the walk leaves a live guest session
         // behind, so the loop reports the failure rather than returning through it.
@@ -1135,6 +1172,7 @@ where
             return Err(failure);
         }
 
+        let snapshot_cadence = self.snapshots.snapshot_cadence();
         let replayed_event_count = cursor.replayed_event_count();
         let engine = self.module.engine().clone();
         let command = self.command.clone();
@@ -1148,22 +1186,10 @@ where
             let outcome = decide(&mut store, &bindings, &engine, session, &command, &phase_context)
                 .and_then(ensure_decided_events_are_non_empty)
                 .and_then(|decided_envelopes| {
-                    // Folding the decided events back into the session is what makes the snapshot
-                    // correct (see the module-level ordering note), so it is skipped alongside the
-                    // snapshot: on a command that is not due, folding would burn guest fuel producing
-                    // state nothing reads.
                     let events_since_snapshot = replayed_event_count.saturating_add(decided_envelopes.len() as u64);
-                    if !snapshot_cadence.is_due(events_since_snapshot) {
+                    if !snapshot_cadence.should_write(events_since_snapshot, discarded_snapshot) {
                         return Ok((decided_envelopes, None));
                     }
-                    fold_decided_events(
-                        &mut store,
-                        &bindings,
-                        &engine,
-                        session,
-                        &decided_envelopes,
-                        &phase_context,
-                    )?;
                     let new_snapshot_bytes = take_snapshot(&mut store, &bindings, &engine, session, &phase_context)?;
                     Ok((decided_envelopes, new_snapshot_bytes))
                 });
@@ -1201,7 +1227,7 @@ where
                 .store(self.module, stream_id.as_str(), append_response.stream_position, bytes);
         }
 
-        Ok(WasmExecutionResult {
+        Ok(WasmCommandSuccess {
             stream_position: append_response.stream_position,
             events,
         })
@@ -1322,12 +1348,14 @@ fn create_session<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
         let duration = start.elapsed();
         let fuel_consumed = phase_fuel_consumed(store, fuel_budget);
         record_phase_metrics(context, attribute::GuestPhase::Instantiate, duration, fuel_consumed);
-        result.map_err(|error| {
-            let classification = trap_classification(&error);
-            span.record(attribute::TRAP_CLASSIFICATION, classification.as_str());
-            record_phase_trap(context, attribute::GuestPhase::Instantiate, classification);
-            map_trap(error, WasmCommandError::Trap)
-        })
+        result
+            .map_err(|error| {
+                let classification = trap_classification(&error);
+                span.record(attribute::TRAP_CLASSIFICATION, classification.as_str());
+                record_phase_trap(context, attribute::GuestPhase::Instantiate, classification);
+                map_trap(error, WasmCommandError::Trap)
+            })?
+            .map_err(WasmCommandError::InvalidSnapshot)
     })
 }
 
@@ -1365,7 +1393,7 @@ fn replay_events<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
         let fuel_consumed = phase_fuel_consumed(store, fuel_budget);
         record_phase_metrics(context, attribute::GuestPhase::Replay, duration, fuel_consumed);
         match result {
-            Ok(inner) => inner.map_err(|error| WasmCommandError::Evolve(error.into())),
+            Ok(inner) => inner.map_err(WasmCommandError::Evolve),
             Err(error) => {
                 let classification = trap_classification(&error);
                 span.record(attribute::TRAP_CLASSIFICATION, classification.as_str());
@@ -1455,7 +1483,7 @@ fn map_decide_error<ReadSnapshotError, ReadStreamError, AppendStreamError>(
 
 /// Enforces the WIT `decide` contract's non-empty invariant (see `world.wit`)
 /// on the host side, rejecting a guest's `Ok([])` before it can reach
-/// [`fold_decided_events`] or the stream append.
+/// snapshotting or the stream append.
 fn ensure_decided_events_are_non_empty<ReadSnapshotError, ReadStreamError, AppendStreamError>(
     decided_envelopes: Vec<AnyEnvelope>,
 ) -> Result<Vec<AnyEnvelope>, WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>> {
@@ -1466,24 +1494,7 @@ fn ensure_decided_events_are_non_empty<ReadSnapshotError, ReadStreamError, Appen
     }
 }
 
-/// Folds the guest's own newly decided events back into session state before
-/// a snapshot can observe them. See the module-level doc comment for why this
-/// call is required.
-fn fold_decided_events<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
-    store: &mut Store<T>,
-    bindings: &host::Decider,
-    engine: &WasmDeciderEngine,
-    session: host::Session,
-    decided_envelopes: &[AnyEnvelope],
-    context: &GuestPhaseContext,
-) -> Result<(), WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>> {
-    replay_events(store, bindings, engine, session, decided_envelopes, context)
-}
-
-/// Captures a snapshot of the guest session's current state.
-///
-/// Must run after [`fold_decided_events`] folds this command's own decided
-/// events back into the session; see the module-level doc comment.
+/// Captures the provisional state of the complete guest decision.
 fn take_snapshot<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
     store: &mut Store<T>,
     bindings: &host::Decider,
@@ -1607,9 +1618,8 @@ fn conclude_session<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
 }
 
 /// Drops a guest session after the command outcome it belongs to is already
-/// determined: the events [`decide`] returned or the domain error it
-/// surfaced, and for a [`WithSnapshotStore`] execution, the state
-/// [`fold_decided_events`] folded back in and [`take_snapshot`] serialized.
+/// determined. The host has the events or command error from [`decide`]
+/// and any state [`take_snapshot`] serialized.
 ///
 /// Unlike every guest call before it in this flow, the WIT `session`
 /// resource's destructor is real guest code (per the `resource session`
@@ -1690,24 +1700,13 @@ where
         .collect()
 }
 
-/// Looks up the policies the module descriptor declares for the command being executed.
-///
-/// A command the descriptor does not declare is not routable to this module, so reaching this
-/// point with an unknown type is a host routing bug rather than a domain condition.
-fn command_spec<'a>(module: &'a WasmDeciderModule, command_type: &str) -> Option<&'a WasmCommandSpec> {
-    module
-        .commands()
-        .iter()
-        .find(|spec| spec.command_type().as_str() == command_type)
-}
-
 fn ensure_snapshot_not_ahead(
     snapshot_position: StreamPosition,
     current_position: Option<StreamPosition>,
-) -> Result<(), SnapshotAheadOfStream> {
+) -> Result<(), SnapshotAheadOfStreamError> {
     match current_position {
         Some(stream_position) if snapshot_position <= stream_position => Ok(()),
-        stream_position => Err(SnapshotAheadOfStream {
+        stream_position => Err(SnapshotAheadOfStreamError {
             snapshot_position,
             stream_position,
         }),

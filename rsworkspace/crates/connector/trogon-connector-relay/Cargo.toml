@@ -41,7 +41,6 @@ trogon-aauth-verify = { workspace = true }
 trogon-connection-audit = { workspace = true }
 trogon-connector-control = { workspace = true }
 trogon-credential-domain = { workspace = true }
-trogon-decider = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
@@ -66,5 +65,6 @@ rcgen = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "time"] }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogonai-session-references-proto = { workspace = true }

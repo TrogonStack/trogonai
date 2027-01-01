@@ -21,6 +21,7 @@ panic = "deny"
 unwrap_used = "deny"
 
 [dependencies]
+trogon-decider-engine = { version = "0.1.0", path = "../trogon-decider-engine" }
 buffa = { workspace = true }
 thiserror = { workspace = true }
 trogon-decider = { workspace = true }

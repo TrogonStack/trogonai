@@ -28,6 +28,8 @@ pub struct VerifiedProviderValidation {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProviderValidationEvidenceError {
+    #[error("validation evidence is for another connection")]
+    ConnectionMismatch,
     #[error("provider validation id is invalid: {0}")]
     InvalidValidationId(#[from] ProviderValidationIdError),
 }

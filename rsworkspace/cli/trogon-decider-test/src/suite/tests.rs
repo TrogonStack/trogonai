@@ -127,7 +127,7 @@ fn to_ir_converts_given_steps_and_events() {
         ir.steps[0].when.type_url,
         "type.googleapis.com/trogonai.scheduler.schedules.v1.CreateSchedule"
     );
-    assert!(matches!(&ir.steps[0].expect, ExpectedOutcome::Events(events) if events.len() == 1));
+    assert!(matches!(&ir.steps[0].expect, StepExpectation::Events(events) if events.len() == 1));
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn to_ir_maps_rejected_and_accepted() {
         None,
     );
     let ir = rejected.to_ir(schedules_registry()).expect("scenario converts to ir");
-    assert!(matches!(ir.steps[0].expect, ExpectedOutcome::Rejected));
+    assert!(matches!(ir.steps[0].expect, StepExpectation::Rejected));
 
     let accepted = scenario(
         Some(serde_json::json!({
@@ -152,7 +152,7 @@ fn to_ir_maps_rejected_and_accepted() {
         None,
     );
     let ir = accepted.to_ir(schedules_registry()).expect("scenario converts to ir");
-    assert!(matches!(ir.steps[0].expect, ExpectedOutcome::Accepted));
+    assert!(matches!(ir.steps[0].expect, StepExpectation::Accepted));
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn authored_error_expectations_survive_conversion_to_ir() {
 
         let ir = scenario.to_ir(schedules_registry()).unwrap();
 
-        assert_eq!(ir.steps[0].expect, ExpectedOutcome::Error(expected.to_string()));
+        assert_eq!(ir.steps[0].expect, StepExpectation::Error(expected.to_string()));
     }
 }
 
@@ -212,7 +212,7 @@ fn to_ir_maps_trap_true_and_carries_budget_overrides() {
     let ir = trap_scenario
         .to_ir(schedules_registry())
         .expect("scenario converts to ir");
-    assert!(matches!(ir.steps[0].expect, ExpectedOutcome::Trap));
+    assert!(matches!(ir.steps[0].expect, StepExpectation::Trap));
     let budget = ir.budget.expect("budget override carried into ir");
     assert_eq!(budget.fuel_per_call, Some(1));
 }

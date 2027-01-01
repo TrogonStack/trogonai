@@ -10,8 +10,8 @@
 //!   for the runtimes that load and drive those components.
 //!
 //! Both sides re-export the same WIT-derived types (`AnyEnvelope`, `CommandEnvelope`,
-//! `CommandSpec`, `DecideError`, `DomainError`, `Guest`, `GuestSession`, `ModuleDescriptor`,
-//! `SnapshotPolicy`, `WritePrecondition`) so application code can reason about one contract
+//! `CommandSpec`, `CommandDiagnostic`, `DecideError`, `ErrorDetails`, `EvolveError`, `SnapshotRestoreError`,
+//! `WritePrecondition`) so application code can reason about one contract
 //! regardless of which side it is compiled into.
 
 pub mod constants;
@@ -40,8 +40,8 @@ pub mod guest {
     }
 
     pub use bindings::exports::trogon::decider::handler::{
-        AnyEnvelope, CommandEnvelope, CommandSpec, DecideError, DomainError, Guest, GuestSession, ModuleDescriptor,
-        SnapshotPolicy, WritePrecondition,
+        AnyEnvelope, CommandDiagnostic, CommandEnvelope, CommandSpec, DecideError, ErrorDetails, EvolveError, Guest,
+        GuestSession, ModuleDescriptor, SnapshotRestoreError, WritePrecondition,
     };
 }
 
@@ -70,7 +70,8 @@ pub mod host {
         });
 
         use exports::trogon::decider::handler::{
-            AnyEnvelope, CommandEnvelope, DecideError, DomainError, ModuleDescriptor,
+            AnyEnvelope, CommandDiagnostic, CommandEnvelope, DecideError, EvolveError, ModuleDescriptor,
+            SnapshotRestoreError,
         };
 
         /// Calls the guest's `descriptor()` export.
@@ -86,7 +87,7 @@ pub mod host {
             bindings: &Decider,
             store: &mut wasmtime::Store<T>,
             command: &CommandEnvelope,
-        ) -> wasmtime::Result<Result<String, DomainError>> {
+        ) -> wasmtime::Result<Result<String, CommandDiagnostic>> {
             bindings.interface0.call_stream_id(store, command)
         }
 
@@ -95,21 +96,21 @@ pub mod host {
             bindings: &Decider,
             store: &mut wasmtime::Store<T>,
             snapshot: Option<&[u8]>,
-        ) -> wasmtime::Result<Session> {
+        ) -> wasmtime::Result<Result<Session, SnapshotRestoreError>> {
             bindings.interface0.session().call_constructor(store, snapshot)
         }
 
-        /// Calls the session's `evolve()` method to apply one stored event.
+        /// Calls the session's `evolve()` method to replay a stored batch.
         pub fn evolve<T>(
             bindings: &Decider,
             store: &mut wasmtime::Store<T>,
             session: Session,
             events: &[AnyEnvelope],
-        ) -> wasmtime::Result<Result<(), DomainError>> {
+        ) -> wasmtime::Result<Result<(), EvolveError>> {
             bindings.interface0.session().call_evolve(store, session, events)
         }
 
-        /// Calls the session's `decide()` method to evaluate a command.
+        /// Calls the session's `decide()` method to evaluate a command and apply its events.
         pub fn decide<T>(
             bindings: &Decider,
             store: &mut wasmtime::Store<T>,
@@ -139,9 +140,47 @@ pub mod host {
     }
 
     pub use bindings::exports::trogon::decider::handler::{
-        AnyEnvelope, CommandEnvelope, CommandSpec, DecideError, DomainError, Guest, GuestSession, ModuleDescriptor,
-        SnapshotPolicy, WritePrecondition,
+        AnyEnvelope, CommandDiagnostic, CommandEnvelope, CommandSpec, DecideError, ErrorDetails, EvolveError, Guest,
+        GuestSession, ModuleDescriptor, SnapshotRestoreError, WritePrecondition,
     };
+
+    impl SnapshotRestoreError {
+        /// Stable fault code for transports that carry string metadata.
+        pub fn code(&self) -> &'static str {
+            match self {
+                Self::DecodeFailed(_) => "snapshot-decode-failed",
+                Self::InvalidState(_) => "invalid-snapshot-state",
+            }
+        }
+
+        /// The guest's message and ordered causes.
+        pub fn diagnostic(&self) -> &ErrorDetails {
+            match self {
+                Self::DecodeFailed(details) | Self::InvalidState(details) => details,
+            }
+        }
+    }
+
+    impl EvolveError {
+        /// Stable fault code for transports that carry string metadata.
+        pub fn code(&self) -> &'static str {
+            match self {
+                Self::DecodeFailed(_) => "decode-failed",
+                Self::InvalidTransition(_) => "evolve-failed",
+                Self::InvalidSession(_) => "invalid-session",
+            }
+        }
+
+        /// The guest's message and ordered causes.
+        pub fn diagnostic(&self) -> &ErrorDetails {
+            match self {
+                Self::DecodeFailed(details) | Self::InvalidTransition(details) | Self::InvalidSession(details) => {
+                    details
+                }
+            }
+        }
+    }
+
     pub use bindings::{
         Decider, DeciderPre, call_descriptor, call_stream_id, create_session, decide, drop_session, evolve, snapshot,
     };

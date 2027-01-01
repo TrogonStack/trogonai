@@ -1,9 +1,9 @@
-use trogon_credential_aggregate::proto::{decode_pending_write_state, write_failed_to_proto};
+use trogon_credential_aggregate::proto::write_failed_to_proto;
 use trogon_credential_domain::{CredentialFailureReason, CredentialKey};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, v1};
+use trogon_decider_runtime::{Active, Decider, Decision, WritePrecondition};
+use trogonai_gateway_proto::credentials::v1;
 
-use super::state::CredentialDecideError;
+use super::state::{CredentialDecideError, CredentialPhase};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordCredentialWriteFailure {
@@ -29,15 +29,15 @@ impl Decider for RecordCredentialWriteFailure {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let current = state.phase();
 
-        let CredentialStateSnapshotCase::PendingWrite(pending) = current else {
+        let CredentialPhase::PendingWrite(pending) = current else {
             return Err(CredentialDecideError::CredentialWriteNotPending {
                 credential_id: command.stream_id.credential_id().clone(),
             });
         };
-        if decode_pending_write_state(pending)?.key() != command.stream_id {
+        if pending.key() != command.stream_id {
             return Err(CredentialDecideError::IdentityMismatch {
                 key: command.stream_id.clone(),
             });
@@ -46,10 +46,4 @@ impl Decider for RecordCredentialWriteFailure {
             event: Some(write_failed_to_proto(&command.stream_id, &command.reason).into()),
         }))
     }
-}
-
-impl CommandSnapshotPolicy for RecordCredentialWriteFailure {
-    type SnapshotPolicy = FrequencySnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 }

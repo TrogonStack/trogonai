@@ -1,5 +1,6 @@
 use buffa::MessageName as _;
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, evaluate_decision};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType, Evolve};
+use trogon_decider_testing::evaluate_decision;
 use trogonai_connection_audit_proto::audit::v1alpha1::DelegatedUse;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     HttpMethod, HttpRequestRestrictions, HttpRequestRule, PersonOwner, PrincipalId, ProviderSubjectKind,
@@ -113,32 +114,27 @@ async fn session_and_model_genesis_preserve_distinct_wire_types_and_replay_evide
         let admission = test_admission(&facts);
         let context = context();
         let admitted = admission.admit(&context, &request()).await.unwrap();
-        let mut command = AcceptAcquisition {
-            stream_id: "acquisition".into(),
-            acquisition_ref: context.acquisition_ref().clone(),
-            acceptance: admitted.acceptance,
-        };
-        let (decided, events) = evaluate_decision(AcquisitionState::default(), &command).unwrap();
+        let mut acceptance = admitted.acceptance;
+        let command =
+            |evidence| AcceptAcquisition::new("acquisition".into(), context.acquisition_ref().clone(), evidence);
+        let accepted = command(acceptance.clone()).expect("valid evidence");
+        let (decided, events) = evaluate_decision(AcquisitionState::default(), &accepted).unwrap();
         let event = events.first();
         assert_eq!(event.event_type().unwrap(), expected);
         let bytes = event.encode().unwrap();
-        let EventDecodeOutcome::Decoded(decoded) = AcquisitionEvent::decode(EventData::new(expected, &bytes)).unwrap()
-        else {
+        let Some(decoded) = AcquisitionEvent::decode(EventData::new(expected, &bytes)).unwrap() else {
             panic!("missing broker genesis");
         };
         let replayed = AcquisitionState::default().evolve(&decoded).unwrap();
         assert_eq!(decided, replayed);
-        assert_eq!(
-            replayed.present().unwrap().acceptance.as_option(),
-            Some(&command.acceptance)
-        );
+        assert_eq!(replayed.present().unwrap().acceptance.as_option(), Some(&acceptance));
 
-        command.acceptance.granted_use = MessageField::some(GrantedUse::default());
-        command.acceptance.workload_use = MessageField::some(Default::default());
-        assert!(evaluate_decision(AcquisitionState::default(), &command).is_err());
-        command.acceptance.granted_use = MessageField::none();
-        command.acceptance.workload_use = MessageField::none();
-        assert!(evaluate_decision(AcquisitionState::default(), &command).is_err());
+        acceptance.granted_use = MessageField::some(GrantedUse::default());
+        acceptance.workload_use = MessageField::some(Default::default());
+        assert!(command(acceptance.clone()).is_err());
+        acceptance.granted_use = MessageField::none();
+        acceptance.workload_use = MessageField::none();
+        assert!(command(acceptance.clone()).is_err());
     }
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::{TestCase, terminal_reason};
 use trogonai_board_threads_proto::threads::v1::TaskBatchItem;
 
 fn attempt(id: &str) -> TaskBatchReservationAttempt {
@@ -82,6 +82,23 @@ fn cancelled_batch_plan_chunks_do_not_count_toward_a_new_attempt() {
 }
 
 #[test]
+fn a_completed_batch_returns_its_winning_manifest() {
+    let manifest = (*attempt("one").manifest).clone();
+    let state = AdmissionState::default()
+        .evolve(&AdmissionEvent::Completed(manifest.clone()))
+        .unwrap();
+    let command = record(AdmissionEvent::Started(attempt("two")));
+    let Err(DecisionError::Terminal {
+        state,
+        reason: TaskBatchAdmissionTerminalReason::Completed,
+    }) = trogon_decider_testing::evaluate_decision(state, &command)
+    else {
+        panic!("expected the completed batch");
+    };
+    assert_eq!(state.accepted(), Some(&manifest));
+}
+
+#[test]
 fn completed_manifest_cannot_omit_an_accepted_item_to_skip_readiness() {
     let attempt = attempt("one");
     let mut manifest = (*attempt.manifest).clone();
@@ -95,6 +112,7 @@ fn completed_manifest_cannot_omit_an_accepted_item_to_skip_readiness() {
         .unwrap()
         .evolve(&AdmissionEvent::Accepted(manifest))
         .unwrap();
+    assert_eq!(terminal_reason(&state), None);
     TestCase::new()
         .given_state(state)
         .when(record(AdmissionEvent::Completed(empty)))

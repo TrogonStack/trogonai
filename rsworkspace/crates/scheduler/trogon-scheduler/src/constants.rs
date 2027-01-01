@@ -1,9 +1,7 @@
 //! Crate-wide constants.
 
-use std::num::NonZeroU64;
-
 use trogon_decider_nats::DuplicateWindow;
-use trogon_decider_runtime::FrequencySnapshot;
+use trogon_decider_runtime::SnapshotCadence;
 
 // kv: shared NATS plumbing (event stream and command snapshot bucket).
 pub const EVENTS_STREAM: &str = "SCHEDULER_EVENTS";
@@ -177,10 +175,8 @@ pub(crate) const PAST_OCCURRENCE_GRACE: chrono::Duration = chrono::Duration::min
 pub(crate) const DEFAULT_CATCHUP_WINDOW: std::time::Duration =
     std::time::Duration::from_secs(PAST_OCCURRENCE_GRACE.num_seconds() as u64);
 
-// commands::snapshot
-pub(crate) const COMMAND_SNAPSHOT_EVERY: NonZeroU64 = NonZeroU64::new(32).unwrap();
-
-pub(crate) const COMMAND_SNAPSHOT_POLICY: FrequencySnapshot = FrequencySnapshot::new(COMMAND_SNAPSHOT_EVERY);
+/// Default for callers that attach the scheduler's command snapshot store.
+pub const DEFAULT_SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::every_events(32);
 
 // telemetry::metrics
 pub(crate) const METER_NAME: &str = "trogon-scheduler";

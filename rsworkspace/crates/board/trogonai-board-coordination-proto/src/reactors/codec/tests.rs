@@ -1,6 +1,6 @@
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
+    SnapshotType,
 };
 
 use super::*;
@@ -48,7 +48,6 @@ fn every_event_case_round_trips_with_its_protobuf_type() {
         let encoded = EventEncode::encode(&event).unwrap();
         let decoded = <v1::ReactorEvent as EventDecode>::decode(EventData::new(full_name, &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
         assert_eq!(decoded, event);
     }
@@ -71,7 +70,7 @@ fn event_codec_rejects_missing_case() {
 fn event_decode_skips_unknown_type() {
     assert!(matches!(
         <v1::ReactorEvent as EventDecode>::decode(EventData::new("trogonai.board.reactors.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 
@@ -119,7 +118,6 @@ fn a_command_issued_before_attempts_existed_decodes_with_an_empty_lapsed_attempt
     let name = <v1::CommandIssued as buffa::MessageName>::FULL_NAME;
     let decoded = <v1::ReactorEvent as EventDecode>::decode(EventData::new(name, &issued))
         .unwrap()
-        .into_decoded()
         .unwrap();
     let Some(ReactorEventCase::Issued(issued)) = decoded.event else {
         panic!("expected a command issued event");
@@ -131,7 +129,6 @@ fn a_command_issued_before_attempts_existed_decodes_with_an_empty_lapsed_attempt
     let name = <v1::StepFailed as buffa::MessageName>::FULL_NAME;
     let decoded = <v1::ReactorEvent as EventDecode>::decode(EventData::new(name, &failed))
         .unwrap()
-        .into_decoded()
         .unwrap();
     let Some(ReactorEventCase::Failed(failed)) = decoded.event else {
         panic!("expected a step failed event");

@@ -23,31 +23,32 @@ pub trait Decider: Sized {
     type DecideError: std::error::Error;
 
     const WRITE_PRECONDITION: WritePrecondition;
-    const SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::Never;
 
     fn stream_id(&self) -> &Self::StreamId;
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
 }
 ```
 
-`DeciderState<Event>` is implemented automatically for state types that provide the no-history
-value through `Default` and event replay through `Evolve<Event>`.
-For snapshots it also implements `StateSnapshot` to name its protobuf `Payload` type.
-The standard `From<Payload>` and `AsRef<Payload>` implementations restore the state and borrow
+Each state implements `Default` for the no-history value, `Evolve<Event>` for event replay,
+and [`Terminal`](../../../../docs/architecture/decider.md#when-state-is-terminal) for its lifetime.
+The guest checks admission once per command. If the stream has ended, it returns a WIT
+`rejected` response with code `already-terminal`. The typed reason stays in the guest.
+
+For snapshots the state also implements `StateSnapshot` to name its protobuf `Payload` type.
+The standard `TryFrom<Payload>` and `AsRef<Payload>` implementations restore the state and borrow
 the payload for encoding. Native stores keep using the protobuf payload type.
 
 `decide` returns a `Decision<Self>`, which is either a flat batch of events
-(`Decision::Events`) or an `Act` plan: a chain of steps, each re-evaluating `decide` against the
-state produced by the previous step, that folds into one ordered event batch. The guest bridge
-(`decide_command` below) evaluates both forms through the same `evaluate_decision` entry point
-the native runtime uses, so a decider's WASM behavior is identical to its native behavior,
-`Decision::Act` included.
+(`Decision::Events`) or an `Act` plan whose steps observe the state produced by previous
+steps and produce one ordered batch. The guest bridge
+and the native runtime use the same internal engine for admission, decisions and
+event application.
 
 `Self::Event` must also implement `EventEncode` (`encode(&self) -> Result<Vec<u8>, Error>`),
 `EventType` (`event_type(&self) -> Result<&'static str, Error>`), and `EventDecode`
-(`decode(EventData<'_>) -> Result<EventDecodeOutcome<Self>, Error>`, where `EventDecodeOutcome`
-is `Decoded(event)` or `Skipped` for envelopes outside this decider's event set) so the bridge
-can serialize decided events and replay stored ones.
+(`decode(EventData<'_>) -> Result<Option<Self>, Error>`). During replay, the bridge
+applies `Some(event)` and leaves state unchanged for `None`. A malformed payload for
+an owned event must return an error and stop replay.
 
 ## `export_decider!`
 
@@ -65,7 +66,6 @@ export_decider!(
         module = "scheduler.schedules",
         version = "0.1.0",
         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
-        write_precondition = no_stream,
     },
     PauseSchedule {
         type_url = PAUSE_SCHEDULE_TYPE_URL,
@@ -89,8 +89,8 @@ for the wire command). Fields:
 - `stream_id` (optional): a `fn(&StreamId) -> String` that names the command's stream to the host,
   which uses the result as the event subject's last token. The default is `ToString::to_string`.
   Set it when the id's text form differs from the token its history is stored under.
-- `write_precondition` (optional): `any`, `stream_exists`, `no_stream`, or `default` (the
-  decider's own `Decider::WRITE_PRECONDITION`, which is also the default when omitted).
+
+The macro exports each command's required `Decider::WRITE_PRECONDITION` automatically.
 
 When a bundle has more than one command, `export_decider!` requires every command's `Decider`
 impl to share the canonical (first-listed) command's `State` and `Event` types, and asserts this
@@ -104,22 +104,33 @@ crate's location.
 
 ## WIT contract summary
 
-The contract lives in `trogon-decider-wit`'s `wit/world.wit` (package `trogon:decider`, world
-`decider`, interface `handler`):
+The `handler` interface in `trogon:decider@0.8.0` defines one session per
+command attempt. Rebuild both the host and guest when upgrading. Existing
+snapshots keep their encoding.
 
-- `module-descriptor { name, version, commands: list<command-spec> }` and
-  `command-spec { command-type, write-precondition: option<write-precondition> }`, returned by
-  `descriptor()`.
-- `command-envelope { type, payload }` and `any-envelope { type, payload }`: type-URL-tagged
-  protobuf bytes for commands and events, respectively.
-- `domain-error { code, message, details: list<tuple<string, string>> }`: a stable machine
-  `code`, a human-readable `message`, and `details` as ordered key/value pairs carrying the
-  error's `#[source]` chain (`("cause.0", ...)`, `("cause.1", ...)`, ...) below `message`, so
-  causes that `message`'s single `Display` line would otherwise erase remain available in
-  structured form.
-- `decide-error` is a variant of `rejected(domain-error)` or `faulted(domain-error)`.
-- `resource session { constructor(snapshot), evolve(events), decide(command), snapshot() }`: one
-  session per component instance, holding in-memory state across a `decide`/`evolve` cycle.
+- `descriptor()` returns the module name, version and command specifications.
+  Each command declares its type and write precondition. The host chooses the snapshot cadence.
+- `stream-id(command)` resolves the target stream or returns a `command-diagnostic`.
+- `constructor(snapshot)` returns `result<session, snapshot-restore-error>`.
+  Only `none` starts from the initial state. Invalid bytes or a schema mismatch
+  return `decode-failed`. A failed `State::try_from` returns `invalid-state`.
+  The conversion error must implement `std::error::Error + 'static`.
+- `session.evolve(events)` applies recorded events. Its `evolve-error` cases
+  are `decode-failed`, `invalid-transition` and `invalid-session`.
+- `session.decide(command)` returns events or a `decide-error`. A business
+  rejection returns `rejected(command-diagnostic)`. A processing failure,
+  including a failure applying a proposed event, returns `faulted(command-diagnostic)`.
+  A successful decision has already applied the entire batch. A snapshot
+  taken now includes those events.
+
+The shared `error-details` record contains a message and the ordered causes
+from the Rust error's source chain. A `command-diagnostic` adds the module's
+code. Match `decide-error` to distinguish a rejection from a fault without
+parsing that code.
+
+The session owns its state, so `State` needs no `Clone` implementation. A failed replay or a
+failed decision after command decoding consumes the attempt. Its snapshot returns `none`
+and the host must start a new session. Publish a snapshot only after the append succeeds.
 
 ## Building a component
 
@@ -149,14 +160,11 @@ Place the crate under `rsworkspace/wasm-components/<name>/` and build it with:
 mise run artifacts:wasm-components
 ```
 
-which builds every crate under `wasm-components/*` with `cargo component build --target
-wasm32-unknown-unknown --release` and copies each `.wasm` (and its `.binpb` FileDescriptorSet, if
-one was generated) to `dist/decider/<alias>.wasm`, where `<alias>` is the crate name with the
-`trogon-` prefix and `-decider` suffix stripped. You can also build a single component directly:
-
-```sh
-cargo component build -p <crate-name> --target wasm32-unknown-unknown --release
-```
+The task builds each core module with Cargo and packages the fallible constructor
+with `wasm-tools component new`. Tests load the validated component from
+`target/components/decider/<crate>.wasm`. The release copy and its optional
+`.binpb` descriptor go to `dist/decider/` with the `trogon-` prefix and
+`-decider` suffix stripped from the crate name.
 
 ## Testing
 

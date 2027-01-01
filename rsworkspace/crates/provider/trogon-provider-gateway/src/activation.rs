@@ -202,7 +202,8 @@ impl Activations {
         if !mappings.matches_credential(&route.binding, pin.credential_digest()) {
             return Err(ineligible());
         }
-        let command = ActivateProviderConnection::from_trusted_validation(route.connection_id, validation);
+        let command =
+            ActivateProviderConnection::from_trusted_validation(connection, validation).map_err(|_| ineligible())?;
         let recheck = self.authorize(caller, request);
         self.management
             .activate_checked(&caller.tenant, command_id, expected, expires_at, command, |state| {

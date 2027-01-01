@@ -22,8 +22,8 @@ use trogon_decider_nats_server::{
     QueryRequest,
 };
 use trogon_decider_runtime::{
-    CommandAuthorizer, CommandError, CommandExecution, CommandId, CommandPrincipal, Snapshots, StreamPosition,
-    TokioSnapshotTaskScheduler, UnauthorizedError,
+    AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandId, CommandPrincipal, DecisionError,
+    ReplayError, SnapshotCadence, Snapshots, StoreError, StreamPosition, TokioSnapshotTaskScheduler, UnauthorizedError,
 };
 use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogon_files_domain::domain::{FileImportId, TenantAccount};
@@ -53,6 +53,7 @@ struct Inner {
     query_endpoint: QueryEndpoint,
     store: JetStreamStore<FileImportSubjects>,
     commands: StrictImportStore,
+    snapshot_cadence: SnapshotCadence,
     reader: FileImportReader,
     authorizer: FileImportAuthorizer,
     tenant: TenantAccount,
@@ -90,6 +91,7 @@ impl FilesHost {
         reader: FileImportReader,
         authorizer: FileImportAuthorizer,
         tenant: TenantAccount,
+        snapshot_cadence: SnapshotCadence,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -100,6 +102,7 @@ impl FilesHost {
                 reader,
                 authorizer,
                 tenant,
+                snapshot_cadence,
             }),
         }
     }
@@ -159,8 +162,17 @@ impl FilesHost {
                 self.run(command, principal, &input).await
             }
             v1alpha1::RecordFileStored::TYPE_URL => {
-                let command = RecordFileStored::try_from(&decode::<v1alpha1::RecordFileStored>(value)?)?;
-                self.run(command, principal, &input).await
+                let wire = decode::<v1alpha1::RecordFileStored>(value)?;
+                match RecordFileStored::try_from(&wire) {
+                    Ok(command) => self.run(command, principal, &input).await,
+                    Err(CommandWireError::ForeignStorageRef(error)) => {
+                        match self.inner.authorizer.authorize_command::<RecordFileStored>(&principal) {
+                            Ok(()) => FilesReply::refused(&error),
+                            Err(denied) => FilesReply::denied(&UnauthorizedError::Denied(denied)),
+                        }
+                    }
+                    Err(error) => return Err(error.into()),
+                }
             }
             v1alpha1::RecordFileFetchFailure::TYPE_URL => {
                 let command = RecordFileFetchFailure::try_from(&decode::<v1alpha1::RecordFileFetchFailure>(value)?)?;
@@ -185,7 +197,7 @@ impl FilesHost {
     {
         let inner = &*self.inner;
         let mut execution = CommandExecution::new(&inner.commands, &command)
-            .with_snapshot(Snapshots::new(&inner.store, <C as Decider>::SNAPSHOT_CADENCE))
+            .with_snapshot(Snapshots::new(&inner.store, inner.snapshot_cadence))
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .with_command_id(input.command_id)
             .with_expected_revision(input.expected_revision)
@@ -197,28 +209,25 @@ impl FilesHost {
         let execution = execution.execute_observed().await;
         match execution.result {
             Ok(result) => decided(input.command_id, result.stream_position, result.events.iter()),
-            Err(CommandError::Decide(refusal)) if refusal.is_no_change() => decided(
+            Err(CommandError::Decision(DecisionError::Rejected(refusal))) if refusal.is_no_change() => decided(
                 input.command_id,
                 execution.observed.map_or(0, StreamPosition::as_u64),
                 std::iter::empty(),
             ),
-            Err(CommandError::Decide(refusal)) if refusal.is_corrupt_state() => {
-                FilesReply::faulted(FaultClass::Storage, &refusal)
-            }
-            Err(CommandError::Decide(refusal)) => FilesReply::refused(&refusal),
-            Err(CommandError::Unauthorized(error)) => FilesReply::denied(&error),
-            Err(CommandError::Overloaded(error)) => FilesReply::shed(error),
-            Err(error @ CommandError::PreconditionConflict(_)) => {
+            Err(CommandError::Decision(DecisionError::Rejected(refusal))) => FilesReply::refused(&refusal),
+            Err(CommandError::Admission(AdmissionError::Unauthorized(error))) => FilesReply::denied(&error),
+            Err(CommandError::Admission(AdmissionError::Overloaded(error))) => FilesReply::shed(error),
+            Err(error @ CommandError::Admission(AdmissionError::PreconditionConflict(_))) => {
                 FilesReply::faulted(FaultClass::UnsatisfiablePrecondition, &error)
             }
-            Err(CommandError::Append(ref append)) if carries_write_conflict(append) => {
+            Err(CommandError::Store(StoreError::Append(ref append))) if carries_write_conflict(append) => {
                 FilesReply::faulted(FaultClass::Conflict, append)
             }
             Err(
-                error @ (CommandError::ReadSnapshot(_)
-                | CommandError::ReadStream(_)
-                | CommandError::Append(_)
-                | CommandError::DecodeEvent(_)),
+                error @ (CommandError::Store(_)
+                | CommandError::Replay(
+                    ReplayError::Decode(_) | ReplayError::InvalidSnapshot(_) | ReplayError::Evolve(_),
+                )),
             ) => FilesReply::faulted(FaultClass::Storage, &error),
             Err(error) => FilesReply::faulted(FaultClass::Internal, &error),
         }
@@ -248,7 +257,6 @@ impl QueryHandler for FilesHost {
             match query.answer(&loaded.state) {
                 Ok(response) => QueryReply::response(&response),
                 Err(error @ GetFileImportError::NotFound { .. }) => QueryReply::from_status(not_found(&error)),
-                Err(error @ GetFileImportError::CorruptState(_)) => QueryReply::faulted(FaultClass::Storage, &error),
             }
         })
     }

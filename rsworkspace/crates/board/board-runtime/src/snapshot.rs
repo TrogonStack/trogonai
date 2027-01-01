@@ -5,10 +5,10 @@ use std::sync::{
 };
 
 use async_nats::jetstream::kv;
-use trogon_decider::{Decider, StateSnapshot};
+use trogon_decider::{Decider, SnapshotRestoreError, StateSnapshot};
 use trogon_decider_runtime::{
-    CommandExecution, DiscardAndReplaySnapshotFailure, FrequencySnapshot, ReadFrom, ReadSnapshotRequest,
-    ReadSnapshotResponse, ReplayChunkSize, Snapshot, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotRead,
+    CommandExecution, DiscardAndReplaySnapshotFailure, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse,
+    ReplayChunkSize, Snapshot, SnapshotCadence, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotRead,
     SnapshotType, SnapshotWrite, Snapshots, StreamPosition, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
     WriteSnapshotResponse,
     snapshot::{EncodedSnapshot, decode_snapshot},
@@ -18,9 +18,9 @@ use trogon_std::UuidV7Generator;
 use crate::Store;
 
 mod constants;
-pub(super) use constants::PAGE;
+pub(super) use constants::{PAGE, SNAPSHOT_CADENCE};
 type CommandSnapshots<'a> =
-    Snapshots<'a, AggregateSnapshot, FrequencySnapshot, TokioSnapshotTaskScheduler, DiscardAndReplaySnapshotFailure>;
+    Snapshots<'a, AggregateSnapshot, SnapshotCadence, TokioSnapshotTaskScheduler, DiscardAndReplaySnapshotFailure>;
 
 /// A single load and its possible deferred write share the observed KV revision.
 #[derive(Clone)]
@@ -47,7 +47,7 @@ impl AggregateSnapshot {
         command: &'a C,
     ) -> CommandExecution<'a, E, C, CommandSnapshots<'a>, UuidV7Generator> {
         CommandExecution::new(adapter, command)
-            .with_snapshot(Snapshots::new(self, FrequencySnapshot::new(PAGE)))
+            .with_snapshot(Snapshots::new(self, SNAPSHOT_CADENCE))
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
             .with_replay_chunk_size(ReplayChunkSize::new(PAGE))
@@ -78,14 +78,19 @@ impl AggregateSnapshot {
     pub(super) async fn load<S>(&self, id: &str) -> io::Result<Option<Snapshot<S>>>
     where
         S: StateSnapshot,
+        SnapshotRestoreError<S>: std::error::Error + Send + Sync + 'static,
         S::Payload: SnapshotPayloadDecode + SnapshotType,
         <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
         <S::Payload as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
     {
-        Ok(self
-            .load_payload::<S::Payload>(id)
+        self.load_payload::<S::Payload>(id)
             .await?
-            .map(|snapshot| Snapshot::new(snapshot.position, S::from(snapshot.payload))))
+            .map(|snapshot| {
+                S::try_from(snapshot.payload)
+                    .map(|state| Snapshot::new(snapshot.position, state))
+                    .map_err(io::Error::other)
+            })
+            .transpose()
     }
 
     async fn write_payload<P>(&self, id: &str, position: StreamPosition, payload: &P) -> io::Result<()>

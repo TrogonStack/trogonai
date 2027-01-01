@@ -94,13 +94,16 @@ async fn native_connector_history_observes_a_blocked_release_without_reopening()
     };
     let writer = ConnectorRuntime::new(js, events, snapshots, projections, "catalog", "apps", "connections").unwrap();
     let published = writer
-        .publish_release(&PublishRelease(catalog::PublishConnectorRelease {
-            resource_parent: reference.resource_parent.clone(),
-            release_id: reference.release_id.clone(),
-            definition: Some(definition).into(),
-            definition_digest: reference.definition_digest.clone(),
-            definition_bytes,
-        }))
+        .publish_release(
+            &PublishRelease::try_from(catalog::PublishConnectorRelease {
+                resource_parent: reference.resource_parent.clone(),
+                release_id: reference.release_id.clone(),
+                definition: Some(definition).into(),
+                definition_digest: reference.definition_digest.clone(),
+                definition_bytes,
+            })
+            .expect("valid command"),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -131,11 +134,12 @@ async fn native_connector_history_observes_a_blocked_release_without_reopening()
 
     writer
         .block_release(
-            &BlockRelease(catalog::BlockConnectorRelease {
+            &BlockRelease::try_from(catalog::BlockConnectorRelease {
                 resource_parent: reference.resource_parent.clone(),
                 release_id: reference.release_id.clone(),
                 reason: catalog::ConnectorReleaseBlockReason::Defect.into(),
-            }),
+            })
+            .expect("valid command"),
             published,
         )
         .await
@@ -169,16 +173,19 @@ async fn verify_live_refresh_app(source: &NativeConnectorHistory, writer: &Conne
         value: "https://fixture.example.invalid".to_owned(),
     };
     let revision = writer
-        .reserve_app(&ReserveApp(apps::ReserveProviderApp {
-            provider_app_id: app_ref.provider_app_id.clone(),
-            origin: apps::ProviderAppOrigin::CustomerSupplied.into(),
-            connector_id: types::ConnectorId {
-                value: "local-provider".to_owned(),
-            }
-            .into(),
-            issuer: issuer.clone().into(),
-            resource_parent: app_ref.resource_parent.clone(),
-        }))
+        .reserve_app(
+            &ReserveApp::try_from(apps::ReserveProviderApp {
+                provider_app_id: app_ref.provider_app_id.clone(),
+                origin: apps::ProviderAppOrigin::CustomerSupplied.into(),
+                connector_id: types::ConnectorId {
+                    value: "local-provider".to_owned(),
+                }
+                .into(),
+                issuer: issuer.clone().into(),
+                resource_parent: app_ref.resource_parent.clone(),
+            })
+            .expect("valid command"),
+        )
         .await
         .unwrap();
     let pending = RefreshAppSource::app(source, &app_ref).await.unwrap();
@@ -208,12 +215,13 @@ async fn verify_live_refresh_app(source: &NativeConnectorHistory, writer: &Conne
     };
     let revision = writer
         .update_app(
-            &UpdateApp::Activate(apps::ActivateProviderApp {
+            &UpdateApp::try_from(apps::ActivateProviderApp {
                 provider_app_id: app_ref.provider_app_id.clone(),
                 resource_parent: app_ref.resource_parent.clone(),
                 kind: kind.clone().into(),
                 discovery: Default::default(),
-            }),
+            })
+            .expect("valid command"),
             revision,
         )
         .await
@@ -287,7 +295,7 @@ async fn native_account_claims_read_the_connection_project_and_observe_release()
     let held = writer
         .hold(
             command_id(),
-            &HoldProviderAccount(claims::HoldProviderAccount {
+            &HoldProviderAccount::try_from(claims::HoldProviderAccount {
                 claim_id: Some(claim_id.clone()).into(),
                 fingerprint: Some(fingerprint.clone()).into(),
                 connection_id: Some(connection_id.clone()).into(),
@@ -296,18 +304,20 @@ async fn native_account_claims_read_the_connection_project_and_observe_release()
                 })
                 .into(),
                 resource_parent: Some(parent.clone()).into(),
-            }),
+            })
+            .expect("valid command"),
         )
         .await
         .unwrap();
     let bound = writer
         .transition(
             command_id(),
-            &ClaimTransition::Bind(claims::BindProviderAccount {
+            &ClaimTransition::try_from(claims::BindProviderAccount {
                 claim_id: Some(claim_id.clone()).into(),
                 connection_id: Some(connection_id.clone()).into(),
                 resource_parent: Some(parent.clone()).into(),
-            }),
+            })
+            .expect("valid command"),
             held,
         )
         .await
@@ -342,12 +352,13 @@ async fn native_account_claims_read_the_connection_project_and_observe_release()
     writer
         .transition(
             command_id(),
-            &ClaimTransition::Release(claims::ReleaseProviderAccount {
+            &ClaimTransition::try_from(claims::ReleaseProviderAccount {
                 claim_id: Some(claim_id).into(),
                 connection_id: Some(connection_id).into(),
                 resource_parent: Some(parent).into(),
                 reason: claims::ProviderAccountReleaseReason::HolderRevoked.into(),
-            }),
+            })
+            .expect("valid command"),
             bound,
         )
         .await

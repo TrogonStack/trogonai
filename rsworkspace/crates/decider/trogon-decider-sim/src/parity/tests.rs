@@ -1,5 +1,5 @@
 use super::*;
-use crate::ir::{DomainErrorOutcome, WireEnvelope};
+use crate::ir::{WireCommandDiagnostic, WireEnvelope};
 
 fn events_outcome(type_url: &str) -> StepOutcome {
     StepOutcome::Events(vec![WireEnvelope::new(type_url, Vec::new())])
@@ -37,12 +37,12 @@ fn compare_outcomes_reports_the_first_mismatched_step() {
 
 #[test]
 fn compare_outcomes_distinguishes_rejected_from_faulted() {
-    let native = vec![StepOutcome::Rejected(DomainErrorOutcome {
+    let native = vec![StepOutcome::Rejected(WireCommandDiagnostic {
         code: "already-exists".to_string(),
         message: "nope".to_string(),
         details: Vec::new(),
     })];
-    let wasm = vec![StepOutcome::Faulted(DomainErrorOutcome {
+    let wasm = vec![StepOutcome::Faulted(WireCommandDiagnostic {
         code: "already-exists".to_string(),
         message: "nope".to_string(),
         details: Vec::new(),
@@ -53,12 +53,12 @@ fn compare_outcomes_distinguishes_rejected_from_faulted() {
 
 #[test]
 fn compare_outcomes_distinguishes_by_details() {
-    let native = vec![StepOutcome::Rejected(DomainErrorOutcome {
+    let native = vec![StepOutcome::Rejected(WireCommandDiagnostic {
         code: "already-exists".to_string(),
         message: "nope".to_string(),
         details: vec![("cause".to_string(), "duplicate id".to_string())],
     })];
-    let wasm = vec![StepOutcome::Rejected(DomainErrorOutcome {
+    let wasm = vec![StepOutcome::Rejected(WireCommandDiagnostic {
         code: "already-exists".to_string(),
         message: "nope".to_string(),
         details: Vec::new(),
@@ -74,34 +74,34 @@ fn compare_stream_ids_passes_when_neither_runner_resolved_one() {
 
 #[test]
 fn compare_stream_ids_passes_when_identical_and_undeclared() {
-    let outcome = StreamIdOutcome::Resolved("backup".to_string());
-    compare_stream_ids("scenario", None, Some(&outcome), Some(&outcome)).expect("identical ids match");
+    let resolution = StreamIdResolution::Resolved("backup".to_string());
+    compare_stream_ids("scenario", None, Some(&resolution), Some(&resolution)).expect("identical ids match");
 }
 
 #[test]
 fn compare_stream_ids_reports_native_wasm_divergence() {
-    let native = StreamIdOutcome::Resolved("backup".to_string());
-    let wasm = StreamIdOutcome::Resolved("other".to_string());
+    let native = StreamIdResolution::Resolved("backup".to_string());
+    let wasm = StreamIdResolution::Resolved("other".to_string());
     let error = compare_stream_ids("scenario", None, Some(&native), Some(&wasm)).unwrap_err();
     assert!(matches!(error, ParityError::StreamIdMismatch { .. }));
 }
 
 #[test]
 fn compare_stream_ids_reports_a_declared_mismatch_even_when_runners_agree() {
-    let resolved = StreamIdOutcome::Resolved("backup".to_string());
+    let resolved = StreamIdResolution::Resolved("backup".to_string());
     let error = compare_stream_ids("scenario", Some("other"), Some(&resolved), Some(&resolved)).unwrap_err();
     assert!(matches!(error, ParityError::StreamIdDeclaredMismatch { .. }));
 }
 
 #[test]
 fn compare_stream_ids_passes_when_declared_matches_both_runners() {
-    let resolved = StreamIdOutcome::Resolved("backup".to_string());
+    let resolved = StreamIdResolution::Resolved("backup".to_string());
     compare_stream_ids("scenario", Some("backup"), Some(&resolved), Some(&resolved)).expect("declared id matches");
 }
 
 #[test]
-fn compare_stream_ids_reports_a_one_sided_outcome_as_divergence() {
-    let resolved = StreamIdOutcome::Resolved("backup".to_string());
+fn compare_stream_ids_reports_a_one_sided_resolution_as_divergence() {
+    let resolved = StreamIdResolution::Resolved("backup".to_string());
 
     let error = compare_stream_ids("scenario", None, Some(&resolved), None).unwrap_err();
     assert!(
@@ -118,14 +118,14 @@ fn compare_stream_ids_reports_a_one_sided_outcome_as_divergence() {
 
 #[test]
 fn compare_stream_ids_reports_a_declared_mismatch_when_both_runners_failed() {
-    let failed = StreamIdOutcome::Failed(DomainErrorOutcome {
+    let failed = StreamIdResolution::Failed(WireCommandDiagnostic {
         code: "boom".to_string(),
         message: "stream id resolution failed".to_string(),
         details: Vec::new(),
     });
     let error = compare_stream_ids("scenario", Some("backup"), Some(&failed), Some(&failed)).unwrap_err();
     assert!(
-        matches!(&error, ParityError::StreamIdDeclaredMismatch { .. }),
+        matches!(&error, ParityError::StreamIdDeclaredMismatch { resolution, .. } if **resolution == failed),
         "{error}"
     );
 }

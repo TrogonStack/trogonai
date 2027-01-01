@@ -1,10 +1,14 @@
 use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_MESSAGE_ID};
 use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, append_stream};
-use trogon_decider_runtime::{CommandError, CommandExecution, ImmediateSnapshotTaskScheduler, SnapshotTypeName};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, DecisionError, ImmediateSnapshotTaskScheduler, SnapshotTypeName, Snapshots,
+    StoreError,
+};
 use trogon_nats::jetstream::mocks::MockJetStreamPublishMessage;
 
 use super::*;
 use crate::commands::domain as command_domain;
+use crate::constants::DEFAULT_SNAPSHOT_CADENCE;
 use crate::{
     CreateSchedule, GetSchedule, ListSchedules, MessageContent, MessageEnvelope, MessageHeaders, PauseSchedule,
     RemoveSchedule, ResumeSchedule, Schedule, ScheduleEventDelivery, ScheduleEventSchedule, ScheduleEventStatus,
@@ -96,7 +100,7 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
         &store,
         &PauseSchedule::new(command_schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c11")),
     )
-    .with_snapshot(&store)
+    .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
     .with_task_runtime(ImmediateSnapshotTaskScheduler)
     .execute()
     .await
@@ -120,7 +124,7 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
         &store,
         &RemoveSchedule::new(command_schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c11")),
     )
-    .with_snapshot(&store)
+    .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
     .with_task_runtime(ImmediateSnapshotTaskScheduler)
     .execute()
     .await
@@ -141,11 +145,11 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
         .unwrap_err();
     assert!(matches!(
         deleted_error,
-        CommandError::Append(SchedulerError::OptimisticConcurrencyConflict {
+        CommandError::Store(StoreError::Append(SchedulerError::OptimisticConcurrencyConflict {
             expected: StreamWritePrecondition::NoStream,
             current_position: Some(_),
             ..
-        })
+        }))
     ));
 }
 
@@ -166,28 +170,32 @@ async fn mock_scheduler_store_rejects_invalid_specs_and_state_errors() {
         &store,
         &ResumeSchedule::new(command_schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c11")),
     )
-    .with_snapshot(&store)
+    .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
     .with_task_runtime(ImmediateSnapshotTaskScheduler)
     .execute()
     .await
     .unwrap_err();
     assert!(matches!(
         same_state_error,
-        CommandError::Decide(crate::ResumeScheduleError::AlreadyActive { .. })
+        CommandError::Decision(DecisionError::Rejected(
+            crate::ResumeScheduleError::AlreadyActive { .. }
+        ))
     ));
 
     let missing_error = CommandExecution::new(
         &store,
         &PauseSchedule::new(command_schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c14")),
     )
-    .with_snapshot(&store)
+    .with_snapshot(Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE))
     .with_task_runtime(ImmediateSnapshotTaskScheduler)
     .execute()
     .await
     .unwrap_err();
     assert!(matches!(
         missing_error,
-        CommandError::Decide(crate::PauseScheduleError::ScheduleNotFound { .. })
+        CommandError::Decision(DecisionError::Rejected(
+            crate::PauseScheduleError::ScheduleNotFound { .. }
+        ))
     ));
 }
 
@@ -634,6 +642,47 @@ async fn snapshot_failures_preserve_their_sources_without_persisting_partial_sta
 }
 
 #[tokio::test]
+async fn lifecycle_commands_share_the_scheduler_snapshot_cadence() {
+    let store = MockSchedulerStore::new();
+    let create = command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c35");
+    CommandExecution::new(&store, &create).execute().await.unwrap();
+
+    let pause = PauseSchedule::new(create.id.clone());
+    let resume = ResumeSchedule::new(create.id.clone());
+    let snapshots = || Snapshots::new(&store, DEFAULT_SNAPSHOT_CADENCE);
+    let read = || {
+        store
+            .read_command_snapshot::<crate::state_v1::State>(&create.id.to_string())
+            .unwrap()
+    };
+    for _ in 0..15 {
+        CommandExecution::new(&store, &pause)
+            .with_snapshot(snapshots())
+            .with_task_runtime(ImmediateSnapshotTaskScheduler)
+            .execute()
+            .await
+            .unwrap();
+        CommandExecution::new(&store, &resume)
+            .with_snapshot(snapshots())
+            .with_task_runtime(ImmediateSnapshotTaskScheduler)
+            .execute()
+            .await
+            .unwrap();
+    }
+    assert!(read().is_none());
+
+    let paused = CommandExecution::new(&store, &pause)
+        .with_snapshot(snapshots())
+        .with_task_runtime(ImmediateSnapshotTaskScheduler)
+        .execute()
+        .await
+        .unwrap();
+    let snapshot = read().unwrap();
+    assert_eq!(snapshot.position, position(32));
+    assert_eq!(&snapshot.payload, paused.state.as_ref());
+}
+
+#[tokio::test]
 async fn snapshot_round_trip_preserves_position_and_rejects_corrupt_payload() {
     let store = MockSchedulerStore::new();
     let id = command_schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c35");
@@ -779,17 +828,23 @@ async fn resume_marshals_one_event_at_the_observed_stream_position() {
 async fn deleted_resume_never_reaches_the_append_boundary() {
     let probe = ResumeAppendProbe::default();
     let create = command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11");
-    CommandExecution::new(&probe.store, &create).execute().await.unwrap();
-    CommandExecution::new(&probe.store, &RemoveSchedule::new(create.id.clone()))
+    let created = CommandExecution::new(&probe.store, &create).execute().await.unwrap();
+    assert_eq!(created.terminal_reason, None);
+    let removed = CommandExecution::new(&probe.store, &RemoveSchedule::new(create.id.clone()))
         .execute()
         .await
         .unwrap();
+    assert_eq!(removed.terminal_reason, Some(crate::ScheduleTerminalReason::Removed));
 
     let result = CommandExecution::new(&probe, &ResumeSchedule::new(create.id.clone()))
         .execute()
         .await;
-    assert!(
-        matches!(result, Err(CommandError::Decide(crate::ResumeScheduleError::ScheduleDeleted { id })) if id == create.id)
-    );
+    assert!(matches!(
+        result,
+        Err(CommandError::Decision(DecisionError::Terminal {
+            state,
+            reason: crate::ScheduleTerminalReason::Removed
+        })) if state == removed.state
+    ));
     assert!(probe.requests.into_inner().unwrap().is_empty());
 }

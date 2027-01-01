@@ -5,7 +5,7 @@ use std::ops::Deref;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -64,7 +64,8 @@ pub struct IssueRelationships {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[repr(transparent)]
+#[serde(try_from = "state_v1::IssueGraphSnapshot")]
 pub struct IssueGraph(state_v1::IssueGraphSnapshot);
 
 impl Eq for IssueGraph {}
@@ -77,9 +78,19 @@ impl Deref for IssueGraph {
     }
 }
 
-impl From<state_v1::IssueGraphSnapshot> for IssueGraph {
-    fn from(value: state_v1::IssueGraphSnapshot) -> Self {
-        Self(value)
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("issue hierarchy snapshot contains inconsistent parent and child indexes")]
+pub struct InconsistentHierarchyError;
+
+impl TryFrom<state_v1::IssueGraphSnapshot> for IssueGraph {
+    type Error = InconsistentHierarchyError;
+
+    fn try_from(value: state_v1::IssueGraphSnapshot) -> Result<Self, Self::Error> {
+        let graph = Self(value);
+        if !graph.has_consistent_hierarchy() {
+            return Err(InconsistentHierarchyError);
+        }
+        Ok(graph)
     }
 }
 
@@ -259,17 +270,15 @@ impl GraphIndex {
     }
 
     fn validate(&self, event: &RelationshipEventCase) -> Result<(), RelationshipError> {
+        check_relationship_input(event)?;
+        self.check_graph(event)
+    }
+
+    fn check_graph(&self, event: &RelationshipEventCase) -> Result<(), RelationshipError> {
         match event {
             RelationshipEventCase::TransferDecided(_) => return Err(RelationshipError::InvalidEvent),
-            RelationshipEventCase::Relocated(event) => {
-                if event.previous_issue_id == event.current_issue_id {
-                    return Err(RelationshipError::AlreadyExists);
-                }
-            }
+            RelationshipEventCase::Relocated(_) => {}
             RelationshipEventCase::RelatedAdded(event) => {
-                if event.issue_id == event.other_issue_id {
-                    return Err(RelationshipError::Cycle);
-                }
                 if self
                     .related
                     .contains(&Self::pair(&event.issue_id, &event.other_issue_id))
@@ -292,7 +301,7 @@ impl GraphIndex {
                 if event
                     .before_issue_id
                     .as_ref()
-                    .is_some_and(|id| id == &event.child_issue_id || self.parent(id) != Some(&event.parent_issue_id))
+                    .is_some_and(|id| self.parent(id) != Some(&event.parent_issue_id))
                 {
                     return Err(RelationshipError::InvalidAnchor);
                 }
@@ -425,7 +434,7 @@ impl GraphIndex {
 
 impl IssueGraph {
     /// Check the redundant hierarchy indexes before trusting a persisted replay position.
-    pub fn has_consistent_hierarchy(&self) -> bool {
+    fn has_consistent_hierarchy(&self) -> bool {
         let parents: BTreeMap<_, _> = self
             .parents
             .iter()
@@ -473,11 +482,6 @@ impl IssueGraph {
     pub fn relationships(&self, id: &str) -> IssueRelationships {
         GraphIndex::from(self).relationships(id)
     }
-
-    fn validate(&self, event: &RelationshipEvent) -> Result<(), RelationshipError> {
-        let event = event.event.as_ref().ok_or(RelationshipError::InvalidEvent)?;
-        GraphIndex::from(self).validate(event)
-    }
 }
 
 impl Evolve<RelationshipEvent> for IssueGraph {
@@ -510,6 +514,14 @@ impl Evolve<RelationshipEvent> for IssueGraph {
     }
 }
 
+impl Terminal for IssueGraph {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
+    }
+}
+
 pub mod edge_copy;
 
 pub struct TransferGraphCommand {
@@ -538,15 +550,20 @@ impl Decider for TransferGraphCommand {
     fn stream_id(&self) -> &str {
         GRAPH_ID
     }
-    fn decide(graph: &IssueGraph, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
+    fn decide(graph: Active<IssueGraph>, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
+        let graph = graph.into_state();
         Ok(Decision::event(RelationshipEvent {
-            event: Some(cmd.receipt(graph)?.into()),
+            event: Some(cmd.receipt(graph, None)?.into()),
         }))
     }
 }
 
 impl TransferGraphCommand {
-    pub fn receipt(&self, graph: &IssueGraph) -> Result<v1::TransferRelationshipDecision, TransferGraphError> {
+    pub fn receipt(
+        &self,
+        graph: &IssueGraph,
+        order: Option<edge_copy::ChildOrder<'_>>,
+    ) -> Result<v1::TransferRelationshipDecision, TransferGraphError> {
         let cmd = self;
         if let Some(prior) = graph
             .transfers
@@ -559,7 +576,10 @@ impl TransferGraphCommand {
                 TransferGraphError::Conflict
             });
         }
-        let copy = edge_copy::copy_edges(graph, cmd.changes.clone())?;
+        let mut copy = edge_copy::copy_edges(graph, &cmd.changes)?;
+        if let Some(order) = order {
+            copy.reorder(order).map_err(|_| TransferGraphError::Conflict)?;
+        }
         let receipt = v1::TransferRelationshipDecision {
             transfer_id: cmd.transfer_id.clone(),
             step: cmd.step.clone(),
@@ -581,8 +601,38 @@ impl TransferGraphCommand {
     }
 }
 
-pub struct RelationshipCommand {
-    pub event: RelationshipEvent,
+fn check_relationship_input(event: &RelationshipEventCase) -> Result<(), RelationshipError> {
+    match event {
+        RelationshipEventCase::TransferDecided(_) => Err(RelationshipError::InvalidEvent),
+        RelationshipEventCase::Relocated(edge) if edge.previous_issue_id == edge.current_issue_id => {
+            Err(RelationshipError::AlreadyExists)
+        }
+        RelationshipEventCase::RelatedAdded(edge) if edge.issue_id == edge.other_issue_id => {
+            Err(RelationshipError::Cycle)
+        }
+        RelationshipEventCase::ChildPlaced(edge) if edge.before_issue_id.as_ref() == Some(&edge.child_issue_id) => {
+            Err(RelationshipError::InvalidAnchor)
+        }
+        RelationshipEventCase::ChildPlaced(edge) if edge.child_issue_id == edge.parent_issue_id => {
+            Err(RelationshipError::Cycle)
+        }
+        RelationshipEventCase::DependencyAdded(edge) if edge.blocked_issue_id == edge.blocker_issue_id => {
+            Err(RelationshipError::Cycle)
+        }
+        _ => Ok(()),
+    }
+}
+
+pub struct RelationshipCommand(RelationshipEventCase);
+
+impl TryFrom<RelationshipEvent> for RelationshipCommand {
+    type Error = RelationshipError;
+
+    fn try_from(event: RelationshipEvent) -> Result<Self, Self::Error> {
+        let change = event.event.ok_or(RelationshipError::InvalidEvent)?;
+        check_relationship_input(&change)?;
+        Ok(Self(change))
+    }
 }
 
 impl Decider for RelationshipCommand {
@@ -596,9 +646,11 @@ impl Decider for RelationshipCommand {
         GRAPH_ID
     }
 
-    fn decide(state: &IssueGraph, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        state.validate(&command.event)?;
-        Ok(Decision::event(command.event.clone()))
+    fn decide(state: Active<IssueGraph>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        GraphIndex::from(state.into_state()).check_graph(&command.0)?;
+        Ok(Decision::event(RelationshipEvent {
+            event: Some(command.0.clone()),
+        }))
     }
 }
 
@@ -621,11 +673,20 @@ impl SnapshotPayloadEncode for IssueGraph {
     }
 }
 
+#[derive(Debug, Error)]
+pub enum IssueGraphSnapshotDecodeError {
+    #[error(transparent)]
+    Protobuf(#[from] trogonai_board_proto::relationships::RelationshipStateSnapshotPayloadError),
+    #[error(transparent)]
+    Hierarchy(#[from] InconsistentHierarchyError),
+}
+
 impl SnapshotPayloadDecode for IssueGraph {
-    type Error = <state_v1::IssueGraphSnapshot as SnapshotPayloadDecode>::Error;
+    type Error = IssueGraphSnapshotDecodeError;
 
     fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        <state_v1::IssueGraphSnapshot as SnapshotPayloadDecode>::decode(payload).map(Self)
+        let state = <state_v1::IssueGraphSnapshot as SnapshotPayloadDecode>::decode(payload)?;
+        Ok(Self::try_from(state)?)
     }
 }
 

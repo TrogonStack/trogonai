@@ -1,10 +1,10 @@
-use trogon_decider::{Decider, Decision, Events, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 use trogonai_files_proto::imports::v1alpha1;
 
 use super::domain::{
     ConnectionResourceName, DeclaredFile, FileImportId, ProviderFileRef, ProviderLocation, RequesterRef, TenantAccount,
 };
-use super::state::{FileImportState, StateInvariantError};
+use super::state::FileImportState;
 use crate::constants::MAX_IMPORT_BYTES;
 
 /// Asks Files to import a provider file for a requester. The stream id is
@@ -28,8 +28,6 @@ pub enum ImportFileError {
     NoChange { file_import_id: FileImportId },
     #[error("file import '{file_import_id}' was requested for another provider file")]
     ProviderRefMismatch { file_import_id: FileImportId },
-    #[error(transparent)]
-    CorruptState(#[from] StateInvariantError),
 }
 
 impl ImportFileError {
@@ -43,7 +41,6 @@ impl ImportFileError {
         match self {
             Self::NoChange { .. } => "NO_CHANGE",
             Self::ProviderRefMismatch { .. } => "PROVIDER_REF_MISMATCH",
-            Self::CorruptState(_) => "FILE_IMPORT_STATE_CORRUPT",
         }
     }
 }
@@ -98,15 +95,14 @@ impl Decider for ImportFile {
     type Event = v1alpha1::FileImportEvent;
     type DecideError = ImportFileError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.file_import_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let file_import_id = command.file_import_id.to_proto();
-        if !state.is_requested() {
+        let Some(recorded) = state.provider_ref.as_option() else {
             return Ok(Decision::event(v1alpha1::FileImportEvent {
                 event: v1alpha1::FileImportRequested {
                     file_import_id: file_import_id.into(),
@@ -120,10 +116,9 @@ impl Decider for ImportFile {
                 }
                 .into(),
             }));
-        }
+        };
 
-        state.check_invariants()?;
-        if !state.provider_ref()?.same_identity(&command.provider_ref) {
+        if !command.provider_ref.matches_identity(recorded) {
             return Err(ImportFileError::ProviderRefMismatch {
                 file_import_id: command.file_import_id.clone(),
             });
@@ -146,7 +141,7 @@ impl Decider for ImportFile {
             }
             .into(),
         };
-        if !state.latest_failed_for_connection()? || state.has_connection(&command.connection) {
+        if !state.latest_failed_for_connection() || state.has_connection(&command.connection) {
             return Ok(Decision::event(shared));
         }
         let changed = v1alpha1::FileImportEvent {

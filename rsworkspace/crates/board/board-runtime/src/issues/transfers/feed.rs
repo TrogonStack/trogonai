@@ -11,7 +11,7 @@ use async_nats::jetstream::stream::{LastRawMessageErrorKind, RawMessageErrorKind
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_nats::record_stream_message;
-use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
+use trogon_decider_runtime::StreamEvent;
 use trogonai_board_issues_proto::v1;
 
 use super::{TransferEvent, errors::ContentError};
@@ -46,7 +46,6 @@ async fn content_state(store: &Store, board: &str, issue: &str) -> Result<Option
                 .get(TROGON_EVENT_TYPE)
                 .context("missing lifecycle event type")?;
             let Some(state) = LifecycleEvent::decode(EventData::new(kind.as_str(), &message.payload))?
-                .into_decoded()
                 .context("unknown lifecycle event")?
                 .effective()
             else {
@@ -101,9 +100,7 @@ fn content_events(events: Vec<StreamEvent>) -> Vec<StreamEvent> {
 }
 
 fn current_feed_event(event: &StreamEvent, issue_id: &str, revision: u64) -> Result<Option<StreamEvent>> {
-    let EventDecodeOutcome::Decoded(ledger) =
-        <LedgerEvent as EventDecode>::decode(EventData::new(&event.event.r#type, &event.event.content))?
-    else {
+    let Some(ledger) = event.decode::<LedgerEvent>()? else {
         return Ok(None);
     };
     if let Some(issue) = proto::decode_issue(&ledger)? {

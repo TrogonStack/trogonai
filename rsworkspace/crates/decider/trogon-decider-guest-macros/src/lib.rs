@@ -102,7 +102,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                     __trogon_decider_bindings::CommandEnvelope,
                     #proto,
                     #ty,
-                    __trogon_decider_bindings::DomainError,
+                    __trogon_decider_bindings::CommandDiagnostic,
                 >(#type_url, envelope)?;
                 Ok(#stream_id)
             }
@@ -119,14 +119,20 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                     __trogon_decider_bindings::CommandEnvelope,
                     #proto,
                     #ty,
-                    __trogon_decider_bindings::DomainError,
+                    __trogon_decider_bindings::CommandDiagnostic,
                 >(#type_url, envelope)
                 .map_err(__trogon_decider_bindings::DecideError::Faulted)?;
+                let state = __trogon_decider_bindings::take_state(&self.state).map_err(|diagnostic| {
+                    __trogon_decider_bindings::DecideError::Faulted(__trogon_decider_bindings::CommandDiagnostic {
+                        code: "invalid-session".to_string(),
+                        diagnostic,
+                    })
+                })?;
                 ::trogon_decider_guest_sdk::decide_command::<
                     #ty,
                     __trogon_decider_bindings::DecideError,
                     __trogon_decider_bindings::AnyEnvelope,
-                >(&command, &*self.state.borrow())
+                >(&command, state)
             }
         }
     });
@@ -140,11 +146,6 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                 write_precondition: __trogon_decider_bindings::map_write_precondition_tag(
                     ::trogon_decider_guest_sdk::map_write_precondition(
                         <#ty as ::trogon_decider::Decider>::WRITE_PRECONDITION,
-                    ),
-                ),
-                snapshot_policy: __trogon_decider_bindings::map_snapshot_policy_tag(
-                    ::trogon_decider_guest_sdk::map_snapshot_cadence(
-                        <#ty as ::trogon_decider::Decider>::SNAPSHOT_CADENCE,
                     ),
                 ),
             }
@@ -247,31 +248,71 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                 generate_all,
             });
 
+            use ::trogon_decider_guest_sdk as sdk;
             use ::trogon_decider_guest_sdk::{
-                AnyEnvelopeParts, AnyEnvelopeView, CommandEnvelopeView, DecideErrorView, DomainErrorParts,
-                SnapshotPolicyTag, WritePreconditionTag,
+                AnyEnvelopeParts, AnyEnvelopeView, CommandEnvelopeView, DecideErrorView, CommandDiagnosticParts,
+                WritePreconditionTag,
             };
             pub use exports::trogon::decider::handler::{
-                AnyEnvelope, CommandEnvelope, CommandSpec, DecideError, DomainError, Guest, GuestSession,
-                ModuleDescriptor, SnapshotPolicy, WritePrecondition,
+                AnyEnvelope, CommandEnvelope, CommandDiagnostic, CommandSpec, DecideError, ErrorDetails,
+                EvolveError, Guest, GuestSession, ModuleDescriptor, SnapshotRestoreError,
+                WritePrecondition,
             };
 
-            impl From<DomainErrorParts> for DomainError {
-                fn from(value: DomainErrorParts) -> Self {
+            pub(super) fn take_state<S>(state: &::core::cell::RefCell<Option<S>>) -> Result<S, ErrorDetails> {
+                state.take().ok_or_else(|| ErrorDetails {
+                    message: "cannot reuse a failed session".to_string(),
+                    details: Vec::new(),
+                })
+            }
+
+            pub(super) fn unknown_command(actual: &str) -> CommandDiagnostic {
+                CommandDiagnosticParts::from(sdk::CommandBridgeError::UnknownCommandType {
+                    actual: actual.to_owned(),
+                }).into()
+            }
+
+            impl From<sdk::ErrorDetails> for ErrorDetails {
+                fn from(value: sdk::ErrorDetails) -> Self {
+                    Self { message: value.message, details: value.details }
+                }
+            }
+
+            impl<E: ::std::error::Error + 'static> From<sdk::SnapshotRestoreError<E>> for SnapshotRestoreError {
+                fn from(error: sdk::SnapshotRestoreError<E>) -> Self {
+                    let diagnostic = error.diagnostic().into();
+                    match error {
+                        sdk::SnapshotRestoreError::DecodeFailed(_) => Self::DecodeFailed(diagnostic),
+                        sdk::SnapshotRestoreError::InvalidState(_) => Self::InvalidState(diagnostic),
+                    }
+                }
+            }
+
+            impl From<sdk::ReplayError> for EvolveError {
+                fn from(error: sdk::ReplayError) -> Self {
+                    let diagnostic = error.diagnostic().into();
+                    match error {
+                        sdk::ReplayError::DecodeFailed(_) => Self::DecodeFailed(diagnostic),
+                        sdk::ReplayError::InvalidTransition(_) => Self::InvalidTransition(diagnostic),
+                    }
+                }
+            }
+
+            impl From<CommandDiagnosticParts> for CommandDiagnostic {
+                fn from(value: CommandDiagnosticParts) -> Self {
                     Self {
                         code: value.code,
-                        message: value.message,
-                        details: value.details,
+                        diagnostic: value.diagnostic.into(),
                     }
                 }
             }
 
             impl DecideErrorView for DecideError {
-                fn rejected(parts: DomainErrorParts) -> Self {
+                fn rejected(parts: CommandDiagnosticParts) -> Self {
                     Self::Rejected(parts.into())
                 }
 
-                fn faulted(parts: DomainErrorParts) -> Self {
+                fn faulted(parts: CommandDiagnosticParts) -> Self {
                     Self::Faulted(parts.into())
                 }
             }
@@ -313,19 +354,12 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                     WritePreconditionTag::Any => WritePrecondition::Any,
                 }
             }
-
-            pub fn map_snapshot_policy_tag(tag: SnapshotPolicyTag) -> SnapshotPolicy {
-                match tag {
-                    SnapshotPolicyTag::NoSnapshot => SnapshotPolicy::NoSnapshot,
-                    SnapshotPolicyTag::Frequency(frequency) => SnapshotPolicy::Frequency(frequency),
-                }
-            }
         }
 
         struct Component;
 
         struct Session {
-            state: ::core::cell::RefCell<<#canonical_ty as ::trogon_decider::Decider>::State>,
+            state: ::core::cell::RefCell<Option<<#canonical_ty as ::trogon_decider::Decider>::State>>,
         }
 
         impl __trogon_decider_bindings::Guest for Component {
@@ -339,15 +373,11 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
 
             fn stream_id(
                 command: __trogon_decider_bindings::CommandEnvelope,
-            ) -> Result<String, __trogon_decider_bindings::DomainError> {
+            ) -> Result<String, __trogon_decider_bindings::CommandDiagnostic> {
                 let envelope = command;
                 match envelope.type_.as_str() {
                     #(#stream_id_arms,)*
-                    other => Err(__trogon_decider_bindings::DomainError {
-                        code: "invalid-command".to_string(),
-                        message: format!("unknown command type '{other}'"),
-                        details: Vec::new(),
-                    }),
+                    other => Err(__trogon_decider_bindings::unknown_command(other)),
                 }
             }
 
@@ -355,28 +385,28 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
         }
 
         impl __trogon_decider_bindings::GuestSession for Session #bundle_bounds {
-            fn new(snapshot: Option<Vec<u8>>) -> Self {
+            fn new(snapshot: Option<Vec<u8>>) -> Result<Self, __trogon_decider_bindings::SnapshotRestoreError> {
                 let state = ::trogon_decider_guest_sdk::load_or_initial::<
                     <#canonical_ty as ::trogon_decider::Decider>::State,
-                >(snapshot, #state_schema_version);
-                Self {
-                    state: ::core::cell::RefCell::new(state),
-                }
+                >(snapshot.as_deref(), #state_schema_version)?;
+                Ok(Self {
+                    state: ::core::cell::RefCell::new(Some(state)),
+                })
             }
 
             fn evolve(
                 &self,
                 events: Vec<__trogon_decider_bindings::AnyEnvelope>,
-            ) -> Result<(), __trogon_decider_bindings::DomainError> {
-                let mut state = self.state.borrow().clone();
+            ) -> Result<(), __trogon_decider_bindings::EvolveError> {
+                let mut state = __trogon_decider_bindings::take_state(&self.state)
+                    .map_err(__trogon_decider_bindings::EvolveError::InvalidSession)?;
                 for envelope in events {
                     state = ::trogon_decider_guest_sdk::evolve_one::<
                         #canonical_ty,
-                        __trogon_decider_bindings::DomainError,
                         __trogon_decider_bindings::AnyEnvelope,
                     >(state, envelope)?;
                 }
-                *self.state.borrow_mut() = state;
+                *self.state.borrow_mut() = Some(state);
                 Ok(())
             }
 
@@ -388,22 +418,20 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                 __trogon_decider_bindings::DecideError,
             > {
                 let envelope = command;
-                match envelope.type_.as_str() {
+                let (state, events) = match envelope.type_.as_str() {
                     #(#decide_arms,)*
                     other => Err(__trogon_decider_bindings::DecideError::Faulted(
-                        __trogon_decider_bindings::DomainError {
-                            code: "invalid-command".to_string(),
-                            message: format!("unknown command type '{other}'"),
-                            details: Vec::new(),
-                        },
+                        __trogon_decider_bindings::unknown_command(other),
                     )),
-                }
+                }?;
+                *self.state.borrow_mut() = Some(state);
+                Ok(events)
             }
 
             fn snapshot(&self) -> Option<Vec<u8>> {
                 Some(::trogon_decider_guest_sdk::encode_current_state::<
                     <#canonical_ty as ::trogon_decider::Decider>::State,
-                >(&self.state.borrow(), #state_schema_version))
+                >(self.state.borrow().as_ref()?, #state_schema_version))
             }
         }
 

@@ -1,5 +1,5 @@
 use buffa::{Message, MessageField, MessageName};
-use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType};
 
 use crate::{
@@ -34,7 +34,6 @@ fn vault_event_roundtrips_through_public_codec() {
         &encoded,
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
     assert_eq!(decoded, event);
 }
@@ -51,7 +50,6 @@ fn grant_event_roundtrips_through_public_codec() {
         &encoded,
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
     assert_eq!(decoded, event);
 }
@@ -59,7 +57,7 @@ fn grant_event_roundtrips_through_public_codec() {
 #[test]
 fn foreign_event_type_is_skipped() {
     let outcome = <v1alpha1::AgentVaultEvent as EventDecode>::decode(EventData::new("other.Type", &[])).unwrap();
-    assert!(matches!(outcome, EventDecodeOutcome::Skipped));
+    assert!(outcome.is_none());
 }
 
 #[test]

@@ -1,11 +1,10 @@
+use std::convert::Infallible;
 use std::future::Future;
 use std::str::FromStr;
 
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
-use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
-};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
+use trogon_decider_runtime::{CommandExecution, CommandId, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CredentialResourceParent, credential_resource_parent,
 };
@@ -81,10 +80,7 @@ where
         if self.exists(&stream_id, &event).await? {
             return Ok(());
         }
-        let command = EstablishStaticCredential {
-            stream_id,
-            event: event.clone(),
-        };
+        let command = EstablishStaticCredential { stream_id, event };
         let command_id = command_id(&write.request_key)?;
         match CommandExecution::new(self.history.inner(), &command)
             .with_command_id(command_id)
@@ -93,7 +89,7 @@ where
         {
             Ok(_) => Ok(()),
             Err(_) => {
-                if self.exists(&command.stream_id, &event).await? {
+                if self.exists(&command.stream_id, &command.event).await? {
                     Ok(())
                 } else {
                     Err(StaticCredentialHistoryError::Unavailable)
@@ -125,7 +121,7 @@ where
             let decoded = event
                 .decode::<CredentialHistoryEvent>()
                 .map_err(|_| StaticCredentialHistoryError::Integrity)?;
-            let EventDecodeOutcome::Decoded(decoded) = decoded else {
+            let Some(decoded) = decoded else {
                 return Err(StaticCredentialHistoryError::Integrity);
             };
             match decoded.as_proto().event.as_ref() {
@@ -220,16 +216,26 @@ struct EmptyStaticStream {
     any: bool,
 }
 
+impl Terminal for EmptyStaticStream {
+    type Reason = Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        // This creation check cannot establish when the credential's shared history ends.
+        None
+    }
+}
+
 impl Evolve<CredentialHistoryEvent> for EmptyStaticStream {
     type Error = StaticCredentialHistoryError;
 
-    fn evolve(mut self, event: &CredentialHistoryEvent) -> Result<Self, Self::Error> {
-        if self.any {
+    fn evolve(self, event: &CredentialHistoryEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
+        if state.any {
             return Err(StaticCredentialHistoryError::Conflict);
         }
-        self.any = true;
+        state.any = true;
         match event.as_proto().event.as_ref() {
-            Some(trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Established(_)) => Ok(self),
+            Some(trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Established(_)) => Ok(state),
             _ => Err(StaticCredentialHistoryError::Conflict),
         }
     }
@@ -253,7 +259,7 @@ impl Decider for EstablishStaticCredential {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.any {
             return Err(StaticCredentialHistoryError::Conflict);
         }

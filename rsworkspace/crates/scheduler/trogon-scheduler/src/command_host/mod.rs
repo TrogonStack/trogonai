@@ -35,9 +35,10 @@ use trogon_decider_nats_server::{
     CommandEndpoint, CommandEndpointError, CommandRequest, FaultClass, TenantPosition, status,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandPrincipal, EventEncode, EventId, EventType, Headers, StreamPosition,
+    AdmissionError, CommandError, CommandExecution, CommandPrincipal, DecisionError, EventEncode, EventId, EventType,
+    Headers, StoreError, StreamPosition,
 };
-use trogon_scheduler_domain::{CommandWireError, ScheduleState};
+use trogon_scheduler_domain::{CommandWireError, ScheduleState, ScheduleTerminalReason};
 use trogonai_base_proto::google::rpc::Status;
 use trogonai_base_proto::trogonai::decider::v1::{DecideResponse, DecidedEvent};
 use trogonai_scheduler_proto::{
@@ -249,47 +250,64 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
 
         let result = match outcome {
             Ok(result) => result,
-            Err(
-                CommandError::ReadStream(HistoryError::Accepted(record))
-                | CommandError::Append(HistoryError::Accepted(record)),
-            ) => {
+            Err(CommandError::Store(
+                StoreError::ReadStream(HistoryError::Accepted(record))
+                | StoreError::Append(HistoryError::Accepted(record)),
+            )) => {
                 return Ok(DecideResponse {
                     stream_position: record.stream_position.as_u64(),
                     events: vec![decided(record.event.id, &record.event.r#type, record.event.content)],
                 });
             }
-            Err(
-                CommandError::ReadStream(error @ HistoryError::ReusedKey)
-                | CommandError::Append(error @ HistoryError::ReusedKey),
-            ) => {
+            Err(CommandError::Store(
+                StoreError::ReadStream(error @ HistoryError::ReusedKey)
+                | StoreError::Append(error @ HistoryError::ReusedKey),
+            )) => {
                 return Err(status::faulted(FaultClass::InvalidRequest, &error));
             }
-            Err(CommandError::Decide(error)) => {
+            Err(CommandError::Decision(
+                error @ DecisionError::Terminal {
+                    reason: ScheduleTerminalReason::Removed,
+                    ..
+                },
+            )) => {
                 history
-                    .check_rejection(&error.to_string())
+                    .check_rejection("already-terminal", &error.to_string())
+                    .await
+                    .map_err(|fault| status::faulted(FaultClass::Internal, &fault))?;
+                return Err(status::rejected(
+                    "scheduler.schedules",
+                    "SCHEDULE_DELETED",
+                    format!("schedule '{}' was deleted", command.stream_id()),
+                    &[],
+                ));
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => {
+                history
+                    .check_rejection("rejected", &error.to_string())
                     .await
                     .map_err(|fault| status::faulted(FaultClass::Internal, &fault))?;
                 return Err(error.status());
             }
-            Err(CommandError::Unauthorized(error)) => return Err(status::denied(&error)),
-            Err(CommandError::Overloaded(error)) => return Err(status::shed(error)),
-            Err(CommandError::PreconditionConflict(error)) => {
+            Err(CommandError::Admission(AdmissionError::Unauthorized(error))) => return Err(status::denied(&error)),
+            Err(CommandError::Admission(AdmissionError::Overloaded(error))) => return Err(status::shed(error)),
+            Err(CommandError::Admission(AdmissionError::PreconditionConflict(error))) => {
                 return Err(status::faulted(FaultClass::UnsatisfiablePrecondition, &error));
             }
-            Err(CommandError::Append(HistoryError::AlreadyExists)) => {
+            Err(CommandError::Store(StoreError::Append(HistoryError::AlreadyExists))) => {
                 return Err(crate::CreateScheduleDecideError::AlreadyExists {
                     id: command.stream_id().clone(),
                 }
                 .status());
             }
-            Err(CommandError::Append(HistoryError::Store(
+            Err(CommandError::Store(StoreError::Append(HistoryError::Store(
                 error @ SchedulerError::OptimisticConcurrencyConflict { .. },
-            ))) => {
+            )))) => {
                 return Err(status::faulted(FaultClass::Conflict, &error));
             }
-            Err(
-                CommandError::ReadStream(HistoryError::Store(error)) | CommandError::Append(HistoryError::Store(error)),
-            ) => {
+            Err(CommandError::Store(
+                StoreError::ReadStream(HistoryError::Store(error)) | StoreError::Append(HistoryError::Store(error)),
+            )) => {
                 return Err(status::faulted(FaultClass::Storage, &error));
             }
             Err(error) => return Err(status::faulted(FaultClass::Internal, &error)),

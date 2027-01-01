@@ -281,10 +281,12 @@ fn map_trap_distinguishes_epoch_deadline_from_other_traps() {
 #[test]
 fn rejected_decide_errors_stay_rejections() {
     let error: WasmCommandError<std::convert::Infallible, std::convert::Infallible, std::convert::Infallible> =
-        map_decide_error(DecideError::Rejected(host::DomainError {
+        map_decide_error(DecideError::Rejected(host::CommandDiagnostic {
             code: "already-exists".to_string(),
-            message: "schedule already exists".to_string(),
-            details: Vec::new(),
+            diagnostic: host::ErrorDetails {
+                message: "schedule already exists".to_string(),
+                details: Vec::new(),
+            },
         }));
 
     let WasmCommandError::Rejected(detail) = error else {
@@ -296,10 +298,12 @@ fn rejected_decide_errors_stay_rejections() {
 #[test]
 fn faulted_decide_errors_stay_faults() {
     let error: WasmCommandError<std::convert::Infallible, std::convert::Infallible, std::convert::Infallible> =
-        map_decide_error(DecideError::Faulted(host::DomainError {
+        map_decide_error(DecideError::Faulted(host::CommandDiagnostic {
             code: "decode-failed".to_string(),
-            message: "payload did not decode".to_string(),
-            details: Vec::new(),
+            diagnostic: host::ErrorDetails {
+                message: "payload did not decode".to_string(),
+                details: Vec::new(),
+            },
         }));
 
     let WasmCommandError::Faulted(detail) = error else {

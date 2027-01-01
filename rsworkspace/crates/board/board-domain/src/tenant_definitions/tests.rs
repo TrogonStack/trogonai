@@ -50,7 +50,8 @@ fn catalog_ids_reject_noncanonical_options_on_write_and_replay() {
             };
             options[0].id = "p0".into();
             assert!(catalog.edit(PRIORITY_ID, 0, event.definition.clone()).is_err());
-            let state = TenantDefinitionsState::from_catalog(&catalog);
+            let state =
+                TenantDefinitionsState::try_from(state_v1::TenantDefinitionsStateSnapshot::from(&catalog)).unwrap();
             assert!(state.evolve(&v1::TenantDefinitionsEvent::from(&event)).is_err());
             return;
         }
@@ -61,16 +62,16 @@ fn catalog_ids_reject_noncanonical_options_on_write_and_replay() {
 
 #[test]
 fn catalog_ids_reject_invalid_snapshot_tombstones() {
-    let mut state = TenantDefinitionsState::default();
-    state.0.revisions.push(state_v1::RevisionEntry {
+    let mut state = state_v1::TenantDefinitionsStateSnapshot::default();
+    state.revisions.push(state_v1::RevisionEntry {
         id: "bug".into(),
         revision: 2,
     });
-    assert!(state.catalog().is_err());
-    state.0.revisions.clear();
-    state.0.removed_options.push(state_v1::RemovedOptionsEntry {
+    assert!(TenantDefinitionsState::try_from(state.clone()).is_err());
+    state.revisions.clear();
+    state.removed_options.push(state_v1::RemovedOptionsEntry {
         id: PRIORITY_ID.into(),
         option_ids: vec!["p0".into()],
     });
-    assert!(state.catalog().is_err());
+    assert!(TenantDefinitionsState::try_from(state).is_err());
 }

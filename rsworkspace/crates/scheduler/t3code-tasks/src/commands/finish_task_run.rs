@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_t3code_tasks_proto::v1alpha1;
 
 use super::TaskRefusalError;
@@ -25,7 +25,7 @@ impl Decider for FinishTaskRun {
         &self.stream
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_present()?;
         let active = state.active_run.as_option().map(|run| run.run_id.as_str());
         if active != Some(command.run_id.to_string().as_str()) {

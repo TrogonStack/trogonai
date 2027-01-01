@@ -1,0 +1,9 @@
+error[E0599]: no method named `given` found for struct `TestCase<TestCommand, trogon_decider_testing::GivenState<TestState>>` in the current scope
+  --> tests/ui/fail/given_state_then_given.rs:10:11
+   |
+10 |     given.given([TestEvent::Registered]);
+   |           ^^^^^ method not found in `TestCase<TestCommand, trogon_decider_testing::GivenState<TestState>>`
+   |
+   = note: the method was found for
+           - `TestCase<C, trogon_decider_testing::Given<<C as Decider>::Event>>`
+           - `TestCase<C>`

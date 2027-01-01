@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_t3code_tasks_proto::TaskRunStartedSource;
 use trogonai_t3code_tasks_proto::v1alpha1;
 
@@ -34,7 +34,7 @@ impl Decider for StartTaskRun {
         &self.stream
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_present()?;
         let source = match &command.source {
             RunSource::Manual => TaskRunStartedSource::from(v1alpha1::ManualRun {}),

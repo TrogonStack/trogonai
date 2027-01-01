@@ -6,13 +6,14 @@ use buffa::Message;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
+    WritePrecondition,
 };
 use trogon_decider_nats::{StreamSubject, record_stream_message, subject_current_position};
 use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, ConflictRetryLimit,
-    EventIdentity, Headers, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition,
-    StreamRead, StreamWritePrecondition,
+    DecisionError, EventIdentity, Headers, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent,
+    StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogonai_board_issues_proto::v1::TransferStageSeal;
 
@@ -86,8 +87,8 @@ impl EventEncode for Record {
 }
 impl EventDecode for Record {
     type Error = serde_json::Error;
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        Ok(EventDecodeOutcome::Decoded(serde_json::from_slice(data.payload)?))
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        serde_json::from_slice(data.payload).map(Some)
     }
 }
 
@@ -120,25 +121,39 @@ fn seal_digest(entries: &[[u8; 32]]) -> Vec<u8> {
 }
 impl Evolve<Record> for Prefix {
     type Error = PrefixError;
-    fn evolve(mut self, record: &Record) -> Result<Self, PrefixError> {
-        self.deleted |= record.kind == "issue.deletion_fence";
-        self.last_fence = (record.kind == super::constants::FENCE_EVENT).then(|| record.payload.clone());
+    fn evolve(self, record: &Record) -> Result<Self, PrefixError> {
+        let mut state = self;
+        state.deleted |= record.kind == "issue.deletion_fence";
+        state.last_fence = (record.kind == super::constants::FENCE_EVENT).then(|| record.payload.clone());
         if record.kind == STAGE_SEAL {
             let seal = TransferStageSeal::decode_from_slice(&record.payload)?;
-            if self.seal.is_some()
-                || seal.count != self.entries.len() as u64
-                || seal.digest != seal_digest(&self.entries)
+            if state.seal.is_some()
+                || seal.count != state.entries.len() as u64
+                || seal.digest != seal_digest(&state.entries)
             {
                 return Err(PrefixError::Divergent);
             }
-            self.seal = Some(seal);
+            state.seal = Some(seal);
         } else if !is_issue_fence(&record.kind) {
-            if self.seal.is_some() {
+            if state.seal.is_some() {
                 return Err(PrefixError::Divergent);
             }
-            self.entries.push(record.digest()?);
+            state.entries.push(record.digest()?);
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IssueTransferPrefixTerminalReason {
+    Deleted,
+}
+
+impl Terminal for Prefix {
+    type Reason = IssueTransferPrefixTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.deleted.then_some(IssueTransferPrefixTerminalReason::Deleted)
     }
 }
 
@@ -157,8 +172,8 @@ impl Decider for AppendPrefix<'_> {
     fn stream_id(&self) -> &str {
         self.subject
     }
-    fn decide(state: &Prefix, command: &Self) -> Result<Decision<Self>, PrefixError> {
-        if state.deleted || !command.digests.starts_with(&state.entries) {
+    fn decide(state: Active<Prefix>, command: &Self) -> Result<Decision<Self>, PrefixError> {
+        if !command.digests.starts_with(&state.entries) {
             return Err(PrefixError::Divergent);
         }
         if let Some(record) = command.records.get(state.entries.len()) {
@@ -304,8 +319,16 @@ async fn apply(store: &Store, subject: &str, records: &[Record], seal: Option<&s
             .await
         {
             Ok(_) => continue,
-            Err(CommandError::Decide(PrefixError::Recorded)) => return Ok(()),
-            Err(CommandError::Decide(PrefixError::Divergent)) => return Err(ContentError::Collision.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(PrefixError::Recorded))) => return Ok(()),
+            Err(CommandError::Decision(
+                DecisionError::Rejected(PrefixError::Divergent)
+                | DecisionError::Terminal {
+                    reason: IssueTransferPrefixTerminalReason::Deleted,
+                    ..
+                },
+            )) => {
+                return Err(ContentError::Collision.into());
+            }
             Err(error) => return Err(error.into()),
         }
     }
@@ -343,10 +366,7 @@ impl Decider for FencePrefix<'_> {
     fn stream_id(&self) -> &str {
         self.subject
     }
-    fn decide(state: &Prefix, cmd: &Self) -> Result<Decision<Self>, PrefixError> {
-        if state.deleted {
-            return Err(PrefixError::Divergent);
-        }
+    fn decide(state: Active<Prefix>, cmd: &Self) -> Result<Decision<Self>, PrefixError> {
         let payload = trogonai_board_issues_proto::v1::TransferContentFence {
             transfer_id: cmd.transfer_id.into(),
         }
@@ -373,8 +393,14 @@ pub(super) async fn append_fence(store: &Store, subject: &str, transfer_id: &str
         .execute()
         .await
     {
-        Ok(_) | Err(CommandError::Decide(PrefixError::Recorded)) => Ok(()),
-        Err(CommandError::Decide(PrefixError::Divergent)) => Err(ContentError::Collision.into()),
+        Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(PrefixError::Recorded))) => Ok(()),
+        Err(CommandError::Decision(
+            DecisionError::Rejected(PrefixError::Divergent)
+            | DecisionError::Terminal {
+                reason: IssueTransferPrefixTerminalReason::Deleted,
+                ..
+            },
+        )) => Err(ContentError::Collision.into()),
         Err(error) => Err(error.into()),
     }
 }

@@ -1,9 +1,7 @@
 //! Event and snapshot codecs for the project membership stream.
 
 use buffa::Message as _;
-use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, StateSnapshot,
-};
+use trogon_decider_codec::{EventData, EventDecode, EventEncode, EventPayloadError, EventType, StateSnapshot};
 use trogon_decider_codec::{
     EventIdentity, InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
     SnapshotType, SnapshotTypeName,
@@ -35,7 +33,7 @@ macro_rules! variants {
         impl EventDecode for v1alpha1::ProjectMembershipEvent {
             type Error = ProjectMembershipEventPayloadError;
 
-            fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+            fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
                 let mut decoded: Option<Result<ProjectMembershipEventCase, buffa::DecodeError>> = None;
                 $(
                     if decoded.is_none() {
@@ -43,10 +41,10 @@ macro_rules! variants {
                     }
                 )+
                 let Some(decoded) = decoded else {
-                    return Ok(EventDecodeOutcome::Skipped);
+                    return Ok(None);
                 };
                 let case = decoded.map_err(ProjectMembershipEventPayloadError::Decode)?;
-                Ok(EventDecodeOutcome::Decoded(v1alpha1::ProjectMembershipEvent { event: Some(case) }))
+                Ok(Some(v1alpha1::ProjectMembershipEvent { event: Some(case) }))
             }
         }
 

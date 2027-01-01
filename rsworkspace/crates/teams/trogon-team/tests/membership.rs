@@ -3,8 +3,11 @@
 use std::num::NonZeroU64;
 
 use buffa::MessageField;
-use trogon_decider::{Decider, Evolve, TestCase, WritePrecondition};
-use trogon_team::{AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamState, TeamStreamId};
+use trogon_decider::{Decider, Evolve, WritePrecondition};
+use trogon_decider_testing::TestCase;
+use trogon_team::{
+    AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamSnapshotError, TeamState, TeamStreamId,
+};
 use trogonai_teams_proto::{
     AgentId, MemberAdded, MemberRemoved, ProjectId, TeamCreated, TeamEvent, TeamId, TeamScope, TeamStateSnapshot,
     TenantId,
@@ -103,7 +106,7 @@ fn decisions_replay_to_the_same_ordered_membership() {
         .given(events)
         .when(remove)
         .then([removed("sol", 4)])
-        .then_state(snapshot.into());
+        .then_state(TeamState::try_from(snapshot).unwrap());
 }
 
 #[test]
@@ -245,27 +248,49 @@ fn malformed_history_cannot_skip_or_repeat_revisions_or_members() {
 }
 
 #[test]
-fn malformed_snapshots_and_revision_exhaustion_fail_before_emitting_changes() {
+fn malformed_snapshots_fail_at_restoration() {
+    assert_eq!(
+        TeamState::try_from(TeamStateSnapshot::default()),
+        Ok(TeamState::default())
+    );
+    assert_eq!(
+        TeamState::try_from(TeamStateSnapshot {
+            revision: Some(1),
+            ..Default::default()
+        }),
+        Err(TeamSnapshotError::Scope)
+    );
     for (revision, member_ids, expected) in [
-        (None, vec![], TeamError::InvalidSnapshot),
-        (Some(1), vec![agent("ada")], TeamError::InvalidSnapshot),
-        (Some(2), vec![], TeamError::InvalidSnapshot),
-        (Some(2), vec![agent("")], TeamError::InvalidSnapshot),
-        (Some(3), vec![agent("ada"), agent("ada")], TeamError::InvalidSnapshot),
-        (Some(3), vec![agent("sol"), agent("ada")], TeamError::InvalidSnapshot),
-        (Some(u64::MAX), vec![], TeamError::InvalidRevision),
+        (None, vec![], TeamSnapshotError::Revision),
+        (Some(1), vec![agent("ada")], TeamSnapshotError::Revision),
+        (Some(2), vec![], TeamSnapshotError::Revision),
+        (Some(2), vec![agent("")], TeamSnapshotError::Members),
+        (Some(3), vec![agent("ada"), agent("ada")], TeamSnapshotError::Members),
+        (Some(3), vec![agent("sol"), agent("ada")], TeamSnapshotError::Members),
     ] {
         let snapshot = TeamStateSnapshot {
             scope: MessageField::some(scope()),
             revision,
             member_ids,
         };
-        let restored = TeamState::from(snapshot);
-        assert_eq!(restored.clone().evolve(&added("kit", 2)), Err(expected));
-        let expected_revision = revision.and_then(NonZeroU64::new).unwrap_or(NonZeroU64::MIN);
-        TestCase::<AddMember>::new()
-            .given_state(restored)
-            .when(AddMember::new(stream(), expected_revision, member("kit")))
-            .then_error(expected);
+        assert_eq!(TeamState::try_from(snapshot), Err(expected));
     }
+}
+
+#[test]
+fn exhausted_revision_is_valid_but_cannot_advance() {
+    let restored = TeamState::try_from(TeamStateSnapshot {
+        scope: MessageField::some(scope()),
+        revision: Some(u64::MAX),
+        member_ids: vec![],
+    })
+    .unwrap();
+    assert_eq!(
+        restored.clone().evolve(&added("kit", 2)),
+        Err(TeamError::InvalidRevision)
+    );
+    TestCase::<AddMember>::new()
+        .given_state(restored)
+        .when(AddMember::new(stream(), NonZeroU64::MAX, member("kit")))
+        .then_error(TeamError::InvalidRevision);
 }

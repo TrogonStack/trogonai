@@ -1109,7 +1109,7 @@ async fn triage_review_requests_materialize_once_and_follow_reassignment() -> Re
         .await?;
     assert_eq!(view.unread_count, 1);
     let state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
-    let item = &state.items[&first.issue.id];
+    let item = &state.items()[&first.issue.id];
     assert!(item.reasons.contains_key(&key));
     assert_eq!(item.reasons[&key].actor, "owner");
     assert_eq!(state.unread_count_at(now_ms()), 1);
@@ -1118,7 +1118,7 @@ async fn triage_review_requests_materialize_once_and_follow_reassignment() -> Re
         .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
         .await?;
     let again = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
-    assert_eq!(again.items[&first.issue.id].revision, revision);
+    assert_eq!(again.items()[&first.issue.id].revision, revision);
 
     store
         .acknowledge_inbox(BOARD, &billing, &first.issue.id, Some(revision), None)
@@ -1150,12 +1150,12 @@ async fn triage_review_requests_materialize_once_and_follow_reassignment() -> Re
         .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
         .await?;
     let billing_state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
-    assert!(!billing_state.items[&first.issue.id].reasons.contains_key(&key));
+    assert!(!billing_state.items()[&first.issue.id].reasons.contains_key(&key));
     store
         .read_inbox(BOARD, &backup, InboxReadOptions::default(), now_ms())
         .await?;
     let backup_state = store.inbox_state(BOARD, &inbox_owner(&backup)).await?;
-    assert!(backup_state.items[&first.issue.id].reasons.contains_key(&key));
+    assert!(backup_state.items()[&first.issue.id].reasons.contains_key(&key));
 
     let returned = store
         .reassign_triage_entry(BOARD, &owner(), &entry.id, reassigned.revision, "billing", |_, id| {
@@ -1168,7 +1168,7 @@ async fn triage_review_requests_materialize_once_and_follow_reassignment() -> Re
         .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
         .await?;
     let billing_state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
-    let item = &billing_state.items[&first.issue.id];
+    let item = &billing_state.items()[&first.issue.id];
     assert!(item.reasons.contains_key(&key));
     assert!(item.unread);
     assert!(item.revision > revision);
@@ -1248,15 +1248,15 @@ async fn shared_snooze_and_personal_inbox_stay_separate_through_accept_and_revoc
         .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
         .await?;
     let state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
-    assert!(!state.items[&issue_id].reasons.contains_key(&key));
-    assert_eq!(state.items[&issue_id].snooze_until_ms, Some(u64::MAX));
+    assert!(!state.items()[&issue_id].reasons.contains_key(&key));
+    assert_eq!(state.items()[&issue_id].snooze_until_ms, Some(u64::MAX));
 
     tokio::time::sleep(Duration::from_millis(until.saturating_sub(now_ms()) + 150)).await;
     store
         .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
         .await?;
     let state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
-    let item = &state.items[&issue_id];
+    let item = &state.items()[&issue_id];
     assert!(item.reasons.contains_key(&key));
     assert_eq!(item.snooze_until_ms, Some(u64::MAX));
     assert_eq!(
@@ -1297,7 +1297,7 @@ async fn shared_snooze_and_personal_inbox_stay_separate_through_accept_and_revoc
         .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
         .await?;
     let state = store.inbox_state(BOARD, &inbox_owner(&billing)).await?;
-    assert!(!state.items[&issue_id].reasons.contains_key(&key));
+    assert!(!state.items()[&issue_id].reasons.contains_key(&key));
     assert_eq!(
         store
             .read_inbox(BOARD, &billing, InboxReadOptions::default(), now_ms())
@@ -1397,8 +1397,8 @@ async fn triage_queue_events_do_not_block_later_feed_activity() -> Result<()> {
         .await?;
 
     let state = store.sync_inbox(BOARD, &billing).await?;
-    assert!(state.cursor.is_some());
-    let item = &state.items[&issue_id];
+    assert!(state.cursor().is_some());
+    let item = &state.items()[&issue_id];
     assert!(item.reasons.contains_key("mention"));
     assert!(!item.reasons.keys().any(|key| key.starts_with("review:triage:")));
     let view = store
@@ -1450,7 +1450,7 @@ async fn triage_review_request_reminder_and_dismiss_leave_triage_untouched() -> 
     tokio::time::sleep(Duration::from_millis(5)).await;
 
     let state = store.sync_inbox(BOARD, &billing).await?;
-    let item = &state.items[&issue_id];
+    let item = &state.items()[&issue_id];
     assert!(item.reasons.contains_key(&key));
     assert!(item.reasons.contains_key("reminder:triage-reminder"));
     let current = store.triage_for_issue(BOARD, &billing, &issue_id).await?.unwrap();

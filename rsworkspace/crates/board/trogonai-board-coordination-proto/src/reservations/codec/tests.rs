@@ -1,6 +1,6 @@
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
+    SnapshotType,
 };
 
 use super::*;
@@ -30,7 +30,6 @@ fn reserved_round_trips_with_its_public_kind() {
     let encoded = EventEncode::encode(&event).unwrap();
     let decoded = <v1::ReservationEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap();
 
     assert_eq!(decoded, event);
@@ -56,7 +55,6 @@ fn released_round_trips_with_its_public_kind() {
     let encoded = EventEncode::encode(&event).unwrap();
     let decoded = <v1::ReservationEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap();
 
     assert_eq!(decoded, event);
@@ -82,7 +80,6 @@ fn shared_round_trips_with_its_public_kind() {
     let encoded = EventEncode::encode(&event).unwrap();
     let decoded = <v1::ReservationEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap();
 
     assert_eq!(decoded, event);
@@ -106,7 +103,7 @@ fn event_codec_rejects_missing_case() {
 fn event_decode_skips_unknown_type() {
     assert!(matches!(
         <v1::ReservationEvent as EventDecode>::decode(EventData::new("trogonai.board.reservations.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

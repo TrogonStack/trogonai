@@ -17,7 +17,7 @@ use board_domain::{
         ScheduleCancellation, ScheduleCancellationReason, ScheduleCommand, ScheduleError, ScheduleEvent, ScheduleSpec,
         ScheduleState, ScheduleStatus, ScheduleTarget, ScheduleView, VercelSchedule,
     },
-    thread::ThreadAction,
+    thread::{ThreadAction, ThreadWrite},
     watcher::Owner,
 };
 use futures_util::StreamExt;
@@ -25,7 +25,8 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead,
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, Headers, ReadFrom, ReadStreamRequest,
+    StoreError, StreamRead,
 };
 use trogon_nats::jetstream::ReadConsumer;
 use trogon_scheduler::SchedulerError;
@@ -113,8 +114,12 @@ impl Schedules {
         let command = RemoveSchedule::new(timer_id(board, id, due));
         match Box::pin(CommandExecution::new(&self.timers.event_store, &command).execute()).await {
             Ok(_)
-            | Err(trogon_decider_runtime::CommandError::Decide(
-                RemoveScheduleError::ScheduleNotFound { .. } | RemoveScheduleError::ScheduleDeleted { .. },
+            | Err(CommandError::Decision(
+                DecisionError::Rejected(RemoveScheduleError::ScheduleNotFound { .. })
+                | DecisionError::Terminal {
+                    reason: trogon_scheduler::ScheduleTerminalReason::Removed,
+                    ..
+                },
             )) => Ok(()),
             Err(error) => Err(error.into()),
         }
@@ -157,19 +162,23 @@ impl Schedules {
         store
             .state::<ScheduleState, ScheduleEvent>(board, Family::Schedule, id)
             .await?
-            .0
+            .into_view()
             .ok_or(ScheduleError::Missing.into())
     }
 
     async fn append(&self, board: &str, id: &str, actor: &str, event: ScheduleEvent) -> Result<ScheduleView> {
         let adapter = self.store.aggregate(board, Family::Schedule)?;
-        let cmd = ScheduleCommand { id: id.into(), event };
+        let terminal = match event {
+            ScheduleEvent::Created { .. } => ScheduleError::Exists,
+            _ => ScheduleError::Inactive,
+        };
+        let cmd = ScheduleCommand::new(id.into(), event)?;
         let execution = CommandExecution::new(&adapter, &cmd).with_headers(Headers::from_entries([("actor", actor)])?);
-        Box::pin(execution.execute())
-            .await?
-            .state
-            .0
-            .context("missing schedule after write")
+        match Box::pin(execution.execute()).await {
+            Ok(written) => written.state.into_view().context("missing schedule after write"),
+            Err(CommandError::Decision(DecisionError::Terminal { .. })) => Err(terminal.into()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Sets the alarm for the occurrence a schedule waits for.
@@ -204,10 +213,14 @@ impl Schedules {
         match Box::pin(CommandExecution::new(&self.timers.event_store, &create).execute()).await {
             Ok(_)
             | Err(
-                CommandError::Decide(
-                    CreateScheduleDecideError::AlreadyExists { .. } | CreateScheduleDecideError::ScheduleDeleted { .. },
+                CommandError::Decision(
+                    DecisionError::Rejected(CreateScheduleDecideError::AlreadyExists { .. })
+                    | DecisionError::Terminal {
+                        reason: trogon_scheduler::ScheduleTerminalReason::Removed,
+                        ..
+                    },
                 )
-                | CommandError::Append(SchedulerError::OptimisticConcurrencyConflict { .. }),
+                | CommandError::Store(StoreError::Append(SchedulerError::OptimisticConcurrencyConflict { .. })),
             ) => Ok(()),
             Err(error) => Err(error.into()),
         }
@@ -331,7 +344,7 @@ impl Schedules {
                     ScheduleTarget::Post { .. } => board_domain::thread::ThreadState::default(),
                     ScheduleTarget::Reply { .. } => self.store.thread_state(board, &thread).await?,
                 };
-                state.decide(&board_domain::thread::ThreadCommand {
+                let command = board_domain::thread::ThreadCommand {
                     actor_profile: None,
                     actor_is_workload: false,
                     can_write_locked: rights.contains(&Permission::Manage),
@@ -339,7 +352,8 @@ impl Schedules {
                     actor: caller.actor(),
                     idempotency_key: None,
                     action,
-                })?;
+                };
+                state.decide(&ThreadWrite::new(&command, self.store.live_run_details)?)?;
                 self.append(
                     board,
                     id,
@@ -931,7 +945,7 @@ impl Schedules {
         let board = occurrence.board.as_str();
         let id = occurrence.id.as_str();
         let adapter = self.store.aggregate(board, Family::Schedule)?;
-        let cmd = ScheduleCommand { id: id.into(), event };
+        let cmd = ScheduleCommand::new(id.into(), event)?;
         let result = Box::pin(
             CommandExecution::new(&adapter, &cmd)
                 .with_headers(Headers::from_entries([("actor", actor)])?)
@@ -940,8 +954,13 @@ impl Schedules {
         )
         .await;
         match result {
-            Ok(written) => Ok(Applied::Taken(written.state.0.context("missing schedule after write")?)),
-            Err(CommandError::Decide(ScheduleError::Inactive)) => {
+            Ok(written) => Ok(Applied::Taken(
+                written.state.into_view().context("missing schedule after write")?,
+            )),
+            Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
+                Ok(Applied::Refused(state.into_view().ok_or(ScheduleError::Missing)?))
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(ScheduleError::Inactive))) => {
                 Ok(Applied::Refused(Self::load(&self.store, board, id).await?))
             }
             Err(error) => Err(error.into()),

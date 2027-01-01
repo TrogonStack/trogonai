@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 
 use buffa::{EnumValue, MessageField, MessageName};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, StateSnapshot};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType, StateSnapshot};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -568,15 +568,15 @@ pub(super) fn from_proto_event(value: &v1::ScheduleEvent) -> Result<ScheduleEven
 pub(super) fn to_proto_state(value: &ScheduleState) -> state_v1::ScheduleStateSnapshot {
     state_v1::ScheduleStateSnapshot {
         view: value
-            .0
-            .as_ref()
+            .view()
             .map(|view| MessageField::some(view_to_proto(view)))
             .unwrap_or_default(),
     }
 }
 
 pub(super) fn from_proto_state(value: &state_v1::ScheduleStateSnapshot) -> Result<ScheduleState, ScheduleProtoError> {
-    Ok(ScheduleState(value.view.as_option().map(view_from_proto).transpose()?))
+    ScheduleState::try_from(value.view.as_option().map(view_from_proto).transpose()?)
+        .map_err(|_| ScheduleProtoError::Invalid("schedule timing"))
 }
 
 impl EventEncode for ScheduleEvent {
@@ -590,11 +590,9 @@ impl EventEncode for ScheduleEvent {
 impl EventDecode for ScheduleEvent {
     type Error = ScheduleEventDecodeError;
 
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        match <v1::ScheduleEvent as EventDecode>::decode(data)? {
-            EventDecodeOutcome::Skipped => Ok(EventDecodeOutcome::Skipped),
-            EventDecodeOutcome::Decoded(event) => Ok(EventDecodeOutcome::Decoded(from_proto_event(&event)?)),
-        }
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        let event = <v1::ScheduleEvent as EventDecode>::decode(data)?;
+        event.as_ref().map(from_proto_event).transpose().map_err(Into::into)
     }
 }
 

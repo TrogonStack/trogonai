@@ -22,9 +22,9 @@ use trogon_decider_nats_server::{
     CommandEndpoint, CommandEndpointError, CommandRequest, FaultClass, SubjectPrefix, TenantPosition, status,
 };
 use trogon_decider_runtime::{
-    AppendFailure, AuthorizationDeniedError, CommandAuthorizer, CommandError, CommandExecution, CommandId,
-    CommandPrincipal, ConflictRetryLimit, Decider, EventEncode, EventId, EventType, Headers, NoSnapshot, Snapshots,
-    StreamAppend, StreamPosition, TokioSnapshotTaskScheduler,
+    AdmissionError, AppendFailure, AuthorizationDeniedError, CommandAuthorizer, CommandError, CommandExecution,
+    CommandId, CommandPrincipal, ConflictRetryLimit, Decider, DecisionError, EventEncode, EventId, EventType, Headers,
+    SnapshotCadence, Snapshots, StoreError, StreamAppend, StreamPosition, TokioSnapshotTaskScheduler,
 };
 use trogonai_base_proto::google::rpc::Status;
 use trogonai_base_proto::trogonai::decider::v1::{DecideResponse, DecidedEvent};
@@ -34,7 +34,7 @@ use uuid::Uuid;
 use crate::commands::domain::{
     Instant, Occurrence, RunError, RunId, TaskDefinition, TaskId, TaskKey, TaskStreamId, ThreadId,
 };
-use crate::commands::state::TaskStateView;
+use crate::commands::state::{TaskStateView, TaskTerminalReason};
 use crate::commands::{
     BindTaskThread, CreateTask, DisableTask, EnableTask, FinishTaskRun, RemoveTask, RunSource, SkipTaskOccurrence,
     StartTaskRun, TaskRefusalError, UpdateTask,
@@ -387,7 +387,7 @@ impl Handler {
             .insert(FINGERPRINT_HEADER.parse().map_err(internal)?, &digest)
             .map_err(internal)?;
         let mut execution = CommandExecution::new(&self.store, command)
-            .with_snapshot(Snapshots::new(&self.tasks, NoSnapshot))
+            .with_snapshot(Snapshots::new(&self.tasks, SnapshotCadence::Never))
             .with_task_runtime(TokioSnapshotTaskScheduler)
             .with_principal(principal)
             .with_authorizer(OwnerOnly)
@@ -407,21 +407,30 @@ impl Handler {
                     return Ok(previous);
                 }
                 return Err(match error {
-                    CommandError::Decide(refusal) => refused(refusal),
-                    CommandError::Unauthorized(error) => status::denied(&error),
-                    CommandError::Overloaded(error) => status::shed(error),
-                    CommandError::PreconditionConflict(error) => {
+                    CommandError::Decision(DecisionError::Rejected(refusal)) => refused(refusal),
+                    CommandError::Decision(DecisionError::Terminal {
+                        reason: TaskTerminalReason::Removed,
+                        ..
+                    }) => status::rejected(
+                        ERROR_DOMAIN,
+                        "TASK_REMOVED",
+                        "task was removed and its id cannot be reused".to_owned(),
+                        &[],
+                    ),
+                    CommandError::Admission(AdmissionError::Unauthorized(error)) => status::denied(&error),
+                    CommandError::Admission(AdmissionError::Overloaded(error)) => status::shed(error),
+                    CommandError::Admission(AdmissionError::PreconditionConflict(error)) => {
                         status::faulted(FaultClass::UnsatisfiablePrecondition, &error)
                     }
-                    CommandError::Append(error)
+                    CommandError::Store(StoreError::Append(error))
                         if <EventStore as StreamAppend<TaskStreamId>>::classify_append_failure(&self.store, &error)
                             == AppendFailure::WriteConflict =>
                     {
                         status::faulted(FaultClass::Conflict, &error)
                     }
-                    CommandError::Append(error) => unavailable(error),
-                    CommandError::ReadStream(error) => unavailable(error),
-                    CommandError::ReadSnapshot(error) => unavailable(error),
+                    CommandError::Store(StoreError::Append(error)) => unavailable(error),
+                    CommandError::Store(StoreError::ReadStream(error)) => unavailable(error),
+                    CommandError::Store(StoreError::ReadSnapshot(error)) => unavailable(error),
                     error => internal(error),
                 });
             }

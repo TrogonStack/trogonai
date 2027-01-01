@@ -46,7 +46,7 @@ zeroize = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 testcontainers-modules = { workspace = true }
 tempfile = { workspace = true }

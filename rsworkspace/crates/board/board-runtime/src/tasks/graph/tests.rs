@@ -12,10 +12,7 @@ async fn obsolete_proposals_abandon_and_unchanged_rejections_first_fence_the_thr
     let board = "brd_01jd0000000000000000000000";
     let id = "thr_01jd0000000000000000000001";
     store
-        .board(&BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::Create { name: "graph".into() },
-        })
+        .board(&BoardCommand::new(board, &BoardAction::Create { name: "graph".into() }).unwrap())
         .await
         .unwrap();
     let create = ThreadCommand {

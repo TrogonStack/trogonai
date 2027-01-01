@@ -22,7 +22,7 @@ use board_runtime::{
 };
 use futures_util::StreamExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome};
+use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
@@ -271,7 +271,7 @@ async fn last_dead_letter(server: &common::Server) -> v1::DeliveryDeadLettered {
     let record = dlq.get_last_raw_message_by_subject(DLQ_SUBJECT).await.unwrap();
     let event_type = record.headers.get(TROGON_EVENT_TYPE).unwrap().as_str().to_owned();
     match v1::DeadLetterEvent::decode(EventData::new(&event_type, &record.payload)).unwrap() {
-        EventDecodeOutcome::Decoded(v1::DeadLetterEvent {
+        Some(v1::DeadLetterEvent {
             event: Some(DeadLetterEventCase::DeliveryDeadLettered(event)),
             ..
         }) => *event,

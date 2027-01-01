@@ -156,7 +156,7 @@ impl CommandHistory<'_> {
         }
     }
 
-    pub(in crate::command_host) async fn check_rejection(&self, message: &str) -> Result<(), HistoryError> {
+    pub(in crate::command_host) async fn check_rejection(&self, code: &str, message: &str) -> Result<(), HistoryError> {
         let Some(route) = self.route else { return Ok(()) };
         let guest = Guest {
             history: self,
@@ -168,7 +168,7 @@ impl CommandHistory<'_> {
             .execute()
             .await
         {
-            Err(WasmCommandError::Rejected(error)) if error.code == "rejected" && error.message == message => {
+            Err(WasmCommandError::Rejected(error)) if error.code == code && error.message == message => {
                 route.check().await
             }
             _ => Err(HistoryError::Mismatch),

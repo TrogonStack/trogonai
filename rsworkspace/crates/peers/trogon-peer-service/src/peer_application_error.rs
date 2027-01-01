@@ -3,6 +3,8 @@ use trogon_decider_runtime::{AuthorizationDeniedError, PrincipalIdError};
 use trogon_peer::{DetachError, HeartbeatError, MessageError, PeerObservationError, PeerValueError};
 #[derive(Debug, thiserror::Error)]
 pub enum PeerApplicationError<ReadError, AppendError> {
+    #[error(transparent)]
+    Time(#[from] trogon_peer::PeerTimeError),
     #[error("peer context rendering failed: {0}")]
     Context(#[from] trogon_peer_context::PeerContextError),
     #[error("invalid or missing peer request field")]

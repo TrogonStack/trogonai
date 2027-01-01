@@ -3,8 +3,6 @@
 pub enum TaskRefusalError {
     #[error("task already exists")]
     AlreadyExists,
-    #[error("task was removed and its id cannot be reused")]
-    Removed,
     #[error("task not found")]
     NotFound,
     #[error("task is already enabled")]
@@ -34,7 +32,6 @@ impl TaskRefusalError {
     pub const fn reason_code(self) -> &'static str {
         match self {
             Self::AlreadyExists => "TASK_ALREADY_EXISTS",
-            Self::Removed => "TASK_REMOVED",
             Self::NotFound => "TASK_NOT_FOUND",
             Self::AlreadyEnabled => "TASK_ALREADY_ENABLED",
             Self::AlreadyDisabled => "TASK_ALREADY_DISABLED",

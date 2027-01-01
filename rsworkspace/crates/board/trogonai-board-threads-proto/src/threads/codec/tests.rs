@@ -1,7 +1,7 @@
 use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot};
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType, StreamPosition,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
+    SnapshotType, StreamPosition,
 };
 
 use super::*;
@@ -73,7 +73,6 @@ fn assert_case(change: ThreadChangeCase, public_kind: &str) {
     let encoded = EventEncode::encode(&event).unwrap();
     let decoded = <v1::ThreadEvent as EventDecode>::decode(EventData::new(event_type, &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap();
     assert_eq!(decoded, event);
     assert_eq!(decoded.kind(), public_kind);
@@ -294,7 +293,7 @@ fn event_codec_rejects_missing_change() {
 fn event_decode_skips_unknown_type() {
     assert!(matches!(
         <v1::ThreadEvent as EventDecode>::decode(EventData::new("trogonai.board.threads.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

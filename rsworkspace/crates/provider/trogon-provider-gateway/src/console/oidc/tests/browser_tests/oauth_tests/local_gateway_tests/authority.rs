@@ -2,7 +2,7 @@
 //! permission, app registration and account claim for every request.
 use std::sync::Arc;
 use trogon_connector_control::{
-    connection_permissions::{ConnectionPermissionRead, ConnectionPermissionReader, ConnectionPermissionState},
+    connection_permissions::{ConnectionPermissionRead, ConnectionPermissionReader},
     runtime::ConnectorRuntime,
 };
 use trogon_connector_relay::{
@@ -71,9 +71,9 @@ impl ConnectionPermitSource for Permit {
         };
         Ok(ConnectionPermissionRead {
             subject: reference.subject.as_option().unwrap().clone(),
-            state: ConnectionPermissionState(permission::State {
+            state: permission::State {
                 state: Some(permission::state::State::Initialized(Box::new(initialized))),
-            }),
+            },
             stream_revision: 1,
         })
     }

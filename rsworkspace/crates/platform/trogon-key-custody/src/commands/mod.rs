@@ -25,9 +25,11 @@ use buffa::MessageField;
 use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("command is invalid: {0}")]
+pub struct KeyCustodyInputError(pub &'static str);
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum KeyCustodyDecideError {
-    #[error("command is invalid: {0}")]
-    Invalid(&'static str),
     #[error("registration identity has already been registered")]
     AlreadyExists,
     #[error("registration has not been registered")]
@@ -36,8 +38,6 @@ pub enum KeyCustodyDecideError {
     NotPending,
     #[error("operation requires an active registration")]
     NotActive,
-    #[error("registration has been permanently retired")]
-    Retired,
     #[error("registration is already paused")]
     AlreadyPaused,
     #[error("resume requires a paused registration")]
@@ -50,43 +50,56 @@ pub enum KeyCustodyDecideError {
     PlatformOwnedBindingUnsupported,
 }
 
-pub(crate) fn required_backend_id(
+fn required_backend_id(
     field: &MessageField<pb::KeyBackendId, buffa::Inline<pb::KeyBackendId>>,
-) -> Result<String, KeyCustodyDecideError> {
-    let id = field
+) -> Result<&str, KeyCustodyInputError> {
+    field
         .as_option()
-        .ok_or(KeyCustodyDecideError::Invalid("key_backend_id"))?;
-    if id.value.is_empty() {
-        return Err(KeyCustodyDecideError::Invalid("key_backend_id"));
-    }
-    Ok(id.value.clone())
+        .map(|id| id.value.as_str())
+        .ok_or(KeyCustodyInputError("key_backend_id"))
 }
 
-pub(crate) fn required_validation(
-    validation: &pb::KeyBackendValidation,
-    current_revision: u64,
-) -> Result<(), KeyCustodyDecideError> {
-    let receipt = validation
-        .receipt
-        .as_option()
-        .ok_or(KeyCustodyDecideError::Invalid("validation.receipt"))?;
-    if receipt.validation_id.is_empty() {
-        return Err(KeyCustodyDecideError::Invalid("validation.receipt"));
+#[derive(Clone, Debug)]
+enum BackendValidation {
+    Connected(pb::KeyBackendValidation),
+    Failed(pb::KeyBackendValidation),
+}
+
+impl TryFrom<pb::KeyBackendValidation> for BackendValidation {
+    type Error = KeyCustodyInputError;
+
+    fn try_from(validation: pb::KeyBackendValidation) -> Result<Self, Self::Error> {
+        if validation
+            .receipt
+            .as_option()
+            .is_none_or(|receipt| receipt.validation_id.is_empty())
+        {
+            return Err(KeyCustodyInputError("validation.receipt"));
+        }
+        if !validation.revision.is_set() {
+            return Err(KeyCustodyInputError("validation.revision"));
+        }
+        match validation
+            .observation
+            .as_option()
+            .and_then(|observation| observation.status.as_ref())
+        {
+            Some(pb::key_backend_health::Status::Connected(_)) => Ok(Self::Connected(validation)),
+            Some(pb::key_backend_health::Status::Failed(_)) => Ok(Self::Failed(validation)),
+            _ => Err(KeyCustodyInputError("validation.observation")),
+        }
     }
-    let revision = validation
-        .revision
-        .as_option()
-        .ok_or(KeyCustodyDecideError::Invalid("validation.revision"))?;
-    if revision.value != current_revision {
-        return Err(KeyCustodyDecideError::RevisionMismatch {
-            validation: revision.value,
-            current: current_revision,
-        });
+}
+
+impl BackendValidation {
+    fn require_revision(&self, current: u64) -> Result<(), KeyCustodyDecideError> {
+        let (Self::Connected(record) | Self::Failed(record)) = self;
+        let validation = record.revision.value;
+        if validation != current {
+            return Err(KeyCustodyDecideError::RevisionMismatch { validation, current });
+        }
+        Ok(())
     }
-    if validation.observation.as_option().is_none() {
-        return Err(KeyCustodyDecideError::Invalid("validation.observation"));
-    }
-    Ok(())
 }
 
 pub(crate) fn backend_id_message(value: String) -> MessageField<pb::KeyBackendId, buffa::Inline<pb::KeyBackendId>> {

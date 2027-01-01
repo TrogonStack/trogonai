@@ -93,7 +93,7 @@ impl Lookups {
                 .headers
                 .get(TROGON_EVENT_TYPE)
                 .context("channel event type missing")?;
-            let Some(event) = BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?.into_decoded() else {
+            let Some(event) = BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))? else {
                 anyhow::bail!("channel index points to the wrong event")
             };
             let Some(BoardEventCase::ChannelCreated(event)) = event.event else {

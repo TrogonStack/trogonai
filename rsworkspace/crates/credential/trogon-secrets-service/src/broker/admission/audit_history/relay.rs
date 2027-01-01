@@ -38,7 +38,7 @@ where
         if state.key() != Some(&key) {
             return Err(AdmissionError::Denied("audit correlation"));
         }
-        if state.terminal().is_some() {
+        if state.completion().is_some() {
             return Err(AdmissionError::Denied("invocation not active"));
         }
         let acceptance = state.acceptance().ok_or(AdmissionError::Denied("audit correlation"))?;

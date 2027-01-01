@@ -11,7 +11,7 @@ use media::MediaChange;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 
 pub use trogonai_board_proto::artifacts::state_v1;
 pub use trogonai_board_proto::artifacts::v1;
@@ -27,9 +27,9 @@ pub struct ArtifactPatch {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArtifactReceipt {
-    pub key: String,
-    pub fingerprint: [u8; 32],
+struct ArtifactReceipt {
+    key: String,
+    fingerprint: [u8; 32],
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -86,7 +86,7 @@ pub enum ArtifactRequest {
 
 #[repr(transparent)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "state_v1::ArtifactsStateSnapshot")]
 pub struct Artifacts(state_v1::ArtifactsStateSnapshot);
 
 impl Artifacts {
@@ -196,22 +196,16 @@ impl Artifacts {
     }
 
     pub fn get(&self, number: u64) -> Result<&Artifact, ArtifactError> {
-        let artifact = self
-            .0
+        self.0
             .active
             .iter()
             .find(|artifact| artifact.number == number)
-            .ok_or(ArtifactError::Missing)?;
-        validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
-        Ok(artifact)
+            .ok_or(ArtifactError::Missing)
     }
 
-    pub fn list(mut self) -> Result<Vec<Artifact>, ArtifactError> {
-        for artifact in &self.0.active {
-            validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
-        }
+    pub fn list(mut self) -> Vec<Artifact> {
         self.0.active.sort_by_key(|artifact| artifact.number);
-        Ok(self.0.active)
+        self.0.active
     }
 }
 
@@ -223,9 +217,14 @@ impl Deref for Artifacts {
     }
 }
 
-impl From<state_v1::ArtifactsStateSnapshot> for Artifacts {
-    fn from(value: state_v1::ArtifactsStateSnapshot) -> Self {
-        Self(value)
+impl TryFrom<state_v1::ArtifactsStateSnapshot> for Artifacts {
+    type Error = ArtifactError;
+
+    fn try_from(value: state_v1::ArtifactsStateSnapshot) -> Result<Self, Self::Error> {
+        for artifact in &value.active {
+            validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
+        }
+        Ok(Self(value))
     }
 }
 
@@ -259,18 +258,78 @@ impl trogon_decider_runtime::SnapshotType for Artifacts {
     }
 }
 
+fn stream_id(issue_id: &str) -> String {
+    format!("artifacts-{issue_id}")
+}
+
 #[derive(Clone)]
 pub struct ArtifactCommand {
-    pub stream_id: String,
-    pub issue_id: String,
-    pub new_id: String,
-    pub request: ArtifactRequest,
-    pub actor: String,
-    pub now_ms: u64,
-    pub receipt: Option<ArtifactReceipt>,
+    stream_id: String,
+    issue_id: String,
+    new_id: String,
+    request: ArtifactRequest,
+    actor: String,
+    now_ms: u64,
+    receipt: Option<ArtifactReceipt>,
 }
 
 impl ArtifactCommand {
+    pub fn new(
+        issue_id: String,
+        new_id: String,
+        request: ArtifactRequest,
+        actor: String,
+        now_ms: u64,
+        key: Option<&str>,
+    ) -> Result<Self, ArtifactError> {
+        let (edit, with_media) = match &request {
+            ArtifactRequest::WithMedia { request, .. } => (request.as_ref(), true),
+            other => (other, false),
+        };
+        match edit {
+            ArtifactRequest::WithMedia { .. } => return Err(ArtifactError::Invalid("nested artifact request")),
+            ArtifactRequest::Create(content) => {
+                validate_artifact_ids(&new_id, &issue_id)?;
+                if !with_media {
+                    validate_content(content)?;
+                }
+            }
+            ArtifactRequest::Update { patch, .. } if !with_media && patch.name.is_none() && patch.body.is_none() => {
+                return Err(ArtifactError::Invalid("empty patch"));
+            }
+            ArtifactRequest::Move { .. } | ArtifactRequest::Delete { .. } if with_media => {
+                return Err(ArtifactError::Invalid("media requires an artifact edit"));
+            }
+            _ => {}
+        }
+        let receipt = match key {
+            Some(key) => {
+                if key.trim().is_empty() || key.len() > 256 {
+                    return Err(ArtifactError::Invalid("idempotency key"));
+                }
+                Some(ArtifactReceipt {
+                    key: key.into(),
+                    fingerprint: digest::request_fingerprint(&request)
+                        .map_err(|_| ArtifactError::Invalid("request fingerprint"))?,
+                })
+            }
+            None => None,
+        };
+        Ok(Self {
+            stream_id: stream_id(&issue_id),
+            issue_id,
+            new_id,
+            request,
+            actor,
+            now_ms,
+            receipt,
+        })
+    }
+
+    pub fn actor(&self) -> &str {
+        &self.actor
+    }
+
     fn outcome(outcome: ArtifactOutcomeCase) -> ArtifactOutcome {
         ArtifactOutcome { outcome: Some(outcome) }
     }
@@ -318,7 +377,6 @@ fn create_artifact(
     now_ms: u64,
     content: &NewArtifact,
 ) -> Result<Artifact, ArtifactError> {
-    validate_artifact_ids(new_id, issue_id)?;
     let number = last_number
         .checked_add(1)
         .ok_or(ArtifactError::Invalid("number overflow"))?;
@@ -347,11 +405,12 @@ impl Decider for ArtifactCommand {
         &self.stream_id
     }
 
-    fn decide(state: &Artifacts, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
+    fn decide(state: Active<Artifacts>, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
+        let state = state.into_state();
         if let Some(receipt) = &cmd.receipt
             && let Some(previous) = state.applied(&cmd.actor, &receipt.key)
         {
-            if previous.fingerprint != receipt.fingerprint.to_vec() {
+            if previous.fingerprint.as_slice() != receipt.fingerprint {
                 return Err(ArtifactError::KeyConflict);
             }
             return Err(ArtifactError::Applied {
@@ -403,9 +462,6 @@ impl Decider for ArtifactCommand {
                     .checked_add(1)
                     .ok_or(ArtifactError::Invalid("revision overflow"))?;
                 if let ArtifactRequest::Update { patch, .. } = request {
-                    if patch.name.is_none() && patch.body.is_none() && media.is_none() {
-                        return Err(ArtifactError::Invalid("empty patch"));
-                    }
                     let mut next = current.clone();
                     let content = next.content.get_or_insert_default();
                     if let Some(name) = &patch.name {
@@ -439,9 +495,9 @@ impl Decider for ArtifactCommand {
                     );
                 uploads = change.apply(artifact, append_links)?;
             }
-            validate_content(&artifact.content)?;
-        } else if media.is_some() {
-            return Err(ArtifactError::Invalid("media requires an artifact edit"));
+            if media.is_some() || matches!(request, ArtifactRequest::Update { .. }) {
+                validate_content(&artifact.content)?;
+            }
         }
         Ok(Decision::event(cmd.event(uploads, outcome)))
     }
@@ -450,62 +506,71 @@ impl Decider for ArtifactCommand {
 impl Evolve<ArtifactEvent> for Artifacts {
     type Error = ArtifactError;
 
-    fn evolve(mut self, event: &ArtifactEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &ArtifactEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         let outcome = event.outcome.as_option().ok_or(ArtifactError::Invalid("outcome"))?;
         let case = outcome.outcome.as_ref().ok_or(ArtifactError::Invalid("outcome"))?;
         match case {
             ArtifactOutcomeCase::TransferFenced(fence) => {
-                if self.transfer_fence.is_some() || self.released_transfers.contains(&fence.transfer_id) {
+                if state.transfer_fence.is_some() || state.released_transfers.contains(&fence.transfer_id) {
                     return Err(ArtifactError::TransferFenceConflict);
                 }
-                self.0.transfer_fence = Some(fence.transfer_id.clone());
-                return Ok(self);
+                state.0.transfer_fence = Some(fence.transfer_id.clone());
+                return Ok(state);
             }
             ArtifactOutcomeCase::TransferReleased(release) => {
-                if self
+                if state
                     .transfer_fence
                     .as_ref()
                     .is_some_and(|id| id != &release.transfer_id)
-                    || self.released_transfers.contains(&release.transfer_id)
+                    || state.released_transfers.contains(&release.transfer_id)
                 {
                     return Err(ArtifactError::TransferFenceConflict);
                 }
-                self.0.transfer_fence = None;
-                self.0.released_transfers.push(release.transfer_id.clone());
-                return Ok(self);
+                state.0.transfer_fence = None;
+                state.0.released_transfers.push(release.transfer_id.clone());
+                return Ok(state);
             }
-            _ => self.require_writable()?,
+            _ => state.require_writable()?,
         }
         let (number, revision) = outcome.version().map_err(|_| ArtifactError::Invalid("outcome"))?;
         match case {
             ArtifactOutcomeCase::Saved(artifact) => {
                 validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
-                self.0.last_number = self.0.last_number.max(number);
+                state.0.last_number = state.0.last_number.max(number);
                 if artifact.revision == 1
-                    && let Some(order) = self.order_numbers_mut()
+                    && let Some(order) = state.order_numbers_mut()
                 {
                     order.push(number);
                 }
-                self.upsert_active((**artifact).clone());
+                state.upsert_active((**artifact).clone());
             }
             ArtifactOutcomeCase::Deleted(_) => {
-                self.0.active.retain(|artifact| artifact.number != number);
-                if let Some(order) = self.order_numbers_mut() {
+                state.0.active.retain(|artifact| artifact.number != number);
+                if let Some(order) = state.order_numbers_mut() {
                     order.retain(|n| *n != number);
                 }
             }
             ArtifactOutcomeCase::TransferFenced(_) | ArtifactOutcomeCase::TransferReleased(_) => unreachable!(),
             ArtifactOutcomeCase::Moved(moved) => {
-                self.set_order(self.moved_order(number, moved.before)?);
+                state.set_order(state.moved_order(number, moved.before)?);
             }
         }
         if let Some(receipt) = event.task_outputs.as_option() {
-            self.0.task_outputs.push(receipt.clone());
+            state.0.task_outputs.push(receipt.clone());
         }
         if let Some(receipt) = event.receipt.as_option() {
-            self.record_applied(event.actor.clone(), receipt, number, revision);
+            state.record_applied(event.actor.clone(), receipt, number, revision);
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for Artifacts {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 

@@ -2,11 +2,14 @@ use crate::access::Caller;
 use crate::issues::proto::transfer_lock_to_proto;
 use anyhow::{Context, Result};
 use board_domain::board::source_admission::{AdmissionError, AdmitSourceTransfer, Outcome};
-use board_domain::issue_book::TransferLock;
-use board_domain::transfer_process::{ProcessError, RecordTransferProgress};
+use board_domain::issue_book::{TransferId, TransferLock};
+use board_domain::transfer_process::{ProcessError, RecordTransferProgress, TransferProcess};
 use buffa::Message;
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider::Evolve;
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, ReadFrom, ReadStreamRequest, StreamRead,
+};
 use trogonai_board_issues_proto::v1::TransferProcessEvent;
 use trogonai_board_issues_proto::v1::{TransferEffectConfirmed, TransferSourceAdmission, TransferStep};
 use trogonai_board_proto::v1::SourceTransferAdmissionRecorded;
@@ -14,15 +17,28 @@ use trogonai_board_proto::v1::SourceTransferAdmissionRecorded;
 use crate::{Family, Store};
 
 impl Store {
+    pub(super) async fn transfer_process_state(&self, board: &str, id: &TransferId) -> Result<TransferProcess> {
+        let history = self
+            .aggregate(board, Family::IssueTransfer)?
+            .read_stream(ReadStreamRequest {
+                stream_id: id.as_str(),
+                from: ReadFrom::Beginning,
+            })
+            .await?;
+        let mut state = TransferProcess::default();
+        for record in history.events {
+            let event = record
+                .decode::<TransferProcessEvent>()?
+                .context("unexpected transfer process event")?;
+            state = state.evolve(&event)?;
+        }
+        Ok(state)
+    }
+
     pub(super) async fn start_transfer_process(&self, lock: &TransferLock) -> Result<()> {
         self.record_transfer_progress(
             &lock.identity.source.board,
-            &RecordTransferProgress {
-                id: lock.id.clone(),
-                event: TransferProcessEvent {
-                    event: Some(transfer_lock_to_proto(lock).into()),
-                },
-            },
+            &RecordTransferProgress::new(&lock.id, transfer_lock_to_proto(lock).into())?,
         )
         .await?;
         Ok(())
@@ -56,7 +72,7 @@ impl Store {
                     .context("source admission missing")?
                     .outcome
             }
-            Err(CommandError::Decide(AdmissionError::Recorded(outcome))) => outcome,
+            Err(CommandError::Decision(DecisionError::Rejected(AdmissionError::Recorded(outcome)))) => outcome,
             Err(error) => return Err(error.into()),
         };
         #[cfg(feature = "test-support")]
@@ -74,12 +90,7 @@ impl Store {
         };
         self.record_transfer_progress(
             board,
-            &RecordTransferProgress {
-                id: lock.id.clone(),
-                event: TransferProcessEvent {
-                    event: Some(TransferSourceAdmission { effect: effect.into() }.into()),
-                },
-            },
+            &RecordTransferProgress::new(&lock.id, TransferSourceAdmission { effect: effect.into() }.into())?,
         )
         .await?;
         Ok(outcome)
@@ -98,22 +109,22 @@ impl Store {
         };
         self.record_transfer_progress(
             board,
-            &RecordTransferProgress {
-                id: lock.id.clone(),
-                event: TransferProcessEvent {
-                    event: Some(
-                        trogonai_board_issues_proto::v1::__buffa::oneof::transfer_process_event::Event::ThreadFenced(
-                            Box::new(effect),
-                        ),
-                    ),
-                },
-            },
+            &RecordTransferProgress::new(
+                &lock.id,
+                trogonai_board_issues_proto::v1::__buffa::oneof::transfer_process_event::Event::ThreadFenced(Box::new(
+                    effect,
+                )),
+            )?,
         )
         .await?;
         Ok(())
     }
 
-    pub(crate) async fn record_transfer_progress(&self, board: &str, command: &RecordTransferProgress) -> Result<bool> {
+    pub(crate) async fn record_transfer_progress(
+        &self,
+        board: &str,
+        command: &RecordTransferProgress<'_>,
+    ) -> Result<bool> {
         let aggregate = self.aggregate(board, Family::IssueTransfer)?;
         match CommandExecution::new(&aggregate, command)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
@@ -121,7 +132,11 @@ impl Store {
             .await
         {
             Ok(_) => Ok(true),
-            Err(CommandError::Decide(ProcessError::AlreadyRecorded)) => Ok(false),
+            Err(CommandError::Decision(DecisionError::Rejected(ProcessError::AlreadyRecorded))) => Ok(false),
+            Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
+                state.verify_recorded(command)?;
+                Ok(false)
+            }
             Err(error) => Err(error.into()),
         }
     }

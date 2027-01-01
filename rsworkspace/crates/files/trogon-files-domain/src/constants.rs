@@ -1,9 +1,7 @@
 //! Crate-wide constants.
 
-use std::num::NonZeroU64;
 use std::time::Duration;
 
-use trogon_decider::SnapshotCadence;
 use uuid::Uuid;
 
 /// Namespace of every `FileImportId` (ADR#0108, section 2).
@@ -34,11 +32,6 @@ pub const FILES_ERROR_DOMAIN: &str = "trogonai.files.imports.v1alpha1";
 
 /// Prefix of every object name a Files worker writes (ADR#0108, section 7).
 pub const IMPORT_OBJECT_PREFIX: &str = "imports";
-
-const COMMAND_SNAPSHOT_EVERY: NonZeroU64 = NonZeroU64::new(32).unwrap();
-
-/// Cadence every `FileImport` command declares.
-pub const COMMAND_SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::EveryEvents(COMMAND_SNAPSHOT_EVERY);
 
 pub(crate) const FILE_NAME_MAX_LEN: usize = 1024;
 pub(crate) const MEDIA_TYPE_MAX_LEN: usize = 255;

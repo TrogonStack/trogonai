@@ -15,6 +15,7 @@ use std::time::UNIX_EPOCH;
 use tokio::{net::TcpListener, task::JoinSet};
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_key_management_openbao::no_redirect_client;
+use trogon_secrets_service::broker_credential_history::credential_history_stream_id;
 use trogon_secrets_service::provider_grants::ProviderRequestBody;
 use trogonai_credential_broker_proto::custody::v1alpha1::{CustodyOperationEvent, custody_operation_event};
 use trogonai_credential_broker_proto::v1alpha1::{

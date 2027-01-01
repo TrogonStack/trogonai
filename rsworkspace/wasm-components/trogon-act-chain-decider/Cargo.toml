@@ -19,7 +19,7 @@ trogon-decider-guest-sdk = { workspace = true }
 wit-bindgen = { workspace = true }
 
 [dev-dependencies]
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }
 
 [package.metadata.component]
 package = "trogon:decider"

@@ -14,7 +14,7 @@ impl SimFixture {
     pub fn schedules() -> Self {
         Self::load(
             "trogon_schedules_decider.wasm",
-            "../../../target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm",
+            "../../../target/components/decider/trogon_schedules_decider.wasm",
         )
     }
 
@@ -31,7 +31,7 @@ impl SimFixture {
         let path = fixture_path(relative);
         let bytes = fs::read(&path).unwrap_or_else(|error| {
             panic!(
-                "build {name} for wasm32-unknown-unknown first (expected {}): {error}",
+                "run `mise run artifacts:wasm-components` to build {name} (expected {}): {error}",
                 path.display()
             )
         });

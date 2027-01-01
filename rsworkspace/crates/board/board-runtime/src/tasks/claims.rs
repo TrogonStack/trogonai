@@ -4,13 +4,13 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
     task_claim::{ClaimError, OpenTaskClaim, TaskClaimCommand, TaskClaimState},
-    thread::{ThreadAction, ThreadCommand, ThreadError},
+    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadWrite},
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
-use trogon_decider_runtime::{CommandExecution, Headers};
+use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, Headers};
 use trogonai_board_coordination_proto::tasks::v1::{self, __buffa::oneof::task_claim_event::Event};
 
 use super::{ClaimNext, Claimant, TaskQueue, clock_ms};
@@ -112,9 +112,8 @@ impl TaskQueue<'_> {
                 .get(TROGON_EVENT_TYPE)
                 .context("claim event missing type")?
                 .as_str();
-            let event = v1::TaskClaimEvent::decode(EventData::new(kind, &raw.payload))?
-                .into_decoded()
-                .context("invalid claim event")?;
+            let event =
+                v1::TaskClaimEvent::decode(EventData::new(kind, &raw.payload))?.context("invalid claim event")?;
             state = state.evolve(&event)?;
             last_time_ms = Some(raw.time.unix_timestamp_nanos() / 1_000_000);
             next = raw.sequence.checked_add(1).context("exhausted claim sequence")?;
@@ -167,7 +166,7 @@ impl TaskQueue<'_> {
         for id in ids {
             let history = self.claim_history(board, &id).await?;
             let settled = match &history.state {
-                TaskClaimState::Won { .. } => history.last_time_ms.is_some_and(|at| at <= cutoff_ms),
+                TaskClaimState::Won(_) => history.last_time_ms.is_some_and(|at| at <= cutoff_ms),
                 _ => false,
             };
             if !settled {
@@ -213,14 +212,11 @@ impl TaskQueue<'_> {
     }
 
     pub(super) async fn open_claim(&self, board: &str, id: &str, req: &ClaimNext, mode: Opening) -> Result<bool> {
-        let command = OpenTaskClaim {
-            subject_id: id.into(),
-            request: opening(req),
-            candidate: match mode {
-                Opening::FirstPin(pin) => Some(pin),
-                Opening::Existing => None,
-            },
+        let candidate = match mode {
+            Opening::FirstPin(pin) => Some(pin),
+            Opening::Existing => None,
         };
+        let command = OpenTaskClaim::new(id.into(), opening(req), candidate)?;
         let adapter = self.store.aggregate(board, Family::TaskClaim)?;
         match CommandExecution::new(&adapter, &command)
             .with_headers(Headers::from_entries([("board", board)])?)
@@ -228,6 +224,13 @@ impl TaskQueue<'_> {
             .await
         {
             Ok(_) => Ok(true),
+            Err(CommandError::Decision(DecisionError::Terminal {
+                state: TaskClaimState::Won(winner),
+                ..
+            })) => {
+                ensure!(command.matches_request(&winner), ClaimError::KeyConflict);
+                Ok(true)
+            }
             Err(error) => {
                 let error = anyhow::Error::from(error);
                 if matches!(
@@ -255,6 +258,16 @@ impl TaskQueue<'_> {
             .execute()
             .await
         {
+            if let CommandError::Decision(DecisionError::Terminal {
+                state: TaskClaimState::Won(winner),
+                ..
+            }) = error
+            {
+                if let Event::Opened(candidate) = &command.transition {
+                    ensure!(winner.request == **candidate, ClaimError::KeyConflict);
+                }
+                return Ok(());
+            }
             let error = anyhow::Error::from(error);
             if !is_revision_conflict(&error)
                 && !matches!(
@@ -372,7 +385,8 @@ impl TaskQueue<'_> {
             }
             let target = if denied
                 || matches!(
-                    seen.state.decide(&command),
+                    seen.state
+                        .decide(&ThreadWrite::new(&command, self.store.live_run_details)?),
                     Err(ThreadError::Locked | ThreadError::WorkloadRequired | ThreadError::Task(_))
                 ) {
                 &close

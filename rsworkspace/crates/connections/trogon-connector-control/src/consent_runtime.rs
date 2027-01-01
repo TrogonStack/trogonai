@@ -11,6 +11,7 @@
 mod constants;
 use async_nats::jetstream::{self, kv, stream};
 use async_trait::async_trait;
+use trogon_decider::Decider as _;
 use trogon_decider_nats::{
     EnsureBucketError, EnsureStreamError, ProtectedHistoryError, SubjectScope, SubjectScopeError, ensure_bucket,
     ensure_stream, require_protected_history,
@@ -322,17 +323,12 @@ impl AttemptStore for ConsentRuntime {
     }
 
     async fn begin_attempt(&self, command_id: CommandId, command: BeginAuthorization) -> Result<u64, Self::Error> {
-        self.require_parent(command.0.resource_parent.as_option())?;
+        self.require_parent(Some(command.parent()))?;
         if let Some(routing) = &self.callback_routing {
-            let attempt_id = command
-                .0
-                .attempt_id
-                .as_option()
-                .ok_or(AttemptDirectoryError::InvalidAttempt)?;
             // Register before genesis so a lost append acknowledgement cannot strand the callback route.
             routing
                 .directory
-                .register(&routing.tenant_account_id, &attempt_id.value, &self.parent)
+                .register(&routing.tenant_account_id, command.stream_id(), &self.parent)
                 .await?;
         }
         Ok(self.attempts.begin_attempt(command_id, command).await?)
@@ -344,7 +340,7 @@ impl AttemptStore for ConsentRuntime {
         command: AttemptTransition,
         expected_revision: u64,
     ) -> Result<u64, Self::Error> {
-        self.require_parent(command.parent())?;
+        self.require_parent(Some(command.parent()))?;
         Ok(self
             .attempts
             .transition_attempt(command_id, command, expected_revision)
@@ -376,7 +372,11 @@ impl ConsentConnection for ConsentRuntime {
         self.require_parent(command.resource_parent.as_option())?;
         Ok(self
             .connections
-            .reserve_connection_with_command_id(&ReserveConnection(command), command_id)
+            .reserve_connection_with_command_id(
+                &ReserveConnection::try_from(command)
+                    .map_err(|error| ConsentRuntimeError::InvalidArgument(error.to_string()))?,
+                command_id,
+            )
             .await?)
     }
 
@@ -399,7 +399,12 @@ impl ConsentConnection for ConsentRuntime {
         self.require_parent(command.resource_parent.as_option())?;
         Ok(self
             .connections
-            .update_connection_with_command_id(&UpdateConnection::Abort(command), expected_revision, command_id)
+            .update_connection_with_command_id(
+                &UpdateConnection::try_from(command)
+                    .map_err(|error| ConsentRuntimeError::InvalidArgument(error.to_string()))?,
+                expected_revision,
+                command_id,
+            )
             .await?)
     }
 }

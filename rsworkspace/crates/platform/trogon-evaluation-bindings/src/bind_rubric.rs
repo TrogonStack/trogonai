@@ -1,8 +1,8 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use crate::binding::{checked_binding_id, judge_is_subject};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_evaluation_proto::bindings::v1alpha1::{self as v1, EvaluationBinding};
-use trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::__buffa::oneof::policy_subject::Subject;
 
-use crate::error::{CommandInvalidError, EvaluationBindingDecideError};
+use crate::error::{BindRubricInputError, CommandInvalidError, EvaluationBindingDecideError};
 use crate::facts::{JudgeScope, RubricVersionStanding};
 use crate::state::{BindingStatus, EvaluationBindingState};
 
@@ -12,10 +12,7 @@ use crate::state::{BindingStatus, EvaluationBindingState};
 /// read by the dispatcher, never by this decider.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BindRubric {
-    binding_id: String,
     binding: EvaluationBinding,
-    rubric_version: RubricVersionStanding,
-    judge_scope: JudgeScope,
 }
 
 impl BindRubric {
@@ -23,64 +20,23 @@ impl BindRubric {
         command: v1::BindRubric,
         rubric_version: RubricVersionStanding,
         judge_scope: JudgeScope,
-    ) -> Result<Self, CommandInvalidError> {
+    ) -> Result<Self, BindRubricInputError> {
         let binding = command
             .binding
             .into_option()
             .ok_or(CommandInvalidError { field: "binding" })?;
-        let binding_id = binding
-            .binding_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .filter(|value| !value.is_empty())
-            .ok_or(CommandInvalidError {
-                field: "binding.binding_id",
-            })?
-            .to_string();
-        let rubric_ref = binding.rubric_version_ref.as_option().ok_or(CommandInvalidError {
-            field: "binding.rubric_version_ref",
-        })?;
-        if rubric_ref.version.is_empty() || rubric_ref.rubric_id.as_option().is_none_or(|id| id.value.is_empty()) {
-            return Err(CommandInvalidError {
-                field: "binding.rubric_version_ref",
-            });
+        checked_binding_id(&binding)?;
+        if rubric_version != RubricVersionStanding::Available {
+            return Err(BindRubricInputError::RubricVersionNotFound);
         }
-        match binding.subject.as_option().and_then(|subject| subject.subject.as_ref()) {
-            Some(Subject::AgentId(id)) if !id.value.is_empty() => {}
-            Some(Subject::Node(id)) if !id.value.is_empty() => {}
-            _ => {
-                return Err(CommandInvalidError {
-                    field: "binding.subject",
-                });
-            }
+        if judge_is_subject(&binding) || judge_scope == JudgeScope::InsideSubject {
+            return Err(BindRubricInputError::JudgeMatchesSubject);
         }
-        if binding.judge.as_option().is_none_or(|judge| judge.value.is_empty()) {
-            return Err(CommandInvalidError { field: "binding.judge" });
-        }
-
-        Ok(Self {
-            binding_id,
-            binding,
-            rubric_version,
-            judge_scope,
-        })
+        Ok(Self { binding })
     }
 
     pub fn binding_id(&self) -> &str {
-        &self.binding_id
-    }
-
-    fn judge_is_subject(&self) -> bool {
-        let judge = self.binding.judge.as_option().map(|judge| judge.value.as_str());
-        let subject = self
-            .binding
-            .subject
-            .as_option()
-            .and_then(|subject| subject.subject.as_ref());
-        match (subject, judge) {
-            (Some(Subject::AgentId(subject)), Some(judge)) => subject.value == judge,
-            _ => false,
-        }
+        &self.binding.binding_id.value
     }
 }
 
@@ -93,21 +49,13 @@ impl Decider for BindRubric {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
     fn stream_id(&self) -> &Self::StreamId {
-        &self.binding_id
+        self.binding_id()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        // A bound or unbound stream both refuse: rebinding is a new binding id.
-        if state.status != BindingStatus::Missing {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        if !matches!(state.status(), BindingStatus::Missing) {
             return Err(EvaluationBindingDecideError::AlreadyExists);
         }
-        if command.rubric_version != RubricVersionStanding::Available {
-            return Err(EvaluationBindingDecideError::RubricVersionNotFound);
-        }
-        if command.judge_is_subject() || command.judge_scope == JudgeScope::InsideSubject {
-            return Err(EvaluationBindingDecideError::JudgeMatchesSubject);
-        }
-
         Ok(Decision::event(v1::EvaluationBindingEvent {
             event: Some(
                 v1::RubricBound {

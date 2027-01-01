@@ -5,7 +5,7 @@ pub use commands::domain::{
     PeerId, PeerValueError, TenantId, TrustedPeerOwner,
 };
 pub use commands::state::PeerState;
-pub use commands::{Enroll, EnrollError, EvolveError};
+pub use commands::{Enroll, EnrollError, EvolveError, PeerTimeError};
 
 pub use commands::{Attach, AttachError};
 

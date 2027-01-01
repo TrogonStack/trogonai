@@ -13,6 +13,7 @@ use trogonai_secrets_credentials_proto::v1alpha1::{
 
 use super::commands::{
     CloseStageCommand, CloseStageOutcome, DestroyStageMaterialCommand, RecordStageCleanupDebtCommand,
+    StageTokenBundleCommand,
 };
 use super::error::{StageError, StageStoreError};
 use super::ports::{
@@ -25,7 +26,6 @@ use super::store::{
     PROTECT_COMMAND_NAMESPACE, STAGE_COMMAND_NAMESPACE, StageStore, command_id,
 };
 use super::{live_secret_ref_for_connection, staged_secret_ref_for_attempt};
-use crate::broker_credential_history::credential_history_stream_id;
 
 /// The acknowledged staged genesis.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,43 +89,15 @@ where
 
     /// Records the staged genesis. Repeated identical staging is idempotent.
     pub async fn stage_token_bundle(&self, command: StageTokenBundle) -> Result<StageReceipt, StageError> {
-        let attempt_ref = command
-            .attempt_ref
-            .as_option()
-            .cloned()
-            .ok_or_else(|| StageError::Invalid("attempt_ref is required".to_owned()))?;
-        let attempt_id = attempt_ref
-            .attempt_id
-            .as_option()
-            .cloned()
-            .ok_or_else(|| StageError::Invalid("attempt_id is required".to_owned()))?;
-        let secret_ref = command
-            .secret_ref
-            .as_option()
-            .cloned()
-            .ok_or_else(|| StageError::Invalid("secret_ref is required".to_owned()))?;
-        if secret_ref != staged_secret_ref_for_attempt(&attempt_id) {
-            return Err(StageError::Invalid(
-                "staged SecretRef is not derived from the attempt".to_owned(),
-            ));
-        }
-        let expected_parent = self.project_parent()?;
-        if attempt_ref.resource_parent.as_option() != Some(expected_parent)
-            || command.resource_parent.as_option() != Some(self.store.resource_parent())
-        {
-            return Err(StageError::Invalid("staged custody parent does not match".to_owned()));
-        }
+        let command = StageTokenBundleCommand::new(self.store.resource_parent(), command)?;
+        let secret_ref = command.staged_ref();
         let command_id = command_id(
             STAGE_COMMAND_NAMESPACE,
-            &[b"stage", attempt_id.value.as_bytes(), secret_ref.id.as_bytes()],
+            &[b"stage", command.attempt_id().as_bytes(), secret_ref.id.as_bytes()],
         )?;
-        let existing = self.store.load_by_secret_ref(&secret_ref).await?;
+        let existing = self.store.load_by_secret_ref(secret_ref).await?;
         if let Some(staged) = existing.present() {
-            if staged.attempt_ref == attempt_ref
-                && staged.bundle == command.bundle.as_option().cloned().unwrap_or_default()
-                && staged.expires_at == command.expires_at.as_option().cloned().unwrap_or_default()
-                && staged.connection_id == command.connection_id.as_option().cloned().unwrap_or_default()
-            {
+            if command.matches(staged) {
                 return Ok(StageReceipt {
                     staged_bundle_ref: staged.current_version(),
                     stage_stream_revision: existing.revision_u64().unwrap_or_default(),
@@ -135,10 +107,10 @@ where
                 "a different staged bundle already exists for this attempt".to_owned(),
             ));
         }
-        let revision = self.store.stage_token_bundle(command, command_id).await?;
+        let revision = self.store.stage_token_bundle(&command, command_id).await?;
         Ok(StageReceipt {
             staged_bundle_ref: SecretVersionRef {
-                secret: MessageField::some(secret_ref),
+                secret: MessageField::some(secret_ref.clone()),
                 version: 1,
             },
             stage_stream_revision: revision,
@@ -563,12 +535,7 @@ where
                 }
             }
         };
-        let command = CloseStageCommand {
-            stream_id: snapshot.stream_id.clone(),
-            secret_ref: staged_ref,
-            resource_parent: staged.resource_parent.clone(),
-            outcome,
-        };
+        let command = CloseStageCommand::new(staged.resource_parent.clone(), staged_ref, outcome)?;
         let command_id = command_id(
             CLOSE_COMMAND_NAMESPACE,
             &[
@@ -720,16 +687,14 @@ where
             }
             return Ok(());
         }
-        let command = CloseStageCommand {
-            stream_id: credential_history_stream_id(self.store.resource_parent(), &staged.secret_ref)
-                .map_err(|error| StageError::Invalid(error.to_string()))?,
-            secret_ref: staged.secret_ref.clone(),
-            resource_parent: staged.resource_parent.clone(),
-            outcome: CloseStageOutcome::Promoted {
+        let command = CloseStageCommand::new(
+            staged.resource_parent.clone(),
+            staged.secret_ref.clone(),
+            CloseStageOutcome::Promoted {
                 promoted_to: promoted_to.clone(),
                 protection: protection.clone(),
             },
-        };
+        )?;
         let command_id = command_id(
             CLOSE_COMMAND_NAMESPACE,
             &[b"close-promoted", staged.secret_ref.id.as_bytes()],
@@ -782,12 +747,8 @@ where
         let staged_ref = staged.current_version();
         match self.material.destroy(&staged_ref).await {
             Ok(()) => {
-                let command = DestroyStageMaterialCommand {
-                    stream_id: credential_history_stream_id(self.store.resource_parent(), &staged.secret_ref)
-                        .map_err(|error| StageError::Invalid(error.to_string()))?,
-                    secret_ref: staged.secret_ref.clone(),
-                    resource_parent: staged.resource_parent.clone(),
-                };
+                let command =
+                    DestroyStageMaterialCommand::new(staged.resource_parent.clone(), staged.secret_ref.clone())?;
                 if let Ok(command_id) = command_id(
                     DESTROY_COMMAND_NAMESPACE,
                     &[b"destroy-stage", staged.secret_ref.id.as_bytes()],
@@ -796,13 +757,11 @@ where
                 }
             }
             Err(_) => {
-                let command = RecordStageCleanupDebtCommand {
-                    stream_id: credential_history_stream_id(self.store.resource_parent(), &staged.secret_ref)
-                        .map_err(|error| StageError::Invalid(error.to_string()))?,
-                    secret_ref: staged.secret_ref.clone(),
-                    resource_parent: staged.resource_parent.clone(),
-                    kind: CleanupObligationKind::MaterialUndestroyed,
-                };
+                let command = RecordStageCleanupDebtCommand::new(
+                    staged.resource_parent.clone(),
+                    staged.secret_ref.clone(),
+                    CleanupObligationKind::MaterialUndestroyed,
+                )?;
                 if let Ok(command_id) = command_id(
                     CLEANUP_COMMAND_NAMESPACE,
                     &[b"cleanup-stage", staged.secret_ref.id.as_bytes()],

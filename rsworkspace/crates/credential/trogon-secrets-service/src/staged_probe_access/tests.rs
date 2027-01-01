@@ -40,7 +40,7 @@ use crate::account_identity::{
 };
 use crate::broker_credential_history::{CredentialHistoryStore, CredentialHistoryStoreConfig};
 use crate::broker_material::{OpenedTokenSet, TokenSetOpenError, TokenSetOpener, TokenSetSealBinding};
-use crate::stage_custody::{StageStore, staged_secret_ref_for_attempt};
+use crate::stage_custody::{StageStore, StageTokenBundleCommand, staged_secret_ref_for_attempt};
 use crate::{RequesterXkey, XkeySealer, staged_probe_access::StagedProbeAccessService};
 
 const NOW: u64 = 1_700_000_000;
@@ -631,7 +631,10 @@ async fn staged_metadata_reads_the_exact_attempt_version_and_lost_state() {
     .expect("history");
     let store = StageStore::new(history);
     store
-        .stage_token_bundle(stage_command(), CommandId::new(Uuid::new_v4()))
+        .stage_token_bundle(
+            &StageTokenBundleCommand::new(store.resource_parent(), stage_command()).expect("valid stage"),
+            CommandId::new(Uuid::new_v4()),
+        )
         .await
         .expect("stage");
     let source = StageStoreStagedProbeStage::new(store);
@@ -684,7 +687,10 @@ async fn nats_route_uses_core_scoped_replies_and_strict_authorization() {
     .expect("history");
     let store = StageStore::new(history);
     store
-        .stage_token_bundle(stage_command(), CommandId::new(Uuid::new_v4()))
+        .stage_token_bundle(
+            &StageTokenBundleCommand::new(store.resource_parent(), stage_command()).expect("valid stage"),
+            CommandId::new(Uuid::new_v4()),
+        )
         .await
         .expect("stage");
 

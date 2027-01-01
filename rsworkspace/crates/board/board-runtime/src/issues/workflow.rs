@@ -7,8 +7,8 @@ use board_domain::issue_status::StatusStepDescriptor;
 use board_domain::workflow::{GITHUB_AUTOMATION_REFERENCE_KIND, is_github_automation_reference_id};
 use board_domain::workflow::{Workflow, WorkflowError, WorkflowIntent, WorkflowUsage};
 use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
-use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogon_decider_runtime::{CommandError, ConflictRetryLimit, Headers};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DecisionError, Headers};
 use trogonai_board_issues_proto::{IssueBookEventCase, v1};
 
 #[derive(Clone, Debug)]
@@ -54,7 +54,7 @@ impl Decider for WorkflowMutation {
         STREAM
     }
 
-    fn decide(book: &Book, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(book: Active<Book>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let rights = command.board_state.resolve_board(&command.caller.access).permissions;
         if !command.caller.access.role_cap.contains(&Permission::Manage)
             || !rights.contains(&Permission::Manage)
@@ -305,9 +305,15 @@ impl Store {
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
         match Box::pin(execution.execute()).await {
             Ok(result) => Ok(result.state.workflow),
-            Err(CommandError::Decide(WorkflowMutationError::Workflow(error))) => Err(error.into()),
-            Err(CommandError::Decide(WorkflowMutationError::Access(error))) => Err(error.into()),
-            Err(CommandError::Decide(WorkflowMutationError::Issue(error))) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(WorkflowMutationError::Workflow(error)))) => {
+                Err(error.into())
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(WorkflowMutationError::Access(error)))) => {
+                Err(error.into())
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(WorkflowMutationError::Issue(error)))) => {
+                Err(error.into())
+            }
             Err(error) => Err(error.into()),
         }
     }

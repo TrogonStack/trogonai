@@ -8,7 +8,8 @@ use std::convert::Infallible;
 
 use buffa::Message as _;
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, TerminalCheck,
+    WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 use trogonai_board_issues_proto::v1;
@@ -92,6 +93,19 @@ impl Evolve<DeletionStepRecorded> for DeletionProcess {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IssueDeletionTerminalReason {
+    Completed,
+}
+
+impl Terminal for DeletionProcess {
+    type Reason = IssueDeletionTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        (state.reached == Some(DeletionStep::Completed)).then_some(IssueDeletionTerminalReason::Completed)
+    }
+}
+
 impl Decider for RecordDeletionStep {
     type StreamId = str;
     type State = DeletionProcess;
@@ -103,7 +117,7 @@ impl Decider for RecordDeletionStep {
         &self.stream_id
     }
 
-    fn decide(state: &DeletionProcess, command: &Self) -> Result<Decision<Self>, DeletionProcessError> {
+    fn decide(state: Active<DeletionProcess>, command: &Self) -> Result<Decision<Self>, DeletionProcessError> {
         if state.reached >= Some(command.step) {
             return Err(DeletionProcessError::AlreadyRecorded);
         }
@@ -136,12 +150,12 @@ impl EventEncode for DeletionStepRecorded {
 impl EventDecode for DeletionStepRecorded {
     type Error = buffa::DecodeError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let Some(step) = DeletionStep::from_event_type(event.event_type) else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         let record = v1::DeletedIssue::decode_from_slice(event.payload)?;
-        Ok(EventDecodeOutcome::Decoded(Self { step, record }))
+        Ok(Some(Self { step, record }))
     }
 }
 

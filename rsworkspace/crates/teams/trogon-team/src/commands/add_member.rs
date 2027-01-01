@@ -1,7 +1,7 @@
 use std::num::NonZeroU64;
 
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_teams_proto::{MemberAdded, TeamEvent};
 
 use super::{MemberId, TeamError, TeamState, TeamStreamId};
@@ -42,7 +42,7 @@ impl Decider for AddMember {
         &self.team
     }
 
-    fn decide(state: &TeamState, command: &Self) -> Result<Decision<Self>, TeamError> {
+    fn decide(state: Active<TeamState>, command: &Self) -> Result<Decision<Self>, TeamError> {
         let revision = state.next_revision(&command.team, command.expected_revision)?;
         let agent = command.member.as_ref();
         state.add_index(agent)?;

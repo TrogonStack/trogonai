@@ -20,7 +20,7 @@ pub(crate) async fn occurrence_header(store: &Store, board: &str, key: Option<&s
     let state = store
         .state::<ScheduleState, ScheduleEvent>(board, Family::Schedule, id)
         .await?;
-    let view = state.0.ok_or(ScheduleError::Missing)?;
+    let view = state.into_view().ok_or(ScheduleError::Missing)?;
     view.vercel
         .map(|vercel| {
             serde_json::to_string(&ScheduleOccurrence {

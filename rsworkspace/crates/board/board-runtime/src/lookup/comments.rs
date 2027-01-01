@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use board_domain::thread::{Message, ThreadEvent};
 use futures_util::StreamExt;
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome};
+use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_nats::jetstream::ReadConsumer;
 
@@ -85,7 +85,7 @@ impl Lookups {
                 .and_then(|h| h.get(TROGON_EVENT_TYPE))
                 .context("missing thread event type")?
                 .as_str();
-            let EventDecodeOutcome::Decoded(event) = ThreadEvent::decode(EventData::new(kind, &record.payload))? else {
+            let Some(event) = ThreadEvent::decode(EventData::new(kind, &record.payload))? else {
                 continue;
             };
             if event.kind() != "message.posted" {

@@ -5,14 +5,14 @@ use trogon_decider_nats::{
     CheckpointSequence, JetStreamStore, ProjectionApply, ProjectionCheckpointStore, Projector, StreamSubject,
     TROGON_EVENT_TYPE, subject_current_position,
 };
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, Headers, StreamEvent};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, Headers, ReplayError, StreamEvent,
+};
 use trogonai_board_issues_proto::v1;
 
 use super::constants::STEP_RETRIES;
-use super::fence::FenceDeletedIssue;
-use super::fence::FenceError;
-use super::process::DeletionProcessError;
-use super::process::{DeletionStep, RecordDeletionStep};
+use super::fence::{FenceDeletedIssue, IssueDeletionFenceTerminalReason};
+use super::process::{DeletionProcessError, DeletionStep, IssueDeletionTerminalReason, RecordDeletionStep};
 use super::subjects::DeletionSubjects;
 use super::{DeletedIssue, DeletedThread};
 use crate::issues::proto;
@@ -167,8 +167,14 @@ impl DeletionProjection {
         match result {
             Ok(_) => Ok(()),
             // A resumed or concurrent run already recorded this step.
-            Err(CommandError::Decide(DeletionProcessError::AlreadyRecorded)) => Ok(()),
-            Err(error @ CommandError::DecodeEvent(_)) => {
+            Err(CommandError::Decision(
+                DecisionError::Rejected(DeletionProcessError::AlreadyRecorded)
+                | DecisionError::Terminal {
+                    reason: IssueDeletionTerminalReason::Completed,
+                    ..
+                },
+            )) => Ok(()),
+            Err(error @ CommandError::Replay(ReplayError::Decode(_))) => {
                 Err(anyhow::Error::from(error).context(UnreadableDeletionError))
             }
             Err(error) => Err(error.into()),
@@ -187,8 +193,11 @@ impl DeletionProjection {
         match result {
             Ok(_) => Ok(()),
             // A resumed process finds the fence it wrote before the crash.
-            Err(CommandError::Decide(FenceError::AlreadyFenced)) => Ok(()),
-            Err(error @ CommandError::DecodeEvent(_)) => {
+            Err(CommandError::Decision(DecisionError::Terminal {
+                reason: IssueDeletionFenceTerminalReason::Fenced,
+                ..
+            })) => Ok(()),
+            Err(error @ CommandError::Replay(ReplayError::Decode(_))) => {
                 Err(anyhow::Error::from(error).context(UnreadableDeletionError))
             }
             Err(error) => Err(error.into()),

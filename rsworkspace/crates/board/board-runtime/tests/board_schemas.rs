@@ -249,6 +249,20 @@ async fn registry_cap_applies_to_each_board_under_concurrent_writes() -> anyhow:
             .await?
             .created
     );
+    let mut changed = schema("fixture", 1);
+    changed.description = None;
+    let error = registry.register(STUDIO, "carol", changed).await.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(BoardSchemaError::ImmutableDescription)
+    ));
+    let mut changed = schema("fixture", 1);
+    changed.schema["properties"]["id"]["type"] = json!("integer");
+    let error = registry.register(STUDIO, "carol", changed).await.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(BoardSchemaError::ImmutableDefinition)
+    ));
     assert!(registry.register(LAB, "bob", schema("next", 1)).await?.created);
     assert_eq!(ids(&store, LAB).await.len(), 3);
     Ok(())

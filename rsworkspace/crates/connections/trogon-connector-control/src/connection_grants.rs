@@ -10,7 +10,9 @@ mod constants;
 pub mod workload;
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField, MessageName as _};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve};
+use trogon_decider::{
+    EventData, EventDecode, EventEncode, EventPayloadError, EventType, Evolve, Terminal, TerminalCheck,
+};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
@@ -93,7 +95,7 @@ pub enum ConnectionGrantEvolveError {
 
 /// The explicit no-history state of one grant stream.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ConnectionGrantState(pub state_v1::State);
+pub struct ConnectionGrantState(state_v1::State);
 
 impl Default for ConnectionGrantState {
     fn default() -> Self {
@@ -305,14 +307,46 @@ fn validate_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGran
     Ok(())
 }
 
+/// Why the grant can no longer be used.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectionGrantTerminalReason {
+    Revoked,
+    Expired,
+}
+
+impl ConnectionGrantTerminalReason {
+    pub(super) fn from_lifecycle(lifecycle: Option<v1::ConnectionGrantLifecycle>) -> Option<Self> {
+        match lifecycle? {
+            v1::ConnectionGrantLifecycle::Revoked => Some(Self::Revoked),
+            v1::ConnectionGrantLifecycle::Expired => Some(Self::Expired),
+            v1::ConnectionGrantLifecycle::Unspecified
+            | v1::ConnectionGrantLifecycle::Prepared
+            | v1::ConnectionGrantLifecycle::Activated => None,
+        }
+    }
+}
+
+impl Terminal for ConnectionGrantState {
+    type Reason = ConnectionGrantTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        ConnectionGrantTerminalReason::from_lifecycle(state.present()?.lifecycle.as_known())
+    }
+}
+
 impl Evolve<ConnectionGrantEvent> for ConnectionGrantState {
     type Error = ConnectionGrantEvolveError;
 
     fn evolve(self, event: &ConnectionGrantEvent) -> Result<Self, Self::Error> {
         let event = event.0.event.as_ref().ok_or(ConnectionGrantEvolveError::MissingEvent)?;
+        let mut state = self;
+        let existing = match state.0.state.as_mut() {
+            Some(state_v1::state::State::Present(grant)) => Some(grant.as_mut()),
+            _ => None,
+        };
         match event {
             v1::connection_grant_event::Event::Prepared(prepared) => {
-                if self.present().is_some() {
+                if existing.is_some() {
                     return Err(ConnectionGrantEvolveError::AlreadyPrepared);
                 }
                 let (grant_id, parent) = event_identity!(&prepared.grant_id, &prepared.resource_parent);
@@ -331,32 +365,21 @@ impl Evolve<ConnectionGrantEvent> for ConnectionGrantState {
                     revocation_reason: None,
                     resource_parent: MessageField::some(parent.clone()),
                 };
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(grant))),
-                }))
+                state.0.state = Some(state_v1::state::State::Present(Box::new(grant)));
             }
             v1::connection_grant_event::Event::Activated(activated) => {
-                let mut grant = self
-                    .present()
-                    .cloned()
-                    .ok_or(ConnectionGrantEvolveError::MissingGenesis)?;
+                let grant = existing.ok_or(ConnectionGrantEvolveError::MissingGenesis)?;
                 let (grant_id, parent) = event_identity!(&activated.grant_id, &activated.resource_parent);
-                ensure_current(&grant, grant_id, parent)?;
+                ensure_current(grant, grant_id, parent)?;
                 if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Prepared) {
                     return Err(ConnectionGrantEvolveError::LifecycleConflict);
                 }
                 grant.lifecycle = v1::ConnectionGrantLifecycle::Activated.into();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(grant))),
-                }))
             }
             v1::connection_grant_event::Event::Renewed(renewed) => {
-                let mut grant = self
-                    .present()
-                    .cloned()
-                    .ok_or(ConnectionGrantEvolveError::MissingGenesis)?;
+                let grant = existing.ok_or(ConnectionGrantEvolveError::MissingGenesis)?;
                 let (grant_id, parent) = event_identity!(&renewed.grant_id, &renewed.resource_parent);
-                ensure_current(&grant, grant_id, parent)?;
+                ensure_current(grant, grant_id, parent)?;
                 if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Activated) {
                     return Err(ConnectionGrantEvolveError::LifecycleConflict);
                 }
@@ -366,30 +389,18 @@ impl Evolve<ConnectionGrantEvent> for ConnectionGrantState {
                     .ok_or(ConnectionGrantEvolveError::MissingField("expires_at"))?;
                 let current_expiry = grant
                     .terms
-                    .as_option()
-                    .and_then(|terms| terms.expires_at.as_option())
+                    .as_option_mut()
+                    .and_then(|terms| terms.expires_at.as_option_mut())
                     .ok_or(ConnectionGrantEvolveError::MissingField("expires_at"))?;
                 if !timestamp_is_after(expires_at, current_expiry) {
                     return Err(ConnectionGrantEvolveError::RenewalOutOfBounds);
                 }
-                let mut terms = grant
-                    .terms
-                    .as_option()
-                    .cloned()
-                    .ok_or(ConnectionGrantEvolveError::MissingField("terms"))?;
-                terms.expires_at = MessageField::some(expires_at.clone());
-                grant.terms = MessageField::some(terms);
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(grant))),
-                }))
+                current_expiry.clone_from(expires_at);
             }
             v1::connection_grant_event::Event::Revoked(revoked) => {
-                let mut grant = self
-                    .present()
-                    .cloned()
-                    .ok_or(ConnectionGrantEvolveError::MissingGenesis)?;
+                let grant = existing.ok_or(ConnectionGrantEvolveError::MissingGenesis)?;
                 let (grant_id, parent) = event_identity!(&revoked.grant_id, &revoked.resource_parent);
-                ensure_current(&grant, grant_id, parent)?;
+                ensure_current(grant, grant_id, parent)?;
                 if !matches!(
                     grant.lifecycle.as_known(),
                     Some(v1::ConnectionGrantLifecycle::Prepared | v1::ConnectionGrantLifecycle::Activated)
@@ -403,17 +414,11 @@ impl Evolve<ConnectionGrantEvent> for ConnectionGrantState {
                     .ok_or(ConnectionGrantEvolveError::InvalidRevocationReason)?;
                 grant.lifecycle = v1::ConnectionGrantLifecycle::Revoked.into();
                 grant.revocation_reason = Some(reason.into());
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(grant))),
-                }))
             }
             v1::connection_grant_event::Event::Expired(expired) => {
-                let mut grant = self
-                    .present()
-                    .cloned()
-                    .ok_or(ConnectionGrantEvolveError::MissingGenesis)?;
+                let grant = existing.ok_or(ConnectionGrantEvolveError::MissingGenesis)?;
                 let (grant_id, parent) = event_identity!(&expired.grant_id, &expired.resource_parent);
-                ensure_current(&grant, grant_id, parent)?;
+                ensure_current(grant, grant_id, parent)?;
                 if !matches!(
                     grant.lifecycle.as_known(),
                     Some(v1::ConnectionGrantLifecycle::Prepared | v1::ConnectionGrantLifecycle::Activated)
@@ -422,11 +427,9 @@ impl Evolve<ConnectionGrantEvent> for ConnectionGrantState {
                 }
                 grant.lifecycle = v1::ConnectionGrantLifecycle::Expired.into();
                 grant.revocation_reason = None;
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(grant))),
-                }))
             }
         }
+        Ok(state)
     }
 }
 
@@ -463,7 +466,7 @@ impl EventEncode for ConnectionGrantEvent {
 impl EventDecode for ConnectionGrantEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == v1::ConnectionGrantPrepared::FULL_NAME {
             v1::ConnectionGrantPrepared::decode_from_slice(event.payload)
                 .map(|event| v1::connection_grant_event::Event::Prepared(Box::new(event)))
@@ -480,12 +483,10 @@ impl EventDecode for ConnectionGrantEvent {
             v1::ConnectionGrantExpired::decode_from_slice(event.payload)
                 .map(|event| v1::connection_grant_event::Event::Expired(Box::new(event)))
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         match decoded {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(Self(v1::ConnectionGrantEvent {
-                event: Some(event),
-            }))),
+            Ok(event) => Ok(Some(Self(v1::ConnectionGrantEvent { event: Some(event) }))),
             Err(error) => Err(EventPayloadError::Decode(error)),
         }
     }
@@ -494,13 +495,16 @@ impl EventDecode for ConnectionGrantEvent {
 /// The folded state and current stream revision of one grant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectionGrantRead {
-    pub state: ConnectionGrantState,
+    pub state: state_v1::State,
     pub stream_revision: u64,
 }
 
 impl ConnectionGrantRead {
     pub fn present(&self) -> Option<&state_v1::ConnectionGrant> {
-        self.state.present()
+        match self.state.state.as_ref() {
+            Some(state_v1::state::State::Present(grant)) => Some(grant),
+            _ => None,
+        }
     }
 }
 
@@ -571,7 +575,7 @@ impl ConnectionGrantReader {
             let decoded = event
                 .decode::<ConnectionGrantEvent>()
                 .map_err(|error| ConnectionGrantReadError::Decode(error.to_string()))?;
-            let EventDecodeOutcome::Decoded(decoded) = decoded else {
+            let Some(decoded) = decoded else {
                 return Err(ConnectionGrantReadError::UnknownEvent(event.event.r#type.clone()));
             };
             state = state
@@ -586,7 +590,7 @@ impl ConnectionGrantReader {
             return Err(ConnectionGrantReadError::StreamIdentityMismatch);
         }
         Ok(ConnectionGrantRead {
-            state,
+            state: state.0,
             stream_revision: revision,
         })
     }

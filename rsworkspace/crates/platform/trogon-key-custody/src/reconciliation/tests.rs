@@ -32,7 +32,7 @@ async fn authoritative_fixture() -> (KeyCustodyRepository<InMemoryStore>, InMemo
             "backend-1",
             key_ref,
             "purpose-1",
-            openbao_locator(),
+            &openbao_locator(),
             vec![pb::KeyCapability::EnvelopeWrapping],
             binding_validation(),
         )

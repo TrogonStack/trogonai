@@ -18,8 +18,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     board::{Permissions, Principal},
     inbox::{
-        AcknowledgeInbox, AdvanceInboxScan, DismissInbox, InboxError, InboxItem, InboxOwner, InboxReason,
-        InboxReasonKind, InboxState, ObserveInbox, ObserveScannedInbox, ReasonContext, RetractInboxReview,
+        AcknowledgeInbox, AdvanceInboxScan, DismissInbox, InboxError, InboxItem, InboxObservation, InboxOwner,
+        InboxReason, InboxReasonKind, InboxState, ObserveInbox, ObserveScannedInbox, ReasonContext, RetractInboxReview,
         ReviewObservation, ScheduleInboxReminder, SnoozeInbox, SuppressInboxReminder, SurfaceInboxReminder,
     },
     issue::{Issue, IssueError},
@@ -29,8 +29,8 @@ use board_domain::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use trogon_decider::{Decider, Decision, WritePrecondition};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_board_coordination_proto::inbox::v1;
 
 use crate::constants::PERMISSION_REVIEW_SOURCE_PREFIX;
@@ -186,7 +186,7 @@ where
         clippy::disallowed_methods,
         reason = "scoped command dispatch must delegate to the wrapped decider"
     )]
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match C::decide(state, command.command)? {
             Decision::Events(events) => Ok(Decision::Events(events)),
             Decision::Act(_) => Err(InboxError::Invalid("inbox act intent")),
@@ -350,7 +350,7 @@ impl Store {
         .await;
         match result {
             Ok(_) => Ok(Ok(())),
-            Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
     }
@@ -383,24 +383,6 @@ impl Store {
             .await
     }
 
-    async fn advance_inbox_scan(
-        &self,
-        board: &str,
-        recipient: &InboxOwner,
-        expected_cursor: Option<&str>,
-        cursor: &str,
-    ) -> Result<Result<(), InboxError>> {
-        self.run_inbox(
-            board,
-            recipient,
-            &AdvanceInboxScan {
-                expected_cursor: expected_cursor.map(str::to_owned),
-                cursor: cursor.to_owned(),
-            },
-        )
-        .await
-    }
-
     /// Catch up one recipient from the durable Board feed. Observations and
     /// the scan cursor are separate typed intents, both guarded by OCC.
     pub async fn sync_inbox(&self, board: &str, caller: &Caller) -> Result<InboxState> {
@@ -409,7 +391,7 @@ impl Store {
         let mut conflicts = 0;
         loop {
             let state = self.inbox_state(board, &recipient).await?;
-            let mut after = state.cursor.map(Cursor);
+            let mut after = state.into_cursor().map(Cursor);
             let mut lookups = InboxSyncLookups::default();
             let mut stale = false;
             loop {
@@ -422,22 +404,13 @@ impl Store {
                         INBOX_SCAN_PAGE,
                     )
                     .await?;
-                if scanned.is_empty() {
+                let Some(last) = scanned.last() else {
                     break;
-                }
-                let expected_cursor = after.as_ref().map(|cursor| cursor.0.clone());
-                let mut next = after.clone();
+                };
+                let expected_cursor = after.as_ref().map(|cursor| cursor.0.as_str());
                 for record in &scanned {
-                    next = Some(Cursor::at(board, record.position));
                     if !self
-                        .observe_feed_event(
-                            board,
-                            caller,
-                            &recipient,
-                            expected_cursor.as_deref(),
-                            record,
-                            &mut lookups,
-                        )
+                        .observe_feed_event(board, caller, &recipient, expected_cursor, record, &mut lookups)
                         .await?
                     {
                         stale = true;
@@ -451,21 +424,18 @@ impl Store {
                 if let Some(pause) = &self.inbox_sync_pause {
                     pause.wait().await;
                 }
-                if let Some(cursor) = &next {
-                    match self
-                        .advance_inbox_scan(board, &recipient, expected_cursor.as_deref(), &cursor.0)
-                        .await?
-                    {
-                        Ok(()) | Err(InboxError::NoAttention) => {}
-                        Err(InboxError::ScanConflict) => {
-                            stale = true;
-                            break;
-                        }
-                        Err(error) => return Err(error.into()),
+                let next = Cursor::at(board, last.position);
+                let advance = AdvanceInboxScan::new(expected_cursor, &next.0)?;
+                match self.run_inbox(board, &recipient, &advance).await? {
+                    Ok(()) | Err(InboxError::NoAttention) => {}
+                    Err(InboxError::ScanConflict) => {
+                        stale = true;
+                        break;
                     }
+                    Err(error) => return Err(error.into()),
                 }
                 let complete = scanned.len() < INBOX_SCAN_PAGE;
-                after = next;
+                after = Some(next);
                 if complete {
                     break;
                 }
@@ -662,38 +632,35 @@ impl Store {
                 });
             }
         }
-        let command = ObserveScannedInbox {
-            expected_cursor: expected_cursor.map(str::to_owned),
-            observation: ObserveInbox {
-                owner: recipient.clone(),
+        let retraction = review
+            .as_ref()
+            .filter(|review| !review.active)
+            .map(|review| RetractInboxReview {
                 issue_id: issue_id.clone(),
+                source_id: review.source_id.clone(),
+                revision: review.revision,
+            });
+        let command = ObserveScannedInbox {
+            expected_cursor,
+            observation: ObserveInbox::try_from(InboxObservation {
+                owner: recipient.clone(),
+                issue_id,
                 source_key: cursor,
                 assignees,
                 mention_origin,
                 mentioned,
                 subscribed,
-                review: review.clone(),
+                review,
                 context,
-            },
+            })?,
         };
         match self.run_inbox(board, recipient, &command).await? {
             Ok(()) | Err(InboxError::AlreadyObserved | InboxError::NoAttention) => {}
             Err(InboxError::ScanConflict) => return Ok(false),
             Err(error) => return Err(error.into()),
         }
-        if let Some(review) = review.filter(|review| !review.active) {
-            match self
-                .run_inbox(
-                    board,
-                    recipient,
-                    &RetractInboxReview {
-                        issue_id: issue_id.clone(),
-                        source_id: review.source_id,
-                        revision: review.revision,
-                    },
-                )
-                .await?
-            {
+        if let Some(retraction) = retraction {
+            match self.run_inbox(board, recipient, &retraction).await? {
                 Ok(()) | Err(InboxError::Missing | InboxError::NoAttention) => {}
                 Err(error) => return Err(error.into()),
             }
@@ -779,7 +746,7 @@ impl Store {
                 id
             };
             if state
-                .items
+                .items()
                 .get(&source)
                 .is_some_and(|item| item.review_revisions.contains_key(&source_id))
                 || self
@@ -822,7 +789,7 @@ impl Store {
     // new request in the meantime, and only the observed review revision may retire.
     async fn retract_stale_permissions(&self, board: &str, recipient: &InboxOwner, state: &InboxState) -> Result<bool> {
         let mut changed = false;
-        for item in state.items.values() {
+        for item in state.items().values() {
             if !item.reasons.values().any(permission_reason) {
                 continue;
             }
@@ -860,7 +827,7 @@ impl Store {
         let recipient = owner(caller);
         let state = self.inbox_state(board, &recipient).await?;
         let now = current_time();
-        for item in state.items.values() {
+        for item in state.items().values() {
             let Some(reminder) = &item.reminder else {
                 continue;
             };
@@ -927,7 +894,7 @@ impl Store {
         let recipient = owner(caller);
         let state = self.inbox_state(board, &recipient).await?;
         let mut items = Vec::new();
-        for item in state.items.values() {
+        for item in state.items().values() {
             if let Some(view) = self.visible_inbox_item(board, caller, item, &options, now_ms).await? {
                 items.push(view);
             }
@@ -1153,11 +1120,7 @@ impl Store {
             .run_inbox(
                 board,
                 &recipient,
-                &ScheduleInboxReminder {
-                    issue_id: issue_id.to_owned(),
-                    reminder_id: reminder_id.to_owned(),
-                    remind_at_ms,
-                },
+                &ScheduleInboxReminder::new(issue_id, reminder_id, remind_at_ms)?,
             )
             .await?
         {
@@ -1190,13 +1153,13 @@ impl Store {
             preview: request.preview.clone(),
             occurred_at_ms: now,
         };
-        let command = ObserveInbox {
+        let command = ObserveInbox::try_from(InboxObservation {
             owner: request.recipient.clone(),
-            issue_id: request.issue_id.clone(),
             source_key: format!(
                 "review-request:{}:{}:{}",
                 request.issue_id, request.source_id, request.revision
             ),
+            issue_id: request.issue_id,
             assignees: None,
             mention_origin: None,
             mentioned: false,
@@ -1216,7 +1179,7 @@ impl Store {
                 preview: request.preview,
                 occurred_at_ms: now,
             },
-        };
+        })?;
         match self.run_inbox(&request.board, &request.recipient, &command).await? {
             Ok(()) | Err(InboxError::AlreadyObserved | InboxError::NoAttention) => Ok(()),
             Err(error) => Err(error.into()),

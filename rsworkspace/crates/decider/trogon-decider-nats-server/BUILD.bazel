@@ -1,8 +1,10 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
-    compile_data = ["src/runtime/fixtures/*"],
-    data = ["//rsworkspace/wasm-components/trogon-schedules-decider:component"],
+    data = [
+        "//rsworkspace/wasm-components/trogon-act-chain-decider:component",
+        "//rsworkspace/wasm-components/trogon-schedules-decider:component",
+    ],
     integration_tests = {
         # Starts a NATS server in a container through Docker.
         "module_store": {"tags": ["requires-network"]},

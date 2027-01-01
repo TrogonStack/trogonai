@@ -332,7 +332,7 @@ async fn validates_authenticates_and_reads_back_only_for_the_owner() {
         "backend-1",
         key_ref.as_str(),
         purpose.as_str(),
-        locator.clone(),
+        &locator,
         vec![pb::KeyCapability::EnvelopeWrapping],
         receipt.clone(),
     )

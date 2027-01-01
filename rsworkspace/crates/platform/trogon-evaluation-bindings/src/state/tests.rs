@@ -14,6 +14,7 @@ fn fold(events: &[EvaluationBindingEvent]) -> Result<EvaluationBindingState, Eva
 
 #[test]
 fn starts_missing_with_no_results() {
+    assert!(trogon_decider_testing::terminal_reason(&EvaluationBindingState::default()).is_none());
     assert_eq!(EvaluationBindingState::default().status, BindingStatus::Missing);
     assert!(EvaluationBindingState::default().recorded_results.is_empty());
 }
@@ -23,10 +24,15 @@ fn folds_bound_recorded_and_unbound() {
     let recorded = recorded_from(&record_proto("result-1", vec![]));
 
     let bound_state = fold(&[bound(), recorded.clone()]).unwrap();
+    assert!(trogon_decider_testing::terminal_reason(&bound_state).is_none());
     assert_eq!(bound_state.status, BindingStatus::Bound(binding()));
     assert!(bound_state.recorded_results.contains("result-1"));
 
     let unbound_state = fold(&[bound(), recorded, unbound()]).unwrap();
+    assert_eq!(
+        trogon_decider_testing::terminal_reason(&unbound_state),
+        Some(EvaluationBindingTerminalReason::Unbound)
+    );
     assert_eq!(unbound_state.status, BindingStatus::Unbound);
 }
 
@@ -46,6 +52,42 @@ fn rejects_a_bound_event_without_a_binding() {
     assert_eq!(
         fold(&[event]).unwrap_err(),
         EvaluationBindingEvolveError::MissingField { field: "binding" }
+    );
+}
+
+#[test]
+fn rejects_malformed_binding_history() {
+    let invalid = binding_with("", agent_subject(SUBJECT), JUDGE);
+    let event = EvaluationBindingEvent {
+        event: Some(
+            v1::RubricBound {
+                binding: invalid.into(),
+            }
+            .into(),
+        ),
+    };
+    assert_eq!(
+        fold(&[event]).unwrap_err(),
+        EvaluationBindingEvolveError::InvalidField {
+            field: "binding.binding_id"
+        }
+    );
+}
+
+#[test]
+fn results_must_identify_the_bound_rubric_and_the_result() {
+    let mut proto = record_proto("result-1", vec![]);
+    proto.binding_id = v1::EvaluationBindingId { value: "other".into() }.into();
+    assert_eq!(
+        fold(&[bound(), recorded_from(&proto)]).unwrap_err(),
+        EvaluationBindingEvolveError::WrongBinding
+    );
+    let empty_id = recorded_from(&record_proto("", vec![]));
+    assert_eq!(
+        fold(&[bound(), empty_id]).unwrap_err(),
+        EvaluationBindingEvolveError::InvalidField {
+            field: "evaluation_result_id"
+        }
     );
 }
 

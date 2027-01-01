@@ -14,8 +14,9 @@ mod schedule_event_sampling_source;
 mod schedule_event_schedule;
 mod schedule_id;
 
+pub(super) use generated::ScheduleCreated;
+pub use generated::StateValue as Lifecycle;
 pub use generated::StateValueError as LifecycleError;
-pub(super) use generated::{ScheduleCreated, StateValue as Lifecycle};
 pub use generated::{SchedulePaused, ScheduleRemoved, ScheduleResumed, ScheduleStatus as ScheduleEventStatus};
 pub use message::{
     HeaderName, HeaderValue, MessageContent, MessageContentType, MessageEnvelope, MessageHeader, MessageHeaders,

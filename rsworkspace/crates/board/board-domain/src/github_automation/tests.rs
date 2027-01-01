@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use trogon_decider::Evolve;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 
 use super::*;
 use crate::board::{AccessContext, Permission, Principal};
@@ -120,7 +120,7 @@ fn run(
     intent: AutomationIntent,
     expected: Result<Vec<GitHubAutomationEvent>, GitHubAutomationError>,
 ) -> Result<(GitHubAutomationState, Vec<GitHubAutomationEvent>), GitHubAutomationError> {
-    let command = GitHubAutomationCommand::new("board-1", intent);
+    let command = GitHubAutomationCommand::new("board-1", intent)?;
     let case = TestCase::<GitHubAutomationCommand>::new()
         .given_state(state.clone())
         .when(command);
@@ -134,6 +134,28 @@ fn run(
             Err(error)
         }
     }
+}
+
+#[test]
+fn a_malformed_rule_is_rejected_on_replay_and_on_save() {
+    let mut invalid = rule();
+    invalid.allowed_base_branch.clear();
+    let error = GitHubAutomationError::Invalid("automation rule");
+    assert_eq!(
+        GitHubAutomationState::default().evolve(&GitHubAutomationEvent::RuleSaved(invalid.clone())),
+        Err(error.clone()),
+    );
+    assert_eq!(
+        GitHubAutomationCommand::new(
+            "board-1",
+            AutomationIntent::SaveRule(SaveRule {
+                expected_revision: 0,
+                rule: invalid,
+            }),
+        )
+        .unwrap_err(),
+        error
+    );
 }
 
 fn observed_state() -> GitHubAutomationState {
@@ -191,7 +213,7 @@ fn ready_for_review_plans_the_configured_target() {
     assert_eq!(operation.expected_issue_revision, 3);
     assert_eq!(operation.target.base_status, IssueStatus::InReview);
     assert_eq!(operation.target.step_id.as_deref(), Some("wfs_review"));
-    assert_eq!(state.operations.len(), 1);
+    assert_eq!(state.operations().len(), 1);
 }
 
 #[test]
@@ -214,7 +236,7 @@ fn configured_target_already_at_the_current_step_is_a_noop() {
     )
     .unwrap();
 
-    assert!(state.operations.is_empty());
+    assert!(state.operations().is_empty());
     assert!(events.iter().any(|event| matches!(
         event,
         GitHubAutomationEvent::AuditRecorded(AuditEntry {
@@ -258,7 +280,7 @@ fn permission_blocked_operation_is_skipped_and_reevaluation_can_retry_it() {
         Ok(expected[1].clone()),
     )
     .unwrap();
-    let blocked = state.operations.get(&operation_id).unwrap();
+    let blocked = state.operations().get(&operation_id).unwrap();
     assert_eq!(blocked.state, OperationState::Skipped);
     assert_eq!(blocked.blocked_reason, Some(AutomationReason::PermissionChanged));
 
@@ -280,7 +302,7 @@ fn permission_blocked_operation_is_skipped_and_reevaluation_can_retry_it() {
         .unwrap();
     assert_ne!(retry.id, operation_id);
     assert_eq!(retry.expected_issue_revision, 3);
-    assert_eq!(state.operations.len(), 2);
+    assert_eq!(state.operations().len(), 2);
 }
 
 #[test]
@@ -492,8 +514,8 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
         )
         .unwrap();
     }
-    assert_eq!(state.operations.len(), 1);
-    let operation_id = state.operations.keys().next().unwrap().clone();
+    assert_eq!(state.operations().len(), 1);
+    let operation_id = state.operations().keys().next().unwrap().clone();
     (state, _) = run(
         &state,
         AutomationIntent::SettleTransition {
@@ -520,7 +542,7 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
         Ok(expected[3].clone()),
     )
     .unwrap();
-    assert_eq!(state.operations.len(), 1, "replay planned a second issue closure");
+    assert_eq!(state.operations().len(), 1, "replay planned a second issue closure");
 }
 
 #[test]
@@ -555,5 +577,8 @@ fn informational_merge_cannot_activate_another_links_satisfied_gate() {
         Ok(expected[0].clone()),
     )
     .unwrap();
-    assert!(state.operations.is_empty(), "an informational merge planned a closure");
+    assert!(
+        state.operations().is_empty(),
+        "an informational merge planned a closure"
+    );
 }

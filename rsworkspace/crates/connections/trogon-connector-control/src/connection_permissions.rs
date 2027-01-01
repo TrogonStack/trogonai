@@ -8,11 +8,12 @@
 //! permit, and it is not evidence that policy-plane authority exists.
 
 mod constants;
+use std::borrow::Borrow;
 use std::fmt;
 
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField, MessageName as _};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType, Evolve};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
@@ -83,12 +84,18 @@ pub enum ConnectionPermissionEvolveError {
     MissingGenesis,
     #[error("connection-permission event is missing its payload")]
     MissingEvent,
-    #[error("connection-permission event is missing required field '{0}'")]
-    MissingField(&'static str),
-    #[error("connection-permission event parent does not name its subject")]
-    ParentMismatch,
     #[error("connection-permission event subject does not match the stream")]
     SubjectMismatch,
+    #[error(transparent)]
+    Invalid(#[from] ConnectionPermissionInputError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ConnectionPermissionInputError {
+    #[error("connection permission is missing required field '{0}'")]
+    MissingField(&'static str),
+    #[error("connection-permission parent does not name its subject")]
+    ParentMismatch,
     #[error("connection-permission policy must contain at least one permit")]
     EmptyPolicy,
     #[error("connection-permission policy contains an invalid permit")]
@@ -99,7 +106,7 @@ pub enum ConnectionPermissionEvolveError {
 
 /// The explicit no-history state of one connection-permission history.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ConnectionPermissionState(pub state_v1::State);
+pub struct ConnectionPermissionState(state_v1::State);
 
 impl Default for ConnectionPermissionState {
     fn default() -> Self {
@@ -202,14 +209,15 @@ impl StreamSubjectResolver<ConnectionPermissionStreamId> for ConnectionPermissio
     }
 }
 
-fn require_parent_subject(
-    parent: &v1::ConnectionPermissionParent,
+pub(super) fn require_parent_subject<P: Borrow<v1::ConnectionPermissionParent>>(
+    parent: Option<P>,
     subject: &PolicySubject,
-) -> Result<(), ConnectionPermissionEvolveError> {
-    if parent.subject.as_option() != Some(subject) {
-        return Err(ConnectionPermissionEvolveError::ParentMismatch);
+) -> Result<P, ConnectionPermissionInputError> {
+    let parent = parent.ok_or(ConnectionPermissionInputError::MissingField("resource_parent"))?;
+    if parent.borrow().subject.as_option() != Some(subject) {
+        return Err(ConnectionPermissionInputError::ParentMismatch);
     }
-    Ok(())
+    Ok(parent)
 }
 
 pub(crate) fn workload_purpose(role: WorkloadRole) -> Option<v1::WorkloadPurpose> {
@@ -220,49 +228,48 @@ pub(crate) fn workload_purpose(role: WorkloadRole) -> Option<v1::WorkloadPurpose
     }
 }
 
-fn require_policy<'a>(
+pub(super) fn require_policy<P: Borrow<v1::ConnectionPermissionPolicy>>(
     subject: &PolicySubject,
-    policy: &'a MessageField<v1::ConnectionPermissionPolicy, buffa::Inline<v1::ConnectionPermissionPolicy>>,
-) -> Result<&'a v1::ConnectionPermissionPolicy, ConnectionPermissionEvolveError> {
-    let policy = policy
-        .as_option()
-        .ok_or(ConnectionPermissionEvolveError::MissingField("policy"))?;
-    if policy.permitted.is_empty() {
-        return Err(ConnectionPermissionEvolveError::EmptyPolicy);
+    policy: Option<P>,
+) -> Result<P, ConnectionPermissionInputError> {
+    let policy = policy.ok_or(ConnectionPermissionInputError::MissingField("policy"))?;
+    let permitted = &policy.borrow().permitted;
+    if permitted.is_empty() {
+        return Err(ConnectionPermissionInputError::EmptyPolicy);
     }
     let purpose = match subject.subject.as_ref() {
         Some(policy_subject::Subject::Workload(role)) => Some(
             role.as_known()
                 .and_then(workload_purpose)
-                .ok_or(ConnectionPermissionEvolveError::InvalidPermit)?,
+                .ok_or(ConnectionPermissionInputError::InvalidPermit)?,
         ),
         _ => None,
     };
-    for permit in &policy.permitted {
+    for permit in permitted {
         if permit.workload_purposes.len() != usize::from(purpose.is_some())
             || permit
                 .workload_purposes
                 .iter()
                 .any(|candidate| candidate.as_known() != purpose)
         {
-            return Err(ConnectionPermissionEvolveError::InvalidPermit);
+            return Err(ConnectionPermissionInputError::InvalidPermit);
         }
         let target = permit
             .target
             .as_option()
             .and_then(|target| target.target.as_ref())
-            .ok_or(ConnectionPermissionEvolveError::InvalidPermit)?;
+            .ok_or(ConnectionPermissionInputError::InvalidPermit)?;
         if purpose == Some(v1::WorkloadPurpose::ModelInference)
             && (!matches!(target, v1::connection_target::Target::ConnectionId(_))
                 || permit.modes.len() != 1
                 || permit.modes[0].as_known() != Some(ConnectionUseMode::HttpProxy)
                 || !crate::connection_grants::workload::valid_model_permit_ceiling(permit.ceiling.as_option()))
         {
-            return Err(ConnectionPermissionEvolveError::InvalidPermit);
+            return Err(ConnectionPermissionInputError::InvalidPermit);
         }
         match target {
             v1::connection_target::Target::ConnectionId(id) if id.value.is_empty() => {
-                return Err(ConnectionPermissionEvolveError::InvalidPermit);
+                return Err(ConnectionPermissionInputError::InvalidPermit);
             }
             v1::connection_target::Target::Under(under)
                 if under
@@ -270,7 +277,7 @@ fn require_policy<'a>(
                     .as_option()
                     .is_none_or(|project| project.value.is_empty()) =>
             {
-                return Err(ConnectionPermissionEvolveError::InvalidPermit);
+                return Err(ConnectionPermissionInputError::InvalidPermit);
             }
             _ => {}
         }
@@ -278,7 +285,7 @@ fn require_policy<'a>(
             mode.as_known()
                 .is_none_or(|mode| mode == ConnectionUseMode::Unspecified)
         }) {
-            return Err(ConnectionPermissionEvolveError::InvalidPermit);
+            return Err(ConnectionPermissionInputError::InvalidPermit);
         }
         if let Some(ceiling) = permit.ceiling.as_option()
             && (ceiling
@@ -289,15 +296,15 @@ fn require_policy<'a>(
                     && ceiling.mcp_tools.is_empty()
                     && ceiling.http_requests.as_option().is_none()))
         {
-            return Err(ConnectionPermissionEvolveError::InvalidPermit);
+            return Err(ConnectionPermissionInputError::InvalidPermit);
         }
     }
     Ok(policy)
 }
 
-fn require_provisioning_id(value: &Option<String>) -> Result<(), ConnectionPermissionEvolveError> {
+pub(super) fn require_provisioning_id(value: &Option<String>) -> Result<(), ConnectionPermissionInputError> {
     if value.as_ref().is_some_and(|id| id.trim().is_empty()) {
-        return Err(ConnectionPermissionEvolveError::BlankProvisioningId);
+        return Err(ConnectionPermissionInputError::BlankProvisioningId);
     }
     Ok(())
 }
@@ -311,77 +318,57 @@ impl Evolve<ConnectionPermissionEvent> for ConnectionPermissionState {
             .event
             .as_ref()
             .ok_or(ConnectionPermissionEvolveError::MissingEvent)?;
+        let mut state = self;
+        let existing = match state.0.state.as_mut() {
+            Some(state_v1::state::State::Initialized(current)) => Some(current.as_mut()),
+            _ => None,
+        };
         match event {
             v1::connection_permission_event::Event::ConnectionPermissionInitialized(initialized) => {
-                if self.initialized().is_some() {
+                if existing.is_some() {
                     return Err(ConnectionPermissionEvolveError::AlreadyInitialized);
                 }
                 let subject = initialized
                     .subject
                     .as_option()
-                    .ok_or(ConnectionPermissionEvolveError::MissingField("subject"))?;
-                let parent = initialized
-                    .resource_parent
-                    .as_option()
-                    .ok_or(ConnectionPermissionEvolveError::MissingField("resource_parent"))?;
-                require_parent_subject(parent, subject)?;
-                require_policy(subject, &initialized.policy)?;
+                    .ok_or(ConnectionPermissionInputError::MissingField("subject"))?;
+                let parent = require_parent_subject(initialized.resource_parent.as_option(), subject)?;
+                require_policy(subject, initialized.policy.as_option())?;
                 require_provisioning_id(&initialized.provisioning_id)?;
-                let state = state_v1::InitializedConnectionPermission {
+                let permission = state_v1::InitializedConnectionPermission {
                     subject: MessageField::some(subject.clone()),
                     policy: initialized.policy.clone(),
                     provisioning_id: initialized.provisioning_id.clone(),
                     resource_parent: MessageField::some(parent.clone()),
                 };
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Initialized(Box::new(state))),
-                }))
+                state.0.state = Some(state_v1::state::State::Initialized(Box::new(permission)));
             }
             v1::connection_permission_event::Event::ConnectionPermissionSet(set) => {
-                let mut current = self
-                    .initialized()
-                    .cloned()
-                    .ok_or(ConnectionPermissionEvolveError::MissingGenesis)?;
+                let current = existing.ok_or(ConnectionPermissionEvolveError::MissingGenesis)?;
                 let subject = set
                     .subject
                     .as_option()
-                    .ok_or(ConnectionPermissionEvolveError::MissingField("subject"))?;
-                let parent = set
-                    .resource_parent
-                    .as_option()
-                    .ok_or(ConnectionPermissionEvolveError::MissingField("resource_parent"))?;
-                require_parent_subject(parent, subject)?;
+                    .ok_or(ConnectionPermissionInputError::MissingField("subject"))?;
+                let parent = require_parent_subject(set.resource_parent.as_option(), subject)?;
                 if current.subject.as_option() != Some(subject) || current.resource_parent.as_option() != Some(parent) {
                     return Err(ConnectionPermissionEvolveError::SubjectMismatch);
                 }
-                current.policy = MessageField::some(require_policy(subject, &set.policy)?.clone());
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Initialized(Box::new(current))),
-                }))
+                current.policy = MessageField::some(require_policy(subject, set.policy.as_option())?.clone());
             }
             v1::connection_permission_event::Event::ConnectionPermissionCleared(cleared) => {
-                let mut current = self
-                    .initialized()
-                    .cloned()
-                    .ok_or(ConnectionPermissionEvolveError::MissingGenesis)?;
+                let current = existing.ok_or(ConnectionPermissionEvolveError::MissingGenesis)?;
                 let subject = cleared
                     .subject
                     .as_option()
-                    .ok_or(ConnectionPermissionEvolveError::MissingField("subject"))?;
-                let parent = cleared
-                    .resource_parent
-                    .as_option()
-                    .ok_or(ConnectionPermissionEvolveError::MissingField("resource_parent"))?;
-                require_parent_subject(parent, subject)?;
+                    .ok_or(ConnectionPermissionInputError::MissingField("subject"))?;
+                let parent = require_parent_subject(cleared.resource_parent.as_option(), subject)?;
                 if current.subject.as_option() != Some(subject) || current.resource_parent.as_option() != Some(parent) {
                     return Err(ConnectionPermissionEvolveError::SubjectMismatch);
                 }
                 current.policy = MessageField::none();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Initialized(Box::new(current))),
-                }))
             }
         }
+        Ok(state)
     }
 }
 
@@ -424,7 +411,7 @@ impl EventEncode for ConnectionPermissionEvent {
 impl EventDecode for ConnectionPermissionEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == v1::ConnectionPermissionInitialized::FULL_NAME {
             v1::ConnectionPermissionInitialized::decode_from_slice(event.payload)
                 .map(|event| v1::connection_permission_event::Event::ConnectionPermissionInitialized(Box::new(event)))
@@ -435,12 +422,10 @@ impl EventDecode for ConnectionPermissionEvent {
             v1::ConnectionPermissionCleared::decode_from_slice(event.payload)
                 .map(|event| v1::connection_permission_event::Event::ConnectionPermissionCleared(Box::new(event)))
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         match decoded {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(Self(v1::ConnectionPermissionEvent {
-                event: Some(event),
-            }))),
+            Ok(event) => Ok(Some(Self(v1::ConnectionPermissionEvent { event: Some(event) }))),
             Err(error) => Err(EventPayloadError::Decode(error)),
         }
     }
@@ -450,13 +435,16 @@ impl EventDecode for ConnectionPermissionEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectionPermissionRead {
     pub subject: PolicySubject,
-    pub state: ConnectionPermissionState,
+    pub state: state_v1::State,
     pub stream_revision: u64,
 }
 
 impl ConnectionPermissionRead {
     pub fn initialized(&self) -> Option<&state_v1::InitializedConnectionPermission> {
-        self.state.initialized()
+        match self.state.state.as_ref() {
+            Some(state_v1::state::State::Initialized(initialized)) => Some(initialized),
+            _ => None,
+        }
     }
 
     pub fn policy(&self) -> Option<&v1::ConnectionPermissionPolicy> {
@@ -518,6 +506,18 @@ impl ConnectionPermissionReader {
         &self,
         subject: &PolicySubject,
     ) -> Result<ConnectionPermissionRead, ConnectionPermissionReadError> {
+        let (state, revision) = self.load_state(subject).await?;
+        Ok(ConnectionPermissionRead {
+            subject: subject.clone(),
+            state: state.0,
+            stream_revision: revision,
+        })
+    }
+
+    pub(super) async fn load_state(
+        &self,
+        subject: &PolicySubject,
+    ) -> Result<(ConnectionPermissionState, u64), ConnectionPermissionReadError> {
         let stream_id = ConnectionPermissionStreamId::from_subject(subject)?;
         let resolver = ConnectionPermissionSubjects::new(self.prefix.as_str())?;
         let store = JetStreamStore::builder(self.js.clone(), self.events_stream.clone(), self.snapshots.clone())
@@ -540,7 +540,7 @@ impl ConnectionPermissionReader {
             let decoded = event
                 .decode::<ConnectionPermissionEvent>()
                 .map_err(|error| ConnectionPermissionReadError::Decode(error.to_string()))?;
-            let EventDecodeOutcome::Decoded(decoded) = decoded else {
+            let Some(decoded) = decoded else {
                 return Err(ConnectionPermissionReadError::UnknownEvent(event.event.r#type.clone()));
             };
             state = state
@@ -553,11 +553,7 @@ impl ConnectionPermissionReader {
         {
             return Err(ConnectionPermissionReadError::StreamIdentityMismatch);
         }
-        Ok(ConnectionPermissionRead {
-            subject: subject.clone(),
-            state,
-            stream_revision: revision,
-        })
+        Ok((state, revision))
     }
 
     pub async fn load_ref(

@@ -8,6 +8,7 @@ use board_domain::{
     task::{TaskCommand, TaskStatusCase},
     task_completion::CompleteTaskWithOutputs,
 };
+use trogon_decider_runtime::DecisionError;
 use trogonai_board_threads_proto::threads::v1::TaskOutputIntent;
 
 mod materialize;
@@ -101,20 +102,21 @@ impl Store {
                 matches!(task.task().map(|t| t.status().case()), Some(Some(TaskStatusCase::Claimed(claimed))) if claimed.lease.as_option().is_some_and(|lease| lease.expires_at_ms > now)),
                 board_domain::task::TaskError::StaleLease
             );
-            let command = CompleteTaskWithOutputs {
-                command: ThreadCommand {
-                    thread_id: thread.clone(),
-                    actor: actor.clone(),
-                    actor_profile: None,
-                    actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
-                    can_write_locked: task_rights.contains(&Permission::Manage),
-                    idempotency_key: None,
-                    action: ThreadAction::Task {
-                        command: complete,
-                        now_ms: decision_time,
-                    },
+            let thread_command = ThreadCommand {
+                thread_id: thread.clone(),
+                actor: actor.clone(),
+                actor_profile: None,
+                actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
+                can_write_locked: task_rights.contains(&Permission::Manage),
+                idempotency_key: None,
+                action: ThreadAction::Task {
+                    command: complete,
+                    now_ms: decision_time,
                 },
-                outputs: TaskOutputIntent {
+            };
+            let command = CompleteTaskWithOutputs::new(
+                &thread_command,
+                TaskOutputIntent {
                     issue_id: issue.id.clone(),
                     created_at_ms: decision_time,
                     linked_issue_ids: links
@@ -124,7 +126,7 @@ impl Store {
                         .collect(),
                     outputs: outputs.clone(),
                 },
-            };
+            )?;
             let Some(event) = self.commit_task_completion(board, &command).await? else {
                 continue;
             };
@@ -148,31 +150,32 @@ impl Store {
     pub(super) async fn commit_task_completion(
         &self,
         board: &str,
-        command: &CompleteTaskWithOutputs,
+        command: &CompleteTaskWithOutputs<'_>,
     ) -> Result<Option<ThreadEvent>> {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
+        let thread = command.thread_command();
         let execution = snapshots
             .command(&adapter, command)
             .with_headers(Headers::from_entries([
                 ("board", board),
-                ("actor", command.command.actor.as_str()),
+                ("actor", thread.actor.as_str()),
             ])?);
         match Box::pin(execution.execute()).await {
-            Ok(result) => Ok(Some(result.events.first().clone())),
-            Err(CommandError::Append(error))
+            Ok(result) => Ok(result.events.into_iter().next()),
+            Err(CommandError::Store(StoreError::Append(error)))
                 if StreamAppend::<str>::classify_append_failure(&adapter, &error) == AppendFailure::WriteConflict =>
             {
                 Ok(None)
             }
-            Err(CommandError::PreconditionConflict(_)) => Ok(None),
-            Err(CommandError::Decide(error)) => {
+            Err(CommandError::Admission(AdmissionError::PreconditionConflict(_))) => Ok(None),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => {
                 if let ThreadAction::Task {
                     command: TaskCommand::Complete { epoch },
                     ..
-                } = &command.command.action
+                } = &thread.action
                     && self
-                        .accepted_output_event(board, &command.command.thread_id, *epoch)
+                        .accepted_output_event(board, &thread.thread_id, *epoch)
                         .await?
                         .is_some()
                 {
@@ -199,7 +202,7 @@ impl Store {
                 .await?;
             let last = page.events.last().map(|record| record.stream_position);
             for record in page.events {
-                if let Some(event) = record.decode::<ThreadEvent>()?.into_decoded()
+                if let Some(event) = record.decode::<ThreadEvent>()?
                     && output_intent(&event).is_some()
                     && event
                         .task()

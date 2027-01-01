@@ -6,6 +6,8 @@ order: 1
 
 # Decider
 
-A plain Rust type implementing the `Decider` trait, holding domain decision logic
-as the `decide` / `evolve` / `initial_state` cycle. It never performs I/O. See
-[Decider Platform](../architecture/decider.md).
+A Rust command type that implements `Decider`. Its state starts from `Default`
+and evolves as events are replayed. The engine checks the
+[terminal rule](../architecture/decider.md#when-state-is-terminal) before
+calling `decide`. Native callers receive `success.terminal_reason` when
+the command succeeds.

@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nkeys::{KeyPair, XKey};
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId;
 use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
@@ -43,20 +43,36 @@ fn registration() -> AuthoritativeExecutorRegistration {
     }
 }
 
-fn issue(registration: AuthoritativeExecutorRegistration) -> IssueExecutorRegistration {
-    IssueExecutorRegistration {
-        stream_id: "executor-registration/tenant-node/relay".to_owned(),
-        expected_revision: 0,
+fn issue(expected_revision: u64, registration: AuthoritativeExecutorRegistration) -> IssueExecutorRegistration {
+    IssueExecutorRegistration::new(
+        "executor-registration/tenant-node/relay".to_owned(),
+        expected_revision,
         registration,
-    }
+    )
+    .expect("valid registration")
 }
 
 fn withdraw(expected_revision: u64, registration: AuthoritativeExecutorRegistration) -> WithdrawExecutorRegistration {
-    WithdrawExecutorRegistration {
-        stream_id: "executor-registration/tenant-node/relay".to_owned(),
+    WithdrawExecutorRegistration::new(
+        "executor-registration/tenant-node/relay".to_owned(),
         expected_revision,
         registration,
-    }
+    )
+    .expect("valid registration")
+}
+
+#[test]
+fn malformed_registration_cannot_be_issued_or_withdrawn() {
+    let mut invalid = registration();
+    invalid.expires_at = invalid.issued_at;
+    assert_eq!(
+        IssueExecutorRegistration::new("registration".to_owned(), 0, invalid.clone()),
+        Err(ExecutorRegistrationCommandError::InvalidRegistration)
+    );
+    assert_eq!(
+        WithdrawExecutorRegistration::new("registration".to_owned(), 1, invalid),
+        Err(ExecutorRegistrationCommandError::InvalidRegistration)
+    );
 }
 
 fn issued(registration: &AuthoritativeExecutorRegistration) -> [ExecutorRegistrationEvent; 1] {
@@ -68,7 +84,7 @@ fn issue_preserves_every_trusted_registration_fact() {
     let registration = registration();
     TestCase::<IssueExecutorRegistration>::default()
         .given_no_history()
-        .when(issue(registration.clone()))
+        .when(issue(0, registration.clone()))
         .then(issued(&registration))
         .then_state(ExecutorRegistrationState::Live(registration));
 }
@@ -79,8 +95,7 @@ fn issue_rejects_a_conflicting_live_registration_without_an_append() {
     let mut conflicting = live.clone();
     conflicting.reply_xkey = requester_xkey();
     conflicting.expires_at += Duration::from_secs(1);
-    let mut command = issue(conflicting);
-    command.expected_revision = live.registration_revision;
+    let command = issue(live.registration_revision, conflicting);
 
     TestCase::<IssueExecutorRegistration>::default()
         .given(issued(&live))
@@ -93,8 +108,7 @@ fn issue_rejects_a_stale_expected_revision_without_an_append() {
     let live = registration();
     let mut renewal = live.clone();
     renewal.registration_revision += 1;
-    let mut command = issue(renewal);
-    command.expected_revision = live.registration_revision - 1;
+    let command = issue(live.registration_revision - 1, renewal);
 
     TestCase::<IssueExecutorRegistration>::default()
         .given(issued(&live))
@@ -113,8 +127,7 @@ fn issue_renews_a_live_registration_only_after_the_expected_revision() {
     renewal.recovery_fence += 1;
     renewal.reply_xkey = requester_xkey();
     renewal.expires_at += Duration::from_secs(300);
-    let mut command = issue(renewal.clone());
-    command.expected_revision = live.registration_revision;
+    let command = issue(live.registration_revision, renewal.clone());
 
     TestCase::<IssueExecutorRegistration>::default()
         .given(issued(&live))
@@ -167,7 +180,7 @@ fn a_withdrawn_registration_can_only_be_replaced_by_a_newer_revision() {
         ExecutorRegistrationEvent::Issued(live.clone()),
         ExecutorRegistrationEvent::Withdrawn(live.clone()),
     ];
-    let stale = issue(live.clone());
+    let stale = issue(0, live.clone());
     TestCase::<IssueExecutorRegistration>::default()
         .given(withdrawn.clone())
         .when(stale)
@@ -176,8 +189,7 @@ fn a_withdrawn_registration_can_only_be_replaced_by_a_newer_revision() {
             actual: live.registration_revision,
         });
 
-    let mut same_revision = issue(live.clone());
-    same_revision.expected_revision = live.registration_revision;
+    let same_revision = issue(live.registration_revision, live.clone());
     TestCase::<IssueExecutorRegistration>::default()
         .given(withdrawn.clone())
         .when(same_revision)
@@ -187,8 +199,7 @@ fn a_withdrawn_registration_can_only_be_replaced_by_a_newer_revision() {
     replacement.registration_revision += 1;
     replacement.recovery_fence += 1;
     replacement.reply_xkey = requester_xkey();
-    let mut command = issue(replacement.clone());
-    command.expected_revision = live.registration_revision;
+    let command = issue(live.registration_revision, replacement.clone());
     TestCase::<IssueExecutorRegistration>::default()
         .given(withdrawn)
         .when(command)
@@ -216,8 +227,7 @@ fn restore_fence_cannot_move_backwards() {
     let mut renewal = live.clone();
     renewal.registration_revision += 1;
     renewal.recovery_fence -= 1;
-    let mut command = issue(renewal);
-    command.expected_revision = live.registration_revision;
+    let command = issue(live.registration_revision, renewal);
 
     TestCase::<IssueExecutorRegistration>::default()
         .given(issued(&live))

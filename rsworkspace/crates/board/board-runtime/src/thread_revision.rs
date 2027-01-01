@@ -1,7 +1,7 @@
 use anyhow::Result;
 use board_domain::thread::{ThreadCommand, ThreadError, ThreadEvent, ThreadState};
 use trogon_decider_nats::{JetStreamStoreError, StreamSubjectResolver};
-use trogon_decider_runtime::{ExecutionResult, StreamPosition};
+use trogon_decider_runtime::{CommandSuccess, StreamPosition};
 
 use crate::{Family, Store, connector_write::ConnectorWriteIds};
 
@@ -45,7 +45,7 @@ impl Store {
         board: &str,
         command: &ThreadCommand,
         seen: &ObservedThread,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         self.commit_thread_with_ids(board, command, seen, ConnectorWriteIds::default())
             .await
     }
@@ -56,7 +56,7 @@ impl Store {
         command: &ThreadCommand,
         seen: &ObservedThread,
         ids: ConnectorWriteIds,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         Box::pin(self.append_thread_recorded_with_ids(board, command, seen.position, Some(&command.actor), ids)).await
     }
 
@@ -66,7 +66,7 @@ impl Store {
         command: &ThreadCommand,
         expected: Option<StreamPosition>,
         ids: ConnectorWriteIds,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         Box::pin(self.append_thread_recorded_with_ids(board, command, expected, Some(&command.actor), ids)).await
     }
 }

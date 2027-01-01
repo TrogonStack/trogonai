@@ -1,8 +1,7 @@
 use buffa::Message as _;
 use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
-    SnapshotTypeName, StateSnapshot,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, InvalidSnapshotTypeNameError,
+    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{ArtifactOutcomeCase, state_v1, v1};
@@ -76,7 +75,7 @@ impl EventEncode for v1::ArtifactEvent {
 impl EventDecode for v1::ArtifactEvent {
     type Error = ArtifactEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if ![
             event_type::<Self>(),
             event_type::<v1::ArtifactTransferFenced>(),
@@ -84,7 +83,7 @@ impl EventDecode for v1::ArtifactEvent {
         ]
         .contains(&event.event_type)
         {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
         let decoded = Self::decode_from_slice(event.payload)
             .map_err(|error| ArtifactEventPayloadError::Decode(ArtifactEventDecodeError::Protobuf(error)))?;
@@ -94,7 +93,7 @@ impl EventDecode for v1::ArtifactEvent {
         if decoded.event_type()? != event.event_type {
             return Err(ArtifactEventPayloadError::unknown_event_type(event.event_type));
         }
-        Ok(EventDecodeOutcome::Decoded(decoded))
+        Ok(Some(decoded))
     }
 }
 

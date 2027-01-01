@@ -81,11 +81,11 @@ where
             if !(-62_135_596_800..=253_402_300_799).contains(&now.timestamp())
                 || now.timestamp_subsec_nanos() >= 1_000_000_000
             {
-                return Err(PeerApplicationError::Evidence(trogon_peer::MessageError::InvalidState(
-                    trogon_peer::EvolveError::TimestampRange {
+                return Err(PeerApplicationError::Evidence(
+                    trogon_peer::MessageError::TimestampRange {
                         field: "presence.observed_at",
                     },
-                )));
+                ));
             }
             peers.push(proto::PeerPresence {
                 peer_id: state.enrollment.peer_id.clone(),

@@ -8,10 +8,11 @@ use trogon_connector_relay::journal::{
 };
 use trogon_connector_relay::{
     AcceptanceAcknowledgement, ClaimInvocation, DeciderJournal, RecordAcceptance, RecordSendIntent, RecordTerminal,
-    RelayInvocationKey, RelayJournal, RelayJournalError, RelayPhase, TerminalOutcome, protected_relay_stream_config,
-    provision_jetstream_journal,
+    RelayCommandError, RelayCompletionDetails, RelayInvocationKey, RelayInvocationTerminalReason, RelayJournal,
+    RelayJournalError, RelayPhase, protected_relay_stream_config, provision_jetstream_journal,
 };
-use trogon_decider_runtime::InMemoryStore;
+use trogon_decider_runtime::{CommandExecution, DecisionError, InMemoryStore};
+use trogon_decider_testing::evaluate_decision;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, InvocationId};
 
@@ -39,36 +40,37 @@ async fn records_the_durable_invocation_history() {
     let journal = DeciderJournal::new(InMemoryStore::new());
     let key = key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7).unwrap())
         .await
         .unwrap();
     assert_eq!(journal.load(&key).await.unwrap().phase(), RelayPhase::Claimed);
 
     journal
-        .record_acceptance(RecordAcceptance::new(key.clone(), 7, acknowledgement()))
+        .record_acceptance(RecordAcceptance::new(key.clone(), 7, acknowledgement()).unwrap())
         .await
         .unwrap();
     assert_eq!(journal.load(&key).await.unwrap().phase(), RelayPhase::Audited);
 
     let position = journal
-        .record_send_intent(RecordSendIntent::new(key.clone(), 7))
+        .record_send_intent(RecordSendIntent::new(key.clone(), 7).unwrap())
         .await
         .unwrap();
     assert_eq!(position.as_u64(), 3);
     assert_eq!(journal.load(&key).await.unwrap().phase(), RelayPhase::SendIntent);
 
-    let terminal = TerminalOutcome::Completed {
+    let terminal = RelayCompletionDetails::Completed {
         result: "upstream".to_owned(),
         response_bytes: 42,
     };
     journal
-        .record_terminal(RecordTerminal::new(key.clone(), 7, terminal.clone()))
+        .record_terminal(RecordTerminal::new(key.clone(), 7, terminal.clone()).unwrap())
         .await
         .unwrap();
     let state = journal.load(&key).await.unwrap();
     assert_eq!(state.phase(), RelayPhase::Completed);
-    assert_eq!(state.terminal(), Some(&terminal));
-    assert_eq!(state.terminal_event_id(), Some(key.completion_event_id().as_str()));
+    let completion = state.completion().expect("recorded completion");
+    assert_eq!(completion.details, terminal);
+    assert_eq!(completion.event_id, key.completion_event_id());
     assert_eq!(state.binding_id(), Some("binding-1"));
     assert_eq!(state.owner_fence(), 7);
     assert_eq!(
@@ -84,21 +86,58 @@ async fn records_the_durable_invocation_history() {
 }
 
 #[tokio::test]
+async fn terminal_admission_preserves_the_original_completion_buffer() {
+    let journal = DeciderJournal::new(InMemoryStore::new());
+    let key = key();
+    journal
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7).unwrap())
+        .await
+        .unwrap();
+    let command = RecordTerminal::new(
+        key,
+        7,
+        RelayCompletionDetails::NotSent {
+            reason: "owner fenced".to_owned(),
+        },
+    )
+    .unwrap();
+    let success = CommandExecution::new(journal.store(), &command)
+        .execute()
+        .await
+        .unwrap();
+    assert_eq!(success.terminal_reason, Some(RelayInvocationTerminalReason::NotSent));
+    let RelayCompletionDetails::NotSent { reason } = &success.state.completion().unwrap().details else {
+        panic!("expected the recorded reason");
+    };
+    let original = reason.as_ptr();
+
+    let DecisionError::Terminal { state, reason } = evaluate_decision(success.state, &command).unwrap_err() else {
+        panic!("expected terminal admission");
+    };
+    assert_eq!(reason, RelayInvocationTerminalReason::NotSent);
+    let RelayCompletionDetails::NotSent { reason } = &state.completion().unwrap().details else {
+        panic!("expected the original completion");
+    };
+    assert_eq!(reason, "owner fenced");
+    assert_eq!(reason.as_ptr(), original);
+}
+
+#[tokio::test]
 async fn refuses_duplicate_claims_and_send_before_acceptance() {
     let journal = DeciderJournal::new(InMemoryStore::new());
     let key = key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1).unwrap())
         .await
         .unwrap();
     let duplicate = journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1).unwrap())
         .await
         .unwrap_err();
     assert!(matches!(duplicate, RelayJournalError::Command(_)));
 
     let send = journal
-        .record_send_intent(RecordSendIntent::new(key.clone(), 1))
+        .record_send_intent(RecordSendIntent::new(key.clone(), 1).unwrap())
         .await
         .unwrap_err();
     assert!(matches!(send, RelayJournalError::Command(_)));
@@ -109,23 +148,26 @@ async fn records_not_sent_only_before_send_intent() {
     let journal = DeciderJournal::new(InMemoryStore::new());
     let key = key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1).unwrap())
         .await
         .unwrap();
     journal
-        .record_acceptance(RecordAcceptance::new(key.clone(), 1, acknowledgement()))
+        .record_acceptance(RecordAcceptance::new(key.clone(), 1, acknowledgement()).unwrap())
         .await
         .unwrap();
-    let terminal = TerminalOutcome::NotSent {
+    let terminal = RelayCompletionDetails::NotSent {
         reason: "fenced".to_owned(),
     };
     journal
-        .record_terminal(RecordTerminal::new(key.clone(), 1, terminal.clone()))
+        .record_terminal(RecordTerminal::new(key.clone(), 1, terminal.clone()).unwrap())
         .await
         .unwrap();
     let state = journal.load(&key).await.unwrap();
     assert_eq!(state.phase(), RelayPhase::NotSent);
-    assert_eq!(state.terminal(), Some(&terminal));
+    assert_eq!(
+        state.completion().map(|completion| &completion.details),
+        Some(&terminal)
+    );
 }
 
 #[tokio::test]
@@ -154,32 +196,35 @@ async fn jetstream_backs_the_same_history() {
         .unwrap();
     let key = key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 3))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 3).unwrap())
         .await
         .unwrap();
     journal
-        .record_acceptance(RecordAcceptance::new(key.clone(), 3, acknowledgement()))
+        .record_acceptance(RecordAcceptance::new(key.clone(), 3, acknowledgement()).unwrap())
         .await
         .unwrap();
     journal
-        .record_send_intent(RecordSendIntent::new(key.clone(), 3))
+        .record_send_intent(RecordSendIntent::new(key.clone(), 3).unwrap())
         .await
         .unwrap();
     journal
-        .record_terminal(RecordTerminal::new(
-            key.clone(),
-            3,
-            TerminalOutcome::OutcomeUnknown {
-                reason: "lost reply".to_owned(),
-            },
-        ))
+        .record_terminal(
+            RecordTerminal::new(
+                key.clone(),
+                3,
+                RelayCompletionDetails::OutcomeUnknown {
+                    reason: "lost reply".to_owned(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     let state = journal.load(&key).await.unwrap();
     assert_eq!(state.phase(), RelayPhase::OutcomeUnknown);
     assert_eq!(
-        state.terminal(),
-        Some(&TerminalOutcome::OutcomeUnknown {
+        state.completion().map(|completion| &completion.details),
+        Some(&RelayCompletionDetails::OutcomeUnknown {
             reason: "lost reply".to_owned()
         })
     );
@@ -234,63 +279,75 @@ async fn acceptance_send_intent_and_terminal_require_the_current_owner() {
     let journal = DeciderJournal::new(InMemoryStore::new());
     let key = key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1).unwrap())
         .await
         .unwrap();
 
     let stale = journal
-        .record_acceptance(RecordAcceptance::new(key.clone(), 2, acknowledgement()))
+        .record_acceptance(RecordAcceptance::new(key.clone(), 2, acknowledgement()).unwrap())
         .await
         .unwrap_err();
     assert!(matches!(stale, RelayJournalError::Command(_)));
 
-    journal.fence_owner(FenceOwner::new(key.clone(), 2)).await.unwrap();
+    journal
+        .fence_owner(FenceOwner::new(key.clone(), 2).unwrap())
+        .await
+        .unwrap();
     assert_eq!(journal.load(&key).await.unwrap().owner_fence(), 2);
     assert!(matches!(
-        journal.fence_owner(FenceOwner::new(key.clone(), 2)).await.unwrap_err(),
+        journal
+            .fence_owner(FenceOwner::new(key.clone(), 2).unwrap())
+            .await
+            .unwrap_err(),
         RelayJournalError::Command(_)
     ));
 
     let old_acceptance = journal
-        .record_acceptance(RecordAcceptance::new(key.clone(), 1, acknowledgement()))
+        .record_acceptance(RecordAcceptance::new(key.clone(), 1, acknowledgement()).unwrap())
         .await
         .unwrap_err();
     assert!(matches!(old_acceptance, RelayJournalError::Command(_)));
     journal
-        .record_acceptance(RecordAcceptance::new(key.clone(), 2, acknowledgement()))
+        .record_acceptance(RecordAcceptance::new(key.clone(), 2, acknowledgement()).unwrap())
         .await
         .unwrap();
 
     let old_send = journal
-        .record_send_intent(RecordSendIntent::new(key.clone(), 1))
+        .record_send_intent(RecordSendIntent::new(key.clone(), 1).unwrap())
         .await
         .unwrap_err();
     assert!(matches!(old_send, RelayJournalError::Command(_)));
     let position = journal
-        .record_send_intent(RecordSendIntent::new(key.clone(), 2))
+        .record_send_intent(RecordSendIntent::new(key.clone(), 2).unwrap())
         .await
         .unwrap();
     assert_eq!(position.as_u64(), 4);
 
     let old_terminal = journal
-        .record_terminal(RecordTerminal::new(
-            key.clone(),
-            1,
-            TerminalOutcome::OutcomeUnknown {
-                reason: "stale".to_owned(),
-            },
-        ))
+        .record_terminal(
+            RecordTerminal::new(
+                key.clone(),
+                1,
+                RelayCompletionDetails::OutcomeUnknown {
+                    reason: "stale".to_owned(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap_err();
     assert!(matches!(old_terminal, RelayJournalError::Command(_)));
     journal
-        .record_terminal(RecordTerminal::new(
-            key.clone(),
-            2,
-            TerminalOutcome::OutcomeUnknown {
-                reason: "fenced".to_owned(),
-            },
-        ))
+        .record_terminal(
+            RecordTerminal::new(
+                key.clone(),
+                2,
+                RelayCompletionDetails::OutcomeUnknown {
+                    reason: "fenced".to_owned(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(journal.load(&key).await.unwrap().phase(), RelayPhase::OutcomeUnknown);
@@ -301,39 +358,48 @@ async fn fencing_after_send_intent_lets_only_the_replacement_finish() {
     let journal = DeciderJournal::new(InMemoryStore::new());
     let key = key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1).unwrap())
         .await
         .unwrap();
     journal
-        .record_acceptance(RecordAcceptance::new(key.clone(), 1, acknowledgement()))
+        .record_acceptance(RecordAcceptance::new(key.clone(), 1, acknowledgement()).unwrap())
         .await
         .unwrap();
     journal
-        .record_send_intent(RecordSendIntent::new(key.clone(), 1))
+        .record_send_intent(RecordSendIntent::new(key.clone(), 1).unwrap())
         .await
         .unwrap();
 
-    journal.fence_owner(FenceOwner::new(key.clone(), 2)).await.unwrap();
+    journal
+        .fence_owner(FenceOwner::new(key.clone(), 2).unwrap())
+        .await
+        .unwrap();
     let old_terminal = journal
-        .record_terminal(RecordTerminal::new(
-            key.clone(),
-            1,
-            TerminalOutcome::OutcomeUnknown {
-                reason: "stale".to_owned(),
-            },
-        ))
+        .record_terminal(
+            RecordTerminal::new(
+                key.clone(),
+                1,
+                RelayCompletionDetails::OutcomeUnknown {
+                    reason: "stale".to_owned(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap_err();
     assert!(matches!(old_terminal, RelayJournalError::Command(_)));
 
     journal
-        .record_terminal(RecordTerminal::new(
-            key.clone(),
-            2,
-            TerminalOutcome::OutcomeUnknown {
-                reason: "owner replaced after intent".to_owned(),
-            },
-        ))
+        .record_terminal(
+            RecordTerminal::new(
+                key.clone(),
+                2,
+                RelayCompletionDetails::OutcomeUnknown {
+                    reason: "owner replaced after intent".to_owned(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     let state = journal.load(&key).await.unwrap();
@@ -346,28 +412,36 @@ async fn restore_epoch_travels_with_each_transition() {
     let journal = DeciderJournal::new(InMemoryStore::new());
     let key = key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1).with_restore_epoch(7))
+        .claim(
+            ClaimInvocation::new(key.clone(), "binding-1", 1)
+                .unwrap()
+                .with_restore_epoch(7),
+        )
         .await
         .unwrap();
     assert_eq!(journal.load(&key).await.unwrap().restore_epoch(), 7);
 
     let stale = journal
-        .record_acceptance(RecordAcceptance::new(key.clone(), 1, acknowledgement()))
+        .record_acceptance(RecordAcceptance::new(key.clone(), 1, acknowledgement()).unwrap())
         .await
         .unwrap_err();
     assert!(matches!(stale, RelayJournalError::Command(_)));
     journal
-        .record_acceptance(RecordAcceptance::new(key.clone(), 1, acknowledgement()).with_restore_epoch(7))
+        .record_acceptance(
+            RecordAcceptance::new(key.clone(), 1, acknowledgement())
+                .unwrap()
+                .with_restore_epoch(7),
+        )
         .await
         .unwrap();
 
     let stale = journal
-        .record_send_intent(RecordSendIntent::new(key.clone(), 1))
+        .record_send_intent(RecordSendIntent::new(key.clone(), 1).unwrap())
         .await
         .unwrap_err();
     assert!(matches!(stale, RelayJournalError::Command(_)));
     journal
-        .record_send_intent(RecordSendIntent::new(key.clone(), 1).with_restore_epoch(7))
+        .record_send_intent(RecordSendIntent::new(key.clone(), 1).unwrap().with_restore_epoch(7))
         .await
         .unwrap();
 
@@ -376,10 +450,11 @@ async fn restore_epoch_travels_with_each_transition() {
             RecordTerminal::new(
                 key.clone(),
                 1,
-                TerminalOutcome::OutcomeUnknown {
+                RelayCompletionDetails::OutcomeUnknown {
                     reason: "epoch checked".to_owned(),
                 },
             )
+            .unwrap()
             .with_restore_epoch(7),
         )
         .await
@@ -441,7 +516,7 @@ async fn restore_fence_refuses_journal_state_from_an_older_epoch() {
     .unwrap();
     let key = key();
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7))
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7).unwrap())
         .await
         .unwrap();
     assert_eq!(journal.load(&key).await.unwrap().restore_epoch(), 1);
@@ -456,14 +531,14 @@ async fn restore_fence_refuses_journal_state_from_an_older_epoch() {
     ));
     assert!(matches!(
         journal
-            .record_send_intent(RecordSendIntent::new(key.clone(), 7))
+            .record_send_intent(RecordSendIntent::new(key.clone(), 7).unwrap())
             .await
             .unwrap_err(),
         RelayJournalError::Command(_)
     ));
     assert!(matches!(
         journal
-            .claim(ClaimInvocation::new(key.clone(), "binding-1", 8))
+            .claim(ClaimInvocation::new(key.clone(), "binding-1", 8).unwrap())
             .await
             .unwrap_err(),
         RelayJournalError::Command(_)
@@ -523,7 +598,11 @@ async fn claim_records_the_maximum_acknowledged_expiry_for_nonce_retention() {
     let key = key();
     let expiry = 4_000_000_000_i64;
     journal
-        .claim(ClaimInvocation::new(key.clone(), "binding-1", 1).with_max_acknowledged_expiry(expiry))
+        .claim(
+            ClaimInvocation::new(key.clone(), "binding-1", 1)
+                .unwrap()
+                .with_max_acknowledged_expiry(expiry),
+        )
         .await
         .unwrap();
     let state = journal.load(&key).await.unwrap();
@@ -543,4 +622,45 @@ async fn claim_records_the_maximum_acknowledged_expiry_for_nonce_retention() {
         state.may_prune_nonce(&retention, SystemTime::now()),
         Err(NoncePruneRefusal::OwnerInFlight)
     );
+}
+
+#[test]
+fn malformed_journal_commands_fail_before_execution() {
+    assert!(matches!(
+        ClaimInvocation::new(key(), "", 1),
+        Err(RelayCommandError::MissingBinding)
+    ));
+    assert!(matches!(
+        RecordSendIntent::new(key(), 0),
+        Err(RelayCommandError::MissingOwnerFence)
+    ));
+    assert!(matches!(
+        RecordTerminal::new(key(), 1, RelayCompletionDetails::NotSent { reason: String::new() }),
+        Err(RelayCommandError::MissingResult)
+    ));
+    let not_sent = RecordTerminal::new(
+        key(),
+        1,
+        RelayCompletionDetails::NotSent {
+            reason: "rejected".to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        not_sent.with_provider_status(200),
+        Err(RelayCommandError::InvalidProviderStatus)
+    ));
+    let completed = RecordTerminal::new(
+        key(),
+        1,
+        RelayCompletionDetails::Completed {
+            result: "response".to_owned(),
+            response_bytes: 1,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        completed.with_provider_status(100),
+        Err(RelayCommandError::InvalidProviderStatus)
+    ));
 }

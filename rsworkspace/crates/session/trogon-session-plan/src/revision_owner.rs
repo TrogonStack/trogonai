@@ -17,8 +17,8 @@ use trogon_decider_nats::{
     subject_current_position,
 };
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve, ReadFrom,
-    ReadStreamRequest, ReadStreamResponse, StreamPosition, StreamRead,
+    EventData, EventDecode, EventEncode, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest,
+    ReadStreamResponse, StreamPosition, StreamRead,
 };
 use trogon_nats::DottedNatsToken;
 use trogon_nats::jetstream::{is_create_stream_already_exists, is_get_stream_not_found};
@@ -490,7 +490,7 @@ impl EventEncode for AgentRegistryEvent {
 impl EventDecode for AgentRegistryEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == agent::AgentProvisioned::FULL_NAME {
             agent::AgentProvisioned::decode_from_slice(event.payload)
                 .map(|event| agent::__buffa::oneof::agent_event::Event::AgentProvisioned(Box::new(event)))
@@ -513,12 +513,10 @@ impl EventDecode for AgentRegistryEvent {
             agent::AgentProvisioningCancelled::decode_from_slice(event.payload)
                 .map(|event| agent::__buffa::oneof::agent_event::Event::AgentProvisioningCancelled(Box::new(event)))
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         match decoded {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(Self(agent::AgentEvent {
-                event: Some(event),
-            }))),
+            Ok(event) => Ok(Some(Self(agent::AgentEvent { event: Some(event) }))),
             Err(error) => Err(EventPayloadError::Decode(error)),
         }
     }
@@ -527,31 +525,32 @@ impl EventDecode for AgentRegistryEvent {
 impl Evolve<AgentRegistryEvent> for AgentRegistryState {
     type Error = AgentRevisionEvolveError;
 
-    fn evolve(mut self, event: &AgentRegistryEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &AgentRegistryEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.0.event.as_ref().ok_or(AgentRevisionEvolveError::MissingEvent)? {
             agent::__buffa::oneof::agent_event::Event::AgentProvisioned(event) => {
-                self.provision(event)?;
+                state.provision(event)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentArchived(event) => {
-                self.archive(&event.agent_id)?;
+                state.archive(&event.agent_id)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentAnnotated(event) => {
-                self.annotate(&event.agent_id)?;
+                state.annotate(&event.agent_id)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentRevisionActivated(event) => {
-                self.activate(event)?;
+                state.activate(event)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentUnarchived(event) => {
-                self.unarchive(&event.agent_id)?;
+                state.unarchive(&event.agent_id)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentProvisioningCompleted(event) => {
-                self.complete_provisioning(&event.agent_id, &event.provisioning_id)?;
+                state.complete_provisioning(&event.agent_id, &event.provisioning_id)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentProvisioningCancelled(event) => {
-                self.cancel_provisioning(&event.agent_id, &event.provisioning_id)?;
+                state.cancel_provisioning(&event.agent_id, &event.provisioning_id)?;
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 
@@ -1138,10 +1137,10 @@ impl AgentRevisionReader {
             {
                 return Err(AgentRevisionReadError::IncompleteHistory);
             }
-            let decoded = event
+            let Some(decoded) = event
                 .decode::<AgentRegistryEvent>()
-                .map_err(|error| AgentRevisionReadError::Decode(error.to_string()))?;
-            let EventDecodeOutcome::Decoded(decoded) = decoded else {
+                .map_err(|error| AgentRevisionReadError::Decode(error.to_string()))?
+            else {
                 return Err(AgentRevisionReadError::UnknownEvent(event.event.r#type.clone()));
             };
             state = state

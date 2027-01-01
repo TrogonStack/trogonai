@@ -75,7 +75,7 @@ rand_core = { workspace = true }
 rcgen = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "sync", "time", "process"] }
 tower = { workspace = true, features = ["util"] }
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }
 trogon-key-management = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-secret-store = { workspace = true, features = ["test-support"] }

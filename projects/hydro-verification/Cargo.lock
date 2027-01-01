@@ -2172,8 +2172,8 @@ dependencies = [
 name = "trogon-decider"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.21",
  "trogon-decider-codec",
+ "trogon-decider-engine",
 ]
 
 [[package]]
@@ -2182,6 +2182,21 @@ version = "0.1.0"
 dependencies = [
  "buffa",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "trogon-decider-engine"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "trogon-decider-testing"
+version = "0.1.0"
+dependencies = [
+ "trogon-decider",
+ "trogon-decider-engine",
 ]
 
 [[package]]
@@ -2245,6 +2260,7 @@ dependencies = [
  "stageleft",
  "stageleft_tool",
  "trogon-decider",
+ "trogon-decider-testing",
  "trogon-scheduler-domain",
  "trogonai-scheduler-proto",
  "uuid",

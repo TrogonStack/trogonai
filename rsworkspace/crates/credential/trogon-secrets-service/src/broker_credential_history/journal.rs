@@ -5,7 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use buffa::{Message as _, MessageField, MessageName as _};
 use buffa_types::google::protobuf::Timestamp;
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventId, ReadFrom, ReadStreamRequest, StreamAppend, StreamEvent, StreamRead,
+    CommandError, CommandExecution, CommandId, DecisionError, EventId, ReadFrom, ReadStreamRequest, StreamAppend,
+    StreamEvent, StreamRead,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionHealthReason, CredentialOperationId,
@@ -217,14 +218,14 @@ where
         }
         let command_id = command_id(OUTCOME_LOST_NAMESPACE, &secret_ref, &operation_id)?;
         let revision = expected_revision(&snapshot)?;
-        let command = InvalidateCredentialCommand {
-            stream_id: snapshot.stream_id,
-            command: InvalidateCredential {
+        let command = InvalidateCredentialCommand::new(
+            self.resource_parent(),
+            InvalidateCredential {
                 secret_ref: MessageField::some(secret_ref),
                 reason: ConnectionHealthReason::RefreshOutcomeLost.into(),
                 resource_parent: MessageField::some(self.resource_parent().clone()),
             },
-        };
+        )?;
         CommandExecution::new(self.inner(), &command)
             .with_command_id(command_id)
             .with_expected_revision(Some(revision))
@@ -257,62 +258,33 @@ where
         &self,
         dispatch: RefreshDispatch,
     ) -> Result<DurableRefreshDispatch, CredentialJournalError> {
-        validate_secret_ref(&dispatch.secret_ref)?;
-        validate_operation_id(&dispatch.operation_id)?;
-        if dispatch.expected_bundle_generation == 0 || dispatch.fence == 0 {
-            return Err(CredentialJournalError::Invalid(
-                "refresh generation and fence must be positive".to_owned(),
-            ));
-        }
-        let stream_id = credential_history_stream_id(self.resource_parent(), &dispatch.secret_ref)?;
-        let command_id = command_id(DISPATCH_NAMESPACE, &dispatch.secret_ref, &dispatch.operation_id)?;
-        let (snapshot, events) = self.load_with_events(&dispatch.secret_ref).await?;
-        if dispatch_recorded(&events, &dispatch.operation_id)? {
-            return Err(CredentialJournalError::DispatchAlreadyRecorded);
-        }
-        let credential = snapshot.present().ok_or(CredentialHistoryStoreError::ScopeMismatch)?;
-        if credential.kind.as_known()
-            != Some(trogonai_secrets_credentials_proto::v1alpha1::CredentialKind::OauthTokenSet)
-            || credential.purpose.as_known()
-                != Some(trogonai_secrets_credentials_proto::v1alpha1::CredentialPurpose::Live)
-            || credential.lifecycle.as_known()
-                != Some(trogonai_secrets_credentials_proto::v1alpha1::CredentialLifecycle::Active)
-        {
-            return Err(CredentialHistoryCommandError::NotActive.into());
-        }
-        if credential.unsettled_refresh.is_set() {
-            return Err(CredentialHistoryCommandError::RefreshPending.into());
-        }
-        if credential.bundle_generation != Some(dispatch.expected_bundle_generation) {
-            return Err(CredentialHistoryCommandError::GenerationMismatch.into());
-        }
-        if dispatch.fence <= credential.last_fence.unwrap_or_default() {
-            return Err(CredentialHistoryCommandError::StaleFence.into());
-        }
-        let command = DispatchRefreshCommand {
-            stream_id: stream_id.clone(),
-            command: DispatchRefresh {
+        let command = DispatchRefreshCommand::new(
+            self.resource_parent(),
+            DispatchRefresh {
                 secret_ref: MessageField::some(dispatch.secret_ref.clone()),
                 operation_id: MessageField::some(dispatch.operation_id.clone()),
                 expected_bundle_generation: dispatch.expected_bundle_generation,
                 fence: dispatch.fence,
                 trigger: dispatch.trigger.into(),
                 redispatch: MessageField::default(),
-                resource_parent: credential
-                    .resource_parent
-                    .as_option()
-                    .cloned()
-                    .map(MessageField::some)
-                    .unwrap_or_default(),
+                resource_parent: MessageField::some(self.resource_parent().clone()),
                 sender_expires_at: MessageField::some(timestamp(dispatch.sender_expires_at)?),
             },
-        };
+        )?;
+        let command_id = command_id(DISPATCH_NAMESPACE, &dispatch.secret_ref, &dispatch.operation_id)?;
+        let (snapshot, events) = self.load_with_events(&dispatch.secret_ref).await?;
+        if dispatch_recorded(&events, &dispatch.operation_id)? {
+            return Err(CredentialJournalError::DispatchAlreadyRecorded);
+        }
         CommandExecution::new(self.inner(), &command)
             .with_command_id(command_id)
             .with_expected_revision(Some(expected_revision(&snapshot)?))
             .execute()
             .await
-            .map_err(append_error)?;
+            .map_err(|error| match error {
+                CommandError::Decision(DecisionError::Rejected(error)) => CredentialJournalError::Command(error),
+                error => append_error(error),
+            })?;
         Ok(DurableRefreshDispatch::from_durable_append(dispatch))
     }
 
@@ -324,19 +296,10 @@ where
         bundle: TokenBundle,
         recovery_settlement: bool,
     ) -> Result<(), CredentialJournalError> {
-        validate_secret_ref(&secret_ref)?;
-        validate_operation_id(&operation_id)?;
-        if bundle_generation <= 1 {
-            return Err(CredentialJournalError::Invalid(
-                "committed bundle generation must be greater than one".to_owned(),
-            ));
-        }
-        let stream_id = credential_history_stream_id(self.resource_parent(), &secret_ref)?;
         let command_id = command_id(COMMIT_NAMESPACE, &secret_ref, &operation_id)?;
-        let (snapshot, events) = self.load_with_events(&secret_ref).await?;
-        let command = CommitRefreshCommand {
-            stream_id,
-            command: CommitRefresh {
+        let command = CommitRefreshCommand::new(
+            self.resource_parent(),
+            CommitRefresh {
                 secret_ref: MessageField::some(secret_ref),
                 operation_id: MessageField::some(operation_id),
                 bundle_generation,
@@ -344,8 +307,9 @@ where
                 resource_parent: MessageField::some(self.resource_parent().clone()),
                 recovery_settlement,
             },
-        };
-        if match_committed_replay(&events, &command.command)? {
+        )?;
+        let (snapshot, events) = self.load_with_events(&command.intent().secret_ref).await?;
+        if match_committed_replay(&events, command.intent())? {
             return Ok(());
         }
         CommandExecution::new(self.inner(), &command)
@@ -390,9 +354,9 @@ where
         if unsettled.outcome_unknown {
             return Ok(());
         }
-        let command = RecordRefreshOutcomeUnknownCommand {
-            stream_id: stream_id.clone(),
-            command: RecordRefreshOutcomeUnknown {
+        let command = RecordRefreshOutcomeUnknownCommand::new(
+            self.resource_parent(),
+            RecordRefreshOutcomeUnknown {
                 secret_ref: MessageField::some(secret_ref.clone()),
                 operation_id: MessageField::some(operation_id.clone()),
                 expected_bundle_generation: expected
@@ -405,7 +369,7 @@ where
                 },
                 resource_parent: MessageField::some(self.resource_parent().clone()),
             },
-        };
+        )?;
         if let Err(error) = CommandExecution::new(self.inner(), &command)
             .with_command_id(command_id)
             .with_expected_revision(Some(expected_revision(&snapshot)?))
@@ -459,9 +423,9 @@ where
                 (RefreshRejectionReason::ProviderRejected, Some(error), None)
             }
         };
-        let command = RejectRefreshCommand {
-            stream_id: stream_id.clone(),
-            command: RejectRefresh {
+        let command = RejectRefreshCommand::new(
+            self.resource_parent(),
+            RejectRefresh {
                 secret_ref: MessageField::some(record.secret_ref),
                 operation_id: MessageField::some(record.operation_id),
                 reason: reason.into(),
@@ -469,7 +433,7 @@ where
                 retry_after: retry_after.map(MessageField::some).unwrap_or_default(),
                 resource_parent: MessageField::some(self.resource_parent().clone()),
             },
-        };
+        )?;
         CommandExecution::new(self.inner(), &command)
             .with_command_id(command_id)
             .with_expected_revision(Some(expected_revision(&snapshot)?))
@@ -495,14 +459,14 @@ where
         if unsettled_operation != Some(&record.operation_id) {
             return Err(CredentialHistoryCommandError::OperationMismatch.into());
         }
-        let command = InvalidateCredentialCommand {
-            stream_id: stream_id.clone(),
-            command: InvalidateCredential {
+        let command = InvalidateCredentialCommand::new(
+            self.resource_parent(),
+            InvalidateCredential {
                 secret_ref: MessageField::some(record.secret_ref),
                 reason: ConnectionHealthReason::AuthorityWidened.into(),
                 resource_parent: MessageField::some(self.resource_parent().clone()),
             },
-        };
+        )?;
         CommandExecution::new(self.inner(), &command)
             .with_command_id(command_id)
             .with_expected_revision(Some(expected_revision(&snapshot)?))

@@ -10,15 +10,18 @@ set -euo pipefail
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
 cd "$ROOT/rsworkspace"
 
-mkdir -p dist/decider
+mkdir -p dist/decider target/components/decider
 for manifest in wasm-components/*/Cargo.toml; do
     crate_dir="$(dirname "$manifest")"
     crate="$(basename "$crate_dir")"
     crate_file="${crate//-/_}"
     alias="${crate#trogon-}"
     alias="${alias%-decider}"
-    cargo component build -p "$crate" --target wasm32-unknown-unknown --release
-    cp "target/wasm32-unknown-unknown/release/${crate_file}.wasm" "dist/decider/${alias}.wasm"
+    cargo build --locked -p "$crate" --target wasm32-unknown-unknown --release
+    component="target/components/decider/${crate_file}.wasm"
+    wasm-tools component new "target/wasm32-unknown-unknown/release/${crate_file}.wasm" -o "$component"
+    wasm-tools validate "$component"
+    cp "$component" "dist/decider/${alias}.wasm"
     binpb="target/wasm32-unknown-unknown/release/${crate_file}.binpb"
     if [[ -f "$binpb" ]]; then
         cp "$binpb" "dist/decider/${alias}.binpb"

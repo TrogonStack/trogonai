@@ -10,7 +10,7 @@ summarizes.
 ## State replay and command decisions
 
 Every decider is a plain Rust type implementing `trogon_decider::Decider`
-(`crates/decider/trogon-decider/src/lib.rs`):
+(`crates/decider/trogon-decider-engine/src/lib.rs`):
 
 ```rust
 pub trait Decider: Sized {
@@ -20,10 +20,9 @@ pub trait Decider: Sized {
     type DecideError: std::error::Error;
 
     const WRITE_PRECONDITION: WritePrecondition;
-    const SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::Never;
 
     fn stream_id(&self) -> &Self::StreamId;
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
 }
 
 pub trait Evolve<Event>: Sized {
@@ -31,30 +30,144 @@ pub trait Evolve<Event>: Sized {
     fn evolve(self, event: &Event) -> Result<Self, Self::Error>;
 }
 
-pub trait DeciderState<Event>: Default + Evolve<Event> {}
+pub trait Terminal: Sized {
+    type Reason: Copy + Eq + std::fmt::Debug + Send + Sync + 'static;
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason>;
+}
 
-impl<T, Event> DeciderState<Event> for T where T: Default + Evolve<Event> {}
+pub trait DeciderState<Event>: Default + Evolve<Event> + Terminal {}
+
+impl<S, Event> DeciderState<Event> for S where S: Default + Evolve<Event> + Terminal {}
 ```
 
-`DeciderState<Event>` names the shared state contract. Its blanket implementation means state
-types only implement `Default` and `Evolve<Event>`.
+A command's state must explicitly implement `Terminal`. Together with `Default`
+and `Evolve<Event>` this satisfies `DeciderState<Event>`. A projection that only
+replays events can implement `Evolve<Event>` alone.
 
-The state's `Default` seeds state with no events applied. Its `Evolve<Event>` folds one stored event into
-state and is the only place state changes. `decide` evaluates a command against the current
-state and returns a `Decision`, never mutating anything itself. When a rejection crosses the
-WASM boundary, the bridge surfaces it with the constant `"rejected"` code on the WIT
-`domain-error` and carries the typed error's causal chain in its `details` pairs.
+`Default` supplies the state before any events. `Evolve<Event>` applies each
+stored event in order. The command's `decide` function receives a checked borrow
+of the resulting state and proposes events without mutating it.
 
-A generated protobuf message's `Default` may differ from the state before any events are
-applied. For example, `CredentialStateSnapshot::default()` has `state: None`, while credential
-replay starts with `CredentialMissingState`. A local `#[repr(transparent)]` wrapper can supply
-that semantic `Default` and implement `Evolve` in the domain crate, as permitted by
-[ADR#0045](../adr/0045-event-sourced-service-module-layout.md). It contains only the generated
-message. `StateSnapshot::Payload` names that message for snapshot storage, with `From` and
-`AsRef` providing the consuming and borrowed conversions. Loading an existing snapshot
-preserves its fields; only replay without a snapshot starts from `Default`.
+One execution attempt owns one state. `Active<State>` holds a shared reference.
+Each `Act` step borrows the current provisional state. Implement every transition
+as `fn evolve(self, event: &Event) -> Result<Self, Self::Error>`. To update
+fields in place, bind `let mut state = self;` and return `Ok(state)`. The move
+preserves the state's buffers. Only the local binding is mutable. Keep domain facts free
+of interior mutability so that a shared borrow cannot change them. A worker
+can move a `Send` state between threads without sharing it across threads.
+A concurrent writer to the same stream still requires a storage guard.
 
-`WRITE_PRECONDITION` (`crates/decider/trogon-decider/src/write_precondition.rs`) is the
+### Restoring valid state
+
+A decoded snapshot can still be invalid. For example, an empty credential
+snapshot lacks a lifecycle, while the initial state explicitly represents
+a missing credential.
+
+The domain owns three ways to obtain state.
+
+- `Default` constructs valid state before the first event.
+- `TryFrom<StateSnapshot::Payload>` checks a decoded snapshot, including when
+  its position is already at the stream head. Use an infallible conversion
+  only if every payload represents valid state.
+- `Evolve<Event>` consumes valid state and either returns valid state or
+  reports which transition failed.
+
+Keep state fields private. Route deserialization through the same checked
+constructor. Borrow the original payload with `AsRef` for persistence.
+[ADR#0045](../adr/0045-event-sourced-service-module-layout.md) describes when a
+wrapper may retain parsed values such as a recurrence.
+
+`decide` checks the command against those facts. An invalid recorded deadline
+fails while restoring the snapshot or applying the event that set it.
+A valid deadline that has passed can still be a reason to reject a command.
+
+### When state is terminal
+
+A stream is terminal when no further command can change it. Implement
+`Terminal` on the command's state to define that rule once. The engine
+supplies a read-only `TerminalCheck`. Return a small `Copy` enum with unit
+variants explaining how the stream ended. Keep the details in state.
+An open-ended stream declares
+`type Reason = std::convert::Infallible` and returns `None`.
+
+Name the concrete type `<Subject>TerminalReason`. Use the full subject a
+caller needs to identify the instance outside its module. For example,
+`Err(DecisionError::Terminal { state, reason: VaultUseAttemptTerminalReason::Succeeded })`
+means the vault use attempt succeeded earlier and the current command was
+rejected. Generic callers can refer to the reason type for command `C` as
+`TerminalReason<C>`.
+
+Scheduler can resume a paused schedule and remove a completed
+schedule. Only a removed schedule yields `Some(ScheduleTerminalReason::Removed)`.
+An occurrence delegates the check to its nested schedule with
+`state.reason_for(|occurrence| &occurrence.schedule)`.
+Board schedules have a different lifecycle. Finishing, cancellation and
+revoked access each end a Board schedule.
+
+Run a native command through the runtime, even with an in-memory store.
+
+```rust
+let success = CommandExecution::new(&store, &command).execute().await?;
+let reason = success.terminal_reason;
+```
+
+Only the engine can construct `TerminalCheck<State>` and `Active<State>`.
+After replay, the engine checks admission once per attempt. If the stream
+is open, it calls `Decider::decide` with `Active<State>`. Native execution
+runs the terminal rule again after evolving the entire decision. The caller
+receives the reason only after the store acknowledges the append.
+
+On success, `success.state` owns the resulting data. On terminal rejection,
+`DecisionError::Terminal { state, reason }` carries the state already loaded
+by the runtime. A retry can recover the original request binding directly
+from that state. Reporting the reason requires no payload clone or second
+stream read. Event application and serialization may still copy data.
+
+Domain tests can add `trogon-decider-testing` to dev-dependencies and use
+`TestCase` or `evaluate_decision` without a store. Tests can also use
+`trogon_decider_testing::terminal_reason(&state)` to exercise the rule
+in isolation. The domain and runtime crates expose none of these helpers.
+To exercise replay, write preconditions and the append together, use
+`CommandExecution` with `InMemoryStore`.
+
+In `decide`, check only the rules that can reject an admitted command.
+For example, `RemoveSchedule` rejects `Lifecycle::Missing` because there is
+no schedule to remove. Admission already handles `Lifecycle::Deleted`.
+Replay still needs to handle deletion because it rebuilds state without
+running command admission.
+
+- When removal succeeds, `success.terminal_reason` is
+  `Some(ScheduleTerminalReason::Removed)`. A successful pause yields `None`.
+- When a later command encounters that state, domain logic never runs.
+  Native execution returns `CommandError::Decision(DecisionError::Terminal { state, reason: ScheduleTerminalReason::Removed })`
+  without appending events or writing a snapshot.
+- When an active stream rejects a particular command, the error is
+  `DecisionError::Rejected(domain_error)`. Other commands may still succeed.
+
+Replay reads the full history or the suffix after a snapshot.
+`EventDecode::decode` returns `Result<Option<Self>, Self::Error>`. The codec
+returns `Ok(Some(event))` for an event to apply, including a historical alias.
+On a shared stream, `Ok(None)` lets replay advance past an unrelated envelope
+without changing state. A malformed payload for an owned event stops replay
+with `Err`. A codec for an exclusive stream can also reject unexpected types.
+
+An optimistic retry repeats admission against the newly replayed state.
+A creation command with `NoStream` starts from the initial state and relies
+on the store's append guard to detect an existing stream.
+
+An `Act` is one decision. Its steps see provisional state, even if an
+intermediate event would make that state terminal. All steps must succeed
+before the batch can be appended. An evolution failure still rejects the
+whole batch. The next command checks the final state.
+
+The WASM guest maps `DecisionError::Terminal` to a WIT business rejection with code
+`already-terminal`. The typed value remains in the guest. Other domain
+rejections use `rejected`. Event retention is a separate decision under
+[ADR#0029](../adr/0029-decider-retention-and-truncation-watermark.md).
+
+### Write preconditions
+
+`WRITE_PRECONDITION` (`crates/decider/trogon-decider-engine/src/write_precondition.rs`) is the
 concurrency guard applied when the decided events are appended. It is a total enum with no
 `Option` wrapper and no "unspecified" variant, so every decider states its intent:
 
@@ -93,9 +206,15 @@ and a revision ahead of what the stream can prove fails as
 `At(N)` variant to `WritePrecondition` for exactly this reason: it could only let a decider
 weaken the default guard, never strengthen it.
 
+A native caller that observed an empty stream can use `expect_empty_stream()`.
+The runtime skips history, runs the decision once on the initial state and
+appends with `NoStream`. A competing first write causes a conflict even when
+retries are configured. Combining this assertion with an expected revision
+or a command requiring `StreamExists` fails before reading the stream.
+
 ### `Decision::Events` vs `Decision::Act`
 
-`decide` returns a `Decision<C>` (`crates/decider/trogon-decider/src/decision.rs`):
+`decide` returns a `Decision<C>` (`crates/decider/trogon-decider-engine/src/decision.rs`):
 
 ```rust
 #[non_exhaustive]
@@ -120,12 +239,12 @@ Each `.execute` call returns a new typestate `ActChain<C, S>` (`S: Steps<C>`, bu
 `First`/`Then` link types); these link types and `ActChain`/`ActRun`/`Steps` are
 `#[doc(hidden)]` implementation detail. Converting the finished chain into a
 `Result<Decision<C>, C::DecideError>` boxes the whole plan exactly once into an `Act<C>`, so
-`Decision` can hold either form as one uniform type. `evaluate_decision`
-(`crates/decider/trogon-decider/src/decision.rs`, `#[doc(hidden)]`) is the shared entry point both the
-native runtime and the WASM guest bridge call: `C::decide` then, for an `Act`, runs each step
-in turn, folding that step's events via `C::evolve` before handing the resulting state to the
-next step. This is why `Decision::Act` behaves identically on both paths: neither path
-reimplements the stepping logic.
+`Decision` can hold either form. The native runtime and the WASM guest use
+the same internal engine. It checks admission once, calls `C::decide` and
+runs any `Act` steps in order. Each step applies its events with
+`Evolve::evolve` before the next step runs. All steps belong to the same
+command, so reaching a terminal state during a step does not start a new
+admission check.
 
 ## Why each append targets one stream
 
@@ -158,7 +277,7 @@ Build one with `CommandExecution::new` and configure it with builder methods bef
 `execute`:
 
 ```rust
-CommandExecution::new(&event_store, &command)
+let execution = CommandExecution::new(&event_store, &command)
     .with_expected_revision(revision)        // strengthens C::WRITE_PRECONDITION to At(revision)
     .with_headers(headers)
     .with_command_id(command_id)             // derives deterministic event ids for a redelivery
@@ -169,12 +288,55 @@ CommandExecution::new(&event_store, &command)
     .with_admission(&limiter)                // optional concurrency gate, off by default
     .with_principal(principal)               // who is submitting; None unless the caller sets it
     .with_authorizer(&authorizer)            // optional authorization gate, off by default
-    .with_snapshot(snapshot_store)           // moves to the snapshot-enabled type state
+    .with_snapshot(Snapshots::new(&snapshot_store, cadence))
     .with_task_runtime(scheduler)
-    .with_snapshot_failure_policy(policy)
-    .execute()
-    .await
+    .with_snapshot_failure_policy(recovery);
 ```
+
+Native `execute().await` returns a `CommandResult`. Applying `?` propagates a
+`CommandError` or gives the caller a `CommandSuccess` containing the state,
+events, stream position and optional terminal reason from the same append.
+
+```rust
+let success = execution.execute().await?;
+let position = success.stream_position;
+let events = success.events;
+let state = success.state;
+let reason = success.terminal_reason;
+```
+
+Borrow a field with `&` or move it out directly. Neither operation clones the
+value. A background snapshot write owns a separate payload only when the
+runtime schedules a write.
+
+Parse input and check relationships between fields when constructing a command.
+For example, `SetConnectionPermissionCommand::try_from` requires a policy
+and a matching subject and parent. The caller can then execute the command.
+
+```rust
+let command = SetConnectionPermissionCommand::try_from(request)?;
+let success = CommandExecution::new(&store, &command).execute().await?;
+```
+
+`decide` checks that the stream already has an initialized policy. Each
+execution attempt evolves its accepted events once. Replay checks recorded
+events independently. If a rule applies only to a new write, check for an
+exact retry first. For example, redelivering an accepted message preserves
+its original timestamp.
+
+Before a dependent operation such as an OAuth exchange, check the caller's
+authority and the operation's prerequisites directly. Bind the subsequent
+write to the observed revision so a concurrent change invalidates the write.
+
+For recovery, first check the redelivery's identity and preceding revision.
+`verify_recorded_event` then compares the recorded type and bytes with the
+entire single-event decision. It returns `()` on a match and grants no write
+authority.
+
+When a host recovers a previously acknowledged write, it can use
+`CommandSuccess::recover(prior_state, events, position)`. The host identifies
+the stored batch and its final position. Recovery replays the full batch
+and classifies the final state without admitting or deciding the command again.
 
 There is one `execute`. Whether `.with_snapshot(...)` was called is a type state (`S`, either
 `WithoutSnapshots` or `Snapshots`), and the difference between the two is confined to the
@@ -189,32 +351,30 @@ states are the only implementations. The phases are:
   `WithoutSnapshots` reads the stream from the beginning (`ReadFrom::Beginning`), while
   `Snapshots` reads a snapshot first and then reads only the stream events *after* the
   snapshot's position (`ReadFrom::after(position)`).
-- **Recover.** On a snapshot the configured `SnapshotFailurePolicy` cannot trust, either
-  because reading it failed or because it claims a position ahead of the stream, the policy
-  decides `Fail` or `DiscardAndReplay`; a discarded snapshot falls back to a full replay from
-  the beginning.
+- **Recover.** If the read fails, the payload violates state invariants, or the snapshot
+  is ahead of the stream, `SnapshotFailurePolicy` chooses `Fail` or `DiscardAndReplay`.
+  Discarding starts replay from the beginning.
 - **Decide and append**, guarded by the resolved `StreamWritePrecondition`.
-- **Snapshot.** After decide and append succeed, a snapshot write is scheduled: always, if a
-  bad snapshot was just discarded and overwritten with a trustworthy one; otherwise only when
-  the configured `SnapshotPolicy::decide_snapshot` returns `SnapshotDecision::Take`.
+- **Snapshot.** After a successful append, the runtime schedules a write only when
+  `SnapshotPolicy::decide_snapshot` returns `SnapshotDecision::Take`. A rejected command
+  or failed append cannot publish a snapshot.
 
 `with_replay_limit` (`ReplayLimit`, a non-zero event count) bounds how much history one
 command execution may replay. Once a limit is configured, the read itself is capped to one
 more than the limit through `StreamRead::read_stream_bounded` (a default method that falls
 back to the unbounded `read_stream` for implementations that have not opted into a real
 bound; `trogon-decider-nats` has). If the capped read comes back with more events than the
-limit, the command fails with `CommandError::ReplayLimitExceeded` before any folding happens,
-so a decider that forgets or misconfigures snapshotting fails loudly instead of silently
-growing per-command latency with the stream. A discard-and-replay snapshot recovery is
-bounded by the same limit: its full replay from the beginning is otherwise a deliberate
-one-off that ends by overwriting the discarded snapshot, but a stream that has grown far
-beyond the configured limit still fails loudly instead of replaying without bound.
+limit, the command fails with `CommandError::Replay(ReplayError::LimitExceeded(_))`
+before the runtime folds any events. This makes a missing or misconfigured snapshot policy
+visible before replay latency grows without bound. Recovery from a discarded snapshot must also
+fit within the replay limit. If the replacement write is disabled or fails, the next
+execution may have to replay the full stream again.
 
 What the limit bounds depends on the store. The loud failure and the skipped fold hold for
 every `StreamRead` implementation. The I/O and memory bound holds only for implementations
 that override `read_stream_bounded` with a real capped fetch: a store still on the default
-fallback reads the whole stream first and only then discovers it exceeded the limit, so
-`ReplayLimitExceeded` protects folding time but not wire traffic or peak memory there.
+fallback reads the whole stream first. In that case `ReplayError::LimitExceeded` bounds
+folding time, while wire traffic and peak memory still grow with the stream.
 Nothing forces the override when a limit is configured, so "a stream far past the limit is
 never read in full" is a property of the store, not of `ReplayLimit`. The default is
 unlimited.
@@ -240,23 +400,47 @@ unchunked replay leaves them.
 One behavior does change with chunking, and only in the failure case: an unchunked replay
 rejects an over-limit stream before folding anything, while a chunked one has already folded
 the earlier chunks by the time the limit is reached. The command still fails with
-`CommandError::ReplayLimitExceeded` and still appends nothing, so nothing observable outside
-the execution differs.
+`CommandError::Replay(ReplayError::LimitExceeded(_))` and appends nothing.
 
-`CommandError<DecideError, EvolveError, ReadSnapshotError, ReadStreamError, AppendStreamError,
-EventTypeError, PayloadEncodeError, DecodeError>` normalizes failures by phase
-(`Decide`, `Evolve`, `ReadSnapshot`, `ReadStream`, `Append`, `EventType`, `EventEncode`,
-`DecodeEvent`, `SnapshotAheadOfStream`, `ReadAfterOverflow`, `ReplayLimitExceeded`,
-`PreconditionConflict`, `Overloaded`) while preserving each phase's concrete source error
-type.
+### Handling a failed command
+
+Match the outer `CommandError` variant to find the stage that failed. The inner
+variant tells you which operation failed and carries its typed cause.
+
+| Stage | What the caller can tell |
+| --- | --- |
+| `Admission` | The runtime ran out of capacity, refused the principal, or could not satisfy a write precondition. |
+| `Store` | The snapshot read, stream read, or append failed. Each operation keeps the adapter's own error type. |
+| `Replay` | An invalid snapshot, snapshot position, replay limit, decoding error, or state transition prevented the runtime from rebuilding history. |
+| `Decision` | The pure decider found a terminal state, rejected the command, or failed to apply a proposed event. |
+| `Encode` | The runtime could not obtain the event type or encode the payload for append. |
+
+The same `evolve` implementation applies stored events and proposed events.
+The stage tells you which input caused the failure.
+
+```rust
+match error {
+    CommandError::Replay(ReplayError::InvalidSnapshot(cause)) => inspect_snapshot(cause),
+    CommandError::Decision(DecisionError::Rejected(reason)) => report_rejection(reason),
+    CommandError::Replay(ReplayError::Evolve(cause)) => {
+        // The event is already in the stream. This attempt never reached the decider.
+        inspect_history(cause)
+    }
+    CommandError::Decision(DecisionError::Evolve(cause)) => {
+        // The proposed event failed before the runtime appended the batch.
+        inspect_decision(cause)
+    }
+    other => handle_other_error(other),
+}
+```
 
 ### Conflict retry
 
 An optimistic-concurrency conflict is not a failure of the command. It says the state the
 decision was made from is no longer the state the append would land on, and the only thing
 that can be done about it is to read the stream again and decide again. By default that round
-is the caller's to run: the conflict surfaces as `CommandError::Append` carrying the store's
-own error and the command is over. `with_conflict_retry(ConflictRetryLimit)` runs it in place
+is the caller's to run. The caller receives the store's own error as
+`CommandError::Store(StoreError::Append(error))`. `with_conflict_retry(ConflictRetryLimit)` runs it in place
 instead, up to that many extra attempts, and the caller only sees a conflict that outlived all
 of them. The limit counts retries rather than attempts, and it is a `NonZeroU32` value object,
 because "no retries" is the absence of a limit rather than a limit of none.
@@ -300,7 +484,8 @@ a limiter behaves exactly as it did before admission control existed.
 
 `admit` is synchronous. An admission decision that can await is a queue, and an unbounded queue
 relocates the memory pressure a limiter exists to bound while hiding it behind latency instead
-of surfacing it as a distinguishable error. A shed command fails with `CommandError::Overloaded`
+of surfacing it as a distinguishable error. A shed command fails with
+`CommandError::Admission(AdmissionError::Overloaded(_))`
 before any work begins and is recorded as `decision_outcome=shed`, distinct from both a domain
 rejection and a fault. A host that wants a bounded wait before shedding owns that wait in its
 own dispatch loop, before it builds the execution.
@@ -327,9 +512,9 @@ The trait has two methods and implementations write only one. An implementation 
 `authorize_execution(&self, principal: Option<&CommandPrincipal>, command: &C)`, whose default
 refuses an absent principal with `UnauthorizedError::MissingPrincipal` before `authorize` is
 consulted. Fail-closed is therefore what an implementation gets by writing nothing. A refused
-command fails with `CommandError::Unauthorized` (`WasmCommandError::Unauthorized` on the WASM
-path) and is recorded as `decision_outcome=denied`, distinct from a shed command, a domain
-rejection, and a fault.
+command fails with `CommandError::Admission(AdmissionError::Unauthorized(_))`
+(`WasmCommandError::Unauthorized` on the WASM path). The runtime records
+`decision_outcome=denied` to distinguish it from a shed command, a domain rejection, and a fault.
 
 `C` is a plain generic parameter rather than a `Decider` bound, which is what lets one trait
 cover both dispatch paths: the WASM path's command is a `CommandEnvelope`, not a `Decider`.
@@ -364,17 +549,45 @@ paths the host does not serve still populate no principal on their own.
 
 ### Snapshot policy and failure recovery
 
-`SnapshotPolicy<C>` decides whether to take a snapshot after a successful append
-(`decide_snapshot(context: DecideSnapshot<'_, C>) -> SnapshotDecision`). Two implementations
-ship: `NoSnapshot` (never) and `FrequencySnapshot` (takes one once at least `frequency`
-events have been read or appended since the last snapshot). `CommandSnapshotPolicy: Decider`
-lets a decider declare its own default policy via an associated `SNAPSHOT_POLICY` const, so
-callers build a configured `Snapshots` without repeating the policy at every call site.
+The command owns its stream ID and write precondition because both affect which
+writes are valid. The application chooses how much replay to trade for snapshot
+writes. It can read a setting at startup or resolve a cached setting once before
+building the execution. Retries use the same policy.
 
-`SnapshotFailurePolicy<C, ReadSnapshotError>` decides how to react to a snapshot execution
-cannot trust: `FailOnSnapshotFailure` (the default, fails the command) or
-`DiscardAndReplaySnapshotFailure` (discards the bad snapshot and replays from the beginning
-of the stream instead of failing).
+```rust
+let cadence = SnapshotCadence::every_events(config.snapshot_every_events);
+let snapshots = Snapshots::new(&store, cadence);
+let result = CommandExecution::new(&store, &command)
+    .with_snapshot(snapshots)
+    .with_task_runtime(TokioSnapshotTaskScheduler)
+    .execute()
+    .await?;
+```
+
+`SnapshotCadence` implements `SnapshotPolicy<C>` for every decider. One value
+can serve all the commands on a stream. For example, the Files host passes its
+configured cadence to all six file import commands. Each execution counts the
+events replayed since its own snapshot plus the events it appended. A stream
+position can have gaps, so subtracting positions would give the wrong count.
+
+- Omit `with_snapshot` to skip the snapshot store entirely.
+- Attach a store with `SnapshotCadence::Never` to read existing snapshots and
+  disable every write, including repairs. A configured interval of zero selects
+  this mode.
+- `SnapshotCadence::EveryEvents(n)` requests a write once the count reaches
+  `n`. After a discarded snapshot it requests a replacement on the next
+  successful append even below that threshold.
+
+A custom native policy implements `SnapshotPolicy<C>`. It can constrain
+`C: Decider<State = MyState>` to cover a family of commands or name a single
+command. `DecideSnapshot<'_, C>` gives it the command, resulting state, appended
+events, positions, replay count and `discarded_snapshot` flag. The policy has
+the final say on repairs too. A shared policy can be passed by reference.
+
+`SnapshotFailurePolicy<C, ReadSnapshotError, RestoreError>` controls recovery
+when a snapshot cannot be trusted. The default `FailOnSnapshotFailure` stops
+the command. `DiscardAndReplaySnapshotFailure` rebuilds state from the start
+of the stream.
 
 Scheduled snapshot writes run through a `SnapshotTaskScheduler` (`fn schedule`, plus a
 `drain` future that defaults to resolving immediately). `TokioSnapshotTaskScheduler` is
@@ -507,8 +720,9 @@ streams don't hand-roll catch-up or redelivery logic:
   `ProjectionCheckpointStore` (load/save a `CheckpointSequence`) and a `ProjectionApply`
   (apply one event, return the checkpoint to record for it), `catch_up` replays events in
   stream order up to the tail observed when the call started, saving the checkpoint after
-  each one. Use `Projector` when you're building a read model or side-effect projection that
-  needs to resume from wherever it last left off.
+  each one. After `projector.catch_up(apply).await?`, the caller has a `CatchUpSuccess`
+  with the number of events applied and the last saved checkpoint. Use `Projector`
+  for a read model or side-effect projection that needs to resume from that checkpoint.
 - **`Processor<Handler>`** drives a durable pull consumer's message loop for one
   `MessageHandler` (`handle` returns a `HandlerVerdict`: `Ack`, `Retry`, or `Poison`).
   `RedeliveryPolicy` bounds retries (default: 5 max deliveries, 200ms base delay, 30s max
@@ -526,7 +740,7 @@ sequence plus one).
 
 The same `Decider` logic can be compiled to a WASM component and executed by
 `trogon-decider-wasm-runtime` instead of running natively. Both paths share the same
-`decide`/`evolve` semantics (via `evaluate_decision`) and the same event codec, so a decider
+`decide`/`evolve` semantics and the same event codec, so a decider
 behaves identically whether it runs natively or as a guest.
 
 ### `export_decider!` and the WIT contract
@@ -546,38 +760,46 @@ export_decider!(
 );
 ```
 
-Neither the write precondition nor the snapshot cadence is restated here. The macro reads both
-off the `Decider` itself, `C::WRITE_PRECONDITION` and `C::SNAPSHOT_CADENCE`, and emits them into
-the descriptor, so a decider declares each policy once and keeps it across both execution paths
-instead of having a wasm-only copy that can drift from the native one.
+The macro copies `C::WRITE_PRECONDITION` into the command descriptor. The
+host can change snapshot cadence without rebuilding the guest.
 
 It expands to a hidden module containing `wit_bindgen::generate!` bindings, a `Component`
 unit struct implementing the WIT `Guest` trait (`descriptor()`, `stream_id(command)`), and a
-`Session` struct (`RefCell<State>`) implementing `GuestSession`: `new` loads a snapshot or
-builds initial state, `evolve` folds events and mutates the `RefCell`, `decide` only borrows
-state (it does not fold its own output back in), and `snapshot` encodes current state. The
+`Session` implementing `GuestSession`. The session owns the replay state.
+It moves that state through each replay batch and the decision. A failure
+after the state has been taken leaves no state to serialize or reuse. The
 macro resolves the WIT contract via `trogon_decider_wit::WIT_DIR`, an absolute path baked
 into `trogon-decider-wit` at that crate's own compile time, so a component crate can live at
 any directory depth relative to it.
 
-The contract itself lives in `trogon-decider-wit`'s `wit/world.wit` (package
-`trogon:decider@0.3.0`, world `decider`, interface `handler`): `descriptor()` returns a
-`module-descriptor { name, version, commands }`, where each `command-spec` carries the
-command's `write-precondition` and its `snapshot-policy`, both total variants with no
-`option<>` wrapper so a module states each policy rather than leaving the host to infer one;
-`stream-id(command)` resolves a `command-envelope` to its target stream; the `session` resource exposes
-`evolve(events)`, `decide(command) -> result<list<any-envelope>, decide-error>`, and
-`snapshot() -> option<list<u8>>`. A successful `decide` must return a non-empty event list;
-WIT cannot express that constraint, so the guest SDK preserves it by construction (`Events`
-has no empty form) and the host rejects a violating guest with
-`WasmCommandError::EmptyDecision` before the decision can be folded, snapshotted, or
-appended. `domain-error { code, message, details }` carries a stable
-code, a human-readable message, and the error's source chain as ordered key/value pairs, so
-detail that a single `Display` line would otherwise erase survives the WIT boundary.
-`trogon-decider-wit` compiles this contract for both sides: `guest` (feature `guest`, via
-`wit_bindgen::generate!`, for `wasm32` components) and `host` (feature `host`, via
-`wasmtime::component::bindgen!`, for non-`wasm32` runtimes), re-exporting the same
-WIT-derived types from both.
+The contract in `trogon-decider-wit/wit/world.wit` defines the `decider` world
+and the `handler` interface in `trogon:decider@0.8.0`. The guest and host
+bindings share the same operations. The descriptor names the module, its
+version and the command types it handles, each with its write precondition.
+
+| Operation | WIT failure type | What the caller can distinguish |
+| --- | --- | --- |
+| `stream-id(command)` | `command-diagnostic` | The guest could not resolve the command's stream. |
+| `constructor(snapshot)` | `snapshot-restore-error` | The guest could not decode the snapshot or the decoded state violates an invariant. |
+| `session.evolve(events)` | `evolve-error` | A recorded event could not be decoded or applied, or a previous failure consumed the session. |
+| `session.decide(command)` | `decide-error` | The guest rejected the command or failed to process it, including when applying proposed events. |
+
+`command-diagnostic` pairs a module-specific code with `error-details`,
+which carries the message and ordered causes. Stream resolution runs before
+the guest loads state, so a failure returns the diagnostic directly.
+For a decision, match `decide-error` once. A terminal stream produces
+`rejected(command-diagnostic)`. A failure encoding a proposed event
+produces `faulted(command-diagnostic)`.
+
+On the Rust host, `WasmCommandError::StreamId`, `Rejected` and `Faulted`
+each carry a `GuestCommandDiagnostic`. Read its `details` field for the
+ordered guest causes. For these variants, `Error::source()` returns `None`.
+
+A successful `decide` must return a non-empty list of event envelopes. The
+guest SDK enforces this with `Events`. The host returns
+`WasmCommandError::EmptyDecision` before snapshot or append if a guest
+returns an empty list. `session.snapshot()` returns the serialized state
+or `none` if the guest cannot provide a snapshot.
 
 ### Engine budgets and deadlines
 
@@ -605,7 +827,7 @@ empty `wasmtime::component::Linker` (the same requirement `trogon-decider-sim`'s
 `assert_zero_imports` checks for, via `wasm-tools` instead), caches the resulting `DeciderPre`
 for cheap per-command instantiation, and probes the guest's `descriptor()` export once.
 
-### Execution ordering: decide, fold, then snapshot
+### Guest decisions and snapshots
 
 `WasmCommandExecution<'a, E, Snapshots, G, A = WithoutAdmission, Auth = WithoutAuthorization>`
 mirrors the native
@@ -632,8 +854,8 @@ planning and optimistic concurrency cannot disagree about precedence.
 `with_principal`, and `with_authorizer`
 mirror their native
 counterparts, including the bounded read: a configured `ReplayLimit` caps the read at one past the limit through
-`StreamRead::read_stream_bounded` on both the store-less and the snapshot-resumed path, and a
-`ReplayLimitExceeded` command fails before any of that history reaches the guest. A limiter
+`StreamRead::read_stream_bounded` on both the store-less and the snapshot-resumed path.
+`WasmCommandError::ReplayLimitExceeded` stops execution before any history reaches the guest. A limiter
 that cannot admit fails the command with `WasmCommandError::Overloaded` before a wasm store
 exists at all, which is what makes `limit x max_memory_bytes` a real bound on the host's
 worst-case guest memory rather than an estimate. An authorizer that refuses fails the command
@@ -652,14 +874,28 @@ between chunks while the next read happens on the async executor. The session's 
 owed either way: a fold that fails runs it before returning, and so does a read between two
 chunks that fails.
 
-The guest's generated `decide` export only reads session state; it never folds its own
-newly decided events back into it (`evolve` mutates the session's `RefCell<State>`, `decide`
-only borrows it). A snapshot taken immediately after `decide` would therefore silently drop
-that command's own events. The snapshot-enabled execution path calls `decide`, then
-`fold_decided_events` (which replays those events into the session via `evolve`), then
-`take_snapshot`, in that order, so a session resumed from that snapshot ends up in the
-same state a full replay would produce. The no-snapshot path skips the fold entirely: no
-snapshot will observe that session again, so folding would only burn guest fuel for nothing.
+The Wasm host attaches a store with
+`.with_snapshot_store(&store, &scheduler, cadence)`. It uses the same
+`SnapshotCadence` calculation as native execution. The guest owns the typed
+state, so the host only needs event counts and the recovery flag.
+
+The NATS host reads `DECIDER_SNAPSHOT_EVERY_EVENTS` and the Files host reads
+`FILES_SNAPSHOT_EVERY_EVENTS`. Both default to 32 events. The
+`--snapshot-every-events` flag overrides the environment at startup. Set it
+to `0` for read-only snapshot access.
+
+A successful `session.decide` advances the guest's provisional state through
+the complete event batch. When a snapshot is due, the host asks the guest to
+serialize that state directly. The host persists the bytes at the acknowledged
+position only after a successful append. A conflict discards the attempt,
+including any snapshot bytes.
+
+On the host, `execute().await?` yields a `WasmCommandSuccess` with public
+`events` and `stream_position` fields. The domain state stays in the guest.
+
+Build the guests with `mise run artifacts:wasm-components` and upgrade
+the host and guests together to `trogon:decider@0.8.0`. The descriptor no
+longer carries a snapshot policy. The persisted snapshot format is unchanged.
 
 Once the command's outcome is determined, whether it decided events, rejected, or faulted,
 the session is dropped, which runs the guest's `session` resource destructor, real guest
@@ -673,28 +909,33 @@ reentered, so attempting it would re-count the same trap.
 one that exceeded its wall-clock epoch deadline (`DeadlineExceeded`), classified by
 downcasting the trap to `wasmtime::Trap::Interrupt`.
 
-### Snapshot failure recovery mirrors the native path
+### Wasm snapshot failure recovery
 
-`WasmCommandExecution::with_snapshot_failure_policy` mirrors native's
-`SnapshotFailurePolicy`: a snapshot the host cannot trust, either because reading it failed or
-because it claims a position ahead of the stream, is routed through a
-`WasmSnapshotFailurePolicy<ReadSnapshotError>` before either failure is allowed to fail the
-command. `FailOnSnapshotFailure` (the default) keeps today's behavior;
-`DiscardAndReplaySnapshotFailure` discards the untrusted snapshot and replays the stream from
-the beginning instead, exactly as `CommandExecution` does natively. Both policy types are
-reused directly from `trogon-decider-runtime`, since neither carries any decider-specific
-state.
+The constructor returns `result<session, snapshot-restore-error>`. Only
+`none` starts from the initial state. A failed restore creates no session
+and runs no command.
 
-The WASM boundary has no typed `Decider`, so the policy's input is a `WasmSnapshotFailureContext`
-carrying whatever identity the execution actually has in hand at that point instead of a
-command reference: the module's name and version, the command's wire type URL, the resolved
-stream id, and the failure itself (reused as native's `SnapshotFailure`).
+The default policy, `FailOnSnapshotFailure`, returns
+`WasmCommandError::InvalidSnapshot` with one of two causes.
 
-Native forces the post-append snapshot write unconditionally when a bad snapshot was just
-discarded, so a `SnapshotPolicy` that would otherwise skip cannot let the bad snapshot linger.
-The WASM path needs no equivalent branch: it has no host-side `SnapshotPolicy` to skip with in
-the first place, since a snapshot is written whenever the guest's `snapshot()` export returns
-one at all.
+- `SnapshotRestoreError::DecodeFailed` means the frame, schema version
+  or encoded payload could not be read.
+- `SnapshotRestoreError::InvalidState` means decoding succeeded and
+  `State::try_from` rejected the state.
+
+A policy can match these variants directly, for example to replay after
+a decode failure and surface an invariant violation for investigation.
+A failed store read returns `ReadSnapshot`. Wasmtime traps and deadlines
+bypass the snapshot policy.
+
+Use `WasmCommandExecution::with_snapshot_failure_policy` to select
+`DiscardAndReplaySnapshotFailure` or supply a custom policy. The policy sees
+the module, version, command type, stream ID and `SnapshotFailure`. It can
+recover from a read failure, a snapshot ahead of the stream, or a guest
+restoration error. Recovery discards the suffix, reads from the beginning
+and applies the same replay limits. The new read determines the append
+precondition. When snapshotting is enabled, the host requests a replacement
+even below the normal frequency and persists it only after a successful append.
 
 ### Registry rollout: swapping modules without a restart
 
@@ -740,10 +981,11 @@ migration before adopting the encoded format.
 
 Four layers, from unit-level to conformance-level:
 
-- **`TestCase`** (`trogon-decider/src/testing.rs`) is a given/when/then typestate builder for
+- **`TestCase`** (`trogon-decider-testing/src/lib.rs`) is a given/when/then typestate builder for
   unit-testing a native `Decider` directly: seed a `History<C::Event>`, issue a command,
   assert the resulting `Decision` via a `Then`-style expectation (exact event equality via
-  `.then(...)`, or the exact expected `DecideError` value via `.then_error(...)`), and
+  `.then(...)`, a domain error via `.then_error(...)`, or an existing terminal reason via
+  `.then_terminal(...)`), and
   optionally assert the post-decision state.
 - **`trogon-decider-sim`** is the native-vs-wasm parity harness. `SimHost`/`SimInstance`
   (`host.rs`) load a compiled component and run every guest call against the same resource
@@ -754,16 +996,20 @@ Four layers, from unit-level to conformance-level:
   run (`native.rs`'s `run_native`, reusing the exact `trogon-decider-guest-sdk` codec
   functions the guest bridge expands into) can execute. `SimScenario` (`scenario.rs`) is the
   fluent given/when/then builder used directly against a `SimInstance`, supporting multiple
-  chained steps against one open session. `assert_parity` (`parity.rs`) runs one scenario
-  through both runners and returns an error on the first divergence between their resolved
-  stream ids or their step outcomes, including a domain error's `details` causal chain,
-  catching codec, codegen, or WIT-level drift that each runner's own pass/fail would miss.
-  `SimFixture` (`fixture.rs`, feature `test-support`) holds checked-in compiled `.wasm`
-  fixtures for integration tests.
+  chained steps. A successful step passes its state to the next. After a rejection or fault,
+  the next step rebuilds from the accepted history.
+
+  A `StepExpectation` describes what the test requires. A `StepOutcome` records what
+  happened. For example, two runners can both satisfy `StepExpectation::Accepted` and
+  still emit different events. `assert_parity` compares the first command's
+  `StreamIdResolution` and each step's actual events, rejection or fault. Both runners
+  use `WireCommandDiagnostic` to compare the code, message and ordered causes.
+
+  With the `test-support` feature, `SimFixture::schedules()` loads the WASM component
+  built by `mise run artifacts:wasm-components` for integration tests.
 - **`decider-test` CLI** (`cli/trogon-decider-test`) runs a YAML conformance suite against a
   compiled component with no Rust required. A `Suite` declares scenarios (`Scenario`, each
-  either a legacy single `when`/`then` pair or an ordered `steps: Vec<Step>` list run against
-  one session) and the event type URLs the decider is declared to produce. Strict mode
+  either a legacy single `when`/`then` pair or an ordered `steps: Vec<Step>` list) and the event type URLs the decider is declared to produce. Strict mode
   (default on, disabled with `--no-strict`) fails the run if any declared command or event
   type has zero coverage across every scenario's `given`/`when`/`then.events`; detection and
   reporting always run, `--no-strict` only downgrades the failure to a stderr warning.

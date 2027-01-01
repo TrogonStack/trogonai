@@ -56,22 +56,30 @@ impl Claim {
         let held = match (prior.lifecycle(), revision) {
             (None, None) => {
                 self.store
-                    .hold(command(), &HoldProviderAccount(self.command.clone()))
+                    .hold(
+                        command(),
+                        &HoldProviderAccount::try_from(self.command.clone()).map_err(|_| ())?,
+                    )
                     .await
             }
             (Some(rpc::ProviderAccountClaimLifecycle::Released), Some(revision)) => {
                 self.store
-                    .rehold(command(), &ReholdProviderAccount(self.command.clone()), revision)
+                    .rehold(
+                        command(),
+                        &ReholdProviderAccount::try_from(self.command.clone()).map_err(|_| ())?,
+                        revision,
+                    )
                     .await
             }
             _ => return Err(()),
         }
         .map_err(|_| ())?;
-        let bind = BindProviderAccount(rpc::BindProviderAccount {
+        let bind = BindProviderAccount::try_from(rpc::BindProviderAccount {
             claim_id: self.command.claim_id.clone(),
             connection_id: self.command.connection_id.clone(),
             resource_parent: self.command.resource_parent.clone(),
-        });
+        })
+        .map_err(|_| ())?;
         self.store.bind(command(), &bind, held).await.map_err(|_| ())?;
         Ok(())
     }
@@ -92,12 +100,13 @@ impl Claim {
         if state.lifecycle() == Some(rpc::ProviderAccountClaimLifecycle::Released) {
             return Ok(());
         }
-        let release = ReleaseProviderAccount(rpc::ReleaseProviderAccount {
+        let release = ReleaseProviderAccount::try_from(rpc::ReleaseProviderAccount {
             claim_id: self.command.claim_id.clone(),
             connection_id: self.command.connection_id.clone(),
             resource_parent: self.command.resource_parent.clone(),
             reason: rpc::ProviderAccountReleaseReason::HolderRevoked.into(),
-        });
+        })
+        .map_err(|_| ())?;
         self.store
             .release(command(), &release, revision.ok_or(())?)
             .await

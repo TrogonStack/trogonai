@@ -2,9 +2,9 @@ use std::str::FromStr;
 
 use async_nats::jetstream::kv;
 use buffa::MessageField;
-use trogon_decider::evaluate_decision;
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ensure_bucket};
-use trogon_decider_runtime::{CommandError, CommandId, InMemoryStore, StreamAppendError, StreamPosition};
+use trogon_decider_runtime::{CommandError, CommandId, InMemoryStore, StoreError, StreamAppendError, StreamPosition};
+use trogon_decider_testing::evaluate_decision;
 use trogon_key_management::{
     KeyAdmissionView, KeyBinding, KeyOperationError, KeyPurpose, KeyRef, KeyState, KeyUsage, KeyUseDenialReason,
     TenantId,
@@ -32,7 +32,7 @@ fn decide(state: DefaultKeyState, command: &SetDefaultKeyCommand) -> Result<Defa
     evaluate_decision(state, command)
         .map(|(state, _events)| state)
         .map_err(|error| match error {
-            trogon_decider::DecisionError::Decide(error) => error,
+            trogon_decider::DecisionError::Rejected(error) => error,
             trogon_decider::DecisionError::Evolve(error) => {
                 panic!("unexpected evolve failure: {error}")
             }
@@ -172,7 +172,7 @@ fn event_codec_round_trips_and_rejects_foreign_types() {
         &encoded,
     ))
     .expect("decodes");
-    assert_eq!(decoded, EventDecodeOutcome::Decoded(event));
+    assert_eq!(decoded, Some(event));
 
     let error = <DefaultKeyEvent as trogon_decider::EventDecode>::decode(trogon_decider::EventData::new(
         "foreign.event.v1",
@@ -221,7 +221,7 @@ async fn repository_creates_then_updates_at_the_expected_revision() {
         .expect_err("stale revision must conflict");
     assert!(matches!(
         stale,
-        CommandError::Append(StreamAppendError::WriteConflict { .. })
+        CommandError::Store(StoreError::Append(StreamAppendError::WriteConflict { .. }))
     ));
     assert_ne!(first.stream_position, second.stream_position);
 }
@@ -343,7 +343,7 @@ async fn bind_key(fixture: &mut Fixture, key_ref_value: &str) {
         "backend-1",
         key_ref_value,
         "purpose-1",
-        openbao_locator(),
+        &openbao_locator(),
         vec![pb::KeyCapability::EnvelopeWrapping],
         binding_validation(),
     )
@@ -702,7 +702,9 @@ async fn jetstream_default_key_stream_is_protected_and_revisioned() {
         .expect_err("stale revision");
     assert!(matches!(
         stale,
-        CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))
+        CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
+            _
+        )))
     ));
 }
 

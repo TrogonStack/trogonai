@@ -13,6 +13,7 @@ use buffa_types::google::protobuf::Any;
 use trogon_decider::{EventEncode, EventType};
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_nats_server::{CommandEndpoint, SubjectPrefix, TenantPosition};
+use trogon_decider_runtime::SnapshotCadence;
 use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogon_files_domain::domain::{ConnectionResourceName, FileImportId, ProviderFileRef, RequesterRef, TenantAccount};
 use trogon_files_domain::{FileImportAuthorizer, FilesPrincipals};
@@ -1376,6 +1377,7 @@ async fn board_commands_and_queries_interoperate_with_the_files_host() {
             sweeper: PrincipalId::new("files-sweeper").unwrap(),
         }),
         TenantAccount::new("tenant-a").unwrap(),
+        SnapshotCadence::every_events(32),
     );
     let files_server = FilesServer::bind(js.client().clone(), host).await.unwrap();
     tokio::spawn(files_server.run(std::future::pending::<()>()));

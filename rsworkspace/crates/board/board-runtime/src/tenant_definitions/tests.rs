@@ -80,10 +80,10 @@ fn snapshot_key() -> Result<String> {
 async fn put_snapshot(
     bucket: &async_nats::jetstream::kv::Store,
     position: u64,
-    state: &TenantDefinitionsState,
+    state: &state_v1::TenantDefinitionsStateSnapshot,
 ) -> Result<()> {
     let snapshot_type = state_v1::TenantDefinitionsStateSnapshot::snapshot_type()?;
-    let payload = SnapshotPayloadEncode::encode(&state.0)?;
+    let payload = SnapshotPayloadEncode::encode(state)?;
     let bytes =
         EncodedSnapshot::new(snapshot_type.as_str(), StreamPosition::try_new(position)?, payload).into_bytes()?;
     bucket.put(snapshot_key()?, bytes.into()).await?;
@@ -102,7 +102,7 @@ async fn tenant_reads_reuse_the_decider_command_snapshot() -> Result<()> {
     let head = store.stream.get_info().await?.state.last_sequence;
     let mut ghost = Catalog::default();
     ghost.entries.insert(GHOST_ID.into(), identified(GHOST_ID, "Ghost"));
-    let snapshot = TenantDefinitionsState::from_catalog(&ghost);
+    let snapshot = state_v1::TenantDefinitionsStateSnapshot::from(&ghost);
     let bucket = broker.jetstream().await.get_key_value("board-snapshots").await?;
     put_snapshot(&bucket, head, &snapshot).await?;
 
@@ -149,16 +149,26 @@ async fn tenant_history_replays_for_missing_corrupt_and_ahead_snapshots() -> Res
     let at_created = store.tenant_definitions_at(created_head).await?;
     assert_eq!(at_created.entries[CUSTOM_PROBLEM_ID].name, "Custom Bug");
 
-    put_snapshot(&bucket, created_head + 100, &TenantDefinitionsState::default()).await?;
+    put_snapshot(
+        &bucket,
+        created_head + 100,
+        &state_v1::TenantDefinitionsStateSnapshot::default(),
+    )
+    .await?;
     let at_created = store.tenant_definitions_at(created_head).await?;
     assert_eq!(at_created.entries[CUSTOM_PROBLEM_ID].name, "Custom Bug");
 
     let at_deleted = store.tenant_state_at(deleted_head).await?;
     assert!(at_deleted.starter_initialized());
-    assert!(!at_deleted.catalog()?.entries.contains_key(CUSTOM_PROBLEM_ID));
+    assert!(
+        !at_deleted
+            .clone()
+            .into_catalog()
+            .entries
+            .contains_key(CUSTOM_PROBLEM_ID)
+    );
     assert_eq!(
-        at_deleted
-            .0
+        state_v1::TenantDefinitionsStateSnapshot::from(at_deleted)
             .revisions
             .iter()
             .find(|entry| entry.id == CUSTOM_PROBLEM_ID)
@@ -178,13 +188,13 @@ async fn tenant_reads_and_commands_replay_a_snapshot_with_an_invalid_definition(
         .await?;
     let head = store.stream.get_info().await?.state.last_sequence;
     let bucket = broker.jetstream().await.get_key_value("board-snapshots").await?;
-    let malformed = TenantDefinitionsState(state_v1::TenantDefinitionsStateSnapshot {
+    let malformed = state_v1::TenantDefinitionsStateSnapshot {
         entries: vec![state_v1::DefinitionEntry {
             id: "broken".into(),
             definition: v1::Definition::default().into(),
         }],
         ..Default::default()
-    });
+    };
     put_snapshot(&bucket, head, &malformed).await?;
     assert_eq!(store.tenant_definitions_at(head).await?.entries[PROBLEM_ID].name, "Bug");
     put_snapshot(&bucket, head, &malformed).await?;

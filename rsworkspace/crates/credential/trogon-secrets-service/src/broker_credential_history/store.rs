@@ -7,9 +7,7 @@ use trogon_decider_nats::{
     JetStreamStore, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, ensure_bucket, ensure_stream,
     require_protected_history, subject_current_position,
 };
-use trogon_decider_runtime::{
-    EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamAppend, StreamEvent, StreamPosition, StreamRead,
-};
+use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamAppend, StreamEvent, StreamPosition, StreamRead};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CredentialResourceParent, credential_resource_parent,
 };
@@ -223,19 +221,13 @@ where
             .map_err(|error| CredentialHistoryStoreError::Read(error.to_string()))?;
         let mut state = CredentialHistoryState::default();
         for event in &response.events {
-            match event
+            let event = event
                 .decode::<CredentialHistoryEvent>()
                 .map_err(|error| CredentialHistoryStoreError::Decode(error.to_string()))?
-            {
-                EventDecodeOutcome::Decoded(event) => {
-                    state = state
-                        .evolve(&event)
-                        .map_err(|error| CredentialHistoryStoreError::Evolve(error.to_string()))?;
-                }
-                EventDecodeOutcome::Skipped => {
-                    return Err(CredentialHistoryStoreError::UnsupportedEvent);
-                }
-            }
+                .ok_or(CredentialHistoryStoreError::UnsupportedEvent)?;
+            state = state
+                .evolve(&event)
+                .map_err(|error| CredentialHistoryStoreError::Evolve(error.to_string()))?;
         }
         if let Some(credential) = state.present()
             && (credential.secret_ref.as_option() != Some(secret_ref)

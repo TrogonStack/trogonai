@@ -1,17 +1,17 @@
 use buffa::{EnumValue, Message, MessageField};
-use trogon_decider::testing::TestCase;
-use trogon_decider::{Decider, WritePrecondition};
+use trogon_decider::{Decider, Evolve, WritePrecondition};
+use trogon_decider_testing::TestCase;
 use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest;
 use trogonai_model_access_proto::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::commands::domain::{
-    CredentialBindingId, ProviderConnectionId, ProviderSubject, ProviderValidationEvidence, Sha256Digest,
-    TrustedProviderValidationReceipt, VerifiedProviderValidation,
+    CredentialBindingId, ProviderConnectionId, ProviderSubject, ProviderValidationEvidence,
+    ProviderValidationEvidenceError, Sha256Digest, TrustedProviderValidationReceipt, VerifiedProviderValidation,
 };
 use super::commands::{
     ActivateProviderConnection, ActivateProviderConnectionError, EvolveError, ProviderConnectionState,
-    ProviderConnectionValidationError, RegisterProviderConnection, RegisterProviderConnectionError,
-    RevokeProviderConnection, RevokeProviderConnectionError, evolve,
+    ProviderConnectionTerminalReason, ProviderConnectionValidationError, RegisterProviderConnection,
+    RegisterProviderConnectionError, RevokeProviderConnection,
 };
 
 pub(super) use crate::test_registration::registration;
@@ -109,7 +109,7 @@ fn receipt_for(registration: &v1alpha1::ProviderConnectionRegistration) -> Trust
 }
 
 pub(super) fn activation_for(registration: &v1alpha1::ProviderConnectionRegistration) -> ActivateProviderConnection {
-    ActivateProviderConnection::from_trusted_receipt(connection_id(), receipt_for(registration))
+    ActivateProviderConnection::from_trusted_receipt(&connection_id(), receipt_for(registration))
         .expect("trusted receipt is valid")
 }
 
@@ -135,6 +135,11 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         .when(register_command(&registration))
         .then([registered_event(&registration)]);
 
+    assert_eq!(
+        &ProviderConnectionState::try_from(&registration).expect("preview registration"),
+        registered.resulting_state()
+    );
+    assert!(trogon_decider_testing::terminal_reason(registered.resulting_state()).is_none());
     let pending = present(registered.resulting_state());
     assert_eq!(
         pending.lifecycle.as_known(),
@@ -165,6 +170,7 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         .when(activation_for(&registration))
         .then([activated_event(&registration)]);
 
+    assert!(trogon_decider_testing::terminal_reason(activated.resulting_state()).is_none());
     let active = present(activated.resulting_state());
     assert_eq!(
         active.lifecycle.as_known(),
@@ -181,6 +187,10 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         .when(RevokeProviderConnection::new(connection_id()))
         .then([revoked_event(&registration)]);
 
+    assert_eq!(
+        trogon_decider_testing::terminal_reason(revoked.resulting_state()),
+        Some(ProviderConnectionTerminalReason::Revoked)
+    );
     let revoked = present(revoked.resulting_state());
     assert_eq!(
         revoked.lifecycle.as_known(),
@@ -197,12 +207,22 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
 }
 
 #[test]
+fn activation_rejects_evidence_for_another_connection_at_construction() {
+    let receipt = receipt_for(&registration());
+    let other = ProviderConnectionId::parse("connection-2").unwrap();
+    assert_eq!(
+        ActivateProviderConnection::from_trusted_receipt(&other, receipt),
+        Err(ProviderValidationEvidenceError::ConnectionMismatch)
+    );
+}
+
+#[test]
 fn activation_requires_verified_evidence_for_the_exact_pending_state() {
     let registration = registration();
 
     let mut wrong_configuration = receipt_for(&registration);
     wrong_configuration.evidence.configuration_digest = Sha256Digest::of(b"other configuration");
-    let command = ActivateProviderConnection::from_trusted_receipt(connection_id(), wrong_configuration)
+    let command = ActivateProviderConnection::from_trusted_receipt(&connection_id(), wrong_configuration)
         .expect("receipt has valid shape");
     TestCase::<ActivateProviderConnection>::new()
         .given([registered_event(&registration)])
@@ -211,7 +231,7 @@ fn activation_requires_verified_evidence_for_the_exact_pending_state() {
 
     let mut wrong_subject = receipt_for(&registration);
     wrong_subject.evidence.provider_subject = Some(ProviderSubject::parse("another-subject").expect("nonempty"));
-    let command = ActivateProviderConnection::from_trusted_receipt(connection_id(), wrong_subject)
+    let command = ActivateProviderConnection::from_trusted_receipt(&connection_id(), wrong_subject)
         .expect("receipt has valid shape");
     TestCase::<ActivateProviderConnection>::new()
         .given([registered_event(&registration)])
@@ -220,7 +240,7 @@ fn activation_requires_verified_evidence_for_the_exact_pending_state() {
 
     let mut wrong_binding = receipt_for(&registration);
     wrong_binding.evidence.binding_id = CredentialBindingId::parse("another-binding").expect("nonempty");
-    let command = ActivateProviderConnection::from_trusted_receipt(connection_id(), wrong_binding)
+    let command = ActivateProviderConnection::from_trusted_receipt(&connection_id(), wrong_binding)
         .expect("receipt has valid shape");
     TestCase::<ActivateProviderConnection>::new()
         .given([registered_event(&registration)])
@@ -256,7 +276,7 @@ fn activation_requires_provider_subject_presence_to_match() {
     ] {
         let mut receipt = receipt_for(registration);
         receipt.evidence.provider_subject = subject;
-        let command = ActivateProviderConnection::from_trusted_receipt(connection_id(), receipt)
+        let command = ActivateProviderConnection::from_trusted_receipt(&connection_id(), receipt)
             .expect("receipt has valid shape");
         TestCase::<ActivateProviderConnection>::new()
             .given([registered_event(registration)])
@@ -306,7 +326,12 @@ fn registration_and_replay_require_a_credential_free_network_authority() {
         Some(ProviderConnectionValidationError::InvalidNetworkEndpoint),
         "registration rejects an empty user-info delimiter"
     );
-    let replay = evolve(ProviderConnectionState::default().into(), &registered_event(&invalid));
+    assert_eq!(
+        ProviderConnectionState::try_from(&invalid).err(),
+        Some(ProviderConnectionValidationError::InvalidNetworkEndpoint),
+        "registration preview validates the same network authority"
+    );
+    let replay = ProviderConnectionState::default().evolve(&registered_event(&invalid));
     assert_eq!(
         replay.err(),
         Some(EvolveError::InvalidContract(
@@ -352,47 +377,73 @@ fn registration_rejects_unknown_fields_in_retained_configuration_bytes() {
 }
 
 #[test]
+fn restore_rejects_an_absent_state_or_a_pending_connection_without_its_binding() {
+    assert_eq!(
+        ProviderConnectionState::try_from(state_v1::State::default()),
+        Err(ProviderConnectionValidationError::MissingState)
+    );
+    let mut wire: state_v1::State = ProviderConnectionState::default()
+        .evolve(&registered_event(&registration()))
+        .expect("registration event replays")
+        .into();
+    let Some(state_v1::state::State::Present(connection)) = wire.state.as_mut() else {
+        panic!("registration must create a connection");
+    };
+    connection.bindings.clear();
+    assert_eq!(
+        ProviderConnectionState::try_from(wire),
+        Err(ProviderConnectionValidationError::MissingBindings)
+    );
+}
+
+#[test]
 fn replay_rejects_invalid_events_and_unknown_variants() {
     let registration = registration();
     let registered = registered_event(&registration);
-    let state = evolve(ProviderConnectionState::default().into(), &registered).expect("registration event replays");
-    let error = evolve(state, &registered).expect_err("registration cannot replay twice");
+    let state = ProviderConnectionState::default()
+        .evolve(&registered)
+        .expect("registration event replays");
+    let error = state.evolve(&registered).expect_err("registration cannot replay twice");
     assert_eq!(error, EvolveError::AlreadyRegistered);
 
-    let error = evolve(
-        ProviderConnectionState::default().into(),
-        &v1alpha1::ProviderConnectionEvent::default(),
-    )
-    .expect_err("empty event is rejected");
+    let error = ProviderConnectionState::default()
+        .evolve(&v1alpha1::ProviderConnectionEvent::default())
+        .expect_err("empty event is rejected");
     assert_eq!(error, EvolveError::MissingEvent);
 
-    let error = evolve(
-        ProviderConnectionState::default().into(),
-        &activated_event(&registration),
-    )
-    .expect_err("activation before registration is rejected");
+    let error = ProviderConnectionState::default()
+        .evolve(&activated_event(&registration))
+        .expect_err("activation before registration is rejected");
     assert_eq!(error, EvolveError::EventBeforeRegistration);
 
-    let state = evolve(ProviderConnectionState::default().into(), &registered).expect("registration event replays");
+    let state = ProviderConnectionState::default()
+        .evolve(&registered)
+        .expect("registration event replays");
     let mut wrong_binding = activated_event(&registration);
     if let Some(v1alpha1::provider_connection_event::Event::Activated(activated)) = wrong_binding.event.as_mut() {
         activated.binding_id = MessageField::some(v1alpha1::CredentialBindingId {
             value: "another-binding".to_owned(),
         });
     }
-    let error = evolve(state, &wrong_binding).expect_err("activation must name the pending binding");
+    let error = state
+        .evolve(&wrong_binding)
+        .expect_err("activation must name the pending binding");
     assert_eq!(error, EvolveError::BindingNotPending);
 
-    let state = evolve(ProviderConnectionState::default().into(), &registered).expect("registration event replays");
+    let state = ProviderConnectionState::default()
+        .evolve(&registered)
+        .expect("registration event replays");
     let unsupported = v1alpha1::ProviderConnectionEvent {
         event: Some(v1alpha1::provider_connection_event::Event::ProfileSet(Box::default())),
     };
-    let error = evolve(state, &unsupported).expect_err("unimplemented events are rejected");
+    let error = state
+        .evolve(&unsupported)
+        .expect_err("unimplemented events are rejected");
     assert_eq!(error, EvolveError::UnsupportedEvent);
 }
 
 #[test]
-fn activation_and_revocation_are_terminal_after_revocation() {
+fn all_commands_report_the_existing_revocation() {
     let registration = registration();
     let history = vec![
         registered_event(&registration),
@@ -400,15 +451,20 @@ fn activation_and_revocation_are_terminal_after_revocation() {
         revoked_event(&registration),
     ];
 
+    TestCase::<RegisterProviderConnection>::new()
+        .given(history.clone())
+        .when(register_command(&registration))
+        .then_terminal(ProviderConnectionTerminalReason::Revoked);
+
     TestCase::<ActivateProviderConnection>::new()
         .given(history.clone())
         .when(activation_for(&registration))
-        .then_error(ActivateProviderConnectionError::Revoked);
+        .then_terminal(ProviderConnectionTerminalReason::Revoked);
 
     TestCase::<RevokeProviderConnection>::new()
         .given(history)
         .when(RevokeProviderConnection::new(connection_id()))
-        .then_error(RevokeProviderConnectionError::Revoked);
+        .then_terminal(ProviderConnectionTerminalReason::Revoked);
 }
 
 #[test]

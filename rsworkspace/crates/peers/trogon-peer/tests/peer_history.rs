@@ -2,7 +2,8 @@
 
 mod support;
 use support::*;
-use trogon_decider::{Decider, evaluate_decision};
+use trogon_decider::Decider;
+use trogon_decider_testing::evaluate_decision;
 use trogon_peer::PeerState;
 use trogon_peer::*;
 use trogonai_peers_proto::{PeerEventCase, v1alpha1 as proto};
@@ -15,6 +16,7 @@ fn enrollment(session: &str) -> Enroll {
         PeerDisplayName::new("Peer").unwrap(),
         time(0),
     )
+    .unwrap()
 }
 
 fn execute<C>(mut history: PeerHistory, command: &C) -> PeerHistory
@@ -29,6 +31,7 @@ where
         raw = trogon_peer::commands::state::evolve(raw, event).unwrap();
         history = history.evolve(event).unwrap();
         assert_eq!(history.state(), &raw);
+        assert_eq!(PeerState::try_from(raw.as_ref().clone()).unwrap(), raw);
     }
     assert_eq!(history.state(), &expected);
     history
@@ -44,7 +47,7 @@ fn default_replay_preserves_initial_intake_ordinal_across_snapshot_conversion() 
     assert_eq!(history.state().next_intake_ordinal, Some(1));
 
     let wire: trogonai_peers_proto::state_v1alpha1::PeerState = history.clone().into_state().into();
-    let restored: trogon_peer::PeerState = wire.into();
+    let restored: trogon_peer::PeerState = wire.try_into().unwrap();
     assert_eq!(restored, *history.state());
 }
 
@@ -78,7 +81,7 @@ fn recipient_history_preserves_facts_across_intake_disposition_batch_and_attachm
     let history = execute(history, &intake(1, 1));
     let history = execute(
         history,
-        &DisposeMessage::new(evidence(1, 1), TerminalDisposition::Unavailable, time(3)),
+        &DisposeMessage::new(evidence(1, 1), TerminalDisposition::Unavailable, time(3)).unwrap(),
     );
     let history = execute(history, &prepare(&[0], 20, 3));
     let history = execute(history, &acknowledge("batch", 4));
@@ -88,7 +91,8 @@ fn recipient_history_preserves_facts_across_intake_disposition_batch_and_attachm
             identity("recipient").owner().clone(),
             reference("recipient", 1),
             time(5),
-        ),
+        )
+        .unwrap(),
     );
     let history = execute(
         history,
@@ -97,7 +101,8 @@ fn recipient_history_preserves_facts_across_intake_disposition_batch_and_attachm
             ConnectorId::new("connector").unwrap(),
             CollaborationRef::new("collaboration").unwrap(),
             time(6),
-        ),
+        )
+        .unwrap(),
     );
     assert_eq!(history.enrollment().unwrap().identity(), &identity("recipient"));
     assert_eq!(history.enrollment().unwrap().collaboration().as_str(), "collaboration");
@@ -111,16 +116,16 @@ fn recipient_history_preserves_facts_across_intake_disposition_batch_and_attachm
 fn owned_state_copies_and_consumed_clones_cannot_change_retained_facts() {
     let history = execute(enrolled_history("sender"), &send(0, 1, 1));
     let original = history.state().clone();
-    let mut borrowed_copy = history.state().clone();
+    let mut borrowed_copy = history.state().as_ref().clone();
     borrowed_copy.enrollment.as_option_mut().unwrap().collaboration_ref = Some("changed_copy".into());
-    let mut consumed_copy = history.clone().into_state();
+    let mut consumed_copy: trogonai_peers_proto::state_v1alpha1::PeerState = history.clone().into_state().into();
     consumed_copy.outbox[0]
         .message
         .as_option_mut()
         .unwrap()
         .recipient_peer_id = Some(identity("foreign").peer_id().to_string());
-    assert_ne!(borrowed_copy, original);
-    assert_ne!(consumed_copy, original);
+    assert!(PeerState::try_from(borrowed_copy).is_err());
+    assert!(PeerState::try_from(consumed_copy).is_err());
     assert_eq!(history.state(), &original);
     assert_eq!(history.enrollment().unwrap().collaboration().as_str(), "collaboration");
     assert_eq!(

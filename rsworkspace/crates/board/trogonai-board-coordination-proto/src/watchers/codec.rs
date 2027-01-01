@@ -1,7 +1,5 @@
 use buffa::Message as _;
-use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_codec::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 
 use super::{DeadLetterEventCase, v1};
 use trogon_decider_codec::protobuf::{decode_event_case, event_type};
@@ -22,12 +20,12 @@ impl EventEncode for v1::DeadLetterEvent {
 impl EventDecode for v1::DeadLetterEvent {
     type Error = DeadLetterEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         match decode_event_case::<v1::DeliveryDeadLettered, DeadLetterEventCase>(&event) {
-            Some(event) => Ok(EventDecodeOutcome::Decoded(v1::DeadLetterEvent {
+            Some(event) => Ok(Some(v1::DeadLetterEvent {
                 event: Some(event.map_err(DeadLetterEventPayloadError::Decode)?),
             })),
-            None => Ok(EventDecodeOutcome::Skipped),
+            None => Ok(None),
         }
     }
 }
