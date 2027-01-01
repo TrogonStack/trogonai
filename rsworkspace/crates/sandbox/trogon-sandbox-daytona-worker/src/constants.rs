@@ -3,26 +3,13 @@
 use std::time::Duration;
 
 /// Where the Daytona REST API lives unless the operator points the worker elsewhere.
-pub const DEFAULT_API_URL: &str = "https://app.daytona.io/api";
+pub const DEFAULT_API_URL: &str = "https://api.daytona.com";
 
 /// Native options this worker accepts under `native.daytona`.
-pub const NATIVE_OPTION_KEYS: &[&str] = &[
-    "auto_stop_interval",
-    "auto_archive_interval",
-    "auto_delete_interval",
-    "public",
-    "class",
-    "gpu",
-];
+pub const NATIVE_OPTION_KEYS: &[&str] = &["auto_stop_interval", "public"];
 
 /// The largest interval, in minutes, a native option may carry: one year.
 pub const MAX_INTERVAL_MINUTES: u64 = 525_600;
-
-/// The sandbox classes Daytona offers.
-pub const SANDBOX_CLASSES: &[&str] = &["small", "medium", "large"];
-
-/// The most GPUs a sandbox may ask for.
-pub const MAX_GPUS: u64 = 8;
 
 /// The label prefix a lease tag travels under on the sandbox.
 pub const TAG_LABEL_PREFIX: &str = "trogon.tag.";
@@ -45,7 +32,7 @@ pub const UNSUPPORTED: &str = "Daytona owns its snapshots; exporting one as an O
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub const MAX_ID_LEN: usize = 128;
-pub const MAX_SNAPSHOT_NAME_LEN: usize = 255;
+pub const MAX_SNAPSHOT_NAME_LEN: usize = 128;
 
 pub const MESSAGE_LIMIT: usize = 300;
 
@@ -55,7 +42,7 @@ pub const PROXY_CACHE_LIMIT: usize = 1024;
 /// Where a leased sandbox keeps a cloned workspace, and where a command without a cwd runs.
 pub const WORKSPACE_PATH: &str = "/workspace";
 
-/// Daytona accepts at most this many CIDR entries in a network allow list.
+/// The worker accepts at most this many CIDR entries in a network allow list.
 pub const MAX_ALLOW_ENTRIES: usize = 10;
 
 /// How much longer than the command's own timeout a toolbox call may take, so the sandbox-side timeout fires first.

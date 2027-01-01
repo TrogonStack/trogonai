@@ -1,34 +1,27 @@
 use std::str::FromStr;
 
-use reqwest::header::HeaderValue;
-
 use crate::DaytonaOrganizationIdError;
 
-/// The Daytona organization a request is made for, sent in the `X-Daytona-Organization-ID` header.
+/// The organization the configured Daytona v2 project key must belong to.
 #[derive(Debug, Clone, Eq, PartialEq)]
-pub struct DaytonaOrganizationId {
-    text: String,
-    header: HeaderValue,
-}
+pub struct DaytonaOrganizationId(String);
 
 impl DaytonaOrganizationId {
     pub fn new(id: &str) -> Result<Self, DaytonaOrganizationIdError> {
         if id.is_empty() {
             return Err(DaytonaOrganizationIdError::Empty);
         }
-        let header = HeaderValue::from_str(id).map_err(|_| DaytonaOrganizationIdError::NotAHeader)?;
-        Ok(Self {
-            text: id.to_owned(),
-            header,
-        })
+        if !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(DaytonaOrganizationIdError::Invalid);
+        }
+        Ok(Self(id.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
-        &self.text
-    }
-
-    pub(crate) fn header(&self) -> HeaderValue {
-        self.header.clone()
+        &self.0
     }
 }
 

@@ -17,7 +17,7 @@ impl DaytonaConfig {
         }
     }
 
-    /// The same configuration, scoped to `organization`.
+    /// The same configuration, requiring the key to belong to `organization`.
     #[must_use]
     pub fn with_organization(mut self, organization: DaytonaOrganizationId) -> Self {
         self.organization = Some(organization);

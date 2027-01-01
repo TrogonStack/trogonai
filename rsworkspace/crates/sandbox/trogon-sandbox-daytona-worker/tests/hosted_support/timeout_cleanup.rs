@@ -19,7 +19,8 @@ use trogon_sandbox_contract::{
     SnapshotExportOutcome, SnapshotPushTarget, WorkerId,
 };
 use trogon_sandbox_daytona_worker::{
-    DaytonaExec, DaytonaWorkerProvider, ExecuteRequest, SnapshotCustody, SnapshotState, SnapshotWait,
+    DaytonaExec, DaytonaOrganizationId, DaytonaWorkerProvider, ExecuteRequest, SnapshotCustody, SnapshotState,
+    SnapshotWait,
 };
 use trogon_sandbox_protocol::subjects::provider_checkpoint_running;
 use trogon_sandbox_protocol::{Provider, nats_transfer};
@@ -35,18 +36,18 @@ const POLL: Duration = Duration::from_millis(250);
 #[derive(Deserialize)]
 struct Capture {
     id: Option<String>,
-    kept: bool,
-    deleted: bool,
-    #[serde(default)]
-    pre_create_absent: bool,
-    #[serde(default)]
-    create_acknowledged: bool,
+    state: String,
+}
+
+#[derive(Deserialize)]
+struct Project {
+    organization: String,
 }
 
 #[derive(Deserialize)]
 struct Custody {
     source: String,
-    organization: Option<String>,
+    project: Project,
     closed: bool,
     captures: BTreeMap<String, Capture>,
 }
@@ -83,7 +84,7 @@ impl Focus {
             .find_sandbox(&id)
             .await?
             .ok_or("the granted sandbox is not visible to the account")?;
-        if record.id != id || record.organization_id.as_deref() != Some(self.native.organization_id.as_str()) {
+        if record.id != id {
             return fail("the granted sandbox is not in the lane's account");
         }
         self.sandboxes[slot] = Some(id);
@@ -104,7 +105,7 @@ impl Focus {
             .await?
             .ok_or("the durable custody record is missing")?;
         let record: Custody = serde_json::from_slice(&value)?;
-        if record.source != source || record.organization.as_deref() != Some(self.native.organization_id.as_str()) {
+        if record.source != source || record.project.organization != self.native.organization_id {
             return fail("the custody record names a different source or account");
         }
         Ok(record)
@@ -138,10 +139,7 @@ impl Focus {
             .find_snapshot(name)
             .await?
             .ok_or("the snapshot is not visible")?;
-        let owned = record.name == name
-            && !record.general
-            && record.source_sandbox_id.as_deref() == Some(self.source()?)
-            && record.organization_id.as_deref() == Some(self.native.organization_id.as_str());
+        let owned = record.name == name && self.api.captured_from(&record, self.source()?).await?;
         if owned {
             Ok(record)
         } else {
@@ -159,11 +157,9 @@ impl Focus {
                     .get(&self.failed_name)
                     .ok_or("the unpublished intent is missing")?;
                 let held = !custody.closed
-                    && !capture.kept
-                    && !capture.deleted
-                    && capture.pre_create_absent
-                    && capture.create_acknowledged
-                    && capture.id.as_deref().is_none_or(|id| id == owned.id);
+                    && matches!(capture.state.as_str(), "accepted" | "observed")
+                    && capture.id.as_deref() == Some(owned.id.as_str())
+                    && record.id == owned.id;
                 if !held {
                     return fail("custody does not hold the unpublished capture");
                 }
@@ -187,15 +183,15 @@ impl Focus {
         let SnapshotExportOutcome::Native(receipt) = self.capture(&published).await? else {
             return fail("the published capture did not return a native receipt");
         };
-        if receipt.reference.id.as_str() != published {
+        let image = self.owned_snapshot(&published).await?;
+        if receipt.reference.id.as_str() != image.id {
             return fail("the receipt names a different snapshot");
         }
-        self.owned_snapshot(&published).await?;
         let custody = self.custody().await?;
         if !custody
             .captures
             .get(&published)
-            .is_some_and(|capture| capture.kept && !capture.deleted && capture.id.is_some())
+            .is_some_and(|capture| capture.state == "kept" && capture.id.as_deref() == Some(image.id.as_str()))
         {
             return fail("the published capture is not kept in custody");
         }
@@ -266,8 +262,8 @@ impl Focus {
         let failed = custody.captures.get(&self.failed_name);
         let kept = custody.captures.get(&published);
         let settled = custody.closed
-            && failed.is_some_and(|capture| capture.deleted && !capture.kept)
-            && kept.is_some_and(|capture| capture.kept && !capture.deleted);
+            && failed.is_some_and(|capture| capture.state == "deleted")
+            && kept.is_some_and(|capture| capture.state == "kept");
         if !settled {
             return fail("custody did not settle the deletion and the publication");
         }
@@ -312,6 +308,8 @@ pub async fn run() -> TestResult {
     let native = Native::from_env()?;
     let image = var("SANDBOX_DAYTONA_SNAPSHOT")?;
     let api = daytona_api(&native)?;
+    api.verify_organization(&DaytonaOrganizationId::new(&native.organization_id)?)
+        .await?;
     if !api
         .find_snapshot(&image)
         .await?

@@ -27,30 +27,32 @@ impl DaytonaWorkerProvider {
         if let Err(error) = custody.begin(&self.api, sandbox, name).await {
             return transient(format!("native snapshot custody admission failed: {error}"));
         }
-        let api = match custody.scoped_api(&self.api, sandbox).await {
-            Ok(api) => api,
-            Err(error) => return transient(format!("native snapshot account binding failed: {error}")),
-        };
-        match api.snapshot_sandbox(sandbox, name).await {
-            Ok(answer) => {
-                if let Err(error) = custody.acknowledge(sandbox, name, &answer).await {
-                    return transient(format!("native snapshot create binding failed: {error}"));
-                }
-            }
+        let api = &self.api;
+        let id = match api.snapshot_sandbox(sandbox, name).await {
+            Ok(id) => id,
             Err(error) => return transient(format!("Daytona create snapshot: {error}")),
+        };
+        if let Err(error) = custody.acknowledge(sandbox, name, &id).await {
+            return transient(format!("native snapshot create binding failed: {error}"));
         }
         let wait = self.snapshot_wait();
         let deadline = Instant::now() + wait.timeout;
         let mut last;
         loop {
-            match api.find_snapshot(name).await {
+            match api.image_by_id(&id).await {
+                Ok(Some(snapshot)) if snapshot.id != id || snapshot.name != name || !snapshot.is_capture() => {
+                    return transient("native snapshot identity differs from the accepted image".to_owned());
+                }
+                Ok(Some(snapshot)) if !api.captured_from(&snapshot, sandbox).await.unwrap_or(false) => {
+                    last = "the image source is not confirmed yet".to_owned();
+                }
                 Ok(Some(snapshot)) => {
                     let active = snapshot.state == SnapshotState::Active;
                     if let Err(error) = custody.observe(sandbox, name, &snapshot, active).await {
                         return transient(format!("native snapshot custody binding failed: {error}"));
                     }
                     if active {
-                        return match NativeSnapshotId::new(snapshot.name) {
+                        return match NativeSnapshotId::new(snapshot.id) {
                             Ok(id) => SnapshotExportOutcome::Native(NativeSnapshotReceipt {
                                 reference: NativeSnapshotRef {
                                     provider: ProviderKind::Daytona,

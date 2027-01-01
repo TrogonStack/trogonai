@@ -29,15 +29,28 @@ const LEASE: &str = "lease-1";
 async fn running_with(server: &GatewayServer) -> TestResult<Running> {
     let running = Running::start().await?;
     running.dispatch(LEASE).await?;
-    server.accept_token("tok-1");
+    server.accept_token(&format!("{}#tok-1", support::SANDBOX));
     running.fake.json(
-        "POST",
-        &format!("/sandbox/{}/ssh-access", support::SANDBOX),
+        "GET",
+        &format!("/sandboxes/{}", support::SANDBOX),
         200,
         json!({
-            "token": "tok-1",
-            "sshCommand": format!("ssh -p {} tok-1@127.0.0.1", server.addr.port()),
-            "expiresAt": "2099-01-01T00:00:00Z",
+            "id": support::SANDBOX,
+            "status": "running",
+            "ssh_gateway_host": "127.0.0.1",
+            "ssh_gateway_port": server.addr.port(),
+        }),
+    );
+    running.fake.json(
+        "POST",
+        &format!("/sandboxes/{}/access-token", support::SANDBOX),
+        201,
+        json!({
+            "access_token": "tok-1",
+            "token_type": "Bearer",
+            "operations": ["ssh"],
+            "ports": [],
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
     );
     Ok(running)
@@ -78,12 +91,15 @@ async fn the_ssh_access_verb_answers_with_the_gateway_access() -> TestResult {
     assert_eq!(reply["outcome"], "available", "{reply}");
     assert_eq!(reply["host"], "127.0.0.1");
     assert_eq!(reply["port"], server.addr.port());
-    assert_eq!(reply["user"], "tok-1");
+    assert!(reply["user"] == format!("{}#tok-1", support::SANDBOX));
     assert_eq!(reply["expires_at"], 4_070_908_800_u64);
     let calls = running
         .fake
-        .calls("POST", &format!("/sandbox/{}/ssh-access", support::SANDBOX));
-    assert!(calls.iter().all(|call| call.query.contains("expiresInMinutes=10")));
+        .calls("POST", &format!("/sandboxes/{}/access-token", support::SANDBOX));
+    assert!(calls.iter().any(|call| call.json()
+        == json!({
+            "operations": ["ssh"], "ports": [], "ttl_seconds": 600,
+        })));
     running.stop().await
 }
 
@@ -102,7 +118,10 @@ async fn the_ssh_access_verb_is_silent_for_a_lease_the_worker_does_not_hold() ->
     assert_eq!(
         running
             .fake
-            .count("POST", &format!("/sandbox/{}/ssh-access", support::SANDBOX)),
+            .calls("POST", &format!("/sandboxes/{}/access-token", support::SANDBOX))
+            .iter()
+            .filter(|call| call.json()["operations"] == json!(["ssh"]))
+            .count(),
         0
     );
     running.stop().await

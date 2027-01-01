@@ -14,7 +14,7 @@ fn held(lease: &str, provider: ProviderKind, resource: &str) -> Result<HeldLease
 }
 
 fn sandbox_route() -> String {
-    format!("/sandbox/{SANDBOX}")
+    format!("/sandboxes/{SANDBOX}")
 }
 
 #[tokio::test]
@@ -119,9 +119,9 @@ async fn a_lease_held_under_another_sandbox_is_not_purged_by_id() -> TestResult 
     provider.lease(&request()?, &lease_id("l1")).await?;
     fake.json(
         "GET",
-        "/sandbox/sbx-old",
+        "/sandboxes/sbx-old",
         200,
-        json!({"id": "sbx-old", "state": "started"}),
+        json!({"id": "sbx-old", "status": "running"}),
     );
     let outcome = AuthorityHost::purge(&provider, &held("l1", ProviderKind::Daytona, "sbx-old")?).await?;
     assert_eq!(outcome, PurgeOutcome::Stale);
@@ -149,7 +149,7 @@ async fn pausing_stops_the_sandbox_and_resuming_starts_it() -> TestResult {
         "GET",
         &get,
         vec![
-            Reply::json(200, record("started")),
+            Reply::json(200, record("running")),
             Reply::json(200, record("stopping")),
             Reply::json(200, record("stopped")),
         ],
@@ -170,7 +170,7 @@ async fn pausing_stops_the_sandbox_and_resuming_starts_it() -> TestResult {
     fake.script(
         "GET",
         &get,
-        vec![Reply::json(200, record("stopped")), Reply::json(200, record("started"))],
+        vec![Reply::json(200, record("stopped")), Reply::json(200, record("running"))],
     );
     assert!(matches!(
         provider.set_paused_for_lease(&lease_id("l1"), false).await,
@@ -189,7 +189,7 @@ async fn pausing_an_unknown_lease_or_a_broken_sandbox_is_denied() -> TestResult 
         SandboxFreezeResponse::Denied(LeaseError::LeaseNotFound { .. })
     ));
     provider.lease(&request()?, &lease_id("l1")).await?;
-    fake.json("GET", &sandbox_route(), 200, record("error"));
+    fake.json("GET", &sandbox_route(), 200, record("failed"));
     assert!(matches!(
         provider.set_paused_for_lease(&lease_id("l1"), true).await,
         SandboxFreezeResponse::Denied(LeaseError::Backend { .. })

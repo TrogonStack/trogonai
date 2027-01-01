@@ -11,7 +11,7 @@ use crate::execution::Execution;
 use crate::ordinary_configuration::OrdinaryConfiguration;
 use crate::ordinary_execution::OrdinaryExecution;
 use crate::scripts::home_of;
-use crate::session_command::SessionCommand;
+use crate::session_command::ProcessStdin;
 use crate::shell::quote;
 use crate::{DaytonaExec, DaytonaExecError, LeaseSandbox, OrdinaryCommandRuntime};
 
@@ -45,35 +45,21 @@ impl DaytonaExec {
         ]
         .map(quote)
         .join(" ");
-        let started = async {
-            self.api.create_session(&sandbox.id, session_id).await?;
-            self.api
-                .start_session_command(
-                    &sandbox.id,
-                    session_id,
-                    &SessionCommand {
-                        command: line,
-                        run_async: true,
-                        suppress_input_echo: Some(true),
-                    },
-                )
-                .await?
-                .ok_or(DaytonaExecError::NoCommandId)
-        }
-        .await;
-        let command_id = match started {
+        let command_id = match self
+            .api
+            .start_session_command(&sandbox.id, session_id, &line, ProcessStdin::Open)
+            .await
+        {
             Ok(command_id) => command_id,
             Err(error) => {
-                let _ = self.api.delete_session(&sandbox.id, session_id).await;
                 let _ = installed.cleanup(&self.api, &sandbox.id).await;
-                return Err(error);
+                return Err(error.into());
             }
         };
         let ordinary = Arc::new(OrdinaryExecution::new(
             execution_id.to_owned(),
             prefix,
             sandbox.id.clone(),
-            session_id.to_owned(),
             command_id,
             user,
             installed,
@@ -87,7 +73,6 @@ impl DaytonaExec {
         .await;
         if let Err(error) = started {
             ordinary.cleanup(&self.api).await;
-            let _ = self.api.delete_session(&sandbox.id, session_id).await;
             return Err(error);
         }
         Ok(ordinary)

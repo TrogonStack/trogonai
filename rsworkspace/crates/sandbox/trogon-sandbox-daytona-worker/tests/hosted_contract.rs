@@ -329,6 +329,18 @@ fn terminal_op_open(cols: u16, rows: u16, command: &[&str]) -> Result<TerminalOp
     })
 }
 
+async fn check_architecture(harness: &Harness, session: &Session, held: &Held) -> Result<(), Boxed> {
+    let Some(guest) = harness.heartbeat.profile.placement.guest else {
+        return Ok(());
+    };
+    let output = completed(run(session, held, &["uname", "-m"], json!({})).await?)?;
+    let observed = std::str::from_utf8(&output.stdout)?.trim().parse().ok();
+    if output.exit_code != 0 || output.timed_out.is_timed_out() || observed != Some(guest.architecture) {
+        return fail("the guest architecture did not match the worker heartbeat");
+    }
+    Ok(())
+}
+
 async fn deadlines(session: &Session, held: &Held, checks: &mut Checks) -> Result<(), Boxed> {
     let began = Instant::now();
     let foreground = completed(
@@ -473,10 +485,7 @@ async fn bound_snapshot(harness: &Harness, name: &str, source: &str) -> Result<S
         .find_snapshot(name)
         .await?
         .ok_or("the captured snapshot is not visible to the account")?;
-    let owned = record.name == name
-        && !record.general
-        && record.source_sandbox_id.as_deref() == Some(source)
-        && record.organization_id.as_deref() == Some(harness.native.organization_id.as_str());
+    let owned = record.name == name && harness.api.captured_from(&record, source).await?;
     if owned {
         Ok(record)
     } else {
@@ -522,11 +531,11 @@ async fn snapshot_lane(
     let SnapshotExportOutcome::Native(receipt) = outcome else {
         return fail("the provider did not return a native snapshot receipt");
     };
-    if receipt.reference.provider != ProviderKind::Daytona || receipt.reference.id.as_str() != name {
+    let image = bound_snapshot(harness, &name, source.grant.sandbox_id.as_str()).await?;
+    if receipt.reference.provider != ProviderKind::Daytona || receipt.reference.id.as_str() != image.id {
         return fail("the native snapshot receipt names a different provider or snapshot");
     }
     checks.push("native_snapshot_receipt_matched");
-    bound_snapshot(harness, &name, source.grant.sandbox_id.as_str()).await?;
     checks.push("native_snapshot_bound_to_source_and_account");
     let alive = completed(run(session, source, &["true"], json!({})).await?)?;
     if alive.exit_code != 0 || read(session, source, path).await? != bytes {
@@ -541,6 +550,7 @@ async fn snapshot_lane(
     if restored.grant.sandbox_id == source.grant.sandbox_id {
         return fail("the restore did not create an independent sandbox");
     }
+    check_architecture(harness, session, &restored).await?;
     if read(session, &restored, path).await? != bytes {
         return fail("the restored sandbox did not keep the exact binary state");
     }
@@ -580,6 +590,7 @@ async fn contract(
         return fail("the worker must advertise stdin, terminals, native snapshots, live capture and restore");
     }
     let source = session.acquire(session.configured_image()).await?;
+    check_architecture(harness, session, &source).await?;
     let tools = completed(run(session, &source, &["sh", "-c", REQUIRED_TOOLS_COMMAND], json!({})).await?)?;
     if tools.exit_code != 0 || tools.timed_out.is_timed_out() {
         return fail("the configured snapshot lacks the tools the lane needs");
@@ -638,14 +649,13 @@ async fn retire_snapshot(harness: &Harness, session: &Session, name: &str) -> Re
     let Some(record) = harness.api.find_snapshot(name).await? else {
         return Ok(true);
     };
-    let sources = session.sandbox_ids();
-    let owned = record.name == name
-        && !record.general
-        && record.organization_id.as_deref() == Some(harness.native.organization_id.as_str())
-        && record
-            .source_sandbox_id
-            .as_ref()
-            .is_some_and(|source| sources.contains(source));
+    let mut owned = false;
+    for source in session.sandbox_ids() {
+        if record.name == name && harness.api.captured_from(&record, &source).await? {
+            owned = true;
+            break;
+        }
+    }
     if !owned {
         return fail("a snapshot of the lane's name is not the lane's own; it is left for reconciliation");
     }

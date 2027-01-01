@@ -4,11 +4,10 @@ use crate::DaytonaWorkerProvider;
 use crate::constants::DEFAULT_SSH_ACCESS_MINUTES;
 
 impl DaytonaWorkerProvider {
-    /// Mints SSH access through Daytona's own SSH gateway. The access token is the SSH user and expires after
-    /// `ttl_seconds`, rounded up to whole minutes (an hour when unset).
+    /// V2 mints SSH access for the exact requested seconds, or one hour by default.
     pub async fn ssh_access_for_sandbox(&self, sandbox_id: &str, ttl_seconds: Option<u32>) -> SshAccessResponse {
-        let minutes = ttl_seconds.map_or(DEFAULT_SSH_ACCESS_MINUTES, |seconds| seconds.div_ceil(60).max(1));
-        match self.api.ssh_access(sandbox_id, minutes).await {
+        let seconds = ttl_seconds.unwrap_or(DEFAULT_SSH_ACCESS_MINUTES * 60);
+        match self.api.ssh_access_seconds(sandbox_id, seconds).await {
             Ok(grant) => SshAccessResponse::Available(SshAccess {
                 host: grant.host,
                 port: grant.port,

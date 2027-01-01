@@ -22,5 +22,31 @@ pub(crate) fn file_part(path: &str, content: &[u8]) -> (String, Vec<u8>) {
     (boundary, body)
 }
 
+#[derive(serde::Deserialize)]
+struct UploadReceipt {
+    files: Vec<UploadedFile>,
+    errors: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct UploadedFile {
+    path: String,
+    bytes: usize,
+}
+
+/// A 200 bulk response can contain per-file failures.
+pub(crate) fn confirm_upload(response: &[u8], path: &str, bytes: usize) -> Result<(), crate::DaytonaApiError> {
+    let receipt: UploadReceipt = crate::DaytonaApi::parse(response)?;
+    if receipt.errors.is_empty()
+        && matches!(receipt.files.as_slice(), [file] if file.path == path && file.bytes == bytes)
+    {
+        Ok(())
+    } else {
+        Err(crate::DaytonaApiError::Transport(
+            "toolbox did not confirm the file upload".to_owned(),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests;

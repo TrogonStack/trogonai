@@ -112,11 +112,11 @@ impl SnapshotCustody {
         })
     }
 
-    /// Whether custody knows which organization owns `source`.
+    /// Whether custody knows which project owns `source`.
     pub(crate) async fn has_source_identity(&self, source: &str) -> Result<bool, SnapshotCustodyError> {
         Ok(self
             .load(source)
             .await?
-            .is_some_and(|stored| stored.record.organization.as_deref().is_some_and(|id| !id.is_empty())))
+            .is_some_and(|stored| stored.record.project.is_some()))
     }
 }

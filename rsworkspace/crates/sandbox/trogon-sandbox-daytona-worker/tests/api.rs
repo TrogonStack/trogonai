@@ -10,7 +10,7 @@ use trogon_sandbox_daytona_worker::{
 };
 
 fn sandbox_route(suffix: &str) -> String {
-    format!("/sandbox/{SANDBOX}{suffix}")
+    format!("/sandboxes/{SANDBOX}{suffix}")
 }
 
 fn box_route(suffix: &str) -> String {
@@ -18,25 +18,71 @@ fn box_route(suffix: &str) -> String {
 }
 
 #[tokio::test]
-async fn a_create_carries_the_credentials_and_the_organization() -> TestResult {
+async fn a_v2_create_accepts_a_pending_operation_and_reads_the_running_sandbox() -> TestResult {
+    let fake = Fake::start().await?;
+    let route = format!("/sandboxes/{SANDBOX}");
+    fake.json(
+        "POST",
+        "/sandboxes",
+        202,
+        json!({
+            "id": SANDBOX, "name": "test", "status": "pending", "region_id": "eu",
+            "wait_cap_seconds": 0, "toolbox_proxy_url": format!("{}/box", fake.url),
+        }),
+    );
+    fake.json(
+        "GET",
+        &route,
+        200,
+        json!({
+            "id": SANDBOX, "status": "running", "region_id": "eu", "labels": null,
+        }),
+    );
+
+    let api = fake.api()?;
+    let created = api.create_sandbox(&NewSandbox::new("base")).await?;
+    assert_eq!(created.id, SANDBOX);
+    assert_eq!(created.state, Some(SandboxState::Pending));
+    let ready = api.get_sandbox(&created.id).await?;
+    assert_eq!(ready.state, Some(SandboxState::Running));
+    assert_eq!(ready.region_id.as_deref(), Some("eu"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_accepted_deletion_is_confirmed_before_releasing_capacity() -> TestResult {
+    let fake = Fake::start().await?;
+    let route = format!("/sandboxes/{SANDBOX}");
+    fake.json("DELETE", &route, 202, json!({"id": SANDBOX, "status": "deleting"}));
+    fake.script(
+        "GET",
+        &route,
+        vec![
+            Reply::json(200, json!({"id": SANDBOX, "status": "deleting"})),
+            Reply::json(404, json!({"message": "gone"})),
+        ],
+    );
+    assert!(fake.api()?.delete_sandbox(SANDBOX).await?);
+    assert_eq!(fake.count("GET", &route), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_uses_the_project_key_and_v2_image() -> TestResult {
     let fake = Fake::with_sandbox().await?;
-    let mut new = NewSandbox::new("base:1");
-    new.auto_stop_interval = Some(15);
+    let new = NewSandbox::new("base-1");
     let record = fake.api()?.create_sandbox(&new).await?;
     assert_eq!(record.id, SANDBOX);
-    assert_eq!(record.state, Some(SandboxState::Started));
-    let calls = fake.calls("POST", "/sandbox");
+    assert_eq!(record.state, Some(SandboxState::Pending));
+    let calls = fake.calls("POST", "/sandboxes");
     let call = calls.first().ok_or("no create call")?;
     assert!(
         call.headers
             .get("authorization")
             .is_some_and(|value| value.starts_with("Bearer key-"))
     );
-    assert_eq!(
-        call.headers.get("x-daytona-organization-id").map(String::as_str),
-        Some("org-1")
-    );
-    assert_eq!(call.json(), json!({"snapshot": "base:1", "autoStopInterval": 15}));
+    assert!(!call.headers.contains_key("x-daytona-organization-id"));
+    assert_eq!(call.json(), json!({"image": "base-1", "persistent": true}));
     Ok(())
 }
 
@@ -68,7 +114,7 @@ async fn lifecycle_calls_hit_their_routes() -> TestResult {
     api.stop_sandbox(SANDBOX).await?;
     assert!(api.delete_sandbox(SANDBOX).await?);
     let deletes = fake.calls("DELETE", &sandbox_route(""));
-    assert_eq!(deletes.first().ok_or("no delete")?.query, "force=true");
+    assert!(deletes.first().ok_or("no delete")?.query.is_empty());
     assert_eq!(fake.count("POST", &sandbox_route("/start")), 1);
     assert_eq!(fake.count("POST", &sandbox_route("/stop")), 1);
     Ok(())
@@ -173,9 +219,9 @@ async fn unsafe_ids_never_reach_the_network() -> TestResult {
 async fn a_port_preview_returns_the_url_and_token() -> TestResult {
     let fake = Fake::with_sandbox().await?;
     fake.json(
-        "GET",
-        &sandbox_route("/port-preview/3000"),
-        200,
+        "POST",
+        &sandbox_route("/ports/3000/preview-url"),
+        201,
         json!({"url": "https://3000-x.proxy.example", "token": "t"}),
     );
     let preview = fake.api()?.port_preview(SANDBOX, 3000).await?;
@@ -191,17 +237,17 @@ async fn the_toolbox_proxy_is_looked_up_once_per_sandbox() -> TestResult {
     let api = fake.api()?;
     api.download(SANDBOX, "/a").await?;
     api.download(SANDBOX, "/b").await?;
-    assert_eq!(fake.count("GET", &sandbox_route("/toolbox-proxy-url")), 1);
+    assert_eq!(fake.count("GET", &sandbox_route("")), 1);
     api.delete_sandbox(SANDBOX).await?;
     api.download(SANDBOX, "/c").await?;
-    assert_eq!(fake.count("GET", &sandbox_route("/toolbox-proxy-url")), 2);
+    assert_eq!(fake.count("GET", &sandbox_route("")), 2);
     Ok(())
 }
 
 #[tokio::test]
 async fn a_failed_proxy_lookup_is_an_error() -> TestResult {
     let fake = Fake::with_sandbox().await?;
-    fake.json("GET", &sandbox_route("/toolbox-proxy-url"), 500, json!({}));
+    fake.json("GET", &sandbox_route(""), 500, json!({}));
     assert!(fake.api()?.download(SANDBOX, "/a").await.is_err());
     Ok(())
 }
@@ -222,10 +268,10 @@ async fn execute_posts_the_command_and_reads_the_reply() -> TestResult {
         )
         .await?;
     assert_eq!((reply.exit_code, reply.result.as_str()), (3, "out"));
-    let calls = fake.calls("POST", &box_route("process/execute"));
+    let calls = fake.calls("POST", &box_route("processes"));
     assert_eq!(
         calls.first().ok_or("no call")?.json(),
-        json!({"command": "echo hi", "cwd": "/workspace", "timeout": 5})
+        json!({"kind":"exec", "shellCommand": "echo hi", "cwd": "/workspace", "timeoutMs": 5000, "stdin":"closed", "keepLogs":"on_exit_ttl"})
     );
     let plain = fake
         .api()?
@@ -246,7 +292,12 @@ async fn execute_posts_the_command_and_reads_the_reply() -> TestResult {
 async fn files_download_upload_delete_and_permissions() -> TestResult {
     let fake = Fake::with_sandbox().await?;
     fake.raw("GET", &box_route("files/download"), 200, b"content");
-    fake.json("POST", &box_route("files/bulk-upload"), 200, json!({}));
+    fake.json(
+        "POST",
+        &box_route("files/bulk-upload"),
+        200,
+        json!({"files":[{"path":"/workspace/a","bytes":7}],"errors":[]}),
+    );
     fake.json("DELETE", &box_route("files"), 200, json!({}));
     fake.json("POST", &box_route("files/permissions"), 200, json!({}));
     let api = fake.api()?;
@@ -319,9 +370,15 @@ async fn the_proxy_cache_is_bounded() -> TestResult {
     for index in 0..total {
         fake.json(
             "GET",
-            &format!("/sandbox/s{index}/toolbox-proxy-url"),
+            &format!("/sandboxes/s{index}"),
             200,
-            json!({"url": format!("{}/box", fake.url)}),
+            json!({"id":format!("s{index}"), "status":"running", "toolbox_proxy_url": format!("{}/box", fake.url)}),
+        );
+        fake.json(
+            "POST",
+            &format!("/sandboxes/s{index}/access-token"),
+            201,
+            toolbox_token(),
         );
         fake.json("GET", &format!("/box/s{index}/files/download"), 200, json!({}));
     }
@@ -330,7 +387,7 @@ async fn the_proxy_cache_is_bounded() -> TestResult {
     }
     // The cache emptied at its limit, so the first sandbox is looked up again.
     api.download("s0", "/a").await?;
-    assert_eq!(fake.count("GET", "/sandbox/s0/toolbox-proxy-url"), 2);
+    assert_eq!(fake.count("GET", "/sandboxes/s0"), 2);
     Ok(())
 }
 
@@ -348,7 +405,9 @@ fn a_key_and_an_endpoint_describe_themselves_safely() -> TestResult {
 #[tokio::test]
 async fn an_execute_reply_without_an_exit_code_is_refused() -> TestResult {
     let fake = Fake::with_sandbox().await?;
-    fake.json("POST", &box_route("process/execute"), 200, json!({"result": "out"}));
+    let mut invalid = terminal_reply(0, "out");
+    invalid["exitCode"] = serde_json::Value::Null;
+    fake.json("POST", &box_route("processes"), 201, invalid);
     let refused = fake
         .api()?
         .execute(

@@ -4,38 +4,30 @@ use serde::Deserialize;
 
 use crate::SandboxState;
 
-/// The part of a Daytona sandbox the worker reads. Every field has a default, so a sparse answer still parses.
+/// Fields shared by a v2 create operation, a sandbox lookup and a search result.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct SandboxRecord {
-    #[serde(default)]
     pub id: String,
-    #[serde(default)]
+    #[serde(rename = "status")]
     pub state: Option<SandboxState>,
-    /// The state Daytona is moving the sandbox to. Daytona names it with the state names, so a deletion Daytona
-    /// accepted reads as [`SandboxState::Destroyed`], and a name the worker does not know as
-    /// [`SandboxState::Unknown`].
-    #[serde(default)]
-    pub desired_state: Option<SandboxState>,
-    #[serde(default)]
-    pub target: Option<String>,
-    #[serde(default)]
+    pub region_id: Option<String>,
+    #[serde(rename = "error")]
     pub error_reason: Option<String>,
-    /// The organization that owns the sandbox.
-    #[serde(default)]
-    pub organization_id: Option<String>,
-    #[serde(default)]
-    pub labels: BTreeMap<String, String>,
+    pub labels: Option<BTreeMap<String, String>>,
+    pub toolbox_proxy_url: Option<String>,
+    pub ssh_gateway_host: Option<String>,
+    pub ssh_gateway_port: Option<u16>,
 }
 
 impl SandboxRecord {
-    /// Whether the sandbox still exists and nobody has asked Daytona to delete it.
+    /// A pending deletion still occupies capacity.
     pub fn is_live(&self) -> bool {
-        self.state != Some(SandboxState::Destroyed) && self.desired_state != Some(SandboxState::Destroyed)
+        self.state != Some(SandboxState::Deleted)
     }
 
-    /// Whether the sandbox carries every one of `labels` with the same value.
     pub fn carries(&self, labels: &BTreeMap<String, String>) -> bool {
-        labels.iter().all(|(key, value)| self.labels.get(key) == Some(value))
+        labels
+            .iter()
+            .all(|(key, value)| self.labels.as_ref().and_then(|actual| actual.get(key)) == Some(value))
     }
 }

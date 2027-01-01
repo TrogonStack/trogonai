@@ -11,7 +11,7 @@ use crate::active_lease::ActiveLease;
 use crate::base::Base;
 use crate::clone_target::CloneTarget;
 use crate::constants::{TAG_LABEL_PREFIX, WORKSPACE_MODE, WORKSPACE_PATH};
-use crate::lifecycle::auto_intervals;
+use crate::lifecycle::LifecyclePolicy;
 use crate::native_options::native_params;
 use crate::network::{require_unrestricted_egress, translate_network_policy};
 use crate::owner_labels::owner_labels;
@@ -38,16 +38,27 @@ impl DaytonaWorkerProvider {
         }
         if req.spec.vcpu_millis().is_some() || req.spec.disk_mib().is_some() {
             return Err(LeaseError::InvalidSpec {
-                reason: "a Daytona snapshot fixes the sandbox size; vcpu and disk cannot be set per lease".to_owned(),
+                reason: "the Daytona worker does not support per-lease vCPU or disk overrides".to_owned(),
             }
             .into());
         }
         let clone = CloneTarget::parse(req.spec.workspace())?;
         let network = translate_network_policy(req.spec.network_policy())?;
         let native = native_params(req.native.as_ref())?;
-        let idle = auto_intervals(req.spec.idle_timeout_seconds().map(std::num::NonZeroU32::get));
+        if req.spec.no_ttl().is_unbounded() {
+            return Err(LeaseError::InvalidSpec {
+                reason: "Daytona requires a bounded lease".to_owned(),
+            }
+            .into());
+        }
+        let lifecycle = LifecyclePolicy::new(
+            req.ttl_seconds,
+            req.spec.idle_timeout_seconds().map(std::num::NonZeroU32::get),
+            native.auto_stop_interval,
+        )?;
         let base = Base::for_image(req.spec.image(), &self.default_snapshot)?;
         let mut new = NewSandbox::new(base.into_name());
+        new.cpu_arch = self.guest.map(|guest| guest.architecture);
         new.env = req.spec.env().clone();
         new.labels = req
             .tags
@@ -55,15 +66,9 @@ impl DaytonaWorkerProvider {
             .map(|(k, v)| (format!("{TAG_LABEL_PREFIX}{k}"), v.to_owned()))
             .collect();
         new.labels.extend(owner_labels(lease_id, attempt));
-        new.class = native.class;
-        new.gpu = native.gpu;
-        new.public = native.public;
-        new.target = req.region.clone();
-        new.auto_stop_interval = native.auto_stop_interval.or(idle.auto_stop);
-        new.auto_archive_interval = native.auto_archive_interval.or(idle.auto_archive);
-        new.auto_delete_interval = native.auto_delete_interval.or(idle.auto_delete);
-        new.network_block_all = network.block_all;
-        new.network_allow_list = network.allow_list;
+        new.region_id = req.region.clone();
+        new.lifecycle_policy = Some(lifecycle);
+        new.network_policy = network;
         Ok((new, clone))
     }
 
@@ -76,7 +81,7 @@ impl DaytonaWorkerProvider {
     ) -> Result<SandboxId, DaytonaProviderError> {
         let sandbox_id = SandboxId::new(record.id.clone())?;
         run_phase(emitter, SandboxPhase::BootRuntime, None, || {
-            settle(&self.api, &record.id, SandboxState::Started, self.wait)
+            settle(&self.api, &record.id, SandboxState::Running, self.wait)
         })
         .await?;
         run_phase(emitter, SandboxPhase::PrepareWorkspace, None, || {
@@ -142,7 +147,7 @@ impl DaytonaWorkerProvider {
             lease_id.as_str().to_owned(),
             ActiveLease {
                 id: record.id,
-                region: record.target.or_else(|| req.region.clone()),
+                region: record.region_id.or_else(|| req.region.clone()),
             },
         );
         Ok(ProviderLease {

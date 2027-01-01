@@ -1,6 +1,15 @@
 use super::*;
 
 #[test]
+fn only_daytona_images_can_satisfy_an_explicit_image_kind() {
+    use trogon_sandbox_contract::ImageKind;
+
+    assert!(PROFILE.placement.boots_image_kind(ImageKind::ProviderImage));
+    assert!(!PROFILE.placement.boots_image_kind(ImageKind::Container));
+    assert!(!PROFILE.placement.boots_image_kind(ImageKind::WasmComponent));
+}
+
+#[test]
 fn the_profile_names_daytona_and_offers_native_snapshots_only() {
     assert_eq!(PROFILE.provider, ProviderKind::Daytona);
     assert_eq!(PROFILE.snapshot.supports_native_snapshots, CapabilitySupport::Supported);

@@ -6,7 +6,7 @@ use trogon_sandbox_contract::SandboxFreezeResponse;
 use trogon_sandbox_protocol::Provider;
 
 fn sandbox_route() -> String {
-    format!("/sandbox/{SANDBOX}")
+    format!("/sandboxes/{SANDBOX}")
 }
 
 #[tokio::test]
@@ -31,7 +31,7 @@ async fn a_second_resume_after_a_pause_and_resume_stays_a_no_op() -> TestResult 
     fake.script(
         "GET",
         &sandbox_route(),
-        vec![Reply::json(200, record("started")), Reply::json(200, record("stopped"))],
+        vec![Reply::json(200, record("running")), Reply::json(200, record("stopped"))],
     );
     assert!(matches!(
         provider.set_paused_for_lease(&lease_id("l1"), true).await,
@@ -40,7 +40,7 @@ async fn a_second_resume_after_a_pause_and_resume_stays_a_no_op() -> TestResult 
     fake.script(
         "GET",
         &sandbox_route(),
-        vec![Reply::json(200, record("stopped")), Reply::json(200, record("started"))],
+        vec![Reply::json(200, record("stopped")), Reply::json(200, record("running"))],
     );
     assert!(matches!(
         provider.set_paused_for_lease(&lease_id("l1"), false).await,

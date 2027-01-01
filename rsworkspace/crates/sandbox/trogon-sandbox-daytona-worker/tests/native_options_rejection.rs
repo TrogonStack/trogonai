@@ -24,8 +24,8 @@ async fn unknown_native_options_get_a_native_rejection_reply() -> TestResult {
         "{reply}"
     );
     assert!(reply.get("provider_error").is_none(), "{reply}");
-    assert_eq!(running.fake.count("POST", "/sandbox"), 0);
-    assert_eq!(running.fake.count("DELETE", &format!("/sandbox/{SANDBOX}")), 0);
+    assert_eq!(running.fake.count("POST", "/sandboxes"), 0);
+    assert_eq!(running.fake.count("DELETE", &format!("/sandboxes/{SANDBOX}")), 0);
     assert_eq!(running.provider.active_lease_count().await, 0);
     running.stop().await
 }

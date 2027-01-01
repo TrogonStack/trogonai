@@ -11,7 +11,7 @@ use trogon_sandbox_daytona_worker::LeaseSandbox;
 const LEASE: &str = "lease-1";
 
 fn execute_route() -> String {
-    format!("/box/{SANDBOX}/process/execute")
+    format!("/box/{SANDBOX}/processes")
 }
 
 fn download_route() -> String {
@@ -30,7 +30,7 @@ fn run_request(change: impl FnOnce(&mut Value)) -> Result<RunCommandRequest, ser
 
 /// A toolbox answer: the exit code and the text.
 fn done(code: i32, result: &str) -> Reply {
-    Reply::json(200, json!({"exitCode": code, "result": result}))
+    Reply::json(201, terminal_reply(code, result))
 }
 
 fn broken() -> Reply {
@@ -72,8 +72,8 @@ async fn a_foreground_command_returns_its_separated_output() -> TestResult {
     assert_eq!(output.timed_out, CommandTimeoutStatus::WithinDeadline);
     let calls = fake.calls("POST", &execute_route());
     let body = calls.first().ok_or("no call")?.json();
-    assert_eq!(body["timeout"], 15);
-    let command = body["command"].as_str().ok_or("no command")?;
+    assert_eq!(body["timeoutMs"], 15000);
+    let command = body["shellCommand"].as_str().ok_or("no command")?;
     assert!(
         command.contains("timeout -k 1s 5s") && command.contains("echo") && command.contains("hi"),
         "{command}"
@@ -105,7 +105,7 @@ async fn the_environment_and_user_reach_the_command() -> TestResult {
     })?;
     completed(fake.exec()?.handle_run_command(&sandbox(), &request).await)?;
     let calls = fake.calls("POST", &execute_route());
-    let command = calls.first().ok_or("no call")?.json()["command"]
+    let command = calls.first().ok_or("no call")?.json()["shellCommand"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
@@ -172,7 +172,17 @@ fn write_request(files: Value, as_user: Value) -> Result<WriteFilesRequest, serd
 #[tokio::test]
 async fn written_files_upload_into_the_workspace_with_their_mode() -> TestResult {
     let fake = Fake::with_sandbox().await?;
-    fake.json("POST", &format!("/box/{SANDBOX}/files/bulk-upload"), 200, json!({}));
+    fake.script(
+        "POST",
+        &format!("/box/{SANDBOX}/files/bulk-upload"),
+        vec![
+            Reply::json(
+                200,
+                json!({"files":[{"path":"/workspace/a.txt","bytes":2}],"errors":[]}),
+            ),
+            Reply::json(200, json!({"files":[{"path":"/abs/b.txt","bytes":1}],"errors":[]})),
+        ],
+    );
     fake.json("POST", &format!("/box/{SANDBOX}/files/permissions"), 200, json!({}));
     let files = json!([
         {"path": "a.txt", "content": [104, 105], "mode": 0o100_750},
@@ -215,7 +225,12 @@ async fn a_write_that_cannot_be_served_is_denied() -> TestResult {
         exec.handle_write_files(&sandbox(), &write_request(one.clone(), Value::Null)?)
             .await
     ));
-    fake.json("POST", &format!("/box/{SANDBOX}/files/bulk-upload"), 200, json!({}));
+    fake.json(
+        "POST",
+        &format!("/box/{SANDBOX}/files/bulk-upload"),
+        200,
+        json!({"files":[{"path":"/workspace/a","bytes":1}],"errors":[]}),
+    );
     fake.json("POST", &format!("/box/{SANDBOX}/files/permissions"), 500, json!({}));
     assert!(denied(
         exec.handle_write_files(&sandbox(), &write_request(one, Value::Null)?)
@@ -258,9 +273,9 @@ async fn reads_return_content_or_report_absence() -> TestResult {
 #[tokio::test]
 async fn a_domain_is_the_preview_url_with_its_token() -> TestResult {
     let fake = Fake::with_sandbox().await?;
-    let route = format!("/sandbox/{SANDBOX}/port-preview/3000");
+    let route = format!("/sandboxes/{SANDBOX}/ports/3000/preview-url");
     fake.json(
-        "GET",
+        "POST",
         &route,
         200,
         json!({"url": "https://3000-abc.proxy.example/", "token": "tok"}),
@@ -278,7 +293,7 @@ async fn a_domain_is_the_preview_url_with_its_token() -> TestResult {
         }
         other => return Err(format!("not available: {other:?}").into()),
     }
-    fake.json("GET", &route, 200, json!({"url": "http://open.example:8080"}));
+    fake.json("POST", &route, 200, json!({"url": "http://open.example:8080"}));
     assert!(matches!(
         exec.handle_get_domain(&sandbox(), 3000).await,
         GetSandboxDomainResponse::Available { ref endpoint, ref access, .. }
@@ -295,14 +310,14 @@ async fn a_domain_that_cannot_be_served_is_denied() -> TestResult {
         exec.handle_get_domain(&sandbox(), 0).await,
         GetSandboxDomainResponse::Denied(_)
     ));
-    let route = format!("/sandbox/{SANDBOX}/port-preview/80");
-    fake.json("GET", &route, 500, json!({}));
+    let route = format!("/sandboxes/{SANDBOX}/ports/80/preview-url");
+    fake.json("POST", &route, 500, json!({}));
     assert!(matches!(
         exec.handle_get_domain(&sandbox(), 80).await,
         GetSandboxDomainResponse::Denied(_)
     ));
     for url in ["not a url", "mailto:x@example.com"] {
-        fake.json("GET", &route, 200, json!({"url": url}));
+        fake.json("POST", &route, 200, json!({"url": url}));
         assert!(
             matches!(
                 exec.handle_get_domain(&sandbox(), 80).await,

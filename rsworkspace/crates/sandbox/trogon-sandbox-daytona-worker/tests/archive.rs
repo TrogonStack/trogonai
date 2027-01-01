@@ -18,12 +18,12 @@ async fn archive_directory_runs_tar_downloads_and_removes_the_remote_file() -> T
     let bytes = fake.api()?.archive_directory(SANDBOX, "/workspace").await?;
 
     assert_eq!(bytes.as_ref(), b"tar-bytes");
-    let executes = fake.calls("POST", &box_route("process/execute"));
+    let executes = fake.calls("POST", &box_route("processes"));
     let command = executes
         .first()
         .and_then(|call| {
             call.json()
-                .get("command")
+                .get("shellCommand")
                 .and_then(|value| value.as_str().map(str::to_owned))
         })
         .ok_or("no tar command")?;

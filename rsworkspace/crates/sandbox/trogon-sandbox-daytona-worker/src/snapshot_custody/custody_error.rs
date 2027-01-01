@@ -1,7 +1,7 @@
 use async_nats::jetstream::context::CreateKeyValueError;
 use async_nats::jetstream::kv;
 
-use crate::{DaytonaApiError, DaytonaOrganizationIdError};
+use crate::DaytonaApiError;
 
 /// Why snapshot custody refused a capture or could not finish a cleanup. Every refusal keeps the custody it had.
 #[derive(Debug, thiserror::Error)]
@@ -30,8 +30,6 @@ pub enum SnapshotCustodyError {
     Read(#[from] kv::EntryError),
     #[error(transparent)]
     Api(#[from] DaytonaApiError),
-    #[error("the retained organization is not usable")]
-    Organization(#[from] DaytonaOrganizationIdError),
     #[error("snapshot custody is missing")]
     Missing,
     #[error("the source sandbox identity is unconfirmed")]
@@ -44,8 +42,6 @@ pub enum SnapshotCustodyError {
     NameExists,
     #[error("the snapshot intent is missing")]
     IntentMissing,
-    #[error("the create response names a foreign source or account")]
-    ForeignCreate,
     #[error("the create acknowledgement has no eligible intent")]
     NotEligible,
     #[error("the create acknowledgement could not be persisted")]
@@ -66,8 +62,6 @@ pub enum SnapshotCustodyError {
     Quarantined,
     #[error("the acknowledged snapshot is not yet visible, so exact cleanup remains unresolved")]
     NotYetVisible,
-    #[error("the late snapshot binding changed before exact cleanup")]
-    LateBindingChanged,
     #[error("the snapshot deletion has no exact absence confirmation")]
     DeletionUnconfirmed,
 }

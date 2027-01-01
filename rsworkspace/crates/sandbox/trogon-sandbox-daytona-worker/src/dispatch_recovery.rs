@@ -29,13 +29,12 @@ impl DaytonaWorkerProvider {
             Err(DaytonaApiError::NotFound(_)) => return Ok(Adoption::Lost(LostBackend::Gone)),
             Err(error) => return Err(error.into()),
         };
-        if record.state == Some(SandboxState::Destroyed) {
+        if record.state == Some(SandboxState::Deleted) {
             return Ok(Adoption::Lost(LostBackend::Gone));
         }
         let labels = owner_labels(&state.identity.lease_id, Some(&state.identity.target.attempt_id));
         if record.id != receipt.sandbox_id.as_str()
             || !record.carries(&labels)
-            || !record.is_live()
             || record.state.is_some_and(|state| state.is_failed())
         {
             return Ok(Adoption::Lost(LostBackend::Unknown));
@@ -44,7 +43,7 @@ impl DaytonaWorkerProvider {
             state.identity.lease_id.as_str().to_owned(),
             ActiveLease {
                 id: record.id,
-                region: record.target,
+                region: record.region_id,
             },
         );
         Ok(Adoption::Adopted)

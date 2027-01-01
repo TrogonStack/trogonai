@@ -6,7 +6,7 @@ fn from_status(status: StatusCode, body: &str) -> DaytonaApiError {
 
 #[test]
 fn each_status_maps_to_its_variant() {
-    let body = r#"{"statusCode":1,"message":"nope"}"#;
+    let body = r#"{"code":"INVALID","message":"nope"}"#;
     let message = || "nope".to_owned();
     assert_eq!(
         from_status(StatusCode::UNAUTHORIZED, body),

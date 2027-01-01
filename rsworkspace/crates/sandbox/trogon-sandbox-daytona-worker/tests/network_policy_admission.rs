@@ -23,7 +23,7 @@ async fn unverified_restricted_egress_is_refused_before_provider_effects() -> Te
     let provider = fake.provider()?;
     let ordinary = request_with(|wire| wire["spec"]["network_policy"] = json!("allow_all"))?;
     provider.lease(&ordinary, &lease_id("network-ordinary")).await?;
-    assert_eq!(fake.count("POST", "/sandbox"), 1, "a healthy provider creates");
+    assert_eq!(fake.count("POST", "/sandboxes"), 1, "a healthy provider creates");
     provider.cancel(&lease_id("network-ordinary")).await?;
 
     let user_defined = json!({"user_defined": {

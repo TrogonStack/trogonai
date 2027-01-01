@@ -73,12 +73,7 @@ impl DaytonaExec {
             for line in stdin_lines(write) {
                 let sent = self
                     .api
-                    .send_session_input(
-                        &execution.sandbox_id,
-                        &execution.session_id,
-                        &execution.command_id,
-                        &line,
-                    )
+                    .send_session_input(&execution.sandbox_id, &execution.command_id, &line)
                     .await;
                 if sent.is_err() {
                     sequencer.commit(applied);

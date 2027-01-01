@@ -32,26 +32,25 @@ pub struct WorkerArgs {
     #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
     pub nats_creds_file: Option<std::path::PathBuf>,
 
-    /// The Daytona API key. Read from the environment; never printed.
+    /// The Daytona v2 project API key. Read from the environment; never printed.
     #[arg(long, env = "DAYTONA_API_KEY", hide_env_values = true)]
     pub api_key: DaytonaApiKey,
 
-    /// The organization the key acts for. Unset uses the key's own.
+    /// Require the project API key to belong to this organization. Unset uses the key's own.
     #[arg(long, env = "DAYTONA_ORGANIZATION_ID")]
     pub organization_id: Option<DaytonaOrganizationId>,
 
     #[arg(long, env = "DAYTONA_BASE_URL", default_value = DEFAULT_API_URL)]
     pub api_url: DaytonaEndpoint,
 
-    /// Snapshot a sandbox starts from when a lease names no image.
-    #[arg(long, env = "SANDBOX_DAYTONA_SNAPSHOT", default_value = "sandbox-agent:dev")]
+    /// Daytona image a sandbox starts from when a lease names no image.
+    #[arg(long, env = "SANDBOX_DAYTONA_SNAPSHOT", default_value = "sandbox-agent", value_parser = parse_image)]
     pub snapshot: String,
 
     #[arg(long, env = "SANDBOX_MAX_CONCURRENT_LEASES", default_value_t = 4)]
     pub max_concurrent_leases: u32,
 
-    /// Timeout in seconds applied to every Daytona request. A foreground command holds one request open, so it also
-    /// bounds how long a command can run.
+    /// Request timeout in seconds. Foreground commands may extend it to their own timeout plus ten seconds.
     #[arg(
         long,
         env = "SANDBOX_DAYTONA_HTTP_TIMEOUT_SECS",
@@ -87,14 +86,13 @@ pub struct WorkerArgs {
     )]
     pub snapshot_timeout_secs: u64,
 
-    /// Daytona regions this worker can place sandboxes in (the API's `target`), comma separated. Empty means the
+    /// Daytona regions this worker can place sandboxes in (the API's `region_id`), comma separated. Empty means the
     /// worker offers no region choice, so a lease naming a region never reaches it.
     #[arg(long, env = "SANDBOX_DAYTONA_REGIONS", value_delimiter = ',')]
     pub regions: Vec<String>,
 
-    /// The architecture of every snapshot and region this worker uses, `arm64` or `amd64`. Advertises that guest
-    /// platform, so leases that name it are placed here. Unset advertises none. The Daytona API this worker calls takes
-    /// no architecture on create, so the worker cannot enforce it.
+    /// Linux guest architecture to advertise and request as `cpu_arch` on every Daytona create, `arm64` or `amd64`.
+    /// Leave unset to omit `cpu_arch` and advertise no guest platform.
     #[arg(long, env = "SANDBOX_DAYTONA_GUEST_ARCHITECTURE")]
     pub guest_architecture: Option<GuestArchitecture>,
 
@@ -116,6 +114,14 @@ pub struct WorkerArgs {
 
     #[command(flatten)]
     pub observability: ObservabilityArgs,
+}
+
+fn parse_image(value: &str) -> Result<String, &'static str> {
+    if crate::base::valid_image_reference(value) {
+        Ok(value.to_owned())
+    } else {
+        Err("expected a Daytona v2 image name or ID")
+    }
 }
 
 #[cfg(test)]
