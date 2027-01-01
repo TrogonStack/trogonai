@@ -8,16 +8,16 @@ use async_nats::jetstream::{self, kv};
 use buffa::MessageName as _;
 use trogon_decider_runtime::{CommandId, EventEncode as _, EventType as _};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::connections::state::v1alpha1::Connection;
-use trogonai_proto::connections::connections::v1alpha1 as connections_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
+use trogonai_connections_proto::connections::v1alpha1 as connections_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use trogon_connector_control::authorization_attempts::{
     self, AttemptStore, AttemptTransition, AuthorizationAttemptState, AuthorizationAttemptStore,
@@ -218,7 +218,7 @@ fn fingerprint(byte: u8) -> types::ProviderAccountFingerprint {
 
 fn captured(granted: &[&str]) -> attempts_v1::CapturedAuthority {
     attempts_v1::CapturedAuthority {
-        staged_bundle_ref: trogonai_proto::secrets::v1alpha1::SecretVersionRef {
+        staged_bundle_ref: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef {
             secret: capsule_ref().into(),
             version: 1,
         }

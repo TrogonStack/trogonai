@@ -1,7 +1,7 @@
 //! Custody-side static Connector credential control.
 //!
 //! The management edge authenticates an operator and seals one complete
-//! [`trogonai_proto::secrets::broker::material::v1alpha1::StaticCredentialSubmission`]
+//! [`trogonai_credential_broker_proto::material::v1alpha1::StaticCredentialSubmission`]
 //! to custody. This module admits only the registered edge, verifies the
 //! sender, tenant, operator, project and repeated intent, then durably
 //! reserves one candidate before any material write.

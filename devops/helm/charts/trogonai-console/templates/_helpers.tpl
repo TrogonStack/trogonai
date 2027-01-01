@@ -54,8 +54,17 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if or .Values.console.tls.proxyCASecret .Values.console.board.terminalUpstreamUrl -}}
 {{- fail "console.tls.proxyCASecret and console.board.terminalUpstreamUrl require a trusted proxy" -}}
 {{- end -}}
+{{- if and $oidc.apiAudience (eq $oidc.apiAudience $oidc.clientId) -}}
+{{- fail "relay.oidc.apiAudience must differ from relay.oidc.clientId, or browser ID tokens would pass as API tokens" -}}
+{{- end -}}
+{{- if and $oidc.apiAudience (or $oidc.requiredClaims $oidc.requiredClaim $oidc.requireVerifiedEmail) -}}
+{{- fail "relay.oidc.apiAudience cannot be combined with claim and verified email checks, which API tokens would bypass" -}}
+{{- end -}}
 direct-oidc
 {{- else -}}
+{{- if $oidc.apiAudience -}}
+{{- fail "relay.oidc.apiAudience requires direct sign-in with relay.oidc.clientId" -}}
+{{- end -}}
 {{- if or $oidc.requiredClaims $oidc.requiredClaim $oidc.requireVerifiedEmail -}}
 {{- fail "claim and verified email checks require direct sign-in with relay.oidc.clientId" -}}
 {{- end -}}

@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use trogon_credential_domain::CredentialOwnerId;
-use trogonai_proto::connections::types::v1alpha1::{AuthorizationAttemptRef, ProjectResourceParent};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuthorizationAttemptRef, ProjectResourceParent,
+};
 
 use crate::capsule::CapsuleServiceRegistry;
 use crate::stage_custody::{

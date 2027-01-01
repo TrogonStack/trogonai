@@ -15,9 +15,9 @@ use trogon_connector_relay::{
 };
 use trogon_nats::{ClientCertificate, Location, NKeySeed, NatsAuth, NatsConfig, NatsTls};
 use trogon_std::fs::{ReadFile, SystemFs};
-use trogonai_proto::connections::catalog::v1alpha1::ProxyProfile;
-use trogonai_proto::connections::types::v1alpha1::{HttpRequestRestrictions, ProxyBinding};
-use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadPrincipal;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{HttpRequestRestrictions, ProxyBinding};
+use trogonai_connections_proto::catalog::v1alpha1::ProxyProfile;
+use trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadPrincipal;
 use zeroize::Zeroizing;
 
 mod constants;

@@ -8,9 +8,9 @@ use trogon_connector_control::authorization_attempts::{
 };
 use trogon_nats::test_support::{CoreTestServer, confirm_subscribed};
 use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 use super::NatsIdentityProbeExecutor;
 use crate::identity_probe::{

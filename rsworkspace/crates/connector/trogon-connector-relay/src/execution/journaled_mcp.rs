@@ -13,10 +13,14 @@ use std::future::Future;
 
 use trogon_aauth_verify::{SystemTimeSource, TimeSource as _};
 use trogon_decider_runtime::StreamPosition;
-use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, Digest, InvocationId, McpToolName};
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionPurpose, ConnectorCredentialUse, connector_credential_use};
-use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
+use trogonai_connection_audit_proto::audit::v1alpha1::GrantedUse;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, Digest, InvocationId, McpToolName,
+};
+use trogonai_credential_broker_proto::v1alpha1::{
+    AcquisitionPurpose, ConnectorCredentialUse, connector_credential_use,
+};
+use trogonai_secrets_exchange_proto::v1alpha1::McpGrantRef;
 
 use super::mcp::MAX_ADMITTED_TOOLS;
 use super::{

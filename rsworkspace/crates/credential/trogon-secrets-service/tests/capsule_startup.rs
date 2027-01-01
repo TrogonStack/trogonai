@@ -20,11 +20,11 @@ use trogon_secrets_service::capsule::{
 use trogon_secrets_service::{AdmissionLimit, RequesterXkey, TenantAccount, XkeySealer};
 use trogon_std::time::FixedEpochClock;
 use trogon_std::{EpochClock, SecretString};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuthorizationAttemptId, AuthorizationAttemptRef, ProjectResourceParent,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_secrets_exchange_proto::v1alpha1::{
     ConsumeTransactionCapsuleRequest, ConsumeTransactionCapsuleResponse, OpenTransactionCapsuleRequest,
     OpenTransactionCapsuleResponse, RequesterXkey as WireRequesterXkey, ResolveFailureCategory,
     consume_transaction_capsule_response, open_transaction_capsule_response,

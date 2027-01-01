@@ -2,7 +2,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::Signature;
 use sha2::{Digest as _, Sha256};
-use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
+use trogonai_connections_proto::access::v1alpha1::ProxyRequestContext;
 
 use super::super::journaled_http::AdmittedHttpBinding;
 use super::attested_key::AttestedConfirmationKey;

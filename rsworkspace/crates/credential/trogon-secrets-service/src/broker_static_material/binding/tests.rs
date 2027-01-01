@@ -6,18 +6,18 @@ use trogon_credential_domain::{
     CredentialIdentity, CredentialKind as StoreCredentialKind, CredentialOwnerId, CredentialRef, CredentialScope,
     CredentialVersion, SourceKind,
 };
-use trogonai_proto::connections::connections::v1alpha1::{AuthorizationRecord, ConnectionLifecycle};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     ConnectionId, ConnectionRef, CredentialBinding, CredentialResourceParent, CredentialRoleName, Digest,
     ProjectResourceParent, credential_resource_parent,
 };
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::state::v1alpha1::{Credential, State, state};
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_connections_proto::connections::v1alpha1::{AuthorizationRecord, ConnectionLifecycle};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::state::v1alpha1::{Credential, State, state};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialConnectionSubject, CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialSubject,
     credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use super::*;
 use crate::broker::admission::{AdmissionError, AppObservation, ConnectionObservation, ReleaseObservation};
@@ -77,7 +77,7 @@ fn role() -> CredentialRoleName {
 
 fn admitted() -> AdmittedStaticCredential {
     AdmittedStaticCredential {
-        tenant_id: trogonai_proto::hierarchy::v1alpha1::NodeId {
+        tenant_id: trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId {
             value: "tenant-node".to_owned(),
         },
         connection_ref: connection_ref(),
@@ -261,14 +261,14 @@ impl ConnectionHistory for FakeConnectionHistory {
 
     async fn release(
         &self,
-        _reference: &trogonai_proto::connections::types::v1alpha1::ConnectorReleaseRef,
+        _reference: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
     ) -> Result<ReleaseObservation, AdmissionError> {
         Err(AdmissionError::Unavailable)
     }
 
     async fn app(
         &self,
-        _reference: &trogonai_proto::connections::types::v1alpha1::ProviderAppRef,
+        _reference: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
     ) -> Result<AppObservation, AdmissionError> {
         Err(AdmissionError::Unavailable)
     }

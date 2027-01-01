@@ -3,7 +3,7 @@
 //! The composition root supplies authentication and the concrete service
 //! implementations; this module owns only method registration and dispatch.
 
-use trogonai_proto::google::rpc::Code;
+use trogonai_base_proto::google::rpc::Code;
 
 use std::sync::Arc;
 
@@ -14,9 +14,9 @@ use grpc_nats_micro::{
     NamedAdmittedEndpoint, RequestMetadata, ServerSubjectPattern, ServiceDescriptor, ServiceFault, ServiceName,
     ServiceNameInput, ServiceVersion, ServiceVersionInput,
 };
-use trogonai_proto::connections::administration::v1alpha1 as admin_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
+use trogonai_connections_proto::administration::v1alpha1 as admin_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
 
 use crate::admin::{AdminAuthorizer, AdminRequestStore, AdminStore, ProviderAdministration};
 use crate::admin::{AdminContext, AdminError};
@@ -390,7 +390,7 @@ fn connection_fault(error: ConnectionControlError) -> ServiceFault {
         ConnectionControlError::PermissionDenied | ConnectionControlError::ResourceNotAvailable
     ) {
         return control_fault(
-            trogonai_proto::google::rpc::Code::NOT_FOUND,
+            trogonai_base_proto::google::rpc::Code::NOT_FOUND,
             control_v1::ControlFailureReason::ResourceNotAvailable,
             "resource not available",
         );
@@ -406,7 +406,7 @@ fn connection_fault(error: ConnectionControlError) -> ServiceFault {
 fn collection_fault(error: ConnectionControlError) -> ServiceFault {
     if matches!(error, ConnectionControlError::PermissionDenied) {
         return control_fault(
-            trogonai_proto::google::rpc::Code::PERMISSION_DENIED,
+            trogonai_base_proto::google::rpc::Code::PERMISSION_DENIED,
             control_v1::ControlFailureReason::PermissionDenied,
             "permission denied",
         );
@@ -417,7 +417,7 @@ fn collection_fault(error: ConnectionControlError) -> ServiceFault {
 fn creation_fault(error: ConnectionControlError) -> ServiceFault {
     if matches!(error, ConnectionControlError::PermissionDenied) {
         return control_fault(
-            trogonai_proto::google::rpc::Code::PERMISSION_DENIED,
+            trogonai_base_proto::google::rpc::Code::PERMISSION_DENIED,
             control_v1::ControlFailureReason::PermissionDenied,
             "permission denied",
         );
@@ -426,7 +426,7 @@ fn creation_fault(error: ConnectionControlError) -> ServiceFault {
 }
 
 fn control_fault(
-    code: trogonai_proto::google::rpc::Code,
+    code: trogonai_base_proto::google::rpc::Code,
     reason: control_v1::ControlFailureReason,
     message: &str,
 ) -> ServiceFault {
@@ -434,7 +434,7 @@ fn control_fault(
         reason: reason.into(),
         retry_after: Default::default(),
     };
-    let status = trogonai_proto::google::rpc::Status {
+    let status = trogonai_base_proto::google::rpc::Status {
         code: code.to_i32(),
         message: message.to_owned(),
         details: vec![buffa_types::google::protobuf::Any::pack(
@@ -784,8 +784,8 @@ where
     grpc_nats_micro::serve_named_admitted(
         client,
         &descriptor,
-        trogonai_proto::nats::micro::v1alpha1::ServiceOptions {
-            content_type: trogonai_proto::nats::micro::v1alpha1::ContentType::CONTENT_TYPE_PROTOBUF.into(),
+        trogonai_base_proto::trogon::nats::micro::v1alpha1::ServiceOptions {
+            content_type: trogonai_base_proto::trogon::nats::micro::v1alpha1::ContentType::CONTENT_TYPE_PROTOBUF.into(),
             ..Default::default()
         },
         endpoints,
@@ -841,8 +841,8 @@ where
     grpc_nats_micro::serve_named_admitted(
         client,
         &descriptor,
-        trogonai_proto::nats::micro::v1alpha1::ServiceOptions {
-            content_type: trogonai_proto::nats::micro::v1alpha1::ContentType::CONTENT_TYPE_PROTOBUF.into(),
+        trogonai_base_proto::trogon::nats::micro::v1alpha1::ServiceOptions {
+            content_type: trogonai_base_proto::trogon::nats::micro::v1alpha1::ContentType::CONTENT_TYPE_PROTOBUF.into(),
             ..Default::default()
         },
         endpoints,

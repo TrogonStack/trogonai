@@ -5,8 +5,8 @@ use trogon_connector_control::authorization_attempts::callback_gateway::{
     AttemptDirectoryError, AttemptProjectDirectory as _, KvAttemptProjectDirectory, StaticAttemptProjectDirectory,
 };
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 const TENANT: &str = "tenant";
 

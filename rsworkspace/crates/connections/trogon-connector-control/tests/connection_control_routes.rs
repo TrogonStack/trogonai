@@ -37,17 +37,17 @@ use trogon_connector_control::runtime::{ConnectorRuntime, KvAdminRequests, Runti
 use trogon_connector_control::transport::{RequestAuthenticator, serve_connection_control};
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as attempt_state_v1;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::connections::state::v1alpha1::Connection;
-use trogonai_proto::connections::connections::v1alpha1 as connections_v1;
-use trogonai_proto::connections::control::v1alpha1 as control_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::broker::material::v1alpha1 as material_v1;
-use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
-use trogonai_proto::secrets::v1alpha1::SecretRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1 as attempt_state_v1;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_connections_proto::connections::state::v1alpha1::Connection;
+use trogonai_connections_proto::connections::v1alpha1 as connections_v1;
+use trogonai_connections_proto::control::v1alpha1 as control_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
+use trogonai_credential_broker_proto::material::v1alpha1 as material_v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_exchange_proto::v1alpha1 as exchange_v1;
 
 const PREFIX: &str = "connector-admin";
 
@@ -524,14 +524,14 @@ impl QualificationClient for NoQualification {
     async fn qualify(
         &self,
         _: types::ProvisioningRef,
-    ) -> Result<trogonai_proto::secrets::broker::provisioning::v1alpha1::QualificationStatus, Self::Error> {
+    ) -> Result<trogonai_credential_broker_proto::provisioning::v1alpha1::QualificationStatus, Self::Error> {
         Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
     }
 
     async fn get(
         &self,
         _: types::ProvisioningRef,
-    ) -> Result<trogonai_proto::secrets::broker::provisioning::v1alpha1::GetQualificationResponse, Self::Error> {
+    ) -> Result<trogonai_credential_broker_proto::provisioning::v1alpha1::GetQualificationResponse, Self::Error> {
         Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
     }
 }

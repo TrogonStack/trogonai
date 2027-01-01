@@ -3,11 +3,13 @@ use std::future::Future;
 use trogon_credential_domain::AuditCorrelationId;
 use trogon_secret_store::{SecretMaterial, SecretStoreCorrelatedGet, SecretStoreError};
 use trogon_std::SecretString;
-use trogonai_proto::connections::types::v1alpha1::{ClientAuthenticationMethod, ProviderAppRef};
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    ClientAuthenticationMethod, ProviderAppRef,
+};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{
     CredentialKind, CredentialLifecycle, CredentialPurpose, credential_subject,
 };
-use trogonai_proto::secrets::v1alpha1::SecretRef;
 use zeroize::Zeroizing;
 
 use crate::broker::ports::{KeyPolicy, KeyPolicyDecision, KeyPolicyRequest};
@@ -31,7 +33,7 @@ pub struct ClientAssertionSigningRequest {
     pub app_ref: ProviderAppRef,
     pub client_id: String,
     pub private_key_ref: SecretRef,
-    pub private_key_version: trogonai_proto::secrets::v1alpha1::SecretVersionRef,
+    pub private_key_version: trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
     pub token_endpoint: TokenEndpoint,
 }
 
@@ -316,7 +318,7 @@ fn validate_request_shape(request: &ClientAuthenticationRequest) -> Result<(), R
 fn validate_app(app: &RefreshAppFacts, request: &ClientAuthenticationRequest) -> Result<(), RefreshProfileError> {
     if app.app_ref != request.app_ref
         || app.stream_revision == 0
-        || app.lifecycle != trogonai_proto::connections::provider_apps::v1alpha1::ProviderAppLifecycle::Active
+        || app.lifecycle != trogonai_connections_proto::provider_apps::v1alpha1::ProviderAppLifecycle::Active
         || app.issuer.value != request.issuer
     {
         return Err(RefreshProfileError::Denied);

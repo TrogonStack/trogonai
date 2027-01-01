@@ -3,11 +3,11 @@ use crate::admin::AdminNamespace;
 use crate::admin_requests::InMemoryAdminMutations;
 use crate::authorization_attempts::AuthorizationAttemptState;
 use std::sync::{Arc, Mutex};
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as attempt_state_v1;
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::connections::state::v1alpha1 as state_v1;
-use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1 as attempt_state_v1;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
+use trogonai_connections_proto::connections::state::v1alpha1 as state_v1;
+use trogonai_connections_proto::resources::v1alpha1 as resources_v1;
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 const NOW: i64 = 1_000_000;
 

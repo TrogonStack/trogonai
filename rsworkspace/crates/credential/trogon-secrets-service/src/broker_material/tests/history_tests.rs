@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
-use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
 
 use super::*;
 

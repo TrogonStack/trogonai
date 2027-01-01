@@ -8,9 +8,9 @@ use std::time::Duration;
 use buffa::Message as _;
 use tokio::sync::watch;
 use tokio::time::Instant;
-use trogonai_proto::connections::types::v1alpha1::provider_app_parent::Scope;
-use trogonai_proto::secrets::broker::v1alpha1::acquisition_method::Method;
-use trogonai_proto::secrets::credentials::v1alpha1::{RefreshRejectionReason, RefreshTrigger};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::provider_app_parent::Scope;
+use trogonai_credential_broker_proto::v1alpha1::acquisition_method::Method;
+use trogonai_secrets_credentials_proto::v1alpha1::{RefreshRejectionReason, RefreshTrigger};
 
 use crate::broker::ports::CustodyMaterialRequest;
 use crate::constants::{OAUTH_APP_REFRESH_LIMIT, OAUTH_REFRESH_BACKOFF};

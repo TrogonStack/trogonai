@@ -1,8 +1,8 @@
 use std::time::SystemTime;
 
 use buffa::Message as _;
-use trogonai_proto::connections::types::v1alpha1::access_expiry::Evidence;
-use trogonai_proto::secrets::broker::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::access_expiry::Evidence;
+use trogonai_credential_broker_proto::v1alpha1::{
     AcquisitionRef, CredentialReply, SealedCredentialReply, credential_reply,
 };
 use zeroize::Zeroizing;

@@ -1,8 +1,8 @@
 use buffa::Message;
 use trogon_session_plan::wire::agent;
-use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentRevisionRef, Digest};
-use trogonai_proto::connections::types::v1alpha1::ProjectResourceParent;
-use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::{AgentConfigurationRef, AgentRevisionRef, Digest};
+use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::*;
@@ -38,7 +38,7 @@ fn ready_egress_binds_the_grant_to_the_owned_project_and_exact_agent_configurati
         destination: Default::default(),
     };
     let plan = ReadyPlanIdentity {
-        project_id: trogonai_proto::session_contracts::trogonai::projects::projects::v1alpha1::ProjectId {
+        project_id: trogonai_session_contracts_proto::trogonai::projects::projects::v1alpha1::ProjectId {
             value: "project".into(),
         },
         agent_revision: agent::AgentRevisionRef::decode_from_slice(&revision.encode_to_vec()).unwrap(),

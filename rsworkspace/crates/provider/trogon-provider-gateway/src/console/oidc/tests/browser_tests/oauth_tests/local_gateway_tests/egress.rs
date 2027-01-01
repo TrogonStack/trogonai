@@ -11,14 +11,12 @@ use trogon_policy_eval::{
     Action, Chain, Effective, EgressHostName, EgressPermission, EnforcementMode, Evaluator, InMemoryPolicyView, Phase,
     PolicySnapshot, Port, Request, StalenessBudget, Subject, egress_history::InitializeEgressHistory,
 };
-use trogonai_proto::{
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
+    EgressDestination, EgressHost, EgressPermissionPolicy, InitializeEgressPermission,
+};
+use trogonai_identity_proto::trogonai::{
     platform::workload_identity::v1alpha1::WorkloadRole,
-    policy::{
-        egress_permissions::v1alpha1::{
-            EgressDestination, EgressHost, EgressPermissionPolicy, InitializeEgressPermission,
-        },
-        subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject},
-    },
+    policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject},
 };
 
 mod constants;

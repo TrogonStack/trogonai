@@ -22,14 +22,14 @@ use trogon_secret_store::{
     TokenSetCreatePolicy, TokenSetLocator, TokenSetRef, TokenSetStoreError,
 };
 use trogon_std::SecretString;
-use trogonai_proto::connections::catalog::v1alpha1::ScopeOmission;
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     AuditCorrelationId, AuthorizationAttemptRef, ConnectionId, CredentialResourceParent, GrantedAuthority,
     ProjectResourceParent, ProviderResourceRef, ProviderScope, ScopeEvidence, credential_resource_parent,
 };
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::credentials::v1alpha1::{CredentialPurpose, TokenBundle};
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_connections_proto::catalog::v1alpha1::ScopeOmission;
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialPurpose, TokenBundle};
 
 use super::StageAuthority;
 use super::error::StageError;
@@ -171,7 +171,7 @@ pub trait StagePromotionContextSource: Send + Sync {
 pub trait StageMetadata: Send + Sync {
     fn stage_token_bundle(
         &self,
-        command: trogonai_proto::secrets::credentials::v1alpha1::StageTokenBundle,
+        command: trogonai_secrets_credentials_proto::v1alpha1::StageTokenBundle,
     ) -> impl Future<Output = Result<StageReceipt, StageError>> + Send;
 
     fn staged_metadata(
@@ -189,7 +189,7 @@ where
 {
     async fn stage_token_bundle(
         &self,
-        command: trogonai_proto::secrets::credentials::v1alpha1::StageTokenBundle,
+        command: trogonai_secrets_credentials_proto::v1alpha1::StageTokenBundle,
     ) -> Result<StageReceipt, StageError> {
         StageCustodyService::stage_token_bundle(self, command).await
     }
@@ -423,12 +423,12 @@ where
     fn stage_command(
         &self,
         prepared: &PreparedStage,
-    ) -> Result<trogonai_proto::secrets::credentials::v1alpha1::StageTokenBundle, StageMaterialAdapterError> {
+    ) -> Result<trogonai_secrets_credentials_proto::v1alpha1::StageTokenBundle, StageMaterialAdapterError> {
         let project = attempt_project(&self.context.attempt_ref)?;
         let resource_parent = CredentialResourceParent {
             scope: Some(credential_resource_parent::Scope::Project(Box::new(project.clone()))),
         };
-        Ok(trogonai_proto::secrets::credentials::v1alpha1::StageTokenBundle {
+        Ok(trogonai_secrets_credentials_proto::v1alpha1::StageTokenBundle {
             secret_ref: MessageField::some(prepared.staged_secret_ref.clone()),
             attempt_ref: MessageField::some(self.context.attempt_ref.clone()),
             connection_id: MessageField::some(self.context.connection_id.clone()),
@@ -949,7 +949,7 @@ struct PreparedPromotion {
     operation_id: String,
     fence: u64,
     staged_bundle_generation: u64,
-    expected_access_expiry: trogonai_proto::connections::types::v1alpha1::AccessExpiry,
+    expected_access_expiry: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AccessExpiry,
     expected_refresh_token_expires_at: Option<SystemTime>,
     expected_scopes: Vec<String>,
     scope_evidence: Option<ScopeEvidence>,

@@ -1,9 +1,9 @@
 //! Shared registration fixture for the domain and signed-in Console tests.
 use buffa::{EnumValue, Message, MessageField};
 use sha2::Digest as _;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_identity_proto::trogonai::agents::agents::v1alpha1::{Digest, ModelVersionRef};
 use trogonai_model_access_proto::provider_connections::v1alpha1;
-use trogonai_proto::agents::agents::v1alpha1::{Digest, ModelVersionRef};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
 
 pub fn digest_for(bytes: &[u8]) -> Digest {
     Digest {

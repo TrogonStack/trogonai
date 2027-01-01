@@ -9,8 +9,8 @@ use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, ensure_bucket,
     ensure_stream, require_protected_history, subject_current_position,
 };
-use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
-use trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef;
+use trogonai_credential_broker_proto::custody::v1alpha1::CustodyOperationRef;
+use trogonai_credential_broker_proto::v1alpha1::AcquisitionRef;
 
 use super::ports::RestoreFencePort;
 

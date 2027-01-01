@@ -4,12 +4,14 @@ use std::time::{Duration, SystemTime};
 
 use trogon_credential_domain::AuditCorrelationId;
 use trogon_secret_store::TokenSetRef;
-use trogonai_proto::connections::types::v1alpha1::{CredentialBinding, CredentialOperationId, GrantedAuthority};
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionRecipient, AcquisitionRef, SealedCredentialReply};
-use trogonai_proto::secrets::credentials::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    CredentialBinding, CredentialOperationId, GrantedAuthority,
+};
+use trogonai_credential_broker_proto::v1alpha1::{AcquisitionRecipient, AcquisitionRef, SealedCredentialReply};
+use trogonai_identity_proto::trogonai::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+use trogonai_secrets_credentials_proto::v1alpha1::{
     RefreshRejectionReason, RefreshTrigger, TokenBundle, TokenEndpointError,
 };
-use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use crate::RequesterXkey;
 use crate::broker::ports::CustodyMaterialRequest;
@@ -287,7 +289,7 @@ pub struct RefreshRequest {
 
 /// Resolves the registered recipient's current public reply key.
 pub struct RegisteredRecipient {
-    pub principal_id: trogonai_proto::connections::types::v1alpha1::PrincipalId,
+    pub principal_id: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
     pub registration_revision: u64,
     pub recovery_fence: u64,
     pub xkey: RequesterXkey,

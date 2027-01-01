@@ -1,6 +1,6 @@
 use async_nats::jetstream;
 use trogon_std::{ReadFile, SystemClock};
-use trogonai_proto::connections::types::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
     CredentialResourceParent, ProjectResourceParent, credential_resource_parent,
 };
 

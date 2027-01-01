@@ -14,9 +14,11 @@ use trogon_secret_store::{
     SecretMaterial, SecretStoreCreateTokenSet, SecretStoreTokenSetGet, TokenSetCreateError, TokenSetCreatePolicy,
     TokenSetId, TokenSetLocator, TokenSetRef, TokenSetStoreError,
 };
-use trogonai_proto::connections::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
-use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, AuthorizationAttemptRef};
-use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, AuthorizationAttemptRef,
+};
+use trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt;
 
 use super::super::error::StageError;
 use super::super::ports::{StageCaller, StageMethod};
@@ -432,7 +434,7 @@ where
 {
     async fn stage_token_bundle(
         &self,
-        command: trogonai_proto::secrets::credentials::v1alpha1::StageTokenBundle,
+        command: trogonai_secrets_credentials_proto::v1alpha1::StageTokenBundle,
     ) -> Result<super::super::service::StageReceipt, StageError> {
         self.0.stage_token_bundle(command).await
     }

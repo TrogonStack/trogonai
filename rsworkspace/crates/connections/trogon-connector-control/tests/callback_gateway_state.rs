@@ -13,8 +13,8 @@ use trogon_connector_control::authorization_attempts::callback_gateway::{
 };
 use trogon_connector_control::authorization_attempts::{CallbackBindings as _, CallbackSession};
 use trogon_connector_control::consent_redirect::{ConsentStateAudience, ConsentStateClaims, ConsentStateSigner as _};
-use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
-use trogonai_proto::connections::types::v1alpha1 as types;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
+use trogonai_connections_proto::authorization_attempts::v1alpha1 as attempts_v1;
 
 fn audience() -> ConsentStateAudience {
     ConsentStateAudience {

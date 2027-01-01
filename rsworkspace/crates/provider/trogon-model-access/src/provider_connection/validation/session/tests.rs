@@ -199,10 +199,11 @@ fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
         configuration.supported_protocols = vec![EnumValue::from(protocol)];
         configuration.provider_subject = MessageField::none();
         registration.configuration_bytes = configuration.encode_to_vec();
-        registration.configuration_digest = MessageField::some(trogonai_proto::agents::agents::v1alpha1::Digest {
-            algorithm: "sha256".to_owned(),
-            value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
-        });
+        registration.configuration_digest =
+            MessageField::some(trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest {
+                algorithm: "sha256".to_owned(),
+                value: Sha256Digest::of(&registration.configuration_bytes).as_bytes().to_vec(),
+            });
         registration.configuration = MessageField::some(configuration);
 
         let mut binding = registration.initial_binding.take().unwrap();
@@ -219,10 +220,11 @@ fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
             trogonai_model_access_proto::provider_connections::v1alpha1::AuthorizationScheme::XGoogApiKey,
         );
         binding.configuration_bytes = binding_configuration.encode_to_vec();
-        binding.configuration_digest = MessageField::some(trogonai_proto::agents::agents::v1alpha1::Digest {
-            algorithm: "sha256".to_owned(),
-            value: Sha256Digest::of(&binding.configuration_bytes).as_bytes().to_vec(),
-        });
+        binding.configuration_digest =
+            MessageField::some(trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest {
+                algorithm: "sha256".to_owned(),
+                value: Sha256Digest::of(&binding.configuration_bytes).as_bytes().to_vec(),
+            });
         binding.configuration = MessageField::some(binding_configuration);
         registration.initial_binding = MessageField::some(binding);
 
@@ -346,7 +348,7 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
         pinned.clone(),
         Sha256Digest::of(&registration.configuration_bytes),
         Sha256Digest::of(&binding.configuration_bytes),
-        trogonai_proto::secrets::v1alpha1::SecretRef { id: reference.clone() },
+        trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef { id: reference.clone() },
         credential.clone(),
     )
     .unwrap();

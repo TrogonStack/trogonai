@@ -8,10 +8,10 @@ use trogon_credential_domain::{
     ReleaseHost, RuntimeServiceId, SourceKind,
 };
 
-use trogonai_proto::connections::types::v1alpha1::AuditCorrelationId as WireCorrelationId;
-use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
-use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
-use trogonai_proto::secrets::exchange::v1alpha1::{
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId as WireCorrelationId;
+use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_secrets_exchange_proto::v1alpha1::release_location::Value;
+use trogonai_secrets_exchange_proto::v1alpha1::{
     CredentialAddress, ReleaseLocation, RequesterXkey, ResolveForReleaseRequest,
 };
 

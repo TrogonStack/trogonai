@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { TerminalSession, terminalBinding, terminalSocketUrl, type TerminalState } from '../channels/terminal';
 import { newUlid } from '../ids';
-import { Browser, gateways, throughConsole, type SignIn } from './gateways';
+import { Browser, gateways, resolveHosted, throughConsole, withApiToken, type SignIn } from './gateways';
 import { AgentSandbox, consoleSocket, upgradeStatus } from './sandbox';
 import { acceptanceStack, setWorker, type HeldRun, type Person } from './stack';
 
@@ -34,6 +34,8 @@ const post = (channel: string, markdown: string) => ({
   idempotencyKey: randomUUID(),
   action: { case: 'post' as const, value: { channel, content: { markdown } } },
 });
+
+resolveHosted(stack);
 
 beforeAll(async () => {
   boardId = `brd_${newUlid()}`;
@@ -138,6 +140,29 @@ describe('one person through both Console gateways', () => {
     expect(refused.status).toBe(409);
     expect(refused.headers.get('TrogonAI-Session')).toBe('mismatch');
     expect((await current.naming(current.tag)).status).toBe(200);
+  });
+});
+
+describe('an API token at the Console that also signs browsers in', () => {
+  it('reads and writes as the person it names, with no session', async () => {
+    const client = withApiToken(stack, stack.apiTokens.member);
+    const view = await client.getBoard({ boardId, includeActivity: true });
+    expect(view.viewerActor).toBe(member.principal);
+    expect(view.channels).toEqual(['shared']);
+    const { threadId } = await client.writeMessage(post('shared', 'Written with an API token.'));
+    const thread = await client.getThread({ boardId, threadId });
+    expect(thread.messages.map(({ author }) => author)).toEqual([member.principal]);
+    expect(await outcome(client.writeMessage(post('private', 'Not allowed.')))).toBe('PermissionDenied');
+  });
+
+  it('decides alone when the owner is signed in beside it, even when it is refused', async () => {
+    const browser = new Browser(stack.hosted);
+    const session = await throughConsole(stack, owner, browser);
+    const accepted = withApiToken(stack, stack.apiTokens.member, browser);
+    expect((await accepted.getBoard({ boardId, includeActivity: true })).viewerActor).toBe(member.principal);
+    const refused = withApiToken(stack, stack.apiTokens.misaddressed, browser);
+    expect(await outcome(refused.getBoard({ boardId, includeActivity: true }))).toBe('Unauthenticated');
+    expect((await session.board.getBoard({ boardId, includeActivity: true })).viewerActor).toBe(owner.principal);
   });
 });
 
