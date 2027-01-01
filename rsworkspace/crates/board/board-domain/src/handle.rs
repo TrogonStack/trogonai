@@ -57,23 +57,24 @@ impl HandleState {
 impl Evolve<v1::HandleEvent> for HandleState {
     type Error = HandleError;
 
-    fn evolve(mut self, event: &v1::HandleEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::HandleEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref().ok_or(HandleError::Invalid("handle event"))? {
             HandleEventCase::Reserved(reserved) => {
-                if self.holder.is_some() {
+                if state.holder.is_some() {
                     return Err(HandleError::AlreadyReserved);
                 }
-                self.holder = Some(owner_from_proto(reserved.owner.as_option())?);
+                state.holder = Some(owner_from_proto(reserved.owner.as_option())?);
             }
             HandleEventCase::Released(released) => {
                 let owner = owner_from_proto(released.owner.as_option())?;
-                if self.holder.as_ref() != Some(&owner) {
+                if state.holder.as_ref() != Some(&owner) {
                     return Err(HandleError::NotOwner);
                 }
-                self.holder = None;
+                state.holder = None;
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

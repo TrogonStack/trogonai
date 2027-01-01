@@ -29,8 +29,9 @@ pub trait Evolve<Event>: Sized {
     /// Error returned when an event cannot be applied to state.
     type Error: std::error::Error;
 
-    /// Applies one recorded or proposed event. Return an error here if
-    /// the transition would leave state invalid for the next decision.
+    /// Consumes the current state and returns the state after one event.
+    /// Use `let mut state = self;` when updating fields in place. This moves
+    /// the state and preserves its buffers. Reject invalid transitions here.
     fn evolve(self, event: &Event) -> Result<Self, Self::Error>;
 }
 

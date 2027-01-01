@@ -45,7 +45,7 @@ type ExecutionError<SnapshotReadError, ReadError, AppendError> = CommandError<
     CredentialEventPayloadError,
     CredentialEventPayloadError,
     CredentialEventPayloadError,
-    std::convert::Infallible,
+    CredentialState,
     CredentialEvolveError,
 >;
 type SnapshotReadError<EventStore> =

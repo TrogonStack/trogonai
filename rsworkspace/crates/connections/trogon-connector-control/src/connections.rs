@@ -146,9 +146,14 @@ impl Evolve<ConnectionEvent> for ConnectionState {
 
     fn evolve(self, event: &ConnectionEvent) -> Result<Self, Self::Error> {
         let event = event.0.event.as_ref().ok_or(ConnectionEvolveError::MissingEvent)?;
+        let mut state = self;
+        let existing = match state.0.state.as_mut() {
+            Some(state_v1::state::State::Present(connection)) => Some(connection.as_mut()),
+            _ => None,
+        };
         match event {
             v1::connection_event::Event::Reserved(reserved) => {
-                if self.present().is_some() {
+                if existing.is_some() {
                     return Err(ConnectionEvolveError::AlreadyReserved);
                 }
                 let connection = Connection {
@@ -160,12 +165,10 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                     resource_parent: reserved.resource_parent.clone(),
                     ..Default::default()
                 };
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(connection))),
-                }))
+                state.0.state = Some(state_v1::state::State::Present(Box::new(connection)));
             }
             v1::connection_event::Event::Activated(activated) => {
-                let mut connection = self.into_present().ok_or(ConnectionEvolveError::MissingGenesis)?;
+                let connection = existing.ok_or(ConnectionEvolveError::MissingGenesis)?;
                 if connection.lifecycle.to_i32() != v1::ConnectionLifecycle::Pending as i32 {
                     return Err(ConnectionEvolveError::LifecycleConflict);
                 }
@@ -189,12 +192,9 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                 connection.authorization = activated.authorization.clone();
                 connection.mcp_protected_resource = activated.mcp_protected_resource.clone();
                 connection.acknowledged_egress_hosts = activated.egress_acknowledgement.clone();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(connection))),
-                }))
             }
             v1::connection_event::Event::Reconnected(reconnected) => {
-                let mut connection = self.into_present().ok_or(ConnectionEvolveError::MissingGenesis)?;
+                let connection = existing.ok_or(ConnectionEvolveError::MissingGenesis)?;
                 if matches!(
                     connection.lifecycle.to_i32(),
                     x if x == v1::ConnectionLifecycle::Pending as i32
@@ -216,12 +216,9 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                 connection.mcp_protected_resource = reconnected.mcp_protected_resource.clone();
                 connection.health.clear();
                 connection.suspension_reasons.clear();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(connection))),
-                }))
             }
             v1::connection_event::Event::CredentialBindingsReplaced(replaced) => {
-                let mut connection = self.into_present().ok_or(ConnectionEvolveError::MissingGenesis)?;
+                let connection = existing.ok_or(ConnectionEvolveError::MissingGenesis)?;
                 if matches!(
                     connection.lifecycle.to_i32(),
                     x if x == v1::ConnectionLifecycle::Pending as i32
@@ -235,12 +232,9 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                     .as_option_mut()
                     .ok_or_else(|| ConnectionEvolveError::Invalid("missing authorization".to_owned()))?;
                 authorization.bindings = replaced.bindings.clone();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(connection))),
-                }))
             }
             v1::connection_event::Event::Revoked(revoked) => {
-                let mut connection = self.into_present().ok_or(ConnectionEvolveError::MissingGenesis)?;
+                let connection = existing.ok_or(ConnectionEvolveError::MissingGenesis)?;
                 if connection.lifecycle.to_i32() == v1::ConnectionLifecycle::Revoked as i32 {
                     return Err(ConnectionEvolveError::LifecycleConflict);
                 }
@@ -250,25 +244,22 @@ impl Evolve<ConnectionEvent> for ConnectionState {
                     provider_revoke_outcomes: Vec::new(),
                 }
                 .into();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(connection))),
-                }))
             }
             v1::connection_event::Event::Aborted(aborted) => {
-                let mut connection = self.into_present().ok_or(ConnectionEvolveError::MissingGenesis)?;
+                let connection = existing.ok_or(ConnectionEvolveError::MissingGenesis)?;
                 if connection.lifecycle.to_i32() != v1::ConnectionLifecycle::Pending as i32 {
                     return Err(ConnectionEvolveError::LifecycleConflict);
                 }
                 connection.lifecycle = v1::ConnectionLifecycle::Aborted.into();
                 connection.abort_reason = Some(aborted.reason);
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(connection))),
-                }))
             }
-            _ => Err(ConnectionEvolveError::Invalid(
-                "event is outside the onboarding fold".to_owned(),
-            )),
+            _ => {
+                return Err(ConnectionEvolveError::Invalid(
+                    "event is outside the onboarding fold".to_owned(),
+                ));
+            }
         }
+        Ok(state)
     }
 }
 

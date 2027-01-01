@@ -85,10 +85,14 @@ impl Store {
         .await;
         match result {
             Ok(_) => Ok(Ok(())),
-            Err(CommandError::Decision(DecisionError::Terminal(outcome))) => Ok(match &command.action {
+            Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => Ok(match &command.action {
                 UploadAction::Start(_) => Err(UploadError::AlreadyStarted),
                 UploadAction::Select { .. } => Err(UploadError::AlreadyUploaded),
-                UploadAction::Finish { object_key } if *object_key == outcome.object_key => Ok(()),
+                UploadAction::Finish { object_key }
+                    if state.stage().and_then(UploadStage::object_key) == Some(object_key.as_str()) =>
+                {
+                    Ok(())
+                }
                 UploadAction::Finish { .. } => Err(UploadError::OtherObject),
             }),
             Err(CommandError::Decision(DecisionError::Rejected(error))) => Ok(Err(error)),
@@ -158,19 +162,18 @@ impl Store {
 
     async fn pending_upload(&self, board: &str, id: &str, key: &str, content_type: &str) -> Result<UploadTicket> {
         ensure!(key.len() == 43, DirectUploadError::Missing);
-        let state = self.upload(board, id).await?;
-        let (Some(ticket), Some(stage)) = (state.ticket(), state.stage()) else {
+        let Some((ticket, stage)) = self.upload(board, id).await?.into_upload() else {
             return Err(DirectUploadError::Missing.into());
         };
         let proof: [u8; 32] = Sha256::digest(key.as_bytes()).into();
         ensure!(bool::from(ticket.proof.ct_eq(&proof)), DirectUploadError::Missing);
         // The ticket's expiry is judged once, when a request is admitted.
-        ensure!(*stage == UploadStage::Pending, DirectUploadError::AlreadyUploaded);
+        ensure!(stage == UploadStage::Pending, DirectUploadError::AlreadyUploaded);
         ensure!(
             content_type == ticket.attachment.content_type,
             DirectUploadError::ContentType
         );
-        Ok(ticket.clone())
+        Ok(ticket)
     }
 
     /// Admits a payload request for a pending upload whose ticket has not expired.
@@ -214,7 +217,7 @@ impl Store {
         let store = self.attachment_blobs().await?;
         // Separate attempt names keep concurrent payloads immutable before the upload selects one.
         let object_key = format!("{board}/direct/{id}/{}", generate_id()?);
-        let metadata = StoredAttachment::new(ticket.attachment.clone(), ticket.uploader.clone());
+        let metadata = StoredAttachment::new(ticket.attachment, ticket.uploader);
         let object = store
             .put(
                 ObjectMetadata {
@@ -260,34 +263,31 @@ impl Store {
                     .any(|permissions| !permissions.is_empty()),
             DirectUploadError::Missing
         );
-        let state = self.upload(board, id).await?;
-        let (Some(ticket), Some(stage)) = (state.ticket(), state.stage()) else {
+        let Some((ticket, stage)) = self.upload(board, id).await?.into_upload() else {
             return Err(DirectUploadError::Missing.into());
         };
         ensure!(ticket.uploader == caller.access.principal, DirectUploadError::Missing);
         let object_key = match stage {
             UploadStage::Pending => return Err(DirectUploadError::NotUploaded.into()),
-            UploadStage::Finished(_) => return Ok(ticket.attachment.clone()),
+            UploadStage::Finished(_) => return Ok(ticket.attachment),
             UploadStage::Uploaded(object_key) => object_key,
         };
-        let object = attachment_info(self.attachment_blobs().await?, object_key).await?;
+        let object = attachment_info(self.attachment_blobs().await?, &object_key).await?;
         ensure!(
             ticket.attachment.size == object.size as u64,
             DirectUploadError::SizeMismatch
         );
         let command = UploadCommand {
             key: upload_key(board, id)?,
-            action: UploadAction::Finish {
-                object_key: object_key.clone(),
-            },
+            action: UploadAction::Finish { object_key },
         };
         self.run_upload(&command).await?.map_err(direct_error)?;
-        Ok(ticket.attachment.clone())
+        Ok(ticket.attachment)
     }
 
     pub(super) async fn finished_attachment_key(&self, board: &str, id: &str) -> Result<Option<String>> {
-        Ok(match self.upload(board, id).await?.stage() {
-            Some(UploadStage::Finished(outcome)) => Some(outcome.object_key.clone()),
+        Ok(match self.upload(board, id).await?.into_upload() {
+            Some((_, UploadStage::Finished(key))) => Some(key),
             _ => None,
         })
     }

@@ -4,7 +4,7 @@ use buffa::Message;
 use sha2::{Digest, Sha256};
 
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
-pub use trogonai_board_issues_proto::v1::__buffa::oneof::transfer_decision::Decision as IssueTransferOutcome;
+use trogonai_board_issues_proto::v1::__buffa::oneof::transfer_decision::Decision as TransferDecisionCase;
 use trogonai_board_issues_proto::v1::{
     __buffa::oneof::transfer_process_event::Event, TransferDecision, TransferEffectConfirmed, TransferLock,
     TransferProcessDecision, TransferProcessEvent, TransferRejection, TransferReservationManifest, TransferStep,
@@ -20,6 +20,12 @@ pub enum ProcessError {
     Conflict,
     #[error("transfer process is missing a predecessor")]
     OutOfOrder,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IssueTransferOutcome {
+    Accepted,
+    Rejected,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -43,8 +49,8 @@ pub struct RecordTransferProgress {
 
 fn decision_identity(decision: &TransferDecision) -> Option<(&str, bool)> {
     match decision.decision.as_ref()? {
-        IssueTransferOutcome::Accepted(arrival) => Some((&arrival.transfer.receipt.transfer_id, true)),
-        IssueTransferOutcome::Rejected(rejection) => Some((&rejection.transfer_id, false)),
+        TransferDecisionCase::Accepted(arrival) => Some((&arrival.transfer.receipt.transfer_id, true)),
+        TransferDecisionCase::Rejected(rejection) => Some((&rejection.transfer_id, false)),
     }
 }
 
@@ -272,7 +278,7 @@ impl TransferProcess {
                     });
                 }
                 if let Some(plan) = &self.plan
-                    && matches!(plan.decision.decision.as_ref(), Some(IssueTransferOutcome::Accepted(_)))
+                    && matches!(plan.decision.decision.as_ref(), Some(TransferDecisionCase::Accepted(_)))
                 {
                     return Err(ProcessError::Conflict);
                 }
@@ -352,24 +358,25 @@ impl Decider for RecordTransferProgress {
 impl Evolve<TransferProcessEvent> for TransferProcess {
     type Error = ProcessError;
 
-    fn evolve(mut self, event: &TransferProcessEvent) -> Result<Self, ProcessError> {
+    fn evolve(self, event: &TransferProcessEvent) -> Result<Self, ProcessError> {
+        let mut state = self;
         let event = event.event.as_ref().ok_or(ProcessError::Conflict)?;
-        self.validate(event)?;
+        state.validate(event)?;
         match event {
-            Event::Started(lock) => self.lock = Some(*lock.clone()),
-            Event::Decided(plan) => self.plan = Some(*plan.clone()),
-            Event::Confirmed(_) => self.confirmed += 1,
-            Event::AdmissionRecorded(receipt) => self.admission = receipt.effect.clone().into_option(),
-            Event::ReservationsPlanned(manifest) => self.manifest = Some(*manifest.clone()),
+            Event::Started(lock) => state.lock = Some(*lock.clone()),
+            Event::Decided(plan) => state.plan = Some(*plan.clone()),
+            Event::Confirmed(_) => state.confirmed += 1,
+            Event::AdmissionRecorded(receipt) => state.admission = receipt.effect.clone().into_option(),
+            Event::ReservationsPlanned(manifest) => state.manifest = Some(*manifest.clone()),
             Event::ReservationsCancelled(cancellation) => {
-                self.reservation_rejection = cancellation.decision.clone().into_option()
+                state.reservation_rejection = cancellation.decision.clone().into_option()
             }
-            Event::ThreadFenced(effect) => self.fence = Some(*effect.clone()),
-            Event::RelationshipsPlanned(intent) => self.relationships = Some((**intent).clone()),
-            Event::EdgeQuarantined(edge) => self.quarantined_edges.push((**edge).clone()),
-            Event::Completed(_) => self.completed = true,
+            Event::ThreadFenced(effect) => state.fence = Some(*effect.clone()),
+            Event::RelationshipsPlanned(intent) => state.relationships = Some((**intent).clone()),
+            Event::EdgeQuarantined(edge) => state.quarantined_edges.push((**edge).clone()),
+            Event::Completed(_) => state.completed = true,
         }
-        Ok(self)
+        Ok(state)
     }
 }
 
@@ -381,12 +388,13 @@ impl Terminal for TransferProcess {
             return None;
         }
         // A completed transfer may still admit a late reservation manifest or cancellation.
-        let outcome = state.plan.as_ref()?.decision.decision.as_ref()?;
-        match outcome {
-            IssueTransferOutcome::Accepted(_) if state.manifest.is_some() || state.fence.is_none() => {
-                Some(outcome.clone())
+        match state.plan.as_ref()?.decision.decision.as_ref()? {
+            TransferDecisionCase::Accepted(_) if state.manifest.is_some() || state.fence.is_none() => {
+                Some(IssueTransferOutcome::Accepted)
             }
-            IssueTransferOutcome::Rejected(_) if state.reservation_rejection.is_some() => Some(outcome.clone()),
+            TransferDecisionCase::Rejected(_) if state.reservation_rejection.is_some() => {
+                Some(IssueTransferOutcome::Rejected)
+            }
             _ => None,
         }
     }

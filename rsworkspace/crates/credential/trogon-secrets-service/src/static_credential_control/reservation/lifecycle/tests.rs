@@ -112,9 +112,10 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
     let reclaim = claim(stream_id, b"later-owner", 100);
     assert!(matches!(
         CommandExecution::new(&store, &reclaim).execute().await,
-        Err(CommandError::Decision(DecisionError::Terminal(
-            StaticCredentialReservationOutcome::Committed
-        )))
+        Err(CommandError::Decision(DecisionError::Terminal {
+            state,
+            outcome: StaticCredentialReservationOutcome::Committed,
+        })) if state == recorded.state
     ));
     let event = LifecycleEvent::Updated(Box::new(reclaim.transition));
     assert_eq!(recorded.state.evolve(&event), Err(LifecycleError::Settled));

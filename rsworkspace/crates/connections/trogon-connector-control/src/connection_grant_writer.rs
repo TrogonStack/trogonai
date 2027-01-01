@@ -1551,7 +1551,7 @@ impl ConnectionGrantWriter {
                     return Ok(write);
                 }
                 Err(match error {
-                    CommandError::Decision(DecisionError::Terminal(_)) => {
+                    CommandError::Decision(DecisionError::Terminal { .. }) => {
                         ConnectionGrantWriteError::Command(ConnectionGrantCommandError::LifecycleConflict)
                     }
                     CommandError::Decision(DecisionError::Rejected(error)) => ConnectionGrantWriteError::Command(error),

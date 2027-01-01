@@ -24,16 +24,17 @@ impl SchemaVersions {
 impl Evolve<v1::SchemaEvent> for SchemaVersions {
     type Error = SchemaEvolveError;
 
-    fn evolve(mut self, event: &v1::SchemaEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::SchemaEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
             Some(SchemaEventCase::VersionRegistered(event)) => {
                 let definition = definition_from_proto(event)?;
                 // The first registration of a version is the one that stands.
-                self.versions.entry(event.version).or_insert(definition);
+                state.versions.entry(event.version).or_insert(definition);
             }
             None => return Err(SchemaEvolveError::Invalid("schema event")),
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

@@ -231,13 +231,14 @@ impl Terminal for EmptyStaticStream {
 impl Evolve<CredentialHistoryEvent> for EmptyStaticStream {
     type Error = StaticCredentialHistoryError;
 
-    fn evolve(mut self, event: &CredentialHistoryEvent) -> Result<Self, Self::Error> {
-        if self.any {
+    fn evolve(self, event: &CredentialHistoryEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
+        if state.any {
             return Err(StaticCredentialHistoryError::Conflict);
         }
-        self.any = true;
+        state.any = true;
         match event.as_proto().event.as_ref() {
-            Some(trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Established(_)) => Ok(self),
+            Some(trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Established(_)) => Ok(state),
             _ => Err(StaticCredentialHistoryError::Conflict),
         }
     }

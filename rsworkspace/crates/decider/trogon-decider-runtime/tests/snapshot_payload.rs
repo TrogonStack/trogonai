@@ -89,9 +89,10 @@ impl StateSnapshot for CounterState {
 impl Evolve<Added> for CounterState {
     type Error = Infallible;
 
-    fn evolve(mut self, event: &Added) -> Result<Self, Self::Error> {
-        self.0.total += event.amount;
-        Ok(self)
+    fn evolve(self, event: &Added) -> Result<Self, Self::Error> {
+        let mut state = self;
+        state.0.total += event.amount;
+        Ok(state)
     }
 }
 

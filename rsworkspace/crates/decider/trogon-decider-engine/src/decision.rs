@@ -1,4 +1,5 @@
-use super::{Act, ActBuilder, Active, Decider, Events, Evolve, EvolveError, TerminalOutcome};
+use super::{Act, ActBuilder, Active, Decider, Events, Evolve, EvolveError, Terminal};
+use std::convert::Infallible;
 
 /// Outcome of [`Decider::decide`].
 ///
@@ -17,12 +18,26 @@ where
     Act(Act<C>),
 }
 
+// An open-ended stream can never supply a terminal state in an error.
+impl Terminal for Infallible {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(state: crate::TerminalCheck<Self>) -> Option<Self::Outcome> {
+        match *state {}
+    }
+}
+
 /// Failure to admit a command, decide it, or apply its events.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum DecisionError<Rejection, EvolveError, Outcome = std::convert::Infallible> {
+#[derive(Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DecisionError<Rejection, EvolveError, State: Terminal> {
     /// The stream had already ended before this command.
     #[error("stream already terminal")]
-    Terminal(Outcome),
+    Terminal {
+        /// The state that refused admission, moved from the replay.
+        state: State,
+        /// The domain reason this stream ended.
+        outcome: State::Outcome,
+    },
     /// The domain rejected the admitted command.
     #[error("command rejected: {0}")]
     Rejected(#[source] Rejection),
@@ -31,10 +46,24 @@ pub enum DecisionError<Rejection, EvolveError, Outcome = std::convert::Infallibl
     Evolve(#[source] EvolveError),
 }
 
+// Terminal state may contain private domain data. Keep it out of error diagnostics.
+impl<R: std::fmt::Debug, E: std::fmt::Debug, S: Terminal> std::fmt::Debug for DecisionError<R, E, S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Terminal { outcome, .. } => f
+                .debug_struct("Terminal")
+                .field("outcome", outcome)
+                .finish_non_exhaustive(),
+            Self::Rejected(error) => f.debug_tuple("Rejected").field(error).finish(),
+            Self::Evolve(error) => f.debug_tuple("Evolve").field(error).finish(),
+        }
+    }
+}
+
 /// A successful decision returns the complete batch and its resulting state.
 pub type DecisionResult<C> = Result<
     (<C as Decider>::State, Events<<C as Decider>::Event>),
-    DecisionError<<C as Decider>::DecideError, EvolveError<C>, TerminalOutcome<C>>,
+    DecisionError<<C as Decider>::DecideError, EvolveError<C>, <C as Decider>::State>,
 >;
 
 /// Checks admission once, then applies the whole decision atomically in memory.
@@ -49,7 +78,10 @@ pub fn evaluate_decision<C>(state: C::State, command: &C) -> DecisionResult<C>
 where
     C: Decider,
 {
-    let active = Active::try_new(&state).map_err(DecisionError::Terminal)?;
+    let active = match Active::try_new(&state) {
+        Ok(active) => active,
+        Err(outcome) => return Err(DecisionError::Terminal { state, outcome }),
+    };
     C::decide(active, command)
         .map_err(DecisionError::Rejected)?
         .handle(state, command)

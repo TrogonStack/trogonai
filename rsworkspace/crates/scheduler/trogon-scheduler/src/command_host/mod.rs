@@ -265,7 +265,12 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
             )) => {
                 return Err(status::faulted(FaultClass::InvalidRequest, &error));
             }
-            Err(CommandError::Decision(error @ DecisionError::Terminal(ScheduleOutcome::Removed))) => {
+            Err(CommandError::Decision(
+                error @ DecisionError::Terminal {
+                    outcome: ScheduleOutcome::Removed,
+                    ..
+                },
+            )) => {
                 history
                     .check_rejection("already-terminal", &error.to_string())
                     .await

@@ -27,7 +27,7 @@ pub type CustodyCommandError<ReadError, AppendError> = CommandError<
     EventPayloadError<buffa::DecodeError>,
     EventPayloadError<buffa::DecodeError>,
     EventPayloadError<buffa::DecodeError>,
-    crate::KeyBackendOutcome,
+    KeyCustodyState,
 >;
 
 /// Successful command execution result.
@@ -96,7 +96,7 @@ where
     ProjectionError: std::error::Error + 'static,
 {
     #[error("command failed: {0}")]
-    Command(#[source] CustodyCommandError<ReadError, AppendError>),
+    Command(#[source] Box<CustodyCommandError<ReadError, AppendError>>),
     #[error("projection failed: {0}")]
     Projection(#[source] ProjectionError),
 }

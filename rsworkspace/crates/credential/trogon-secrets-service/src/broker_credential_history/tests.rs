@@ -382,6 +382,29 @@ async fn promotes_a_live_token_set_and_dispatches_one_refresh() {
 }
 
 #[tokio::test]
+async fn recording_an_unknown_refresh_reuses_the_credential_and_operation() {
+    let store = history_store();
+    promote(&store).await;
+    dispatch(&store, "refresh-1", 2).await;
+    let state = store.load(&secret_ref()).await.expect("load").state;
+    let credential = state.present().expect("credential");
+    let original = std::ptr::from_ref(credential);
+    let operation = credential.unsettled_refresh.operation_id.value.as_ptr();
+    let event = CredentialHistoryEvent::from(CredentialRefreshOutcomeUnknown {
+        secret_ref: MessageField::some(secret_ref()),
+        operation_id: MessageField::some(operation_id("refresh-1")),
+        expected_bundle_generation: 1,
+        fence: 2,
+        resource_parent: MessageField::some(parent()),
+    });
+    let state = state.evolve(&event).expect("record unknown outcome");
+    let credential = state.present().expect("credential");
+    assert!(credential.unsettled_refresh.outcome_unknown);
+    assert_eq!(std::ptr::from_ref(credential), original);
+    assert_eq!(credential.unsettled_refresh.operation_id.value.as_ptr(), operation);
+}
+
+#[tokio::test]
 async fn refuses_a_second_dispatch_and_a_non_monotonic_fence() {
     let store = history_store();
     promote(&store).await;

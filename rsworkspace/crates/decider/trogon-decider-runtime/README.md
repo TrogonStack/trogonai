@@ -24,6 +24,11 @@ let state = success.state;
 let outcome = success.terminal_outcome;
 ```
 
+When the stream has already ended, the runtime returns
+`CommandError::Decision(DecisionError::Terminal { state, outcome })`.
+The caller can recover the original data from the replayed state. The outcome
+is a compact reason, so reporting it requires no payload clone.
+
 The host chooses a snapshot policy once per execution. It can use the same
 cadence across commands and change it between executions.
 

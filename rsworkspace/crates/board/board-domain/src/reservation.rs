@@ -112,22 +112,23 @@ impl trogon_decider::StateSnapshot for ReservationState {
 impl Evolve<v1::ReservationEvent> for ReservationState {
     type Error = ReservationError;
 
-    fn evolve(mut self, event: &v1::ReservationEvent) -> Result<Self, ReservationError> {
+    fn evolve(self, event: &v1::ReservationEvent) -> Result<Self, ReservationError> {
+        let mut state = self;
         match &event.event {
             Some(ReservationEventCase::Reserved(reserved)) => {
-                if self.0.owner.is_some() || self.0.provisional.is_set() {
+                if state.0.owner.is_some() || state.0.provisional.is_set() {
                     return Err(ReservationError::Invalid);
                 }
                 check_fingerprint(reserved.fingerprint.as_deref())?;
-                self.0.owner = Some(reserved.owner.clone());
-                self.0.fingerprint.clone_from(&reserved.fingerprint);
-                Ok(self)
+                state.0.owner = Some(reserved.owner.clone());
+                state.0.fingerprint.clone_from(&reserved.fingerprint);
+                Ok(state)
             }
             Some(ReservationEventCase::TransferClaimAcquired(event)) => {
                 let claim = event.claim.as_option().ok_or(ReservationError::Invalid)?;
-                if self.0.provisional.is_set()
-                    || self.owner().is_some_and(|owner| owner != claim.owner)
-                    || self
+                if state.0.provisional.is_set()
+                    || state.owner().is_some_and(|owner| owner != claim.owner)
+                    || state
                         .0
                         .settled
                         .iter()
@@ -135,12 +136,12 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
                 {
                     return Err(ReservationError::Invalid);
                 }
-                self.0.provisional = Some(claim.clone()).into();
-                Ok(self)
+                state.0.provisional = Some(claim.clone()).into();
+                Ok(state)
             }
             Some(ReservationEventCase::TransferClaimSettled(event)) => {
                 let claim = event.claim.as_option().ok_or(ReservationError::Invalid)?;
-                if self
+                if state
                     .0
                     .settled
                     .iter()
@@ -148,7 +149,7 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
                 {
                     return Err(ReservationError::Invalid);
                 }
-                let active = self.0.provisional.as_option();
+                let active = state.0.provisional.as_option();
                 if active.is_some_and(|prior| prior.transfer_id == claim.transfer_id && prior != claim) {
                     return Err(ReservationError::Invalid);
                 }
@@ -156,27 +157,27 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
                     if active != Some(claim) {
                         return Err(ReservationError::Invalid);
                     }
-                    self.0.owner = Some(claim.owner.clone());
+                    state.0.owner = Some(claim.owner.clone());
                 }
                 if active == Some(claim) {
-                    self.0.provisional = Default::default();
+                    state.0.provisional = Default::default();
                 }
-                self.0.settled.push(*event.clone());
-                Ok(self)
+                state.0.settled.push(*event.clone());
+                Ok(state)
             }
             Some(ReservationEventCase::Shared(shared)) => {
-                if self.0.owner.as_deref() != Some(shared.owner.as_str()) || self.0.fingerprint.is_none() {
+                if state.0.owner.as_deref() != Some(shared.owner.as_str()) || state.0.fingerprint.is_none() {
                     return Err(ReservationError::Invalid);
                 }
-                self.0.fingerprint = None;
-                Ok(self)
+                state.0.fingerprint = None;
+                Ok(state)
             }
             Some(ReservationEventCase::Released(released)) => {
-                if self.0.owner.as_deref() != Some(released.owner.as_str()) {
+                if state.0.owner.as_deref() != Some(released.owner.as_str()) {
                     return Err(ReservationError::Invalid);
                 }
-                self.0.owner = None;
-                Ok(self)
+                state.0.owner = None;
+                Ok(state)
             }
             None => Err(ReservationError::Invalid),
         }

@@ -57,6 +57,15 @@ fn claimed() -> CustodyOperationEvent {
 #[test]
 fn folds_claim_links_reservation_and_success() {
     let state = CustodyOperationState::default().evolve(&claimed()).expect("claimed");
+    let operation_buffer = |state: &CustodyOperationState| {
+        state
+            .operation_ref()
+            .expect("operation")
+            .credential_operation_id
+            .value
+            .as_ptr()
+    };
+    let original = operation_buffer(&state);
     let state = state
         .evolve(&CustodyOperationEvent::from_parts(
             operation(),
@@ -68,6 +77,7 @@ fn folds_claim_links_reservation_and_success() {
             custody_operation_event::Event::OutcomeUnknown(Box::default()),
         ))
         .expect("unknown");
+    assert_eq!(operation_buffer(&state), original);
     assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
     let state = state
         .evolve(&CustodyOperationEvent::from_parts(
@@ -78,6 +88,7 @@ fn folds_claim_links_reservation_and_success() {
             })),
         ))
         .expect("succeeded");
+    assert_eq!(operation_buffer(&state), original);
     assert_eq!(
         trogon_decider_testing::terminal_outcome(&state),
         Some(CustodyOperationOutcome::Succeeded)
@@ -113,7 +124,10 @@ fn unknown_custody_can_settle_once_but_cannot_reserve_an_exchange() {
     let (state, _) = evaluate_decision(state, &settle).expect("settled");
     assert!(matches!(
         evaluate_decision(state, &settle),
-        Err(DecisionError::Terminal(CustodyOperationOutcome::Succeeded))
+        Err(DecisionError::Terminal {
+            outcome: CustodyOperationOutcome::Succeeded,
+            ..
+        })
     ));
 }
 

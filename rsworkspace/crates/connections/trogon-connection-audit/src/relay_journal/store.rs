@@ -11,7 +11,7 @@ use trogon_decider_nats::{
     require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, EventDecode, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamPosition, StreamRead,
+    CommandExecution, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamPosition, StreamRead,
 };
 
 use super::commands::{ClaimInvocation, FenceOwner, RecordAcceptance, RecordSendIntent, RecordTerminal};
@@ -143,14 +143,9 @@ where
 {
     async fn execute<C>(&self, command: &C) -> Result<StreamPosition, RelayJournalError>
     where
-        C: trogon_decider_runtime::Decider<StreamId = str> + Sync,
-        C::State: Send,
+        C: trogon_decider_runtime::Decider<StreamId = str, State = RelayInvocationState, Event = RelayInvocationEvent>
+            + Sync,
         C::DecideError: Send + Sync + 'static,
-        <C::State as Evolve<C::Event>>::Error: Send + Sync + 'static,
-        C::Event: trogon_decider_runtime::EventEncode
-            + EventDecode
-            + trogon_decider_runtime::EventType
-            + trogon_decider_runtime::EventIdentity,
     {
         CommandExecution::new(&self.store, command)
             .execute()

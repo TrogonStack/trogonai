@@ -371,7 +371,7 @@ fn evolve_phase(phase: Phase, event: &acquisition_event::Event) -> Result<Phase,
             require_same_operation(&operation, &event.credential_operation_id)?;
             Ok(Phase::OutcomeUnknown(operation))
         }
-        (Phase::Dispatched(operation), acquisition_event::Event::Succeeded(event)) => succeed(&operation, event),
+        (Phase::Dispatched(operation), acquisition_event::Event::Succeeded(event)) => succeed(*operation, event),
         (Phase::Dispatched(operation), acquisition_event::Event::Failed(event)) => {
             let failure = required_failure(event)?;
             match failure.origin.as_ref() {
@@ -386,7 +386,7 @@ fn evolve_phase(phase: Phase, event: &acquisition_event::Event) -> Result<Phase,
                 _ => Err(AcquisitionEvolveError::InvalidTransition),
             }
         }
-        (Phase::OutcomeUnknown(operation), acquisition_event::Event::Succeeded(event)) => succeed(&operation, event),
+        (Phase::OutcomeUnknown(operation), acquisition_event::Event::Succeeded(event)) => succeed(*operation, event),
         (Phase::OutcomeUnknown(operation), acquisition_event::Event::Failed(event)) => {
             let failure = required_failure(event)?;
             match failure.origin.as_ref() {
@@ -397,23 +397,21 @@ fn evolve_phase(phase: Phase, event: &acquisition_event::Event) -> Result<Phase,
                 _ => Err(AcquisitionEvolveError::InvalidTransition),
             }
         }
-        (Phase::Succeeded(success), acquisition_event::Event::ReplyReserved(_)) => match success.reply.as_ref() {
+        (Phase::Succeeded(mut success), acquisition_event::Event::ReplyReserved(_)) => match success.reply.as_ref() {
             Some(Reply::AwaitingReply(_)) => {
-                let mut next = (*success).clone();
-                next.reply = Some(Reply::ReplyReserved(Box::default()));
-                Ok(Phase::Succeeded(Box::new(next)))
+                success.reply = Some(Reply::ReplyReserved(Box::default()));
+                Ok(Phase::Succeeded(success))
             }
             _ => Err(AcquisitionEvolveError::InvalidTransition),
         },
-        (Phase::Succeeded(success), acquisition_event::Event::ReplyPublished(_)) => match success.reply.as_ref() {
+        (Phase::Succeeded(mut success), acquisition_event::Event::ReplyPublished(_)) => match success.reply.as_ref() {
             Some(Reply::ReplyReserved(_)) => {
-                let mut next = (*success).clone();
-                next.reply = Some(Reply::ReplyPublished(Box::default()));
-                Ok(Phase::Succeeded(Box::new(next)))
+                success.reply = Some(Reply::ReplyPublished(Box::default()));
+                Ok(Phase::Succeeded(success))
             }
             _ => Err(AcquisitionEvolveError::InvalidTransition),
         },
-        (Phase::Succeeded(success), acquisition_event::Event::ReplyWithheld(event)) => {
+        (Phase::Succeeded(mut success), acquisition_event::Event::ReplyWithheld(event)) => {
             if !matches!(
                 success.reply.as_ref(),
                 Some(Reply::AwaitingReply(_) | Reply::ReplyReserved(_))
@@ -425,18 +423,18 @@ fn evolve_phase(phase: Phase, event: &acquisition_event::Event) -> Result<Phase,
                 .as_known()
                 .filter(|reason| *reason != ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED)
                 .ok_or(AcquisitionEvolveError::MissingField)?;
-            let mut next = (*success).clone();
-            next.reply = Some(Reply::ReplyWithheld(reason.into()));
-            Ok(Phase::Succeeded(Box::new(next)))
+            success.reply = Some(Reply::ReplyWithheld(reason.into()));
+            Ok(Phase::Succeeded(success))
         }
-        (Phase::Succeeded(success), acquisition_event::Event::ReplyOutcomeUnknown(_)) => match success.reply.as_ref() {
-            Some(Reply::ReplyReserved(_)) => {
-                let mut next = (*success).clone();
-                next.reply = Some(Reply::ReplyOutcomeUnknown(Box::default()));
-                Ok(Phase::Succeeded(Box::new(next)))
+        (Phase::Succeeded(mut success), acquisition_event::Event::ReplyOutcomeUnknown(_)) => {
+            match success.reply.as_ref() {
+                Some(Reply::ReplyReserved(_)) => {
+                    success.reply = Some(Reply::ReplyOutcomeUnknown(Box::default()));
+                    Ok(Phase::Succeeded(success))
+                }
+                _ => Err(AcquisitionEvolveError::InvalidTransition),
             }
-            _ => Err(AcquisitionEvolveError::InvalidTransition),
-        },
+        }
         _ => Err(AcquisitionEvolveError::InvalidTransition),
     }
 }
@@ -479,17 +477,17 @@ fn required_failure(event: &AcquisitionFailed) -> Result<AcquisitionFailureRecor
 }
 
 fn succeed(
-    operation: &trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
+    operation: trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialOperationId,
     event: &AcquisitionSucceeded,
 ) -> Result<Phase, AcquisitionEvolveError> {
-    require_same_operation(operation, &event.credential_operation_id)?;
+    require_same_operation(&operation, &event.credential_operation_id)?;
     let metadata = event
         .access_metadata
         .as_option()
         .cloned()
         .ok_or(AcquisitionEvolveError::MissingField)?;
     Ok(Phase::Succeeded(Box::new(SuccessfulAcquisition {
-        credential_operation_id: MessageField::some(operation.clone()),
+        credential_operation_id: MessageField::some(operation),
         access_metadata: MessageField::some(metadata),
         reply: Some(Reply::AwaitingReply(Box::default())),
     })))

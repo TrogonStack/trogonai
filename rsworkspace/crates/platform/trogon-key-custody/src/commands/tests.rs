@@ -18,7 +18,7 @@ where
     evaluate_decision(state, command)
         .map(|(state, _events)| state)
         .map_err(|error| match error {
-            DecisionError::Terminal(outcome) => panic!("unexpected terminal outcome: {outcome:?}"),
+            DecisionError::Terminal { outcome, .. } => panic!("unexpected terminal outcome: {outcome:?}"),
             DecisionError::Rejected(error) => error,
             DecisionError::Evolve(error) => panic!("unexpected evolve failure: {error}"),
         })
@@ -153,7 +153,10 @@ fn retired_is_terminal() {
     let pause = PauseKeyBackendCommand::new("backend-1").expect("valid pause");
     assert!(matches!(
         evaluate_decision(retired, &pause),
-        Err(DecisionError::Terminal(KeyBackendOutcome::Retired))
+        Err(DecisionError::Terminal {
+            outcome: KeyBackendOutcome::Retired,
+            ..
+        })
     ));
 }
 

@@ -171,11 +171,12 @@ fn upsert(state: &mut state::ProjectMembershipState, principal: &v1alpha1::Princ
 impl Evolve<v1alpha1::ProjectMembershipEvent> for ProjectMembershipStateView {
     type Error = EvolveError;
 
-    fn evolve(mut self, event: &v1alpha1::ProjectMembershipEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1alpha1::ProjectMembershipEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
         match case {
             ProjectMembershipEventCase::ProjectMembershipEstablished(established) => {
-                if self.exists() {
+                if state.exists() {
                     return Err(EvolveError::AlreadyEstablished);
                 }
                 let project_id = established
@@ -188,38 +189,39 @@ impl Evolve<v1alpha1::ProjectMembershipEvent> for ProjectMembershipStateView {
                     .ok_or(EvolveError::MissingField("administrator"))?;
                 ProjectId::try_from(project_id)?;
                 PrincipalId::try_from(administrator)?;
-                self.0.project_id = MessageField::some(project_id.clone());
-                upsert(&mut self.0, administrator, ProjectRole::Administrator);
+                state.0.project_id = MessageField::some(project_id.clone());
+                upsert(&mut state.0, administrator, ProjectRole::Administrator);
             }
             ProjectMembershipEventCase::ProjectRoleGranted(granted) => {
-                self.require_project(granted.project_id.as_option())?;
+                state.require_project(granted.project_id.as_option())?;
                 let principal = granted
                     .principal_id
                     .as_option()
                     .ok_or(EvolveError::MissingField("principal_id"))?;
                 let id = PrincipalId::try_from(principal)?;
                 let role = ProjectRole::try_from(&granted.role).map_err(|_| EvolveError::UnknownRole)?;
-                if !role.is_administrator() && self.role_of(&id).is_some_and(|held| self.last_administrator(held)) {
+                if !role.is_administrator() && state.role_of(&id).is_some_and(|held| state.last_administrator(held)) {
                     return Err(EvolveError::MissingAdministrator);
                 }
-                upsert(&mut self.0, principal, role);
+                upsert(&mut state.0, principal, role);
             }
             ProjectMembershipEventCase::ProjectRoleRevoked(revoked) => {
-                self.require_project(revoked.project_id.as_option())?;
+                state.require_project(revoked.project_id.as_option())?;
                 let principal = revoked
                     .principal_id
                     .as_option()
                     .ok_or(EvolveError::MissingField("principal_id"))?;
                 let id = PrincipalId::try_from(principal)?;
-                let held = self.role_of(&id).ok_or(EvolveError::NotAMember)?;
-                if self.last_administrator(held) {
+                let held = state.role_of(&id).ok_or(EvolveError::NotAMember)?;
+                if state.last_administrator(held) {
                     return Err(EvolveError::MissingAdministrator);
                 }
-                self.0
+                state
+                    .0
                     .members
                     .retain(|member| member.principal_id.as_option() != Some(principal));
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }

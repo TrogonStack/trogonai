@@ -225,7 +225,12 @@ fn clear_retains_identity_and_removes_policy() {
 
 #[test]
 fn set_after_clear_restores_policy_without_replacing_origin() {
-    let state = replay(&[initialized("node-1"), cleared("node-1"), set("node-1")]).expect("valid history");
+    let mut state = replay(&[initialized("node-1")]).expect("initialized");
+    let origin = std::ptr::from_ref(state.initialized().expect("initialized"));
+    for event in [cleared("node-1"), set("node-1")] {
+        state = state.evolve(&event).expect("valid history");
+        assert_eq!(std::ptr::from_ref(state.initialized().expect("initialized")), origin);
+    }
     let initialized = state.initialized().expect("initialized");
     assert_eq!(initialized.provisioning_id.as_deref(), Some("provisioning-1"));
     assert_eq!(

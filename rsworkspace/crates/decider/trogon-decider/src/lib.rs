@@ -31,12 +31,12 @@
 //! #[derive(Debug, PartialEq, Eq)]
 //! enum OrderState {
 //!     New,
-//!     Finished(OrderOutcome),
+//!     Finished { customer_id: String },
 //! }
 //!
-//! #[derive(Clone, Debug, PartialEq, Eq)]
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 //! enum OrderOutcome {
-//!     Placed { customer_id: String },
+//!     Placed,
 //! }
 //!
 //! #[derive(thiserror::Error, Debug, PartialEq, Eq)]
@@ -52,9 +52,9 @@
 //!
 //!     fn evolve(self, event: &OrderEvent) -> Result<Self, Self::Error> {
 //!         match event {
-//!             OrderEvent::Placed { customer_id, .. } => Ok(Self::Finished(OrderOutcome::Placed {
+//!             OrderEvent::Placed { customer_id, .. } => Ok(Self::Finished {
 //!                 customer_id: customer_id.clone(),
-//!             })),
+//!             }),
 //!         }
 //!     }
 //! }
@@ -65,7 +65,7 @@
 //!     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
 //!         match state.into_state() {
 //!             Self::New => None,
-//!             Self::Finished(outcome) => Some(outcome.clone()),
+//!             Self::Finished { .. } => Some(OrderOutcome::Placed),
 //!         }
 //!     }
 //! }

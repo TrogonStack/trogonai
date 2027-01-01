@@ -34,7 +34,7 @@ macro_rules! execute_stage {
             .await;
         match result {
             Ok(result) => Ok(result.stream_position.as_u64()),
-            Err(CommandError::Decision(DecisionError::Terminal(_))) => {
+            Err(CommandError::Decision(DecisionError::Terminal { .. })) => {
                 Err(StageStoreError::Command(StageCommandError::NotStaged))
             }
             Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(StageStoreError::Command(error)),

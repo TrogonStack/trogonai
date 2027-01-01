@@ -751,7 +751,7 @@ impl trogon_decider_runtime::Evolve<CreatedEvent> for CreateState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CreationOutcome {
     Created,
 }

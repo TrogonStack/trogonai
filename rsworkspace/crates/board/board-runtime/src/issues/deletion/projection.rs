@@ -169,7 +169,10 @@ impl DeletionProjection {
             // A resumed or concurrent run already recorded this step.
             Err(CommandError::Decision(
                 DecisionError::Rejected(DeletionProcessError::AlreadyRecorded)
-                | DecisionError::Terminal(IssueDeletionOutcome::Completed),
+                | DecisionError::Terminal {
+                    outcome: IssueDeletionOutcome::Completed,
+                    ..
+                },
             )) => Ok(()),
             Err(error @ CommandError::Replay(ReplayError::Decode(_))) => {
                 Err(anyhow::Error::from(error).context(UnreadableDeletionError))
@@ -190,7 +193,10 @@ impl DeletionProjection {
         match result {
             Ok(_) => Ok(()),
             // A resumed process finds the fence it wrote before the crash.
-            Err(CommandError::Decision(DecisionError::Terminal(IssueDeletionFenceOutcome::Fenced))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Terminal {
+                outcome: IssueDeletionFenceOutcome::Fenced,
+                ..
+            })) => Ok(()),
             Err(error @ CommandError::Replay(ReplayError::Decode(_))) => {
                 Err(anyhow::Error::from(error).context(UnreadableDeletionError))
             }

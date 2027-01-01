@@ -112,14 +112,20 @@ fn folds_the_full_success_and_publication_path() {
         .evolve(&accepted())
         .expect("accepted")
         .evolve(&dispatched())
-        .expect("dispatched")
-        .evolve(&succeeded())
-        .expect("succeeded");
+        .expect("dispatched");
+    let Some(Phase::Dispatched(operation)) = state.present().and_then(|current| current.phase.as_ref()) else {
+        panic!("expected dispatch");
+    };
+    let original = operation.value.as_ptr();
+    let state = state.evolve(&succeeded()).expect("succeeded");
     assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
     let AcquisitionState::Present(acquisition) = &state else {
         panic!("expected a present acquisition");
     };
-    assert!(matches!(acquisition.phase.as_ref(), Some(Phase::Succeeded(_))));
+    let Some(Phase::Succeeded(success)) = acquisition.phase.as_ref() else {
+        panic!("expected success");
+    };
+    assert_eq!(success.credential_operation_id.value.as_ptr(), original);
 
     let state = state
         .evolve(&AcquisitionEvent::from_event(acquisition_event::Event::ReplyReserved(
@@ -140,6 +146,10 @@ fn folds_the_full_success_and_publication_path() {
         trogon_decider_testing::terminal_outcome(&state),
         Some(BrokerAcquisitionOutcome::ReplyPublished)
     );
+    let Some(Phase::Succeeded(success)) = state.present().and_then(|current| current.phase.as_ref()) else {
+        panic!("expected a published acquisition");
+    };
+    assert_eq!(success.credential_operation_id.value.as_ptr(), original);
 
     let status = state.status().expect("status");
     let custody = status.custody.expect("custody");
@@ -177,7 +187,10 @@ fn an_unknown_publication_outcome_ends_the_acquisition() {
     );
     assert!(matches!(
         evaluate_decision(state, &reserve),
-        Err(DecisionError::Terminal(BrokerAcquisitionOutcome::ReplyOutcomeUnknown))
+        Err(DecisionError::Terminal {
+            outcome: BrokerAcquisitionOutcome::ReplyOutcomeUnknown,
+            ..
+        })
     ));
 }
 
@@ -212,7 +225,10 @@ fn only_the_publisher_can_withhold_a_reserved_reply_and_only_once() {
     let (state, _) = evaluate_decision(state, &publish).expect("withhold");
     assert!(matches!(
         evaluate_decision(state, &publish),
-        Err(DecisionError::Terminal(BrokerAcquisitionOutcome::ReplyWithheld))
+        Err(DecisionError::Terminal {
+            outcome: BrokerAcquisitionOutcome::ReplyWithheld,
+            ..
+        })
     ));
 }
 

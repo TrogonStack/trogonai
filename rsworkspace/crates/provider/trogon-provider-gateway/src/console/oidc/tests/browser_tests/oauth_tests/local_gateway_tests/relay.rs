@@ -8,7 +8,7 @@
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
-use trogon_connector_relay::{RelayInvocationKey, RelayInvocationOutcome, RelayJournal};
+use trogon_connector_relay::{RelayCompletionDetails, RelayInvocationKey, RelayJournal};
 
 use async_nats::jetstream;
 use axum::{
@@ -155,7 +155,7 @@ impl Relay {
         .ok()?;
         let state = self.journal.store.load(&key).await.ok()?;
         let completion = state.completion()?;
-        let RelayInvocationOutcome::Completed { result, .. } = &completion.outcome else {
+        let RelayCompletionDetails::Completed { result, .. } = &completion.details else {
             return None;
         };
         Some((

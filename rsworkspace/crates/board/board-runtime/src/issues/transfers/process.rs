@@ -143,10 +143,8 @@ impl Store {
         {
             Ok(_) => Ok(true),
             Err(CommandError::Decision(DecisionError::Rejected(ProcessError::AlreadyRecorded))) => Ok(false),
-            Err(CommandError::Decision(DecisionError::Terminal(_))) => {
-                self.transfer_process_state(board, &command.id)
-                    .await?
-                    .verify_recorded(&command.event)?;
+            Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
+                state.verify_recorded(&command.event)?;
                 Ok(false)
             }
             Err(error) => Err(error.into()),

@@ -5,10 +5,20 @@ use std::ops::Deref;
 ///
 /// An open-ended stream uses [`std::convert::Infallible`] and returns `None`.
 pub trait Terminal: Sized {
-    /// The domain value that explains how this instance ended.
-    /// Name it `<DomainSubject>Outcome`, for example `VaultUseAttemptOutcome`,
-    /// so callers can identify the instance from the error alone.
-    type Outcome: std::fmt::Debug + Send + Sync + 'static;
+    /// A compact reason the instance ended, such as `VaultUseAttemptOutcome::Succeeded`.
+    /// Use unit variants and keep payloads in the state returned to the caller.
+    ///
+    /// ```compile_fail,E0277
+    /// use trogon_decider_engine::{Terminal, TerminalCheck};
+    /// struct Binding;
+    /// impl Terminal for Binding {
+    ///     type Outcome = String;
+    ///     fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    ///         None
+    ///     }
+    /// }
+    /// ```
+    type Outcome: Copy + Eq + std::fmt::Debug + Send + Sync + 'static;
 
     /// Classifies a decision at admission or after its complete event batch.
     /// Return `None` while the stream can still accept commands.

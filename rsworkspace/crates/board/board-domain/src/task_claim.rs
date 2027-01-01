@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use trogon_decider::{Active, Decider, Decision, Events, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_board_coordination_proto::tasks::v1::{
     __buffa::oneof::task_claim_event::Event, ClaimOpened, ClaimPinned, TaskClaimEvent,
@@ -17,14 +15,19 @@ pub enum TaskClaimState {
         request: ClaimOpened,
         pin: ClaimPinned,
     },
-    Won(Arc<TaskClaimOutcome>),
+    Won(TaskClaimWinner),
 }
 
 /// The request that won the claim and the task it pinned.
 #[derive(Clone, Debug, PartialEq)]
-pub struct TaskClaimOutcome {
+pub struct TaskClaimWinner {
     pub request: ClaimOpened,
     pub pin: ClaimPinned,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskClaimOutcome {
+    Won,
 }
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -63,7 +66,7 @@ impl Evolve<TaskClaimEvent> for TaskClaimState {
             (Self::Pinned { request, pin }, Some(Event::Won(win)))
                 if pin.attempt == win.attempt && pin.thread == win.thread =>
             {
-                Ok(Self::Won(Arc::new(TaskClaimOutcome { request, pin })))
+                Ok(Self::Won(TaskClaimWinner { request, pin }))
             }
             _ => Err(ClaimError::InvalidTransition),
         }
@@ -71,11 +74,11 @@ impl Evolve<TaskClaimEvent> for TaskClaimState {
 }
 
 impl Terminal for TaskClaimState {
-    type Outcome = Arc<TaskClaimOutcome>;
+    type Outcome = TaskClaimOutcome;
 
     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
         match state.into_state() {
-            Self::Won(winner) => Some(Arc::clone(winner)),
+            Self::Won(_) => Some(TaskClaimOutcome::Won),
             _ => None,
         }
     }

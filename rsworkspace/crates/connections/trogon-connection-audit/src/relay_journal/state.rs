@@ -18,8 +18,15 @@ pub enum RelayPhase {
     OutcomeUnknown,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RelayInvocationOutcome {
+    Completed,
+    NotSent,
+    OutcomeUnknown,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RelayCompletionDetails {
     Completed { result: String, response_bytes: u64 },
     NotSent { reason: String },
     OutcomeUnknown { reason: String },
@@ -29,7 +36,7 @@ pub enum RelayInvocationOutcome {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RelayCompletion {
     pub event_id: String,
-    pub outcome: RelayInvocationOutcome,
+    pub details: RelayCompletionDetails,
     pub provider_status: Option<u16>,
     pub provider_bytes_read: Option<u64>,
 }
@@ -169,7 +176,11 @@ impl DeciderTerminal for RelayInvocationState {
     type Outcome = RelayInvocationOutcome;
 
     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        Some(state.completion()?.outcome.clone())
+        Some(match &state.completion()?.details {
+            RelayCompletionDetails::Completed { .. } => RelayInvocationOutcome::Completed,
+            RelayCompletionDetails::NotSent { .. } => RelayInvocationOutcome::NotSent,
+            RelayCompletionDetails::OutcomeUnknown { .. } => RelayInvocationOutcome::OutcomeUnknown,
+        })
     }
 }
 
@@ -244,7 +255,7 @@ impl Evolve<RelayInvocationEvent> for RelayInvocationState {
                     (RelayPhase::SendIntent, Terminal::OutcomeUnknown { .. }) => RelayPhase::OutcomeUnknown,
                     _ => return Err(RelayEvolveError::InvalidTransition),
                 };
-                let (outcome, provider_status, provider_bytes_read) = match terminal {
+                let (details, provider_status, provider_bytes_read) = match terminal {
                     Terminal::Completed {
                         result,
                         response_bytes,
@@ -252,7 +263,7 @@ impl Evolve<RelayInvocationEvent> for RelayInvocationState {
                         provider_bytes_read,
                         ..
                     } => (
-                        RelayInvocationOutcome::Completed {
+                        RelayCompletionDetails::Completed {
                             result: result.clone(),
                             response_bytes: *response_bytes,
                         },
@@ -260,10 +271,10 @@ impl Evolve<RelayInvocationEvent> for RelayInvocationState {
                         *provider_bytes_read,
                     ),
                     Terminal::NotSent { reason, .. } => {
-                        (RelayInvocationOutcome::NotSent { reason: reason.clone() }, None, None)
+                        (RelayCompletionDetails::NotSent { reason: reason.clone() }, None, None)
                     }
                     Terminal::OutcomeUnknown { reason, .. } => (
-                        RelayInvocationOutcome::OutcomeUnknown { reason: reason.clone() },
+                        RelayCompletionDetails::OutcomeUnknown { reason: reason.clone() },
                         None,
                         None,
                     ),
@@ -272,7 +283,7 @@ impl Evolve<RelayInvocationEvent> for RelayInvocationState {
                     phase,
                     completion: Some(RelayCompletion {
                         event_id: terminal.event_id().to_owned(),
-                        outcome,
+                        details,
                         provider_status,
                         provider_bytes_read,
                     }),

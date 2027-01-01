@@ -64,27 +64,28 @@ impl IssueFormState {
 impl Evolve<v1::IssueFormEvent> for IssueFormState {
     type Error = IssueError;
 
-    fn evolve(mut self, event: &v1::IssueFormEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::IssueFormEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref().ok_or(IssueError::Invalid("issue form event"))? {
             IssueFormEventCase::Saved(saved) => {
                 let form = IssueForm::try_from(saved.form.as_option().ok_or(IssueError::Invalid("saved form"))?)?;
-                if Some(form.revision) != self.revision.checked_add(1) {
+                if Some(form.revision) != state.revision.checked_add(1) {
                     return Err(IssueError::Invalid("saved form revision"));
                 }
-                self.archive_current();
-                self.revision = form.revision;
-                self.channel = Some(form.channel.clone());
-                self.form = Some(form);
+                state.archive_current();
+                state.revision = form.revision;
+                state.channel = Some(form.channel.clone());
+                state.form = Some(form);
             }
             IssueFormEventCase::Deleted(deleted) => {
-                if self.form.is_none() || Some(deleted.revision) != self.revision.checked_add(1) {
+                if state.form.is_none() || Some(deleted.revision) != state.revision.checked_add(1) {
                     return Err(IssueError::Invalid("deleted form revision"));
                 }
-                self.archive_current();
-                self.revision = deleted.revision;
+                state.archive_current();
+                state.revision = deleted.revision;
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

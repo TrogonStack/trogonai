@@ -43,7 +43,7 @@ use crate::execution::AcceptanceAcknowledgement;
 use crate::execution::completion_outbox::{CompletionAuditOutbox, publish_completion};
 use crate::journal::{
     ClaimInvocation, DeciderJournal, RESTORE_FENCE_BUCKET, RecordAcceptance, RecordSendIntent, RecordTerminal,
-    RelayInvocationKey, RelayInvocationOutcome, RelayJournal, RestoreFence, protected_relay_stream_config,
+    RelayCompletionDetails, RelayInvocationKey, RelayJournal, RestoreFence, protected_relay_stream_config,
     provision_jetstream_journal,
 };
 
@@ -230,7 +230,7 @@ fn journal_key() -> RelayInvocationKey {
 async fn completion_outbox_replays_the_durable_outcome_without_duplicating_the_audit_fact() {
     replay_completion_outbox(
         accepted_fact(),
-        RelayInvocationOutcome::Completed {
+        RelayCompletionDetails::Completed {
             result: "upstream".to_owned(),
             response_bytes: 21,
         },
@@ -256,7 +256,7 @@ async fn completion_outbox_replays_an_mcp_tool_result_without_http_metadata() {
     };
     replay_completion_outbox(
         fact,
-        RelayInvocationOutcome::Completed {
+        RelayCompletionDetails::Completed {
             result: "mcp_tool".to_owned(),
             response_bytes: 0,
         },
@@ -271,7 +271,7 @@ async fn completion_outbox_replays_an_mcp_tool_result_without_http_metadata() {
 async fn completion_outbox_records_input_rejection_as_not_dispatched() {
     replay_completion_outbox(
         accepted_fact(),
-        RelayInvocationOutcome::NotSent {
+        RelayCompletionDetails::NotSent {
             reason: "INPUT_REJECTED".to_owned(),
         },
         None,
@@ -283,7 +283,7 @@ async fn completion_outbox_records_input_rejection_as_not_dispatched() {
 
 async fn replay_completion_outbox(
     acceptance: ConnectionAuditFact,
-    outcome: RelayInvocationOutcome,
+    outcome: RelayCompletionDetails,
     status: Option<u16>,
     response_bytes: u64,
     expected_result: ConnectionUseResult,
@@ -353,7 +353,7 @@ async fn replay_completion_outbox(
     .unwrap();
     let history =
         ConnectionAuditHistory::with_correlation_proof(writer.reader(), Grants(grant_record()), correlation_proof);
-    let has_send_intent = !matches!(outcome, RelayInvocationOutcome::NotSent { .. });
+    let has_send_intent = !matches!(outcome, RelayCompletionDetails::NotSent { .. });
     if !input_rejected {
         assert_eq!(
             history.accepted(broker_query()).await.unwrap().acknowledgement.sequence,

@@ -204,15 +204,16 @@ impl SnapshotType for TenantDefinitionsState {
 impl Evolve<v1::TenantDefinitionsEvent> for TenantDefinitionsState {
     type Error = IssueError;
 
-    fn evolve(mut self, event: &v1::TenantDefinitionsEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::TenantDefinitionsEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match &event.event {
             Some(TenantDefinitionsEventCase::DefinitionChanged(change)) => {
-                self.catalog.apply(&DefinitionEvent::try_from(change.as_ref())?)?;
-                Ok(self)
+                state.catalog.apply(&DefinitionEvent::try_from(change.as_ref())?)?;
+                Ok(state)
             }
             Some(TenantDefinitionsEventCase::StarterInitialized(_)) => {
-                self.starter_initialized = true;
-                Ok(self)
+                state.starter_initialized = true;
+                Ok(state)
             }
             None => Err(IssueError::Invalid("tenant definition event")),
         }

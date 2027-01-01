@@ -35,7 +35,27 @@ fn a_bound_key_never_moves() {
     TestCase::<BindRequest>::new()
         .given([bound("thr_1")])
         .when(bind("thr_2"))
-        .then_terminal(RequestBindingOutcome::Bound(binding("thr_1")));
+        .then_terminal(RequestBindingOutcome::Bound);
+}
+
+#[test]
+fn a_retry_returns_the_original_binding_without_copying_its_strings() {
+    let state = RequestBindingState::default().evolve(&bound("thr_1")).unwrap();
+    let original = state.binding().unwrap();
+    let thread = original.thread.as_ptr();
+    let reply = original.reply.as_ref().unwrap().as_ptr();
+    let Err(trogon_decider::DecisionError::Terminal {
+        state,
+        outcome: RequestBindingOutcome::Bound,
+    }) = trogon_decider_testing::evaluate_decision(state, &bind("thr_2"))
+    else {
+        panic!("expected the first request binding");
+    };
+
+    let winner = state.into_binding().unwrap();
+    assert_eq!(winner, binding("thr_1"));
+    assert_eq!(winner.thread.as_ptr(), thread);
+    assert_eq!(winner.reply.as_ref().unwrap().as_ptr(), reply);
 }
 
 #[test]

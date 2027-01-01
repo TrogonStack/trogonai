@@ -841,9 +841,10 @@ async fn deleted_resume_never_reaches_the_append_boundary() {
         .await;
     assert!(matches!(
         result,
-        Err(CommandError::Decision(DecisionError::Terminal(
-            crate::ScheduleOutcome::Removed
-        )))
+        Err(CommandError::Decision(DecisionError::Terminal {
+            state,
+            outcome: crate::ScheduleOutcome::Removed
+        })) if state == removed.state
     ));
     assert!(probe.requests.into_inner().unwrap().is_empty());
 }

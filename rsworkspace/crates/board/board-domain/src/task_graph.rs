@@ -120,45 +120,48 @@ impl TaskGraph {
 
 impl Evolve<TaskGraphEvent> for TaskGraph {
     type Error = GraphError;
-    fn evolve(mut self, event: &TaskGraphEvent) -> Result<Self, GraphError> {
+    fn evolve(self, event: &TaskGraphEvent) -> Result<Self, GraphError> {
+        let mut state = self;
         match event.event.as_ref().ok_or(GraphError::Invalid)? {
             Event::Registered(row) => {
-                if self.pending_tasks.contains_key(&row.task) {
+                if state.pending_tasks.contains_key(&row.task) {
                     return Err(GraphError::Pending);
                 }
-                if let Some(i) = self.rows.get(&row.task) {
-                    let old = &mut self.snapshot.tasks[*i];
+                if let Some(i) = state.rows.get(&row.task) {
+                    let old = &mut state.snapshot.tasks[*i];
                     if old.thread_position >= row.thread_position {
                         return Err(GraphError::AlreadyApplied);
                     }
                     *old = row.as_ref().clone();
                 } else {
-                    self.rows.insert(row.task.clone(), self.snapshot.tasks.len());
-                    self.snapshot.tasks.push(row.as_ref().clone());
+                    state.rows.insert(row.task.clone(), state.snapshot.tasks.len());
+                    state.snapshot.tasks.push(row.as_ref().clone());
                 }
             }
             Event::Proposed(p) => {
-                if self.pending_ids.contains_key(&p.proposal) {
+                if state.pending_ids.contains_key(&p.proposal) {
                     return Err(GraphError::AlreadyApplied);
                 }
-                self.validate(p)?;
-                self.pending_tasks.insert(p.task.clone(), p.proposal.clone());
-                self.pending_ids.insert(p.proposal.clone(), self.snapshot.pending.len());
-                self.snapshot.pending.push(p.as_ref().clone());
+                state.validate(p)?;
+                state.pending_tasks.insert(p.task.clone(), p.proposal.clone());
+                state
+                    .pending_ids
+                    .insert(p.proposal.clone(), state.snapshot.pending.len());
+                state.snapshot.pending.push(p.as_ref().clone());
             }
             Event::Committed(c) => {
-                let pending = self.take_pending(&c.proposal)?;
-                let row = &mut self.snapshot.tasks[*self.rows.get(&pending.task).ok_or(GraphError::Invalid)?];
+                let pending = state.take_pending(&c.proposal)?;
+                let row = &mut state.snapshot.tasks[*state.rows.get(&pending.task).ok_or(GraphError::Invalid)?];
                 if c.thread_position > row.thread_position && c.thread_position > pending.expected_position {
                     row.needs = pending.needs;
                     row.thread_position = c.thread_position;
                 }
             }
             Event::Abandoned(a) => {
-                self.take_pending(&a.proposal)?;
+                state.take_pending(&a.proposal)?;
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

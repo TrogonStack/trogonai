@@ -259,8 +259,8 @@ fn decision_events_direct_path_propagates_evolve_errors() {
 
 #[test]
 fn decision_failure_exposes_display_and_source() {
-    let decide = DecisionError::<TestError, TestError>::Rejected(TestError::Decide);
-    let evolve = DecisionError::<TestError, TestError>::Evolve(TestError::Evolve);
+    let decide = DecisionError::<TestError, TestError, TestState>::Rejected(TestError::Decide);
+    let evolve = DecisionError::<TestError, TestError, TestState>::Evolve(TestError::Evolve);
 
     assert_eq!(decide.to_string(), "command rejected: test decide error");
     assert_eq!(evolve.to_string(), "evolve failed: test evolve error");

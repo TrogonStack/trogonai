@@ -40,25 +40,26 @@ impl SubscriptionState {
 impl Evolve<v1::SubscriptionEvent> for SubscriptionState {
     type Error = SubscriptionError;
 
-    fn evolve(mut self, event: &v1::SubscriptionEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::SubscriptionEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event
             .event
             .as_ref()
             .ok_or(SubscriptionError::Invalid("subscription event"))?
         {
             SubscriptionEventCase::Subscribed(subscribed) => {
-                if self.position.is_some() {
+                if state.position.is_some() {
                     return Err(SubscriptionError::AlreadySubscribed);
                 }
-                self.position = Some(subscribed.position);
+                state.position = Some(subscribed.position);
             }
             SubscriptionEventCase::Unsubscribed(_) => {
-                if self.position.take().is_none() {
+                if state.position.take().is_none() {
                     return Err(SubscriptionError::NotSubscribed);
                 }
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

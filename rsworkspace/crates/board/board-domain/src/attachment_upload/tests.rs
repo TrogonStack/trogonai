@@ -87,7 +87,7 @@ fn finishing_requires_the_selected_object() {
 }
 
 #[test]
-fn every_command_after_finish_receives_the_published_object() {
+fn every_command_after_finish_is_terminal() {
     let other = "brd/direct/att/two";
     for next in [
         command(UploadAction::Start(ticket())),
@@ -98,9 +98,7 @@ fn every_command_after_finish_receives_the_published_object() {
         TestCase::<UploadCommand>::new()
             .given([started(&ticket()), selected(OBJECT), finished(OBJECT)])
             .when(next)
-            .then_terminal(AttachmentUploadOutcome {
-                object_key: OBJECT.into(),
-            });
+            .then_terminal(AttachmentUploadOutcome::Finished);
     }
 }
 
@@ -111,9 +109,7 @@ fn every_stage_survives_a_snapshot() {
         None,
         Some(UploadStage::Pending),
         Some(UploadStage::Uploaded(OBJECT.into())),
-        Some(UploadStage::Finished(AttachmentUploadOutcome {
-            object_key: OBJECT.into(),
-        })),
+        Some(UploadStage::Finished(OBJECT.into())),
     ];
     for (applied, stage) in stages.iter().enumerate() {
         let state = history[..applied]
@@ -125,10 +121,8 @@ fn every_stage_survives_a_snapshot() {
         let decoded = <UploadState as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
         assert_eq!(decoded, state);
         assert_eq!(
-            terminal_outcome(&decoded)
-                .as_ref()
-                .map(|outcome| outcome.object_key.as_str()),
-            (applied == history.len()).then_some(OBJECT)
+            terminal_outcome(&decoded),
+            (applied == history.len()).then_some(AttachmentUploadOutcome::Finished)
         );
     }
 }

@@ -318,9 +318,14 @@ impl Evolve<ConnectionPermissionEvent> for ConnectionPermissionState {
             .event
             .as_ref()
             .ok_or(ConnectionPermissionEvolveError::MissingEvent)?;
+        let mut state = self;
+        let existing = match state.0.state.as_mut() {
+            Some(state_v1::state::State::Initialized(current)) => Some(current.as_mut()),
+            _ => None,
+        };
         match event {
             v1::connection_permission_event::Event::ConnectionPermissionInitialized(initialized) => {
-                if self.initialized().is_some() {
+                if existing.is_some() {
                     return Err(ConnectionPermissionEvolveError::AlreadyInitialized);
                 }
                 let subject = initialized
@@ -330,21 +335,16 @@ impl Evolve<ConnectionPermissionEvent> for ConnectionPermissionState {
                 let parent = require_parent_subject(initialized.resource_parent.as_option(), subject)?;
                 require_policy(subject, &initialized.policy)?;
                 require_provisioning_id(&initialized.provisioning_id)?;
-                let state = state_v1::InitializedConnectionPermission {
+                let permission = state_v1::InitializedConnectionPermission {
                     subject: MessageField::some(subject.clone()),
                     policy: initialized.policy.clone(),
                     provisioning_id: initialized.provisioning_id.clone(),
                     resource_parent: MessageField::some(parent.clone()),
                 };
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Initialized(Box::new(state))),
-                }))
+                state.0.state = Some(state_v1::state::State::Initialized(Box::new(permission)));
             }
             v1::connection_permission_event::Event::ConnectionPermissionSet(set) => {
-                let mut current = self
-                    .initialized()
-                    .cloned()
-                    .ok_or(ConnectionPermissionEvolveError::MissingGenesis)?;
+                let current = existing.ok_or(ConnectionPermissionEvolveError::MissingGenesis)?;
                 let subject = set
                     .subject
                     .as_option()
@@ -354,15 +354,9 @@ impl Evolve<ConnectionPermissionEvent> for ConnectionPermissionState {
                     return Err(ConnectionPermissionEvolveError::SubjectMismatch);
                 }
                 current.policy = MessageField::some(require_policy(subject, &set.policy)?.clone());
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Initialized(Box::new(current))),
-                }))
             }
             v1::connection_permission_event::Event::ConnectionPermissionCleared(cleared) => {
-                let mut current = self
-                    .initialized()
-                    .cloned()
-                    .ok_or(ConnectionPermissionEvolveError::MissingGenesis)?;
+                let current = existing.ok_or(ConnectionPermissionEvolveError::MissingGenesis)?;
                 let subject = cleared
                     .subject
                     .as_option()
@@ -372,11 +366,9 @@ impl Evolve<ConnectionPermissionEvent> for ConnectionPermissionState {
                     return Err(ConnectionPermissionEvolveError::SubjectMismatch);
                 }
                 current.policy = MessageField::none();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Initialized(Box::new(current))),
-                }))
             }
         }
+        Ok(state)
     }
 }
 

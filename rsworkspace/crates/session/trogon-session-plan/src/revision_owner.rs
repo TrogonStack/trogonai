@@ -525,31 +525,32 @@ impl EventDecode for AgentRegistryEvent {
 impl Evolve<AgentRegistryEvent> for AgentRegistryState {
     type Error = AgentRevisionEvolveError;
 
-    fn evolve(mut self, event: &AgentRegistryEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &AgentRegistryEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.0.event.as_ref().ok_or(AgentRevisionEvolveError::MissingEvent)? {
             agent::__buffa::oneof::agent_event::Event::AgentProvisioned(event) => {
-                self.provision(event)?;
+                state.provision(event)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentArchived(event) => {
-                self.archive(&event.agent_id)?;
+                state.archive(&event.agent_id)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentAnnotated(event) => {
-                self.annotate(&event.agent_id)?;
+                state.annotate(&event.agent_id)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentRevisionActivated(event) => {
-                self.activate(event)?;
+                state.activate(event)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentUnarchived(event) => {
-                self.unarchive(&event.agent_id)?;
+                state.unarchive(&event.agent_id)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentProvisioningCompleted(event) => {
-                self.complete_provisioning(&event.agent_id, &event.provisioning_id)?;
+                state.complete_provisioning(&event.agent_id, &event.provisioning_id)?;
             }
             agent::__buffa::oneof::agent_event::Event::AgentProvisioningCancelled(event) => {
-                self.cancel_provisioning(&event.agent_id, &event.provisioning_id)?;
+                state.cancel_provisioning(&event.agent_id, &event.provisioning_id)?;
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

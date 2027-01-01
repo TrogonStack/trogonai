@@ -833,7 +833,7 @@ impl ConnectorRuntime {
         verify_recorded_event(before, command, &recorded.event).map_err(|error| match error {
             VerificationError::Decision(DecisionError::Rejected(error)) => RuntimeError::Command(error.to_string()),
             VerificationError::Decision(DecisionError::Evolve(error)) => RuntimeError::Evolve(error.to_string()),
-            VerificationError::Decision(DecisionError::Terminal(_)) | VerificationError::Mismatch => {
+            VerificationError::Decision(DecisionError::Terminal { .. }) | VerificationError::Mismatch => {
                 RuntimeError::CommandConflict
             }
             VerificationError::EventType(error) | VerificationError::Payload(error) => {

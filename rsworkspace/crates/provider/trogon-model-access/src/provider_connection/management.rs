@@ -281,9 +281,10 @@ impl ProviderConnectionManagement {
             .await
         {
             Ok(success) => Ok(success.stream_position),
-            Err(CommandError::Decision(DecisionError::Terminal(ProviderConnectionOutcome::Revoked))) => {
-                Err(ProviderConnectionManagementError::Revoked)
-            }
+            Err(CommandError::Decision(DecisionError::Terminal {
+                outcome: ProviderConnectionOutcome::Revoked,
+                ..
+            })) => Err(ProviderConnectionManagementError::Revoked),
             Err(CommandError::Decision(DecisionError::Rejected(source))) => Err(source.into()),
             Err(CommandError::Decision(DecisionError::Evolve(source))) => {
                 Err(ProviderConnectionManagementError::Evolve(source))

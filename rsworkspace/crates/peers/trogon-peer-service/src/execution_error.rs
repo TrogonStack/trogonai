@@ -12,4 +12,5 @@ pub type ExecutionError<DecideError, ReadError, AppendError> = CommandError<
     PeerEventPayloadError,
     PeerEventPayloadError,
     PeerEventPayloadError,
+    Infallible,
 >;

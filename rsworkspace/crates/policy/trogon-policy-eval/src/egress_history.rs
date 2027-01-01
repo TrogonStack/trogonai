@@ -135,31 +135,32 @@ impl Terminal for EgressPermissionState {
 impl Evolve<EgressPermissionEvent> for EgressPermissionState {
     type Error = EgressPermissionError;
 
-    fn evolve(mut self, event: &EgressPermissionEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &EgressPermissionEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event {
             EgressPermissionEvent::Initialized(event) => {
-                if self.genesis.is_some() {
+                if state.genesis.is_some() {
                     return Err(EgressPermissionError::AlreadyInitialized);
                 }
                 let subject = parse_subject(event.subject.as_option())?;
                 require_provisioning_origin(&subject, event.provisioning_id.as_deref())?;
                 destinations(event.policy.as_option())?;
-                self.genesis = Some(event.clone());
-                self.policy = event.policy.as_option().cloned();
+                state.genesis = Some(event.clone());
+                state.policy = event.policy.as_option().cloned();
             }
             EgressPermissionEvent::Set(event) => {
-                self.require_subject(event.subject.as_option().ok_or(EgressPermissionError::InvalidSubject)?)?;
+                state.require_subject(event.subject.as_option().ok_or(EgressPermissionError::InvalidSubject)?)?;
                 destinations(event.policy.as_option())?;
-                self.policy = event.policy.as_option().cloned();
+                state.policy = event.policy.as_option().cloned();
             }
             EgressPermissionEvent::Cleared(event) => {
-                self.require_subject(event.subject.as_option().ok_or(EgressPermissionError::InvalidSubject)?)?;
-                if self.policy.take().is_none() {
+                state.require_subject(event.subject.as_option().ok_or(EgressPermissionError::InvalidSubject)?)?;
+                if state.policy.take().is_none() {
                     return Err(EgressPermissionError::Unchanged);
                 }
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

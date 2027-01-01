@@ -173,7 +173,8 @@ impl Terminal for DefaultKeyState {
 impl Evolve<DefaultKeyEvent> for DefaultKeyState {
     type Error = DefaultKeyEvolveError;
 
-    fn evolve(mut self, event: &DefaultKeyEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &DefaultKeyEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         let pb::default_key_event::Event::DefaultKeySet(inner) =
             event.0.event.as_ref().ok_or(DefaultKeyEvolveError::MissingEvent)?;
         let tenant = inner
@@ -195,17 +196,17 @@ impl Evolve<DefaultKeyEvent> for DefaultKeyState {
             .filter(|key_ref| !key_ref.is_empty())
             .ok_or(DefaultKeyEvolveError::MissingField("key_ref"))?;
 
-        if let Some(current) = &self.current
+        if let Some(current) = &state.current
             && (current.tenant != tenant || current.purpose != purpose)
         {
             return Err(DefaultKeyEvolveError::IdentityMismatch);
         }
-        self.current = Some(DefaultKey {
+        state.current = Some(DefaultKey {
             tenant,
             purpose,
             key_ref,
         });
-        Ok(self)
+        Ok(state)
     }
 }
 
@@ -340,6 +341,7 @@ pub type DefaultKeyCommandError<ReadError, AppendError> = CommandError<
     EventPayloadError<buffa::DecodeError>,
     EventPayloadError<buffa::DecodeError>,
     EventPayloadError<buffa::DecodeError>,
+    DefaultKeyState,
 >;
 
 /// Successful default-key command execution result.

@@ -835,8 +835,9 @@ impl From<BoardView> for Board {
 impl Evolve<BoardEvent> for Board {
     type Error = BoardStateError;
 
-    fn evolve(mut self, event: &BoardEvent) -> Result<Self, Self::Error> {
-        let view = &mut self.view;
+    fn evolve(self, event: &BoardEvent) -> Result<Self, Self::Error> {
+        let mut next = self;
+        let view = &mut next.view;
         match event.event.as_ref().ok_or(BoardStateError::MissingField("event"))? {
             BoardEventCase::Created(event) => {
                 if event.name.trim().is_empty() {
@@ -980,8 +981,8 @@ impl Evolve<BoardEvent> for Board {
                 view.pending_changes.remove(&change.change_id);
             }
         }
-        self.state.take();
-        Ok(self)
+        next.state.take();
+        Ok(next)
     }
 }
 

@@ -58,8 +58,8 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
     );
     assert_eq!(terminal_outcome(&pinned), None);
     let won = apply(&pinned, win.clone()).unwrap();
-    let expected = TaskClaimOutcome { request, pin: second };
-    assert_eq!(terminal_outcome(&won).as_deref(), Some(&expected));
+    let expected = TaskClaimWinner { request, pin: second };
+    assert_eq!(terminal_outcome(&won), Some(TaskClaimOutcome::Won));
     for transition in [
         Event::from(win),
         ClaimPinned {
@@ -74,7 +74,7 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
         };
         assert!(matches!(
             trogon_decider_testing::evaluate_decision(won.clone(), &command),
-            Err(trogon_decider::DecisionError::Terminal(winner)) if *winner == expected
+            Err(trogon_decider::DecisionError::Terminal { state: TaskClaimState::Won(winner), outcome: TaskClaimOutcome::Won }) if winner == expected
         ));
     }
 }

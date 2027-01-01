@@ -565,20 +565,21 @@ impl ProjectState {
 impl Evolve<ProjectEvent> for ProjectState {
     type Error = ProjectError;
 
-    fn evolve(mut self, event: &ProjectEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &ProjectEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         let project = &event.project;
         if event.operation.trim().is_empty() || event.operation.len() > 64 {
             return Err(ProjectError::Invalid("project event"));
         }
         project.validate()?;
-        match self.projects.get(&project.id) {
+        match state.projects.get(&project.id) {
             Some(current)
                 if current.parent == project.parent && current.revision.checked_add(1) == Some(project.revision) => {}
             None if project.revision == 1 => {}
             _ => return Err(ProjectError::Invalid("project event revision")),
         }
-        self.projects.insert(project.id.clone(), project.clone());
-        Ok(self)
+        state.projects.insert(project.id.clone(), project.clone());
+        Ok(state)
     }
 }
 

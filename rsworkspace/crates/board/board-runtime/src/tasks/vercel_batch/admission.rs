@@ -84,15 +84,15 @@ impl EventDecode for AdmissionEvent {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct TaskBatchAdmissionOutcome {
-    manifest: Arc<TaskBatchManifest>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TaskBatchAdmissionOutcome {
+    Completed,
 }
 
 #[derive(Clone)]
 enum BatchProgress {
     Accepted(Arc<TaskBatchManifest>),
-    Completed(TaskBatchAdmissionOutcome),
+    Completed(Arc<TaskBatchManifest>),
 }
 
 #[derive(Default, Clone)]
@@ -107,8 +107,7 @@ pub(super) struct AdmissionState {
 impl AdmissionState {
     fn accepted(&self) -> Option<&TaskBatchManifest> {
         match self.progress.as_ref()? {
-            BatchProgress::Accepted(manifest) => Some(manifest),
-            BatchProgress::Completed(outcome) => Some(&outcome.manifest),
+            BatchProgress::Accepted(manifest) | BatchProgress::Completed(manifest) => Some(manifest),
         }
     }
 }
@@ -185,68 +184,70 @@ pub(super) fn resolve_plan(
 
 impl Evolve<AdmissionEvent> for AdmissionState {
     type Error = BatchAdmissionError;
-    fn evolve(mut self, event: &AdmissionEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &AdmissionEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event {
             AdmissionEvent::Started(attempt) => {
-                if self.current.is_some() || self.progress.is_some() || self.cancelled.contains_key(&attempt.attempt_id)
+                if state.current.is_some()
+                    || state.progress.is_some()
+                    || state.cancelled.contains_key(&attempt.attempt_id)
                 {
                     return Err(BatchAdmissionError::Conflict);
                 }
-                self.current = Some(attempt.clone());
+                state.current = Some(attempt.clone());
             }
             AdmissionEvent::Cancelled(attempt) => {
-                if self.current.as_ref() != Some(attempt) {
+                if state.current.as_ref() != Some(attempt) {
                     return Err(BatchAdmissionError::Conflict);
                 }
-                self.current = None;
-                self.chunks.clear();
-                self.cancelled.insert(attempt.attempt_id.clone(), attempt.clone());
+                state.current = None;
+                state.chunks.clear();
+                state.cancelled.insert(attempt.attempt_id.clone(), attempt.clone());
             }
             AdmissionEvent::Chunk(chunk) => {
                 #[cfg(all(test, feature = "test-support"))]
                 let _ = super::test_hook::CHUNK_EVOLUTIONS.try_with(|count| count.set(count.get() + 1));
-                if !self.current.as_ref().is_some_and(|a| a.attempt_id == chunk.attempt_id)
-                    || self.chunks.len() != chunk.index as usize
+                if !state.current.as_ref().is_some_and(|a| a.attempt_id == chunk.attempt_id)
+                    || state.chunks.len() != chunk.index as usize
                 {
                     return Err(BatchAdmissionError::InvalidPlan);
                 }
-                self.chunks.push(chunk.plan_fragment.clone());
+                state.chunks.push(chunk.plan_fragment.clone());
             }
             AdmissionEvent::Ready(ready) => {
                 #[cfg(all(test, feature = "test-support"))]
                 let _ = super::test_hook::READY_EVOLUTIONS.try_with(|count| count.set(count.get() + 1));
-                if self.ready != ready.index as usize
-                    || self.accepted().and_then(|m| m.thread_ids.get(self.ready)) != Some(&ready.thread)
+                if state.ready != ready.index as usize
+                    || state.accepted().and_then(|m| m.thread_ids.get(state.ready)) != Some(&ready.thread)
                 {
                     return Err(BatchAdmissionError::Conflict);
                 }
-                self.ready += 1;
+                state.ready += 1;
             }
             AdmissionEvent::Completed(manifest) => {
-                self.progress = Some(BatchProgress::Completed(TaskBatchAdmissionOutcome {
-                    manifest: Arc::new(manifest.clone()),
-                }));
+                state.progress = Some(BatchProgress::Completed(Arc::new(manifest.clone())));
             }
             AdmissionEvent::Accepted(manifest) => {
-                if self
+                if state
                     .current
                     .as_ref()
                     .is_some_and(|a| !same_attempt(&a.manifest, manifest))
-                    || self.accepted().is_some_and(|a| a != manifest)
+                    || state.accepted().is_some_and(|a| a != manifest)
                     || manifest
                         .reservation_attempt_id
                         .as_ref()
-                        .is_some_and(|id| self.cancelled.contains_key(id))
+                        .is_some_and(|id| state.cancelled.contains_key(id))
                 {
                     return Err(BatchAdmissionError::Conflict);
                 }
-                self.progress
+                state
+                    .progress
                     .get_or_insert_with(|| BatchProgress::Accepted(Arc::new(manifest.clone())));
-                self.current = None;
-                self.chunks.clear();
+                state.current = None;
+                state.chunks.clear();
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 
@@ -255,7 +256,7 @@ impl Terminal for AdmissionState {
 
     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
         match state.progress.as_ref()? {
-            BatchProgress::Completed(outcome) => Some(outcome.clone()),
+            BatchProgress::Completed(_) => Some(TaskBatchAdmissionOutcome::Completed),
             BatchProgress::Accepted(_) => None,
         }
     }
@@ -495,21 +496,19 @@ impl Store {
                 progress.put(key, result.stream_position.as_u64(), std::sync::Arc::new(result.state));
                 Ok(())
             }
-            Err(CommandError::Decision(DecisionError::Terminal(TaskBatchAdmissionOutcome { manifest }))) => {
-                match &command.event {
-                    AdmissionEvent::Completed(_) => Ok(()),
-                    AdmissionEvent::Ready(ready)
-                        if manifest.thread_ids.get(ready.index as usize) == Some(&ready.thread) =>
-                    {
-                        Ok(())
-                    }
-                    AdmissionEvent::Ready(_) => Err(BatchAdmissionError::Conflict.into()),
-                    AdmissionEvent::Chunk(_) => Err(BatchAdmissionError::Cancelled.into()),
-                    AdmissionEvent::Started(_) | AdmissionEvent::Cancelled(_) | AdmissionEvent::Accepted(_) => {
-                        Err(BatchAdmissionError::Accepted.into())
-                    }
+            Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => match &command.event {
+                AdmissionEvent::Completed(_) => Ok(()),
+                AdmissionEvent::Ready(ready)
+                    if state.accepted().and_then(|m| m.thread_ids.get(ready.index as usize)) == Some(&ready.thread) =>
+                {
+                    Ok(())
                 }
-            }
+                AdmissionEvent::Ready(_) => Err(BatchAdmissionError::Conflict.into()),
+                AdmissionEvent::Chunk(_) => Err(BatchAdmissionError::Cancelled.into()),
+                AdmissionEvent::Started(_) | AdmissionEvent::Cancelled(_) | AdmissionEvent::Accepted(_) => {
+                    Err(BatchAdmissionError::Accepted.into())
+                }
+            },
             Err(CommandError::Decision(DecisionError::Rejected(BatchAdmissionError::AlreadyRecorded))) => Ok(()),
             Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),

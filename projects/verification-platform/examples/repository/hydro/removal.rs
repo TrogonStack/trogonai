@@ -2,14 +2,14 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use hydro_lang::prelude::*;
-use trogon_decider::{Decider, DecisionError, evaluate_decision};
+use trogon_decider::Decider;
 use trogon_scheduler_domain::domain::{
     Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleHeaders, ScheduleId,
     ScheduleMessage,
 };
 use trogon_scheduler_domain::{
-    CreateSchedule, EvolveError, PauseSchedule, RemoveSchedule, ResumeSchedule, ScheduleOutcome,
-    ScheduleState,
+    CreateSchedule, CreateScheduleDecideError, PauseSchedule, PauseScheduleError, RemoveSchedule,
+    ResumeSchedule, ResumeScheduleError, ScheduleState,
 };
 use trogonai_hydro_verification::{Command, Scheduler, client_orders};
 use trogonai_proto::scheduler::schedules::{state_v1::StateValue, v1::ScheduleEvent};
@@ -34,14 +34,12 @@ fn create(id: ScheduleId) -> CreateSchedule {
     }
 }
 
-fn apply<C>(
-    state: &mut ScheduleState,
-    command: C,
-) -> Result<(), DecisionError<C::DecideError, EvolveError, ScheduleOutcome>>
+fn apply<C>(state: &mut ScheduleState, command: C) -> Result<(), C::DecideError>
 where
     C: Decider<State = ScheduleState, Event = ScheduleEvent>,
 {
-    let (next, events) = evaluate_decision(state.clone(), &command)?;
+    let decision = C::decide(state, &command)?;
+    let (next, events) = decision.handle(state.clone(), &command).unwrap();
     assert_eq!(events.len(), 1);
     *state = next;
     Ok(())
@@ -78,7 +76,7 @@ fn check_order(
                 if expected == Deleted {
                     assert_eq!(
                         result,
-                        Err(DecisionError::Terminal(ScheduleOutcome::Removed))
+                        Err(PauseScheduleError::ScheduleDeleted { id: id.clone() })
                     );
                     assert_eq!(state, before);
                 } else {
@@ -90,7 +88,7 @@ fn check_order(
                 if expected == Deleted {
                     assert_eq!(
                         result,
-                        Err(DecisionError::Terminal(ScheduleOutcome::Removed))
+                        Err(ResumeScheduleError::ScheduleDeleted { id: id.clone() })
                     );
                     assert_eq!(state, before);
                     if matches!(transition, Transition::RestoreOnRejectedResume) {
@@ -103,7 +101,7 @@ fn check_order(
             Create => {
                 assert_eq!(
                     apply(&mut state, create(id.clone())),
-                    Err(DecisionError::Terminal(ScheduleOutcome::Removed))
+                    Err(CreateScheduleDecideError::ScheduleDeleted { id: id.clone() })
                 );
                 assert_eq!(state, before);
             }

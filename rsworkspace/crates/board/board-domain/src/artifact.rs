@@ -450,62 +450,63 @@ impl Decider for ArtifactCommand {
 impl Evolve<ArtifactEvent> for Artifacts {
     type Error = ArtifactError;
 
-    fn evolve(mut self, event: &ArtifactEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &ArtifactEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         let outcome = event.outcome.as_option().ok_or(ArtifactError::Invalid("outcome"))?;
         let case = outcome.outcome.as_ref().ok_or(ArtifactError::Invalid("outcome"))?;
         match case {
             ArtifactOutcomeCase::TransferFenced(fence) => {
-                if self.transfer_fence.is_some() || self.released_transfers.contains(&fence.transfer_id) {
+                if state.transfer_fence.is_some() || state.released_transfers.contains(&fence.transfer_id) {
                     return Err(ArtifactError::TransferFenceConflict);
                 }
-                self.0.transfer_fence = Some(fence.transfer_id.clone());
-                return Ok(self);
+                state.0.transfer_fence = Some(fence.transfer_id.clone());
+                return Ok(state);
             }
             ArtifactOutcomeCase::TransferReleased(release) => {
-                if self
+                if state
                     .transfer_fence
                     .as_ref()
                     .is_some_and(|id| id != &release.transfer_id)
-                    || self.released_transfers.contains(&release.transfer_id)
+                    || state.released_transfers.contains(&release.transfer_id)
                 {
                     return Err(ArtifactError::TransferFenceConflict);
                 }
-                self.0.transfer_fence = None;
-                self.0.released_transfers.push(release.transfer_id.clone());
-                return Ok(self);
+                state.0.transfer_fence = None;
+                state.0.released_transfers.push(release.transfer_id.clone());
+                return Ok(state);
             }
-            _ => self.require_writable()?,
+            _ => state.require_writable()?,
         }
         let (number, revision) = outcome.version().map_err(|_| ArtifactError::Invalid("outcome"))?;
         match case {
             ArtifactOutcomeCase::Saved(artifact) => {
                 validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
-                self.0.last_number = self.0.last_number.max(number);
+                state.0.last_number = state.0.last_number.max(number);
                 if artifact.revision == 1
-                    && let Some(order) = self.order_numbers_mut()
+                    && let Some(order) = state.order_numbers_mut()
                 {
                     order.push(number);
                 }
-                self.upsert_active((**artifact).clone());
+                state.upsert_active((**artifact).clone());
             }
             ArtifactOutcomeCase::Deleted(_) => {
-                self.0.active.retain(|artifact| artifact.number != number);
-                if let Some(order) = self.order_numbers_mut() {
+                state.0.active.retain(|artifact| artifact.number != number);
+                if let Some(order) = state.order_numbers_mut() {
                     order.retain(|n| *n != number);
                 }
             }
             ArtifactOutcomeCase::TransferFenced(_) | ArtifactOutcomeCase::TransferReleased(_) => unreachable!(),
             ArtifactOutcomeCase::Moved(moved) => {
-                self.set_order(self.moved_order(number, moved.before)?);
+                state.set_order(state.moved_order(number, moved.before)?);
             }
         }
         if let Some(receipt) = event.task_outputs.as_option() {
-            self.0.task_outputs.push(receipt.clone());
+            state.0.task_outputs.push(receipt.clone());
         }
         if let Some(receipt) = event.receipt.as_option() {
-            self.record_applied(event.actor.clone(), receipt, number, revision);
+            state.record_applied(event.actor.clone(), receipt, number, revision);
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

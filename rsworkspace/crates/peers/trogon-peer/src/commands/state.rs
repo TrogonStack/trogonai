@@ -18,19 +18,20 @@ impl Terminal for PeerState {
 impl Evolve<proto::PeerEvent> for PeerState {
     type Error = EvolveError;
 
-    fn evolve(mut self, event: &proto::PeerEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &proto::PeerEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref().ok_or(EvolveError::MissingEvent)? {
             PeerEventCase::PeerEnrolled(event) => {
-                if self.enrollment.is_set() {
+                if state.enrollment.is_set() {
                     return Err(EvolveError::AlreadyEnrolled);
                 }
                 let enrollment = event.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
                 let facts = super::state_values::parse_enrollment_facts(enrollment)?;
-                self.payload.enrollment = MessageField::some(enrollment.clone());
-                self.facts = Some(facts);
+                state.payload.enrollment = MessageField::some(enrollment.clone());
+                state.facts = Some(facts);
             }
             PeerEventCase::PeerAttached(event) => {
-                let enrollment = self.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
+                let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
                 let attachment = event
                     .attachment
                     .as_option()
@@ -46,7 +47,7 @@ impl Evolve<proto::PeerEvent> for PeerState {
                     .attachment_ref
                     .generation
                     .ok_or(EvolveError::InvalidAttachment)?;
-                if let Some(previous) = self.attachment.as_option() {
+                if let Some(previous) = state.attachment.as_option() {
                     validate_attachment(enrollment, previous)?;
                     let previous_observed = read_time(previous.observed_at.as_option(), "attachment.observed_at")?;
                     let previous_expires = read_time(previous.expires_at.as_option(), "attachment.expires_at")?;
@@ -66,13 +67,13 @@ impl Evolve<proto::PeerEvent> for PeerState {
                 } else if generation != 1 {
                     return Err(EvolveError::InvalidAttachment);
                 }
-                self.payload.attachment = MessageField::some(attachment.clone());
-                self.payload.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
-                self.payload.condition = None;
+                state.payload.attachment = MessageField::some(attachment.clone());
+                state.payload.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
+                state.payload.condition = None;
             }
             PeerEventCase::PeerHeartbeatRecorded(event) => {
-                let enrollment = self.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-                let previous = self.attachment.as_option().ok_or(EvolveError::InvalidAttachment)?;
+                let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
+                let previous = state.attachment.as_option().ok_or(EvolveError::InvalidAttachment)?;
                 let attachment = event.attachment.as_option().ok_or(EvolveError::InvalidAttachment)?;
                 validate_attachment(enrollment, previous)?;
                 validate_attachment(enrollment, attachment)?;
@@ -103,7 +104,7 @@ impl Evolve<proto::PeerEvent> for PeerState {
                     .transpose()?;
                 super::domain::PeerObservation::new(availability, condition, active_at)
                     .map_err(EvolveError::InvalidObservationValue)?;
-                let previous_active = self
+                let previous_active = state
                     .active_at
                     .as_option()
                     .map(|at| read_time(Some(at), "active_at"))
@@ -113,14 +114,14 @@ impl Evolve<proto::PeerEvent> for PeerState {
                 {
                     return Err(EvolveError::InvalidObservation);
                 }
-                self.payload.attachment = MessageField::some(attachment.clone());
-                self.payload.availability = event.availability;
-                self.payload.condition = event.condition;
-                self.payload.active_at = event.active_at.clone();
+                state.payload.attachment = MessageField::some(attachment.clone());
+                state.payload.availability = event.availability;
+                state.payload.condition = event.condition;
+                state.payload.active_at = event.active_at.clone();
             }
             PeerEventCase::PeerDetached(event) => {
-                let enrollment = self.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-                let previous = self.attachment.as_option().ok_or(EvolveError::InvalidAttachment)?;
+                let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
+                let previous = state.attachment.as_option().ok_or(EvolveError::InvalidAttachment)?;
                 validate_attachment(enrollment, previous)?;
                 let at = read_time(event.detached_at.as_option(), "attachment.detached_at")?;
                 let observed = read_time(previous.observed_at.as_option(), "attachment.observed_at")?;
@@ -131,7 +132,7 @@ impl Evolve<proto::PeerEvent> for PeerState {
                 {
                     return Err(EvolveError::InvalidAttachment);
                 }
-                self.payload.attachment = MessageField::some(proto::PeerAttachment {
+                state.payload.attachment = MessageField::some(proto::PeerAttachment {
                     attachment_ref: previous.attachment_ref.clone(),
                     status: Some(proto::AttachmentStatus::ATTACHMENT_STATUS_DETACHED.into()),
                     observed_at: event.detached_at.clone(),
@@ -139,21 +140,21 @@ impl Evolve<proto::PeerEvent> for PeerState {
                 });
             }
             PeerEventCase::PeerMessageAccepted(event) => {
-                message_rules::fold_accepted(&mut self, event)?;
+                message_rules::fold_accepted(&mut state, event)?;
             }
             PeerEventCase::PeerMessageIntakeRecorded(event) => {
-                message_rules::fold_intake(&mut self, event)?;
+                message_rules::fold_intake(&mut state, event)?;
             }
             PeerEventCase::PeerMessageDisposed(event) => {
-                message_rules::fold_disposed(&mut self, event)?;
+                message_rules::fold_disposed(&mut state, event)?;
             }
             PeerEventCase::PeerBatchPrepared(event) => {
-                message_rules::fold_prepared(&mut self, event)?;
+                message_rules::fold_prepared(&mut state, event)?;
             }
-            PeerEventCase::PeerBatchAcknowledged(event) => message_rules::fold_acknowledged(&mut self, event)?,
-            PeerEventCase::PeerMessageSettled(event) => message_rules::fold_settled(&mut self, event)?,
+            PeerEventCase::PeerBatchAcknowledged(event) => message_rules::fold_acknowledged(&mut state, event)?,
+            PeerEventCase::PeerMessageSettled(event) => message_rules::fold_settled(&mut state, event)?,
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

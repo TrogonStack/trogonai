@@ -187,13 +187,13 @@ fn replay(events: &[ConnectionGrantEvent]) -> Result<ConnectionGrantState, Conne
 #[test]
 fn folds_prepare_activate_renew_and_revoke() {
     let parent = project("session-project");
-    let state = replay(&[
-        prepared(&parent, 100),
-        activated(&parent),
-        renewed(&parent, 200),
-        revoked(&parent),
-    ])
-    .expect("valid history");
+    let mut state = replay(&[prepared(&parent, 100)]).expect("prepared");
+    let terms = std::ptr::from_ref(state.present().expect("prepared").terms.as_option().expect("terms"));
+    for event in [activated(&parent), renewed(&parent, 200), revoked(&parent)] {
+        state = state.evolve(&event).expect("valid history");
+        let grant = state.present().expect("present grant");
+        assert_eq!(std::ptr::from_ref(grant.terms.as_option().expect("terms")), terms);
+    }
     assert_eq!(
         trogon_decider_testing::terminal_outcome(&state),
         Some(ConnectionGrantOutcome::Revoked)

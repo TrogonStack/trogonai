@@ -227,7 +227,10 @@ impl TaskQueue<'_> {
             .await
         {
             Ok(_) => Ok(true),
-            Err(CommandError::Decision(DecisionError::Terminal(winner))) => {
+            Err(CommandError::Decision(DecisionError::Terminal {
+                state: TaskClaimState::Won(winner),
+                ..
+            })) => {
                 ensure!(winner.request == command.request, ClaimError::KeyConflict);
                 Ok(true)
             }
@@ -258,7 +261,11 @@ impl TaskQueue<'_> {
             .execute()
             .await
         {
-            if let CommandError::Decision(DecisionError::Terminal(winner)) = error {
+            if let CommandError::Decision(DecisionError::Terminal {
+                state: TaskClaimState::Won(winner),
+                ..
+            }) = error
+            {
                 if let Event::Opened(candidate) = &command.transition {
                     ensure!(winner.request == **candidate, ClaimError::KeyConflict);
                 }

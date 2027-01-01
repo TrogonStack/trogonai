@@ -126,30 +126,31 @@ impl Terminal for TeamState {
 impl Evolve<TeamEvent> for TeamState {
     type Error = TeamError;
 
-    fn evolve(mut self, event: &TeamEvent) -> Result<Self, TeamError> {
-        self.0.revision = match event.event.as_ref().ok_or(TeamError::MissingEvent)? {
+    fn evolve(self, event: &TeamEvent) -> Result<Self, TeamError> {
+        let mut state = self;
+        state.0.revision = match event.event.as_ref().ok_or(TeamError::MissingEvent)? {
             Event::TeamCreated(created) => {
-                self.require_missing()?;
+                state.require_missing()?;
                 TeamStreamId::parts(&created.scope)?;
                 if created.revision != Some(1) {
                     return Err(TeamError::InvalidRevision);
                 }
-                self.0.scope = created.scope.clone();
+                state.0.scope = created.scope.clone();
                 created.revision
             }
             Event::MemberAdded(added) => {
-                self.require_next(&added.scope, added.revision)?;
-                let index = self.add_index(&added.agent_id)?;
-                self.0.member_ids.insert(index, (*added.agent_id).clone());
+                state.require_next(&added.scope, added.revision)?;
+                let index = state.add_index(&added.agent_id)?;
+                state.0.member_ids.insert(index, (*added.agent_id).clone());
                 added.revision
             }
             Event::MemberRemoved(removed) => {
-                self.require_next(&removed.scope, removed.revision)?;
-                let index = self.remove_index(&removed.agent_id)?;
-                self.0.member_ids.remove(index);
+                state.require_next(&removed.scope, removed.revision)?;
+                let index = state.remove_index(&removed.agent_id)?;
+                state.0.member_ids.remove(index);
                 removed.revision
             }
         };
-        Ok(self)
+        Ok(state)
     }
 }

@@ -171,8 +171,7 @@ impl BoardSchemas {
         }
         self.registry(&subject)
             .await?
-            .find(name, version)
-            .cloned()
+            .into_schema(name, version)
             .map(DataSchema::from)
             .ok_or_else(|| BoardSchemaError::NotFound.into())
     }
@@ -252,9 +251,18 @@ impl BoardSchemas {
                     created: true,
                 });
             }
-            Err(CommandError::Decision(DecisionError::Terminal(registrations))) => registrations
-                .registration_error(&command.schema)
-                .ok_or(BoardSchemaError::TooMany)?,
+            Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
+                match state.into_registration(&command.schema) {
+                    Ok(Some(existing)) => {
+                        return Ok(SchemaRegistration {
+                            schema: existing.into(),
+                            created: false,
+                        });
+                    }
+                    Ok(None) => return Err(BoardSchemaError::TooMany.into()),
+                    Err(error) => error,
+                }
+            }
             Err(CommandError::Decision(DecisionError::Rejected(error))) => error,
             Err(
                 CommandError::Store(StoreError::Append(JournalError::Conflict))

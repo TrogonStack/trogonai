@@ -69,13 +69,6 @@ impl ProviderAppState {
             _ => None,
         }
     }
-
-    fn into_present(self) -> Option<ProviderApp> {
-        match self.0.state {
-            Some(state_v1::state::State::Present(app)) => Some(*app),
-            _ => None,
-        }
-    }
 }
 
 /// One event on a ProviderApp stream.
@@ -283,9 +276,14 @@ impl Evolve<ProviderAppEvent> for ProviderAppState {
 
     fn evolve(self, event: &ProviderAppEvent) -> Result<Self, Self::Error> {
         let event = event.0.event.as_ref().ok_or(ProviderAppEvolveError::MissingEvent)?;
+        let mut state = self;
+        let existing = match state.0.state.as_mut() {
+            Some(state_v1::state::State::Present(app)) => Some(app.as_mut()),
+            _ => None,
+        };
         match event {
             v1::provider_app_event::Event::Reserved(reserved) => {
-                if self.present().is_some() {
+                if existing.is_some() {
                     return Err(ProviderAppEvolveError::AlreadyReserved);
                 }
                 let app = ProviderApp {
@@ -302,27 +300,22 @@ impl Evolve<ProviderAppEvent> for ProviderAppState {
                     cleanup: Vec::new(),
                     resource_parent: reserved.resource_parent.clone(),
                 };
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
+                state.0.state = Some(state_v1::state::State::Present(Box::new(app)));
             }
             v1::provider_app_event::Event::Activated(activated) => {
-                let mut app = self.into_present().ok_or(ProviderAppEvolveError::MissingGenesis)?;
-                if lifecycle(&app) != v1::ProviderAppLifecycle::Pending as i32 {
+                let app = existing.ok_or(ProviderAppEvolveError::MissingGenesis)?;
+                if lifecycle(app) != v1::ProviderAppLifecycle::Pending as i32 {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
-                validate_activation(&app, activated.kind.as_option(), activated.discovery.is_set())
+                validate_activation(app, activated.kind.as_option(), activated.discovery.is_set())
                     .map_err(|error| ProviderAppEvolveError::Invalid(error.to_string()))?;
                 app.lifecycle = v1::ProviderAppLifecycle::Active.into();
                 app.kind = activated.kind.clone();
                 app.discovery = activated.discovery.clone();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
             }
             v1::provider_app_event::Event::RegistrationFailed(failed) => {
-                let mut app = self.into_present().ok_or(ProviderAppEvolveError::MissingGenesis)?;
-                if lifecycle(&app) != v1::ProviderAppLifecycle::Pending as i32 {
+                let app = existing.ok_or(ProviderAppEvolveError::MissingGenesis)?;
+                if lifecycle(app) != v1::ProviderAppLifecycle::Pending as i32 {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
                 app.lifecycle = v1::ProviderAppLifecycle::Revoked.into();
@@ -334,14 +327,11 @@ impl Evolve<ProviderAppEvent> for ProviderAppState {
                         obligation: failed.obligation,
                     });
                 }
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
             }
             v1::provider_app_event::Event::DiscoveryRecorded(recorded) => {
-                let mut app = self.into_present().ok_or(ProviderAppEvolveError::MissingGenesis)?;
+                let app = existing.ok_or(ProviderAppEvolveError::MissingGenesis)?;
                 if !matches!(
-                    lifecycle(&app),
+                    lifecycle(app),
                     x if x == v1::ProviderAppLifecycle::Active as i32
                         || x == v1::ProviderAppLifecycle::Disabled as i32
                         || x == v1::ProviderAppLifecycle::Degraded as i32
@@ -349,56 +339,41 @@ impl Evolve<ProviderAppEvent> for ProviderAppState {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
                 app.discovery = recorded.discovery.clone();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
             }
             v1::provider_app_event::Event::Disabled(_) => {
-                let mut app = self.into_present().ok_or(ProviderAppEvolveError::MissingGenesis)?;
-                if lifecycle(&app) != v1::ProviderAppLifecycle::Active as i32 {
+                let app = existing.ok_or(ProviderAppEvolveError::MissingGenesis)?;
+                if lifecycle(app) != v1::ProviderAppLifecycle::Active as i32 {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
                 app.lifecycle = v1::ProviderAppLifecycle::Disabled.into();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
             }
             v1::provider_app_event::Event::Enabled(_) => {
-                let mut app = self.into_present().ok_or(ProviderAppEvolveError::MissingGenesis)?;
-                if lifecycle(&app) != v1::ProviderAppLifecycle::Disabled as i32 {
+                let app = existing.ok_or(ProviderAppEvolveError::MissingGenesis)?;
+                if lifecycle(app) != v1::ProviderAppLifecycle::Disabled as i32 {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
                 app.lifecycle = v1::ProviderAppLifecycle::Active.into();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
             }
             v1::provider_app_event::Event::Degraded(degraded) => {
-                let mut app = self.into_present().ok_or(ProviderAppEvolveError::MissingGenesis)?;
-                if lifecycle(&app) != v1::ProviderAppLifecycle::Active as i32 {
+                let app = existing.ok_or(ProviderAppEvolveError::MissingGenesis)?;
+                if lifecycle(app) != v1::ProviderAppLifecycle::Active as i32 {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
                 app.lifecycle = v1::ProviderAppLifecycle::Degraded.into();
                 app.degradation_reason = Some(degraded.reason);
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
             }
             v1::provider_app_event::Event::Recovered(_) => {
-                let mut app = self.into_present().ok_or(ProviderAppEvolveError::MissingGenesis)?;
-                if lifecycle(&app) != v1::ProviderAppLifecycle::Degraded as i32 {
+                let app = existing.ok_or(ProviderAppEvolveError::MissingGenesis)?;
+                if lifecycle(app) != v1::ProviderAppLifecycle::Degraded as i32 {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
                 app.lifecycle = v1::ProviderAppLifecycle::Active.into();
                 app.degradation_reason = None;
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
             }
             v1::provider_app_event::Event::CredentialRotated(rotated) => {
-                let mut app = self.into_present().ok_or(ProviderAppEvolveError::MissingGenesis)?;
+                let app = existing.ok_or(ProviderAppEvolveError::MissingGenesis)?;
                 if !matches!(
-                    lifecycle(&app),
+                    lifecycle(app),
                     x if x == v1::ProviderAppLifecycle::Active as i32
                         || x == v1::ProviderAppLifecycle::Disabled as i32
                         || x == v1::ProviderAppLifecycle::Degraded as i32
@@ -413,28 +388,22 @@ impl Evolve<ProviderAppEvent> for ProviderAppState {
                         "credential role is not present on this registration".to_owned(),
                     ));
                 }
-                if lifecycle(&app) == v1::ProviderAppLifecycle::Degraded as i32 {
+                if lifecycle(app) == v1::ProviderAppLifecycle::Degraded as i32 {
                     app.lifecycle = v1::ProviderAppLifecycle::Active.into();
                     app.degradation_reason = None;
                 }
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
             }
             v1::provider_app_event::Event::Revoked(revoked) => {
-                let mut app = self.into_present().ok_or(ProviderAppEvolveError::MissingGenesis)?;
-                if lifecycle(&app) == v1::ProviderAppLifecycle::Revoked as i32 {
+                let app = existing.ok_or(ProviderAppEvolveError::MissingGenesis)?;
+                if lifecycle(app) == v1::ProviderAppLifecycle::Revoked as i32 {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
                 app.lifecycle = v1::ProviderAppLifecycle::Revoked.into();
                 app.revocation_reason = Some(revoked.reason);
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
             }
             v1::provider_app_event::Event::CleanupRecorded(recorded) => {
-                let mut app = self.into_present().ok_or(ProviderAppEvolveError::MissingGenesis)?;
-                if lifecycle(&app) != v1::ProviderAppLifecycle::Revoked as i32 {
+                let app = existing.ok_or(ProviderAppEvolveError::MissingGenesis)?;
+                if lifecycle(app) != v1::ProviderAppLifecycle::Revoked as i32 {
                     return Err(ProviderAppEvolveError::LifecycleConflict);
                 }
                 if app.cleanup.iter().any(|cleanup| cleanup.step == recorded.step) {
@@ -447,11 +416,9 @@ impl Evolve<ProviderAppEvent> for ProviderAppState {
                     outcome: recorded.outcome,
                     obligation: recorded.obligation,
                 });
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(app))),
-                }))
             }
         }
+        Ok(state)
     }
 }
 

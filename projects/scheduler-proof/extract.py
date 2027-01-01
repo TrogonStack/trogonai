@@ -33,12 +33,12 @@ ADMISSION_CONTRACTS = (
      "9466f77ec29f0e81f74dc2752fed63f0c45772f27501e2f01a57882fa88df437"),
     (ADMISSION, "impl<S> Deref for TerminalCheck", "borrow the state supplied for classification",
      "8a8fed55001d3322a6888b52491fa49ed22ac7fca6431e8c5cbd3a9e58b4ade6"),
-    (ADMISSION, "fn try_new", "restrict construction to the crate and return the owned outcome or a checked borrow",
+    (ADMISSION, "fn try_new", "restrict construction to the crate and return the terminal reason or a checked borrow",
      "1e307de02f51729bd1015d15f4d7e6d434596844d429205f9c90fee68cd052c9"),
     (ADMISSION, "impl<S> Deref for Active", "borrow the original checked state",
      "e531b5544bba37b93eec67b3c10b1a28ddbe463628b72425060f365baf1f2abc"),
-    (EVALUATE, "fn evaluate_decision", "check admission once before deciding and handling the decision",
-     "52b7d2b3610618c5420b1ade2d2ba5f7c6cfcca34b425100bd906b062bb92ac2"),
+    (EVALUATE, "fn evaluate_decision", "check admission once and return the original state and outcome on denial",
+     "a2e2b277e0f0ed27272af814df19527f9534b1fd659b349e20ac0e1524b14695"),
 )
 
 

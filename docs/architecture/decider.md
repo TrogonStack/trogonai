@@ -31,7 +31,7 @@ pub trait Evolve<Event>: Sized {
 }
 
 pub trait Terminal: Sized {
-    type Outcome: std::fmt::Debug + Send + Sync + 'static;
+    type Outcome: Copy + Eq + std::fmt::Debug + Send + Sync + 'static;
     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome>;
 }
 
@@ -49,8 +49,10 @@ stored event in order. The command's `decide` function receives a checked borrow
 of the resulting state and proposes events without mutating it.
 
 One execution attempt owns one state. `Active<State>` holds a shared reference.
-Each `Act` step borrows the current provisional state. Only `evolve(self, &event)`
-takes ownership and may reuse the state's allocations. Keep domain facts free
+Each `Act` step borrows the current provisional state. Implement every transition
+as `fn evolve(self, event: &Event) -> Result<Self, Self::Error>`. To update
+fields in place, bind `let mut state = self;` and return `Ok(state)`. The move
+preserves the state's buffers. Only the local binding is mutable. Keep domain facts free
 of interior mutability so that a shared borrow cannot change them. A worker
 can move a `Send` state between threads without sharing it across threads.
 A concurrent writer to the same stream still requires a storage guard.
@@ -83,13 +85,14 @@ A valid deadline that has passed can still be a reason to reject a command.
 
 A stream is terminal when no further command can change it. Implement
 `Terminal` on the command's state to define that rule once. The engine
-supplies a read-only `TerminalCheck`. The rule returns an owned value
-explaining how the stream ended. An open-ended stream declares
+supplies a read-only `TerminalCheck`. Return a small `Copy` enum with unit
+variants explaining how the stream ended. Keep the details in state.
+An open-ended stream declares
 `type Outcome = std::convert::Infallible` and returns `None`.
 
 Name the concrete type `<DomainSubject>Outcome`. Use the full subject a
 caller needs to identify the instance outside its module. In
-`Err(DecisionError::Terminal(VaultUseAttemptOutcome::Succeeded))`, the vault
+`Err(DecisionError::Terminal { state, outcome: VaultUseAttemptOutcome::Succeeded })`, the vault
 use attempt succeeded earlier. The current command was rejected. The
 `Terminal` variant already tells the caller that the instance has ended.
 
@@ -111,6 +114,12 @@ is open, it calls `Decider::decide` with `Active<State>`. Native execution
 runs the terminal rule again after evolving the entire decision. The caller
 receives the outcome only after the store acknowledges the append.
 
+On success, `success.state` owns the resulting data. On terminal rejection,
+`DecisionError::Terminal { state, outcome }` carries the state already loaded
+by the runtime. A retry can recover the original request binding directly
+from that state. Reporting the reason requires no payload clone or second
+stream read. Event application and serialization may still copy data.
+
 Domain tests can add `trogon-decider-testing` to dev-dependencies and use
 `TestCase` or `evaluate_decision` without a store. Tests can also use
 `trogon_decider_testing::terminal_outcome(&state)` to exercise the rule
@@ -127,7 +136,7 @@ running command admission.
 - When removal succeeds, `success.terminal_outcome` is
   `Some(ScheduleOutcome::Removed)`. A successful pause yields `None`.
 - When a later command encounters that state, domain logic never runs.
-  Native execution returns `CommandError::Decision(DecisionError::Terminal(ScheduleOutcome::Removed))`
+  Native execution returns `CommandError::Decision(DecisionError::Terminal { state, outcome: ScheduleOutcome::Removed })`
   without appending events or writing a snapshot.
 - When an active stream rejects a particular command, the error is
   `DecisionError::Rejected(domain_error)`. Other commands may still succeed.

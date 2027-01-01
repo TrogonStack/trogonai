@@ -223,7 +223,7 @@ impl Evolve<ExecutorRegistrationEvent> for ExecutorRegistrationState {
                 if current != *registration {
                     return Err(Self::Error::ScopeMismatch);
                 }
-                Ok(Self::Withdrawn(registration.clone()))
+                Ok(Self::Withdrawn(current))
             }
             (Self::Withdrawn(_), ExecutorRegistrationEvent::Withdrawn(_)) => Err(Self::Error::AlreadyWithdrawn),
         }

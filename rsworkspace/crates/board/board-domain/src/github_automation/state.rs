@@ -165,33 +165,34 @@ impl GitHubAutomationState {
 impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
     type Error = GitHubAutomationError;
 
-    fn evolve(mut self, event: &GitHubAutomationEvent) -> Result<Self, Self::Error> {
-        self.sequence = self
+    fn evolve(self, event: &GitHubAutomationEvent) -> Result<Self, Self::Error> {
+        let mut next = self;
+        next.sequence = next
             .sequence
             .checked_add(1)
             .ok_or(GitHubAutomationError::Invalid("automation sequence"))?;
         match event {
             GitHubAutomationEvent::RuleSaved(rule) => {
                 rule.validate()?;
-                self.rule = Some(rule.clone());
+                next.rule = Some(rule.clone());
             }
             GitHubAutomationEvent::LinkSaved(link) => {
-                self.links.insert(link.key(), link.clone());
+                next.links.insert(link.key(), link.clone());
             }
             GitHubAutomationEvent::LinkRevoked { key } => {
-                self.links.remove(key);
+                next.links.remove(key);
             }
             GitHubAutomationEvent::PullRequestObserved(facts) => {
-                if self
+                if next
                     .pull_requests
                     .get(&facts.key())
                     .is_none_or(|current| facts.order > current.order)
                 {
-                    self.pull_requests.insert(facts.key(), facts.clone());
+                    next.pull_requests.insert(facts.key(), facts.clone());
                 }
             }
             GitHubAutomationEvent::ReviewObserved { pull, review } => {
-                let reviews = self.reviews.entry(pull.clone()).or_default();
+                let reviews = next.reviews.entry(pull.clone()).or_default();
                 if reviews
                     .get(&review.reviewer)
                     .is_none_or(|current| review.submitted_at >= current.submitted_at)
@@ -200,13 +201,13 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
                 }
             }
             GitHubAutomationEvent::VerificationPendingRecorded(pending) => {
-                self.pending_verifications.insert(pending.key(), pending.clone());
+                next.pending_verifications.insert(pending.key(), pending.clone());
             }
             GitHubAutomationEvent::VerificationPendingCleared { pull } => {
-                self.pending_verifications.remove(pull);
+                next.pending_verifications.remove(pull);
             }
             GitHubAutomationEvent::TransitionPlanned(operation) => {
-                self.operations.insert(operation.id.clone(), operation.clone());
+                next.operations.insert(operation.id.clone(), operation.clone());
             }
             GitHubAutomationEvent::TransitionSettled {
                 operation_id,
@@ -217,7 +218,7 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
                 resulting_step_id,
                 settled_at_ms,
             } => {
-                let operation = self
+                let operation = next
                     .operations
                     .get_mut(operation_id)
                     .ok_or(GitHubAutomationError::OperationMissing)?;
@@ -229,7 +230,7 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
                 }
                 operation.resulting_step_id = resulting_step_id.clone();
                 operation.settled_at_ms = Some(*settled_at_ms);
-                if let Some(link) = self.links.get_mut(&operation.link_key) {
+                if let Some(link) = next.links.get_mut(&operation.link_key) {
                     if *state == OperationState::Applied
                         && operation.target.base_status == crate::issue::IssueStatus::Done
                     {
@@ -245,7 +246,7 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
                 reason,
                 blocked_at_ms: _,
             } => {
-                let operation = self
+                let operation = next
                     .operations
                     .get_mut(operation_id)
                     .ok_or(GitHubAutomationError::OperationMissing)?;
@@ -255,42 +256,42 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
                 }
             }
             GitHubAutomationEvent::AuditRecorded(audit) => {
-                if self.audit_keys.insert(audit.dedupe_key.clone()) {
-                    self.audits.push(audit.clone());
-                    if self.audits.len() > MAX_AUDIT_ENTRIES {
-                        let overflow = self.audits.len() - MAX_AUDIT_ENTRIES;
-                        self.audits.drain(0..overflow);
+                if next.audit_keys.insert(audit.dedupe_key.clone()) {
+                    next.audits.push(audit.clone());
+                    if next.audits.len() > MAX_AUDIT_ENTRIES {
+                        let overflow = next.audits.len() - MAX_AUDIT_ENTRIES;
+                        next.audits.drain(0..overflow);
                     }
                 }
             }
             GitHubAutomationEvent::NotificationRecorded(notification) => {
-                if !self
+                if !next
                     .notifications
                     .values()
                     .any(|existing| existing.dedupe_key == notification.dedupe_key)
                 {
-                    self.notifications.insert(notification.id.clone(), notification.clone());
-                    if self.notifications.len() > MAX_NOTIFICATIONS {
-                        let oldest = self
+                    next.notifications.insert(notification.id.clone(), notification.clone());
+                    if next.notifications.len() > MAX_NOTIFICATIONS {
+                        let oldest = next
                             .notifications
                             .values()
                             .min_by_key(|item| item.created_at_ms)
                             .map(|item| item.id.clone());
                         if let Some(oldest) = oldest {
-                            self.notifications.remove(&oldest);
+                            next.notifications.remove(&oldest);
                         }
                     }
                 }
             }
             GitHubAutomationEvent::NotificationSent { notification_id } => {
-                let notification = self
+                let notification = next
                     .notifications
                     .get_mut(notification_id)
                     .ok_or(GitHubAutomationError::NotificationMissing)?;
                 notification.sent = true;
             }
         }
-        Ok(self)
+        Ok(next)
     }
 }
 

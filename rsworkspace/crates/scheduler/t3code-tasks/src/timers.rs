@@ -391,7 +391,11 @@ impl Processor {
             Ok(_) => self.tasks.refresh(key).await.map(drop).map_err(transient),
             // The task moved on; the event that moved it converges again.
             Err(CommandError::Decision(
-                DecisionError::Rejected(TaskRefusalError::Unchanged) | DecisionError::Terminal(TaskOutcome::Removed),
+                DecisionError::Rejected(TaskRefusalError::Unchanged)
+                | DecisionError::Terminal {
+                    outcome: TaskOutcome::Removed,
+                    ..
+                },
             )) => Ok(()),
             Err(error) => Err(transient(error.to_string())),
         }

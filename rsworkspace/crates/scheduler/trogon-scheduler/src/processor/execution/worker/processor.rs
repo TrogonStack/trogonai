@@ -582,7 +582,11 @@ where
             .await
         {
             // A later removal in the stream purges the timer.
-            Ok(_) | Err(CommandError::Decision(DecisionError::Terminal(crate::ScheduleOutcome::Removed))) => Ok(()),
+            Ok(_)
+            | Err(CommandError::Decision(DecisionError::Terminal {
+                outcome: crate::ScheduleOutcome::Removed,
+                ..
+            })) => Ok(()),
             Err(CommandError::Decision(DecisionError::Rejected(rejection))) => match rejection {
                 ScheduleNextOccurrenceError::AlreadyArmed { .. }
                 | ScheduleNextOccurrenceError::AlreadyCompleted { .. }

@@ -9,8 +9,6 @@
 
 use sha2::{Digest, Sha256};
 use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
-/// The winning receipt is also the outcome borrowed from the plan snapshot.
-pub use trogonai_board_coordination_proto::tasks::v1::TaskPlanRecorded as TaskPlanOutcome;
 use trogonai_board_coordination_proto::tasks::{
     state_v1::TaskPlanStateSnapshot,
     v1::{__buffa::oneof::task_plan_event::Event, TaskPlanEvent, TaskPlanRecorded},
@@ -34,6 +32,11 @@ pub enum PlanError {
     Invalid,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskPlanOutcome {
+    Recorded,
+}
+
 /// The recorded receipt for one plan key, if any.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TaskPlanState(TaskPlanStateSnapshot);
@@ -41,6 +44,10 @@ pub struct TaskPlanState(TaskPlanStateSnapshot);
 impl TaskPlanState {
     pub fn recorded(&self) -> Option<&TaskPlanRecorded> {
         self.0.recorded.as_option()
+    }
+
+    pub fn into_recorded(self) -> Option<TaskPlanRecorded> {
+        self.0.recorded.into_option()
     }
 }
 
@@ -81,15 +88,16 @@ impl StateSnapshot for TaskPlanState {
 impl Evolve<TaskPlanEvent> for TaskPlanState {
     type Error = PlanError;
 
-    fn evolve(mut self, event: &TaskPlanEvent) -> Result<Self, PlanError> {
+    fn evolve(self, event: &TaskPlanEvent) -> Result<Self, PlanError> {
+        let mut state = self;
         match event.event.as_ref().ok_or(PlanError::Invalid)? {
             Event::Recorded(recorded) => {
-                if self.recorded().is_some() {
+                if state.recorded().is_some() {
                     return Err(PlanError::Invalid);
                 }
                 validate_receipt(recorded)?;
-                self.0.recorded = Some(recorded.as_ref().clone()).into();
-                Ok(self)
+                state.0.recorded = Some(recorded.as_ref().clone()).into();
+                Ok(state)
             }
         }
     }
@@ -99,7 +107,7 @@ impl Terminal for TaskPlanState {
     type Outcome = TaskPlanOutcome;
 
     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.recorded().cloned()
+        state.recorded().map(|_| TaskPlanOutcome::Recorded)
     }
 }
 
@@ -112,7 +120,7 @@ pub struct RecordTaskPlan {
 
 impl RecordTaskPlan {
     /// Resolve a retry against the winning receipt before returning its thread ids.
-    pub fn resolve(&self, recorded: TaskPlanOutcome) -> Result<Vec<String>, PlanError> {
+    pub fn resolve(&self, recorded: TaskPlanRecorded) -> Result<Vec<String>, PlanError> {
         if recorded.actor != self.receipt.actor
             || recorded.key != self.receipt.key
             || self.plan_id != plan_id(&recorded.actor, &recorded.key)

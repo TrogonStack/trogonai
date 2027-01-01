@@ -37,7 +37,8 @@ use crate::{
     ConflictRetryLimit, Decider, Event, EventDecode, EventEncode, EventId, EventIdentity, EventType, Events, Evolve,
     EvolveError, Headers, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, StreamEvent, WritePrecondition,
 };
-use trogon_decider::{DecisionError, SnapshotRestoreError, StateSnapshot, Terminal, TerminalOutcome};
+use std::convert::Infallible;
+use trogon_decider::{DecisionError, SnapshotRestoreError, StateSnapshot, Terminal};
 use trogon_decider_engine::{evaluate_decision, terminal_outcome};
 use trogon_semconv::{attribute, metric, span};
 use trogon_std::{NowV7, UuidV7Generator};
@@ -131,11 +132,11 @@ pub fn resolve_write_precondition(
     }
 }
 
-fn decision_outcome_for_error<D, EV, RS, RD, A, ET, EE, DE, O, R>(
-    error: &CommandError<D, EV, RS, RD, A, ET, EE, DE, O, R>,
+fn decision_outcome_for_error<D, EV, RS, RD, A, ET, EE, DE, S: Terminal, R>(
+    error: &CommandError<D, EV, RS, RD, A, ET, EE, DE, S, R>,
 ) -> attribute::DecisionOutcome {
     match error {
-        CommandError::Decision(DecisionError::Terminal(_) | DecisionError::Rejected(_)) => {
+        CommandError::Decision(DecisionError::Terminal { .. } | DecisionError::Rejected(_)) => {
             attribute::DecisionOutcome::Rejected
         }
         CommandError::Admission(AdmissionError::Overloaded(_)) => attribute::DecisionOutcome::Shed,
@@ -398,7 +399,7 @@ pub type CommandResult<
         CommandEventTypeError<C>,
         CommandEventPayloadEncodeError<C>,
         CommandEventDecodeError<C>,
-        TerminalOutcome<C>,
+        <C as Decider>::State,
         RestoreError,
     >,
 >;
@@ -417,7 +418,7 @@ type ExecutionResult<C, E, S> = CommandResult<
 /// identifies the operation and retains its concrete cause. In particular,
 /// [`ReplayError::Evolve`] concerns recorded history, while
 /// [`DecisionError::Evolve`] concerns a proposed event that was never appended.
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 pub enum CommandError<
     DecideError,
     EvolveError,
@@ -427,7 +428,7 @@ pub enum CommandError<
     EventTypeError,
     PayloadEncodeError,
     DecodeError,
-    Outcome = std::convert::Infallible,
+    State: Terminal,
     RestoreError = std::convert::Infallible,
 > {
     /// The runtime refused the command or its requested write precondition.
@@ -441,10 +442,49 @@ pub enum CommandError<
     Replay(#[from] ReplayError<EvolveError, DecodeError, RestoreError>),
     /// The decider rejected the command or could not apply its proposed events.
     #[error("{0}")]
-    Decision(#[from] DecisionError<DecideError, EvolveError, Outcome>),
+    Decision(#[from] DecisionError<DecideError, EvolveError, State>),
     /// A proposed event could not be prepared for storage.
     #[error("{0}")]
     Encode(#[from] EncodeError<EventTypeError, PayloadEncodeError>),
+}
+
+impl<D, E, RS, RD, A, ET, EE, DE, S, R> CommandError<D, E, RS, RD, A, ET, EE, DE, S, R>
+where
+    S: Terminal<Outcome = Infallible>,
+{
+    /// Removes the space reserved for a terminal state from an open-ended
+    /// stream's error. Every possible error keeps its stage and typed cause.
+    pub fn without_terminal_state(self) -> CommandError<D, E, RS, RD, A, ET, EE, DE, Infallible, R> {
+        match self {
+            Self::Admission(error) => CommandError::Admission(error),
+            Self::Store(error) => CommandError::Store(error),
+            Self::Replay(error) => CommandError::Replay(error),
+            Self::Encode(error) => CommandError::Encode(error),
+            Self::Decision(DecisionError::Rejected(error)) => CommandError::Decision(DecisionError::Rejected(error)),
+            Self::Decision(DecisionError::Evolve(error)) => CommandError::Decision(DecisionError::Evolve(error)),
+            Self::Decision(DecisionError::Terminal { outcome, .. }) => match outcome {},
+        }
+    }
+}
+
+// Delegate decision diagnostics without requiring the domain state to implement Debug.
+impl<D, E, RS, RD, A, ET, EE, DE, S, R> std::fmt::Debug for CommandError<D, E, RS, RD, A, ET, EE, DE, S, R>
+where
+    S: Terminal,
+    DecisionError<D, E, S>: std::fmt::Debug,
+    StoreError<RS, RD, A>: std::fmt::Debug,
+    ReplayError<E, DE, R>: std::fmt::Debug,
+    EncodeError<ET, EE>: std::fmt::Debug,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Admission(error) => f.debug_tuple("Admission").field(error).finish(),
+            Self::Store(error) => f.debug_tuple("Store").field(error).finish(),
+            Self::Replay(error) => f.debug_tuple("Replay").field(error).finish(),
+            Self::Decision(error) => f.debug_tuple("Decision").field(error).finish(),
+            Self::Encode(error) => f.debug_tuple("Encode").field(error).finish(),
+        }
+    }
 }
 
 /// A caller-supplied stream condition that the command cannot satisfy.
@@ -694,7 +734,7 @@ impl<
     EventTypeError,
     PayloadEncodeError,
     DecodeError,
-    Outcome,
+    State: Terminal,
     RestoreError,
 > From<LoadReplayError<ReadSnapshotError, ReadStreamError, RestoreError>>
     for CommandError<
@@ -706,7 +746,7 @@ impl<
         EventTypeError,
         PayloadEncodeError,
         DecodeError,
-        Outcome,
+        State,
         RestoreError,
     >
 {

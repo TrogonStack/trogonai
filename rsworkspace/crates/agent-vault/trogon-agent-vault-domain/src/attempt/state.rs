@@ -245,8 +245,9 @@ pub fn evolve(
 impl Evolve<v1alpha1::VaultUseAttemptEvent> for AttemptState {
     type Error = EvolveError;
 
-    fn evolve(mut self, event: &v1alpha1::VaultUseAttemptEvent) -> Result<Self, Self::Error> {
-        let state = &mut self.0;
+    fn evolve(self, event: &v1alpha1::VaultUseAttemptEvent) -> Result<Self, Self::Error> {
+        let mut next = self;
+        let state = &mut next.0;
         let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
         let (attempt_id, item_id, kind, status) = match case {
             Case::VaultUseAttemptStarted(started) => {
@@ -274,8 +275,8 @@ impl Evolve<v1alpha1::VaultUseAttemptEvent> for AttemptState {
                 state.origin = started.origin.clone().filter(|origin| !origin.is_empty());
                 state.submit = started.submit.filter(|submit| *submit);
                 state.status = Some(EnumValue::from(AttemptStatus::Started.to_proto_enum()));
-                self.validate()?;
-                return Ok(self);
+                next.validate()?;
+                return Ok(next);
             }
             Case::VaultUseAttemptDispatched(e) => {
                 let attempt_id = e
@@ -310,7 +311,7 @@ impl Evolve<v1alpha1::VaultUseAttemptEvent> for AttemptState {
                 }
                 state.claim_number = Some(e.claim_number);
                 state.dispatch_id = Some(e.dispatch_id.clone());
-                return Ok(self);
+                return Ok(next);
             }
             Case::LoginSignedIn(e) => (&e.attempt_id, &e.item_id, K::LoginSignIn, AttemptStatus::Succeeded),
             Case::LoginSignInFailed(e) => (&e.attempt_id, &e.item_id, K::LoginSignIn, AttemptStatus::Failed),
@@ -346,7 +347,7 @@ impl Evolve<v1alpha1::VaultUseAttemptEvent> for AttemptState {
             return Err(EvolveError::WrongUseKind);
         }
         state.status = Some(EnumValue::from(status.to_proto_enum()));
-        Ok(self)
+        Ok(next)
     }
 }
 

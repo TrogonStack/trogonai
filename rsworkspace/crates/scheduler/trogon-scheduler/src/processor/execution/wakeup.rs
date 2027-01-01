@@ -10,7 +10,7 @@ use trogon_decider_runtime::{
 use trogon_std::time::{EpochClock, SystemClock};
 
 use crate::commands::domain::ScheduleId;
-use crate::commands::{OccurrenceStateError, RecordScheduleOccurrence, RecordScheduleOccurrenceError};
+use crate::commands::{OccurrenceState, OccurrenceStateError, RecordScheduleOccurrence, RecordScheduleOccurrenceError};
 use crate::constants::{RRULE_WAKEUP_COMMAND_NAMESPACE, RRULE_WAKEUP_CONSUMER, RRULE_WAKEUP_FILTER};
 use crate::processor::execution::reconciliation::{RRuleWakeupPayload, RRuleWakeupPayloadDecodeError, ScheduleSubject};
 use trogonai_scheduler_proto::ScheduleEventPayloadError;
@@ -130,7 +130,9 @@ where
             Ok(result) => Ok(RRuleWakeupOutcome::Recorded {
                 stream_position: result.stream_position,
             }),
-            Err(CommandError::Decision(DecisionError::Terminal(outcome))) => Ok(wakeup_outcome_from_terminal(outcome)),
+            Err(CommandError::Decision(DecisionError::Terminal { outcome, .. })) => {
+                Ok(wakeup_outcome_from_terminal(outcome))
+            }
             Err(CommandError::Decision(DecisionError::Rejected(source))) => wakeup_outcome_from_rejection(source),
             Err(error) => Err(command_error(error)),
         }
@@ -213,7 +215,7 @@ type WakeupCommandError<ReadStreamError, AppendStreamError> = CommandError<
     ScheduleEventPayloadError,
     ScheduleEventPayloadError,
     ScheduleEventPayloadError,
-    crate::ScheduleOutcome,
+    OccurrenceState,
 >;
 
 fn command_error<ReadStreamError, AppendStreamError>(

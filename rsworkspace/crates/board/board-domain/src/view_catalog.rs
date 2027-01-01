@@ -116,8 +116,9 @@ impl ViewCatalogState {
 impl Evolve<v1::ViewCatalogEvent> for ViewCatalogState {
     type Error = ViewCatalogError;
 
-    fn evolve(mut self, event: &v1::ViewCatalogEvent) -> Result<Self, Self::Error> {
-        let catalog = &mut self.catalog;
+    fn evolve(self, event: &v1::ViewCatalogEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
+        let catalog = &mut state.catalog;
         match event.event.as_ref().ok_or(ViewCatalogError::Invalid("view event"))? {
             ViewCatalogEventCase::Saved(saved) => {
                 let view = view_from_proto(saved.saved_view.as_option().ok_or(ViewCatalogError::Invalid("view"))?)?;
@@ -132,7 +133,7 @@ impl Evolve<v1::ViewCatalogEvent> for ViewCatalogState {
                 catalog.pins = pins_from_proto(&replaced.pins);
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

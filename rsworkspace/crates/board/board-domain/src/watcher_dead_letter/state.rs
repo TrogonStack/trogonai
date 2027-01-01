@@ -20,14 +20,15 @@ impl DeadLetters {
 impl Evolve<v1::DeadLetterEvent> for DeadLetters {
     type Error = DeadLetterEvolveError;
 
-    fn evolve(mut self, event: &v1::DeadLetterEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::DeadLetterEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
             Some(DeadLetterEventCase::DeliveryDeadLettered(event)) => {
-                self.deliveries.insert(dead_letter_from_proto(event).delivery_id);
+                state.deliveries.insert(dead_letter_from_proto(event).delivery_id);
             }
             None => return Err(DeadLetterEvolveError::Invalid("dead letter event")),
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

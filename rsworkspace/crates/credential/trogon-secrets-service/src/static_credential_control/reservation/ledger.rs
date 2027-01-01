@@ -142,7 +142,7 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
                     || matches!(
                         error,
                         CommandError::Decision(
-                            DecisionError::Terminal(_) | DecisionError::Rejected(LifecycleError::Busy)
+                            DecisionError::Terminal { .. } | DecisionError::Rejected(LifecycleError::Busy)
                         )
                     )
                 {

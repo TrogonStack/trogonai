@@ -347,8 +347,8 @@ where
             return Ok(CallbackReply::Neutral);
         }
 
-        let attempt_id = verified.attempt_id.value.clone();
-        let (attempt_state, revision) = match self.store.load_attempt(&self.parent, &attempt_id).await {
+        let attempt_id = verified.attempt_id.value.as_str();
+        let (attempt_state, revision) = match self.store.load_attempt(&self.parent, attempt_id).await {
             Ok(loaded) => loaded,
             Err(error) if error.is_callback_rejection() => return Ok(CallbackReply::Neutral),
             Err(error) => return Err(CallbackError::Unavailable(error.to_string())),
@@ -368,7 +368,7 @@ where
         let Some(target) = attempt.target.as_option() else {
             return Ok(CallbackReply::Neutral);
         };
-        let Some(connection_id) = target.connection_id.as_option().cloned() else {
+        let Some(connection_id) = target.connection_id.as_option() else {
             return Ok(CallbackReply::Neutral);
         };
         let Some(recorded_callback) = attempt.callback.as_option() else {
@@ -396,21 +396,17 @@ where
 
         let claim = attempts_v1::ClaimOAuthCallback {
             attempt_id: verified.attempt_id.clone().into(),
-            state_nonce_id: verified.state_nonce_id.clone().into(),
-            state_signing_version: verified.state_signing_version.clone().into(),
+            state_nonce_id: verified.state_nonce_id.into(),
+            state_signing_version: verified.state_signing_version.into(),
             browser_binding_digest: browser_digest.into(),
-            response_issuer: request
-                .response_issuer
-                .as_ref()
-                .map(|issuer| types::Issuer { value: issuer.clone() })
-                .into(),
+            response_issuer: request.response_issuer.map(|value| types::Issuer { value }).into(),
             initiator_binding: initiator_binding.into(),
             resource_parent: self.parent.clone().into(),
         };
         let claim_transition = AttemptTransition::ClaimCallback(claim);
         if let Err(error) = trogon_decider_runtime::validate_command(attempt_state.clone(), &claim_transition) {
             return match error {
-                DecisionError::Terminal(_) | DecisionError::Rejected(_) => Ok(CallbackReply::Neutral),
+                DecisionError::Terminal { .. } | DecisionError::Rejected(_) => Ok(CallbackReply::Neutral),
                 DecisionError::Evolve(error) => Err(CallbackError::Internal(error.to_string())),
             };
         }
@@ -441,14 +437,14 @@ where
             Ok(revision) => revision,
             Err(error) => match self
                 .store
-                .recover_attempt_command(&self.parent, &attempt_id, claim_id)
+                .recover_attempt_command(&self.parent, attempt_id, claim_id)
                 .await
             {
                 Ok(Some(revision)) => revision,
                 Ok(None) => {
                     if error.is_callback_rejection()
                         || self
-                            .phase_is_not(&attempt_id, attempts_v1::AuthorizationAttemptPhase::AwaitingConsent)
+                            .phase_is_not(attempt_id, attempts_v1::AuthorizationAttemptPhase::AwaitingConsent)
                             .await
                     {
                         return Ok(CallbackReply::Neutral);
@@ -464,7 +460,7 @@ where
             return self
                 .fail_claimed(
                     &verified.attempt_id,
-                    &connection_id,
+                    connection_id,
                     attempts_v1::AuthorizationFailureReason::ProviderAuthorizationError,
                     Some(provider_error),
                     claimed_revision,
@@ -476,7 +472,7 @@ where
             return self
                 .fail_claimed(
                     &verified.attempt_id,
-                    &connection_id,
+                    connection_id,
                     attempts_v1::AuthorizationFailureReason::ExchangeInputLost,
                     None,
                     claimed_revision,
@@ -499,14 +495,14 @@ where
             Ok(revision) => revision,
             Err(error) => match self
                 .store
-                .recover_attempt_command(&self.parent, &attempt_id, start_id)
+                .recover_attempt_command(&self.parent, attempt_id, start_id)
                 .await
             {
                 Ok(Some(revision)) => revision,
                 Ok(None) => {
                     if error.is_callback_rejection()
                         || self
-                            .phase_is_not(&attempt_id, attempts_v1::AuthorizationAttemptPhase::CallbackClaimed)
+                            .phase_is_not(attempt_id, attempts_v1::AuthorizationAttemptPhase::CallbackClaimed)
                             .await
                     {
                         return Ok(CallbackReply::Neutral);
@@ -523,7 +519,7 @@ where
                 return self
                     .fail_exchanging(
                         &verified.attempt_id,
-                        &connection_id,
+                        connection_id,
                         attempts_v1::AuthorizationFailureReason::ExchangeInputLost,
                         None,
                         started_revision,
@@ -533,7 +529,7 @@ where
             }
         };
 
-        let request_proto = attempt.request.as_option().cloned();
+        let request_proto = attempt.request.as_option();
         let exchange_request = exchange_v1::ExchangeAuthorizationCodeRequest {
             attempt_ref: types::AuthorizationAttemptRef {
                 attempt_id: verified.attempt_id.clone().into(),
@@ -544,18 +540,15 @@ where
             provider_app: target.provider_app.clone(),
             connector_release: target.connector_release.clone(),
             authorization_server_metadata_digest: request_proto
-                .as_ref()
                 .and_then(|request| request.discovery.as_option())
                 .and_then(|discovery| discovery.authorization_server_metadata_digest.as_option())
                 .cloned()
                 .into(),
             redirect_uri: request_proto
-                .as_ref()
                 .and_then(|request| request.redirect_uri.as_option())
                 .map(|uri| uri.value.clone())
                 .unwrap_or_default(),
             resource: request_proto
-                .as_ref()
                 .and_then(|request| request.resource.as_option())
                 .cloned()
                 .into(),
@@ -567,7 +560,7 @@ where
             Ok(response) => {
                 self.settle_exchange(
                     &verified.attempt_id,
-                    &connection_id,
+                    connection_id,
                     response,
                     started_revision,
                     &request.delivery_id,
@@ -577,7 +570,7 @@ where
             Err(_) => {
                 self.mark_outcome_unknown(
                     &verified.attempt_id,
-                    &connection_id,
+                    connection_id,
                     started_revision,
                     &request.delivery_id,
                 )

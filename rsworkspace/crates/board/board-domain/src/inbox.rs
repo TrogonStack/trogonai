@@ -304,11 +304,12 @@ fn event(event: InboxEventCase) -> v1::InboxEvent {
 impl Evolve<v1::InboxEvent> for InboxState {
     type Error = InboxError;
 
-    fn evolve(mut self, event: &v1::InboxEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::InboxEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref().ok_or(InboxError::Invalid("inbox event"))? {
             InboxEventCase::AttentionObserved(observed) => {
                 validate_observation(&observed.issue_id, &observed.source_key)?;
-                let item = self
+                let item = state
                     .items
                     .entry(observed.issue_id.clone())
                     .or_insert_with(|| InboxItem {
@@ -358,16 +359,16 @@ impl Evolve<v1::InboxEvent> for InboxState {
             }
             InboxEventCase::ScanAdvanced(scan) => {
                 validate_scan_cursor(&scan.cursor)?;
-                self.cursor = Some(scan.cursor.clone());
+                state.cursor = Some(scan.cursor.clone());
             }
             InboxEventCase::Read(read) => {
-                if let Some(item) = self.items.get_mut(&read.issue_id) {
+                if let Some(item) = state.items.get_mut(&read.issue_id) {
                     item.reasons.retain(|_, reason| reason.revision > read.through_revision);
                     item.unread = !item.reasons.is_empty();
                 }
             }
             InboxEventCase::Dismissed(dismissed) => {
-                if let Some(item) = self.items.get_mut(&dismissed.issue_id) {
+                if let Some(item) = state.items.get_mut(&dismissed.issue_id) {
                     if dismissed.through_revision >= item.revision {
                         item.reasons.clear();
                         item.unread = false;
@@ -382,13 +383,13 @@ impl Evolve<v1::InboxEvent> for InboxState {
                 }
             }
             InboxEventCase::Snoozed(snoozed) => {
-                if let Some(item) = self.items.get_mut(&snoozed.issue_id) {
+                if let Some(item) = state.items.get_mut(&snoozed.issue_id) {
                     item.snooze_until_ms = (snoozed.until_ms > 0).then_some(snoozed.until_ms);
                 }
             }
             InboxEventCase::ReminderScheduled(scheduled) => {
                 validate_reminder(&scheduled.reminder_id, scheduled.remind_at_ms)?;
-                let item = self
+                let item = state
                     .items
                     .entry(scheduled.issue_id.clone())
                     .or_insert_with(|| InboxItem {
@@ -404,7 +405,7 @@ impl Evolve<v1::InboxEvent> for InboxState {
             InboxEventCase::ReminderSurfaced(surfaced) => {
                 let reason =
                     reason_from_proto(surfaced.reason.as_option().ok_or(InboxError::Invalid("inbox reason"))?)?;
-                let item = self.items.get_mut(&surfaced.issue_id).ok_or(InboxError::Missing)?;
+                let item = state.items.get_mut(&surfaced.issue_id).ok_or(InboxError::Missing)?;
                 let reminder = item
                     .reminder
                     .as_mut()
@@ -418,7 +419,7 @@ impl Evolve<v1::InboxEvent> for InboxState {
                 item.reasons.insert(reason.key.clone(), reason);
             }
             InboxEventCase::ReminderSuppressed(suppressed) => {
-                if let Some(item) = self.items.get_mut(&suppressed.issue_id)
+                if let Some(item) = state.items.get_mut(&suppressed.issue_id)
                     && item
                         .reminder
                         .as_ref()
@@ -428,13 +429,13 @@ impl Evolve<v1::InboxEvent> for InboxState {
                 }
             }
             InboxEventCase::ReviewRetracted(retracted) => {
-                if let Some(item) = self.items.get_mut(&retracted.issue_id) {
+                if let Some(item) = state.items.get_mut(&retracted.issue_id) {
                     if item
                         .review_revisions
                         .get(&retracted.source_id)
                         .is_some_and(|rev| *rev > retracted.revision)
                     {
-                        return Ok(self);
+                        return Ok(state);
                     }
                     // Keep the retracted revision as a floor. A delayed
                     // observation from an older snapshot must not resurrect a
@@ -448,7 +449,7 @@ impl Evolve<v1::InboxEvent> for InboxState {
                 }
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

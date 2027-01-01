@@ -270,6 +270,7 @@ fn complete(generation: u64) -> AttemptTransition {
 #[test]
 fn decider_walks_the_consent_lifecycle() {
     let (state, events) = begin();
+    let original = std::ptr::from_ref(state.present().expect("begun"));
     assert_eq!(events.len(), 1);
     assert_eq!(
         state.phase(),
@@ -299,7 +300,9 @@ fn decider_walks_the_consent_lifecycle() {
         trogon_decider_testing::terminal_outcome(&state),
         Some(authorization_attempts::AuthorizationAttemptOutcome::Completed)
     );
-    assert_eq!(state.present().expect("present").authorization_generation, Some(1));
+    let attempt = state.present().expect("present");
+    assert_eq!(std::ptr::from_ref(attempt), original);
+    assert_eq!(attempt.authorization_generation, Some(1));
 }
 
 #[test]
@@ -386,10 +389,13 @@ fn expiry_distinguishes_an_ended_attempt_from_an_exchange_in_flight() {
     });
     let (expired, _) =
         trogon_decider_testing::evaluate_decision(state.clone(), &expire).expect("expire before exchange");
-    assert_eq!(
-        trogon_decider_testing::evaluate_decision(expired, &expire).unwrap_err(),
-        trogon_decider::DecisionError::Terminal(authorization_attempts::AuthorizationAttemptOutcome::Expired)
-    );
+    assert!(matches!(
+        trogon_decider_testing::evaluate_decision(expired, &expire),
+        Err(trogon_decider::DecisionError::Terminal {
+            outcome: authorization_attempts::AuthorizationAttemptOutcome::Expired,
+            ..
+        })
+    ));
 
     let (claimed, _) = trogon_decider_testing::evaluate_decision(state, &claim()).expect("claim");
     let (sent, _) = trogon_decider_testing::evaluate_decision(claimed, &start_exchange()).expect("exchange");

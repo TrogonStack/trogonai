@@ -199,7 +199,8 @@ impl TryFrom<Option<ScheduleView>> for ScheduleState {
 
 impl Evolve<ScheduleEvent> for ScheduleState {
     type Error = ScheduleError;
-    fn evolve(mut self, event: &ScheduleEvent) -> Result<Self, ScheduleError> {
+    fn evolve(self, event: &ScheduleEvent) -> Result<Self, ScheduleError> {
+        let mut state = self;
         if let ScheduleEvent::Created {
             id,
             channel,
@@ -208,7 +209,7 @@ impl Evolve<ScheduleEvent> for ScheduleState {
             vercel,
         } = event
         {
-            if self.0.is_some() {
+            if state.0.is_some() {
                 return Err(ScheduleError::Exists);
             }
             spec.validate()?;
@@ -226,7 +227,7 @@ impl Evolve<ScheduleEvent> for ScheduleState {
                 spec: (**spec).clone(),
             })));
         }
-        let view = self.0.as_mut().ok_or(ScheduleError::Missing)?;
+        let view = state.0.as_mut().ok_or(ScheduleError::Missing)?;
         view.status = match (&view.status, event) {
             (ScheduleStatus::Pending { due_at_ms }, ScheduleEvent::Started { due_at_ms: requested })
                 if due_at_ms == requested =>
@@ -266,7 +267,7 @@ impl Evolve<ScheduleEvent> for ScheduleState {
             }
             _ => return Err(ScheduleError::Inactive),
         };
-        Ok(self)
+        Ok(state)
     }
 }
 

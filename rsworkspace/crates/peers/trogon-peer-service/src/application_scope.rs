@@ -128,6 +128,7 @@ where
                 .execute()
                 .await
                 .map(|result| result.state)
+                .map_err(CommandError::without_terminal_state)
                 .map_err(PeerApplicationError::Message);
             if retries_left > 0
                 && matches!(
@@ -180,6 +181,7 @@ where
             .execute()
             .await
             .map(|result| result.state)
+            .map_err(CommandError::without_terminal_state)
             .map_err(PeerApplicationError::Message)
     }
 }

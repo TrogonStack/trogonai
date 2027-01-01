@@ -41,28 +41,29 @@ impl Lifecycle {
 
 impl Evolve<LifecycleEvent> for Lifecycle {
     type Error = LifecycleError;
-    fn evolve(mut self, event: &LifecycleEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &LifecycleEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event {
             LifecycleEvent::Changed(next) => {
-                if self.cancelled.contains(&next.transfer_id) {
+                if state.cancelled.contains(&next.transfer_id) {
                     return Err(LifecycleError::Conflict);
                 }
                 let next = TransferContentState::from_proto(next.clone()).map_err(|_| LifecycleError::Invalid)?;
                 if next.phase == ContentPhase::Discarded {
-                    self.cancelled.insert(next.transfer_id.clone());
+                    state.cancelled.insert(next.transfer_id.clone());
                 }
-                self.last = Some(next);
+                state.last = Some(next);
             }
             LifecycleEvent::Cancelled(cancelled) => {
-                let next = self.after_cancel(&cancelled.transfer_id)?;
+                let next = state.after_cancel(&cancelled.transfer_id)?;
                 if next.as_ref().map(TransferContentState::to_proto).as_ref() != cancelled.effective.as_option() {
                     return Err(LifecycleError::Invalid);
                 }
-                self.last = next;
-                self.cancelled.insert(cancelled.transfer_id.clone());
+                state.last = next;
+                state.cancelled.insert(cancelled.transfer_id.clone());
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

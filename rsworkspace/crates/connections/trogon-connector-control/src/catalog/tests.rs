@@ -141,6 +141,7 @@ fn rejects_a_digest_over_different_bytes() {
 fn deprecates_then_blocks_a_release() {
     let publish = publish();
     let (state, _) = evaluate_decision(ReleaseState::default(), &publish).expect("publish release");
+    let definition = state.present().expect("published").definition_bytes.as_ptr();
     let deprecate = DeprecateRelease(v1::DeprecateConnectorRelease {
         release_id: publish.0.release_id.clone(),
         notice: v1::DeprecationNotice {
@@ -152,6 +153,10 @@ fn deprecates_then_blocks_a_release() {
         resource_parent: publish.0.resource_parent.clone(),
     });
     let (state, _) = evaluate_decision(state, &deprecate).expect("deprecate release");
+    assert_eq!(
+        state.present().expect("deprecated").definition_bytes.as_ptr(),
+        definition
+    );
     let block = BlockRelease(v1::BlockConnectorRelease {
         release_id: publish.0.release_id,
         reason: v1::ConnectorReleaseBlockReason::Defect.into(),
@@ -159,6 +164,7 @@ fn deprecates_then_blocks_a_release() {
     });
     let (state, _) = evaluate_decision(state, &block).expect("block release");
     let release = state.present().expect("present release");
+    assert_eq!(release.definition_bytes.as_ptr(), definition);
     assert_eq!(release.standing.to_i32(), v1::ConnectorReleaseStanding::Blocked as i32);
     assert!(release.deprecation.is_set());
     assert_eq!(
@@ -167,7 +173,10 @@ fn deprecates_then_blocks_a_release() {
     );
     assert!(matches!(
         evaluate_decision(state, &block),
-        Err(DecisionError::Terminal(ConnectorReleaseOutcome::Blocked))
+        Err(DecisionError::Terminal {
+            outcome: ConnectorReleaseOutcome::Blocked,
+            ..
+        })
     ));
 }
 

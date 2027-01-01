@@ -121,21 +121,22 @@ impl Terminal for KeyCustodyState {
 impl Evolve<KeyBackendEvent> for KeyCustodyState {
     type Error = EvolveError;
 
-    fn evolve(mut self, event: &KeyBackendEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &KeyBackendEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.0.event.as_ref().ok_or(EvolveError::MissingEvent)? {
-            pb::key_backend_event::Event::Registered(inner) => self.apply_registered(inner)?,
-            pb::key_backend_event::Event::Validated(inner) => self.apply_validated(inner)?,
+            pb::key_backend_event::Event::Registered(inner) => state.apply_registered(inner)?,
+            pb::key_backend_event::Event::Validated(inner) => state.apply_validated(inner)?,
             pb::key_backend_event::Event::ValidationFailed(inner) => {
-                self.apply_validation_failed(inner)?;
+                state.apply_validation_failed(inner)?;
             }
-            pb::key_backend_event::Event::Paused(inner) => self.apply_paused(inner)?,
-            pb::key_backend_event::Event::Resumed(inner) => self.apply_resumed(inner)?,
-            pb::key_backend_event::Event::Retired(inner) => self.apply_retired(inner)?,
+            pb::key_backend_event::Event::Paused(inner) => state.apply_paused(inner)?,
+            pb::key_backend_event::Event::Resumed(inner) => state.apply_resumed(inner)?,
+            pb::key_backend_event::Event::Retired(inner) => state.apply_retired(inner)?,
             pb::key_backend_event::Event::ExternalKeyBound(inner) => {
-                self.apply_external_key_bound(inner)?;
+                state.apply_external_key_bound(inner)?;
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

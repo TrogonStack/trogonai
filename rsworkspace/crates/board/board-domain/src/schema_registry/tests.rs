@@ -92,23 +92,26 @@ fn board_schema_versions_are_immutable_and_capped() {
         assert!(terminal_outcome(&registry).is_none());
         registry = registry.evolve(event).unwrap();
     }
-    let at_capacity = terminal_outcome(&registry).unwrap();
+    assert_eq!(
+        terminal_outcome(&registry),
+        Some(BoardSchemaRegistryOutcome::AtCapacity)
+    );
     let existing = board_schema("fixture", 1, json!(true));
     let conflicting = board_schema("fixture", 1, json!(false));
     let new = board_schema("another", 1, json!(true));
     assert_eq!(
-        at_capacity.registration_error(&existing),
-        Some(BoardSchemaDecideError::AlreadyRegistered(Box::new(existing.clone())))
+        registry.clone().into_registration(&existing),
+        Ok(Some(existing.clone()))
     );
     assert_eq!(
-        at_capacity.registration_error(&conflicting),
-        Some(BoardSchemaDecideError::ImmutableDefinition)
+        registry.clone().into_registration(&conflicting),
+        Err(BoardSchemaDecideError::ImmutableDefinition)
     );
-    assert_eq!(at_capacity.registration_error(&new), None);
+    assert_eq!(registry.into_registration(&new), Ok(None));
     for schema in [existing, conflicting, new] {
         TestCase::<RegisterBoardSchema>::new()
             .given(full.clone())
             .when(register(schema))
-            .then_terminal(at_capacity.clone());
+            .then_terminal(BoardSchemaRegistryOutcome::AtCapacity);
     }
 }

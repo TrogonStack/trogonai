@@ -1,8 +1,8 @@
 # Scheduler replay and resume verification
 
 After removal and any finite suffix of later events on the same ordered stream,
-a new resume must return `DecisionError::Terminal(ScheduleOutcome::Removed)` before
-the domain decision runs. A paused, incomplete schedule must still
+a new resume must return `DecisionError::Terminal { state, outcome: ScheduleOutcome::Removed }`
+with the replayed state before the domain decision runs. A paused, incomplete schedule must still
 emit one `trogonai.scheduler.schedules.v1.ScheduleResumed` event. For a
 40-byte rendered schedule ID (`sch_<uuid>`), its protobuf payload must be
 `0a 28` followed by the exact ID bytes.
@@ -36,7 +36,8 @@ no verification hooks.
 [llbc.py](llbc.py) interprets the relevant branches in Charon's structured
 intermediate representation. [project.py](project.py) checks the stream ID
 and passes a `TerminalCheck<ScheduleState>` to `ScheduleState::terminal_outcome`.
-A removed schedule returns the owned `ScheduleOutcome::Removed` value.
+For a removed schedule, admission moves the replayed state into the error
+alongside the `ScheduleOutcome::Removed` tag.
 Otherwise the projection passes the active state to
 `ResumeSchedule::decide`, follows the generated event conversion, and reads
 the type name and string field from the Buffa encoder. It specializes the
@@ -51,7 +52,7 @@ completion only. Other state fields can change.
 
 | Given | When | Then | Lean theorem |
 | --- | --- | --- | --- |
-| Any known state | Replay removal and any finite suffix | Stay deleted and return `Terminal(Removed)` | `removalPreventsResume` |
+| Any known state | Replay removal and any finite suffix | Stay deleted and return the final lifecycle and completion flag with `Removed` | `removalPreventsResume` |
 | Missing | Create enabled, pause, then request resume | Produce the exact type and payload | `pausedReplayWireBytes` |
 | Disabled, completion absent or false | Request resume | Encode the ID as field 1 | `resumedWireBytes` |
 | Disabled | Replay resume | Become enabled | `resumedIsEnabled` |
@@ -84,7 +85,8 @@ messages, unknown enum values and the contents of unrelated fields.
 The [Rust tests](../../rsworkspace/crates/scheduler/trogon-scheduler/src/mocks/tests.rs)
 capture the actual `CommandExecution` append request. Creation returns
 `terminal_outcome: None`. Removal returns `Some(ScheduleOutcome::Removed)`,
-and the next resume never reaches append. For a successful resume they check the
+and the next resume returns the same full state and outcome without reaching
+append. For a successful resume they check the
 stream, position, type and bytes. They pass the captured batches through
 the JetStream marshaller with a mock publisher and inspect the subject,
 payload, event type, message ID and expected sequence. The test supplies

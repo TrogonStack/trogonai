@@ -116,7 +116,10 @@ impl Schedules {
             Ok(_)
             | Err(CommandError::Decision(
                 DecisionError::Rejected(RemoveScheduleError::ScheduleNotFound { .. })
-                | DecisionError::Terminal(trogon_scheduler::ScheduleOutcome::Removed),
+                | DecisionError::Terminal {
+                    outcome: trogon_scheduler::ScheduleOutcome::Removed,
+                    ..
+                },
             )) => Ok(()),
             Err(error) => Err(error.into()),
         }
@@ -169,7 +172,7 @@ impl Schedules {
         let execution = CommandExecution::new(&adapter, &cmd).with_headers(Headers::from_entries([("actor", actor)])?);
         match Box::pin(execution.execute()).await {
             Ok(written) => written.state.into_view().context("missing schedule after write"),
-            Err(CommandError::Decision(DecisionError::Terminal(_))) => Err(match cmd.event {
+            Err(CommandError::Decision(DecisionError::Terminal { .. })) => Err(match cmd.event {
                 ScheduleEvent::Created { .. } => ScheduleError::Exists,
                 _ => ScheduleError::Inactive,
             }
@@ -212,7 +215,10 @@ impl Schedules {
             | Err(
                 CommandError::Decision(
                     DecisionError::Rejected(CreateScheduleDecideError::AlreadyExists { .. })
-                    | DecisionError::Terminal(trogon_scheduler::ScheduleOutcome::Removed),
+                    | DecisionError::Terminal {
+                        outcome: trogon_scheduler::ScheduleOutcome::Removed,
+                        ..
+                    },
                 )
                 | CommandError::Store(StoreError::Append(SchedulerError::OptimisticConcurrencyConflict { .. })),
             ) => Ok(()),
@@ -950,9 +956,12 @@ impl Schedules {
             Ok(written) => Ok(Applied::Taken(
                 written.state.into_view().context("missing schedule after write")?,
             )),
-            Err(CommandError::Decision(
-                DecisionError::Rejected(ScheduleError::Inactive) | DecisionError::Terminal(_),
-            )) => Ok(Applied::Refused(Self::load(&self.store, board, id).await?)),
+            Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
+                Ok(Applied::Refused(state.into_view().ok_or(ScheduleError::Missing)?))
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(ScheduleError::Inactive))) => {
+                Ok(Applied::Refused(Self::load(&self.store, board, id).await?))
+            }
             Err(error) => Err(error.into()),
         }
     }

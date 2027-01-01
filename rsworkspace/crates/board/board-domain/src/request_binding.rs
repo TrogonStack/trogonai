@@ -27,43 +27,45 @@ pub struct RequestBinding {
     pub fingerprint: [u8; 32],
 }
 
-/// The destination fixed by the first request to bind the key.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestBindingOutcome {
-    Bound(RequestBinding),
+    Bound,
 }
 
 /// Current binding rebuilt from one request key's event stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RequestBindingState {
-    outcome: Option<RequestBindingOutcome>,
+    binding: Option<RequestBinding>,
 }
 
 impl RequestBindingState {
     pub fn binding(&self) -> Option<&RequestBinding> {
-        self.outcome
-            .as_ref()
-            .map(|RequestBindingOutcome::Bound(binding)| binding)
+        self.binding.as_ref()
+    }
+
+    pub fn into_binding(self) -> Option<RequestBinding> {
+        self.binding
     }
 }
 
 impl Evolve<v1::RequestEvent> for RequestBindingState {
     type Error = RequestBindingError;
 
-    fn evolve(mut self, event: &v1::RequestEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::RequestEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event
             .event
             .as_ref()
             .ok_or(RequestBindingError::Invalid("request event"))?
         {
             RequestEventCase::Bound(bound) => {
-                if self.outcome.is_some() {
+                if state.binding.is_some() {
                     return Err(RequestBindingError::AlreadyBound);
                 }
-                self.outcome = Some(RequestBindingOutcome::Bound(binding_from_proto(bound)?));
+                state.binding = Some(binding_from_proto(bound)?);
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 
@@ -71,7 +73,7 @@ impl Terminal for RequestBindingState {
     type Outcome = RequestBindingOutcome;
 
     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.outcome.clone()
+        state.binding().map(|_| RequestBindingOutcome::Bound)
     }
 }
 
@@ -162,12 +164,7 @@ impl SnapshotPayloadDecode for RequestBindingState {
     fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
         let snapshot = <state_v1::RequestStateSnapshot as SnapshotPayloadDecode>::decode(payload)?;
         Ok(Self {
-            outcome: snapshot
-                .binding
-                .as_option()
-                .map(binding_from_proto)
-                .transpose()?
-                .map(RequestBindingOutcome::Bound),
+            binding: snapshot.binding.as_option().map(binding_from_proto).transpose()?,
         })
     }
 }

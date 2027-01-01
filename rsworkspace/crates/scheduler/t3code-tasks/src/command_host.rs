@@ -408,7 +408,10 @@ impl Handler {
                 }
                 return Err(match error {
                     CommandError::Decision(DecisionError::Rejected(refusal)) => refused(refusal),
-                    CommandError::Decision(DecisionError::Terminal(TaskOutcome::Removed)) => status::rejected(
+                    CommandError::Decision(DecisionError::Terminal {
+                        outcome: TaskOutcome::Removed,
+                        ..
+                    }) => status::rejected(
                         ERROR_DOMAIN,
                         "TASK_REMOVED",
                         "task was removed and its id cannot be reused".to_owned(),

@@ -240,7 +240,8 @@ impl Terminal for CredentialHistoryState {
 impl Evolve<CredentialHistoryEvent> for CredentialHistoryState {
     type Error = CredentialHistoryEvolveError;
 
-    fn evolve(mut self, event: &CredentialHistoryEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &CredentialHistoryEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         let payload = event
             .as_proto()
             .event
@@ -248,43 +249,43 @@ impl Evolve<CredentialHistoryEvent> for CredentialHistoryState {
             .ok_or(CredentialHistoryEvolveError::MissingEvent)?;
         match payload {
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Established(event) => {
-                self.apply_established(event)
+                state.apply_established(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::MaterialRotated(event) => {
-                self.apply_material_rotated(event)
+                state.apply_material_rotated(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::TokenSetPromoted(event) => {
-                self.apply_token_set_promoted(event)
+                state.apply_token_set_promoted(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::RefreshDispatched(event) => {
-                self.apply_refresh_dispatched(event)
+                state.apply_refresh_dispatched(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::RefreshCommitted(event) => {
-                self.apply_refresh_committed(event)
+                state.apply_refresh_committed(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::RefreshRejected(event) => {
-                self.apply_refresh_rejected(event)
+                state.apply_refresh_rejected(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::RefreshOutcomeUnknown(event) => {
-                self.apply_refresh_outcome_unknown(event)
+                state.apply_refresh_outcome_unknown(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Invalidated(event) => {
-                self.apply_invalidated(event)
+                state.apply_invalidated(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Revoked(event) => {
-                self.apply_revoked(event)
+                state.apply_revoked(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::ProviderRevokeSettled(event) => {
-                self.apply_provider_revoke_settled(event)
+                state.apply_provider_revoke_settled(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::MaterialDestroyed(event) => {
-                self.apply_material_destroyed(event)
+                state.apply_material_destroyed(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::CleanupDebtRecorded(event) => {
-                self.apply_cleanup_debt_recorded(event)
+                state.apply_cleanup_debt_recorded(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::Resealed(event) => {
-                self.apply_resealed(event)
+                state.apply_resealed(event)
             }
             trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::BundleStaged(_)
             | trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::StagePromoted(_)
@@ -292,12 +293,13 @@ impl Evolve<CredentialHistoryEvent> for CredentialHistoryState {
             | trogonai_secrets_credentials_proto::v1alpha1::credential_event::Event::StagePromotionProtected(_) => {
                 Err(CredentialHistoryEvolveError::UnsupportedEvent)
             }
-        }
+        }?;
+        Ok(state)
     }
 }
 
 impl CredentialHistoryState {
-    fn apply_established(&mut self, event: &CredentialEstablished) -> Result<Self, CredentialHistoryEvolveError> {
+    fn apply_established(&mut self, event: &CredentialEstablished) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let version = event.secret_version_ref.as_option().ok_or_else(missing_field)?;
@@ -347,13 +349,13 @@ impl CredentialHistoryState {
             resource_parent: event.resource_parent.clone(),
             ..Default::default()
         });
-        Ok(self.clone())
+        Ok(())
     }
 
     fn apply_material_rotated(
         &mut self,
         event: &CredentialMaterialRotated,
-    ) -> Result<Self, CredentialHistoryEvolveError> {
+    ) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let version = event.secret_version_ref.as_option().ok_or_else(missing_field)?;
@@ -370,13 +372,13 @@ impl CredentialHistoryState {
             return Err(CredentialHistoryEvolveError::InvalidTransition);
         }
         current.current_version = event.secret_version_ref.clone();
-        Ok(self.clone())
+        Ok(())
     }
 
     fn apply_token_set_promoted(
         &mut self,
         event: &CredentialTokenSetPromoted,
-    ) -> Result<Self, CredentialHistoryEvolveError> {
+    ) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let project = require_project_parent(parent)?;
@@ -415,7 +417,7 @@ impl CredentialHistoryState {
         if staged_secret_ref == secret_ref {
             return Err(invalid("staged and live SecretRefs must differ"));
         }
-        let subject = CredentialSubject {
+        let subject = || CredentialSubject {
             subject: Some(credential_subject::Subject::ConnectionRef(Box::new(
                 CredentialConnectionSubject {
                     resource_parent: MessageField::some(project.clone()),
@@ -423,7 +425,7 @@ impl CredentialHistoryState {
                 },
             ))),
         };
-        match self.present() {
+        match self.present_mut() {
             None => {
                 if event.bundle_generation != 1 {
                     return Err(invalid("a fresh live token set starts at generation 1"));
@@ -432,7 +434,7 @@ impl CredentialHistoryState {
                     secret_ref: MessageField::some(secret_ref.clone()),
                     kind: CredentialKind::OauthTokenSet.into(),
                     purpose: CredentialPurpose::Live.into(),
-                    subject: MessageField::some(subject),
+                    subject: MessageField::some(subject()),
                     lifecycle: CredentialLifecycle::Active.into(),
                     current_version: bundle.secret_version_ref.clone(),
                     bundle_generation: Some(1),
@@ -455,31 +457,29 @@ impl CredentialHistoryState {
                 }
                 let current_generation = current.bundle_generation.unwrap_or_default();
                 if event.bundle_generation == current_generation && current.bundle.as_option() == Some(bundle) {
-                    return Ok(self.clone());
+                    return Ok(());
                 }
                 if current_generation.checked_add(1) != Some(event.bundle_generation) {
                     return Err(invalid("reconnect must advance the bundle generation by one"));
                 }
-                let mut next = current.clone();
-                next.subject = MessageField::some(subject);
-                next.lifecycle = CredentialLifecycle::Active.into();
-                next.current_version = bundle.secret_version_ref.clone();
-                next.bundle_generation = Some(event.bundle_generation);
-                next.bundle = event.bundle.clone();
-                next.invalidation_reason = None;
-                self.replace(next);
+                current.subject = MessageField::some(subject());
+                current.lifecycle = CredentialLifecycle::Active.into();
+                current.current_version = bundle.secret_version_ref.clone();
+                current.bundle_generation = Some(event.bundle_generation);
+                current.bundle = event.bundle.clone();
+                current.invalidation_reason = None;
             }
         }
-        Ok(self.clone())
+        Ok(())
     }
 
     fn apply_refresh_dispatched(
         &mut self,
         event: &CredentialRefreshDispatched,
-    ) -> Result<Self, CredentialHistoryEvolveError> {
+    ) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
-        require_operation_id(event.operation_id.as_option())?;
+        let operation_id = require_operation_id(event.operation_id.as_option())?;
         if event.expected_bundle_generation == 0 || event.fence == 0 {
             return Err(invalid("refresh generation and fence must be positive"));
         }
@@ -506,7 +506,6 @@ impl CredentialHistoryState {
         if event.fence <= current.last_fence.unwrap_or_default() {
             return Err(invalid("refresh fence is not monotonic"));
         }
-        let operation_id = event.operation_id.as_option().cloned().ok_or_else(missing_field)?;
         match current.unsettled_refresh.as_option() {
             Some(unsettled) => {
                 let redispatch = redispatch.ok_or(CredentialHistoryEvolveError::InvalidTransition)?;
@@ -520,7 +519,7 @@ impl CredentialHistoryState {
                     .ok_or_else(missing_field)?;
                 if trigger != RefreshTrigger::Recovery
                     || !unsettled.outcome_unknown
-                    || superseded == &operation_id
+                    || superseded == operation_id
                     || Some(superseded) != unsettled.operation_id.as_option()
                     || evidence == trogonai_secrets_credentials_proto::v1alpha1::RedispatchEvidence::Unspecified
                 {
@@ -535,20 +534,20 @@ impl CredentialHistoryState {
         }
         current.last_fence = Some(event.fence);
         current.unsettled_refresh = MessageField::some(UnsettledRefresh {
-            operation_id: MessageField::some(operation_id),
+            operation_id: MessageField::some(operation_id.clone()),
             expected_bundle_generation: event.expected_bundle_generation,
             fence: event.fence,
             trigger: event.trigger,
             outcome_unknown: false,
             sender_expires_at: event.sender_expires_at.clone(),
         });
-        Ok(self.clone())
+        Ok(())
     }
 
     fn apply_refresh_committed(
         &mut self,
         event: &CredentialRefreshCommitted,
-    ) -> Result<Self, CredentialHistoryEvolveError> {
+    ) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let operation_id = require_operation_id(event.operation_id.as_option())?;
@@ -584,7 +583,7 @@ impl CredentialHistoryState {
         } else if current.bundle_generation == Some(event.bundle_generation)
             && current.bundle.as_option() == Some(bundle)
         {
-            return Ok(self.clone());
+            return Ok(());
         } else {
             return Err(CredentialHistoryEvolveError::InvalidTransition);
         }
@@ -601,13 +600,13 @@ impl CredentialHistoryState {
         current.bundle_generation = Some(event.bundle_generation);
         current.bundle = event.bundle.clone();
         current.unsettled_refresh = MessageField::default();
-        Ok(self.clone())
+        Ok(())
     }
 
     fn apply_refresh_rejected(
         &mut self,
         event: &CredentialRefreshRejected,
-    ) -> Result<Self, CredentialHistoryEvolveError> {
+    ) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let operation_id = require_operation_id(event.operation_id.as_option())?;
@@ -647,13 +646,13 @@ impl CredentialHistoryState {
             return Err(CredentialHistoryEvolveError::InvalidTransition);
         }
         current.unsettled_refresh = MessageField::default();
-        Ok(self.clone())
+        Ok(())
     }
 
     fn apply_refresh_outcome_unknown(
         &mut self,
         event: &CredentialRefreshOutcomeUnknown,
-    ) -> Result<Self, CredentialHistoryEvolveError> {
+    ) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let operation_id = require_operation_id(event.operation_id.as_option())?;
@@ -662,7 +661,7 @@ impl CredentialHistoryState {
         require_live_token_set(current)?;
         let unsettled = current
             .unsettled_refresh
-            .as_option()
+            .as_option_mut()
             .ok_or(CredentialHistoryEvolveError::InvalidTransition)?;
         if unsettled.operation_id.as_option() != Some(operation_id) {
             return Err(CredentialHistoryEvolveError::InvalidTransition);
@@ -673,16 +672,11 @@ impl CredentialHistoryState {
         {
             return Err(CredentialHistoryEvolveError::InvalidTransition);
         }
-        if unsettled.outcome_unknown {
-            return Ok(self.clone());
-        }
-        let mut next = unsettled.clone();
-        next.outcome_unknown = true;
-        current.unsettled_refresh = MessageField::some(next);
-        Ok(self.clone())
+        unsettled.outcome_unknown = true;
+        Ok(())
     }
 
-    fn apply_invalidated(&mut self, event: &CredentialInvalidated) -> Result<Self, CredentialHistoryEvolveError> {
+    fn apply_invalidated(&mut self, event: &CredentialInvalidated) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let reason = event
@@ -714,28 +708,28 @@ impl CredentialHistoryState {
         current.lifecycle = CredentialLifecycle::Unusable.into();
         current.invalidation_reason = Some(reason.into());
         current.unsettled_refresh = MessageField::default();
-        Ok(self.clone())
+        Ok(())
     }
 
-    fn apply_revoked(&mut self, event: &CredentialRevoked) -> Result<Self, CredentialHistoryEvolveError> {
+    fn apply_revoked(&mut self, event: &CredentialRevoked) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let current = self.present_mut().ok_or(CredentialHistoryEvolveError::MissingGenesis)?;
         require_scope(current, secret_ref, parent)?;
         match current.lifecycle.as_known() {
-            Some(CredentialLifecycle::Revoked) => return Ok(self.clone()),
+            Some(CredentialLifecycle::Revoked) => return Ok(()),
             Some(CredentialLifecycle::Active | CredentialLifecycle::Unusable) => {}
             _ => return Err(CredentialHistoryEvolveError::InvalidTransition),
         }
         current.lifecycle = CredentialLifecycle::Revoked.into();
         current.unsettled_refresh = MessageField::default();
-        Ok(self.clone())
+        Ok(())
     }
 
     fn apply_provider_revoke_settled(
         &mut self,
         event: &CredentialProviderRevokeSettled,
-    ) -> Result<Self, CredentialHistoryEvolveError> {
+    ) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let outcome = event
@@ -754,13 +748,13 @@ impl CredentialHistoryState {
             return Err(CredentialHistoryEvolveError::InvalidTransition);
         }
         current.provider_revoke_outcome = Some(outcome.into());
-        Ok(self.clone())
+        Ok(())
     }
 
     fn apply_material_destroyed(
         &mut self,
         event: &CredentialMaterialDestroyed,
-    ) -> Result<Self, CredentialHistoryEvolveError> {
+    ) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let scope = event
@@ -791,13 +785,13 @@ impl CredentialHistoryState {
                 return Err(invalid("material destroy scope is unspecified"));
             }
         }
-        Ok(self.clone())
+        Ok(())
     }
 
     fn apply_cleanup_debt_recorded(
         &mut self,
         event: &CredentialCleanupDebtRecorded,
-    ) -> Result<Self, CredentialHistoryEvolveError> {
+    ) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         let kind = event
@@ -824,10 +818,10 @@ impl CredentialHistoryState {
         {
             current.open_cleanup_debt.push(kind.into());
         }
-        Ok(self.clone())
+        Ok(())
     }
 
-    fn apply_resealed(&mut self, event: &CredentialResealed) -> Result<Self, CredentialHistoryEvolveError> {
+    fn apply_resealed(&mut self, event: &CredentialResealed) -> Result<(), CredentialHistoryEvolveError> {
         let secret_ref = require_secret_ref(event.secret_ref.as_option())?;
         let parent = require_resource_parent(event.resource_parent.as_option())?;
         if event.bundle_generation == 0 {
@@ -850,7 +844,7 @@ impl CredentialHistoryState {
             return Err(CredentialHistoryEvolveError::InvalidTransition);
         }
         current.current_version = event.secret_version_ref.clone();
-        Ok(self.clone())
+        Ok(())
     }
 }
 

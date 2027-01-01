@@ -1,6 +1,4 @@
-use trogon_decider::{
-    Decider, DecisionError, EventData, EventDecode, EventEncode, EventType, Evolve, EvolveError, TerminalOutcome,
-};
+use trogon_decider::{Decider, DecisionError, EventData, EventDecode, EventEncode, EventType, Evolve, EvolveError};
 use trogon_decider_engine::evaluate_decision;
 
 use crate::{ErrorDetails, ReplayError};
@@ -184,14 +182,14 @@ where
 /// Project a [`DecisionError`] into a [`CommandBridgeError`], mirroring the native runtime's
 /// handling of the same failure type in `append_decision`.
 fn map_decision_failure<C>(
-    failure: DecisionError<C::DecideError, EvolveError<C>, TerminalOutcome<C>>,
+    failure: DecisionError<C::DecideError, EvolveError<C>, <C as Decider>::State>,
 ) -> CommandBridgeError
 where
     C: Decider<DecideError: 'static>,
     EvolveError<C>: 'static,
 {
     match failure {
-        DecisionError::Terminal(_) => CommandBridgeError::Terminal,
+        DecisionError::Terminal { .. } => CommandBridgeError::Terminal,
         DecisionError::Rejected(source) => CommandBridgeError::Rejected {
             source: Box::new(source),
         },

@@ -1,8 +1,8 @@
 use trogon_decider_engine::evaluate_decision;
 
-use crate::{Decider, DecisionError, Event, EventEncode, EventType, EvolveError, TerminalOutcome};
+use crate::{Decider, DecisionError, Event, EventEncode, EventType, EvolveError};
 
-type Failure<C> = DecisionError<<C as Decider>::DecideError, EvolveError<C>, TerminalOutcome<C>>;
+type Failure<C> = DecisionError<<C as Decider>::DecideError, EvolveError<C>, <C as Decider>::State>;
 
 /// Checks a command before a caller attempts a dependent operation, such as
 /// an OAuth exchange. This grants no write authority. Command execution still

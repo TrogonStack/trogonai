@@ -48,7 +48,7 @@ fn the_same_fingerprint_returns_the_recorded_threads() {
     TestCase::<RecordTaskPlan>::new()
         .given([recorded(FIRST, &["thr_a", "thr_b"])])
         .when(record(FIRST, &["thr_c", "thr_d"]))
-        .then_terminal(receipt(FIRST, &["thr_a", "thr_b"]));
+        .then_terminal(TaskPlanOutcome::Recorded);
     assert_eq!(
         record(FIRST, &["thr_c", "thr_d"])
             .resolve(receipt(FIRST, &["thr_a", "thr_b"]))
@@ -62,7 +62,7 @@ fn a_different_fingerprint_is_a_key_conflict() {
     TestCase::<RecordTaskPlan>::new()
         .given([recorded(FIRST, &["thr_a"])])
         .when(record(SECOND, &["thr_a"]))
-        .then_terminal(receipt(FIRST, &["thr_a"]));
+        .then_terminal(TaskPlanOutcome::Recorded);
     assert_eq!(
         record(SECOND, &["thr_a"]).resolve(receipt(FIRST, &["thr_a"])),
         Err(PlanError::KeyConflict)

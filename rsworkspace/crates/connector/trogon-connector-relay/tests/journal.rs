@@ -8,10 +8,10 @@ use trogon_connector_relay::journal::{
 };
 use trogon_connector_relay::{
     AcceptanceAcknowledgement, ClaimInvocation, DeciderJournal, RecordAcceptance, RecordSendIntent, RecordTerminal,
-    RelayInvocationKey, RelayInvocationOutcome, RelayJournal, RelayJournalError, RelayPhase,
+    RelayCompletionDetails, RelayInvocationKey, RelayInvocationOutcome, RelayJournal, RelayJournalError, RelayPhase,
     protected_relay_stream_config, provision_jetstream_journal,
 };
-use trogon_decider_runtime::InMemoryStore;
+use trogon_decider_runtime::{CommandExecution, DecisionError, InMemoryStore, validate_command};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, InvocationId};
 
@@ -57,7 +57,7 @@ async fn records_the_durable_invocation_history() {
     assert_eq!(position.as_u64(), 3);
     assert_eq!(journal.load(&key).await.unwrap().phase(), RelayPhase::SendIntent);
 
-    let terminal = RelayInvocationOutcome::Completed {
+    let terminal = RelayCompletionDetails::Completed {
         result: "upstream".to_owned(),
         response_bytes: 42,
     };
@@ -68,7 +68,7 @@ async fn records_the_durable_invocation_history() {
     let state = journal.load(&key).await.unwrap();
     assert_eq!(state.phase(), RelayPhase::Completed);
     let completion = state.completion().expect("recorded completion");
-    assert_eq!(completion.outcome, terminal);
+    assert_eq!(completion.details, terminal);
     assert_eq!(completion.event_id, key.completion_event_id());
     assert_eq!(state.binding_id(), Some("binding-1"));
     assert_eq!(state.owner_fence(), 7);
@@ -82,6 +82,42 @@ async fn records_the_durable_invocation_history() {
             .map(|acceptance| acceptance.acknowledged_event_id.as_str()),
         Some("connection-proxy-audit-v1/acceptance")
     );
+}
+
+#[tokio::test]
+async fn terminal_admission_preserves_the_original_completion_buffer() {
+    let journal = DeciderJournal::new(InMemoryStore::new());
+    let key = key();
+    journal
+        .claim(ClaimInvocation::new(key.clone(), "binding-1", 7))
+        .await
+        .unwrap();
+    let command = RecordTerminal::new(
+        key,
+        7,
+        RelayCompletionDetails::NotSent {
+            reason: "owner fenced".to_owned(),
+        },
+    );
+    let success = CommandExecution::new(journal.store(), &command)
+        .execute()
+        .await
+        .unwrap();
+    assert_eq!(success.terminal_outcome, Some(RelayInvocationOutcome::NotSent));
+    let RelayCompletionDetails::NotSent { reason } = &success.state.completion().unwrap().details else {
+        panic!("expected the recorded reason");
+    };
+    let original = reason.as_ptr();
+
+    let DecisionError::Terminal { state, outcome } = validate_command(success.state, &command).unwrap_err() else {
+        panic!("expected terminal admission");
+    };
+    assert_eq!(outcome, RelayInvocationOutcome::NotSent);
+    let RelayCompletionDetails::NotSent { reason } = &state.completion().unwrap().details else {
+        panic!("expected the original completion");
+    };
+    assert_eq!(reason, "owner fenced");
+    assert_eq!(reason.as_ptr(), original);
 }
 
 #[tokio::test]
@@ -117,7 +153,7 @@ async fn records_not_sent_only_before_send_intent() {
         .record_acceptance(RecordAcceptance::new(key.clone(), 1, acknowledgement()))
         .await
         .unwrap();
-    let terminal = RelayInvocationOutcome::NotSent {
+    let terminal = RelayCompletionDetails::NotSent {
         reason: "fenced".to_owned(),
     };
     journal
@@ -127,7 +163,7 @@ async fn records_not_sent_only_before_send_intent() {
     let state = journal.load(&key).await.unwrap();
     assert_eq!(state.phase(), RelayPhase::NotSent);
     assert_eq!(
-        state.completion().map(|completion| &completion.outcome),
+        state.completion().map(|completion| &completion.details),
         Some(&terminal)
     );
 }
@@ -173,7 +209,7 @@ async fn jetstream_backs_the_same_history() {
         .record_terminal(RecordTerminal::new(
             key.clone(),
             3,
-            RelayInvocationOutcome::OutcomeUnknown {
+            RelayCompletionDetails::OutcomeUnknown {
                 reason: "lost reply".to_owned(),
             },
         ))
@@ -182,8 +218,8 @@ async fn jetstream_backs_the_same_history() {
     let state = journal.load(&key).await.unwrap();
     assert_eq!(state.phase(), RelayPhase::OutcomeUnknown);
     assert_eq!(
-        state.completion().map(|completion| &completion.outcome),
-        Some(&RelayInvocationOutcome::OutcomeUnknown {
+        state.completion().map(|completion| &completion.details),
+        Some(&RelayCompletionDetails::OutcomeUnknown {
             reason: "lost reply".to_owned()
         })
     );
@@ -280,7 +316,7 @@ async fn acceptance_send_intent_and_terminal_require_the_current_owner() {
         .record_terminal(RecordTerminal::new(
             key.clone(),
             1,
-            RelayInvocationOutcome::OutcomeUnknown {
+            RelayCompletionDetails::OutcomeUnknown {
                 reason: "stale".to_owned(),
             },
         ))
@@ -291,7 +327,7 @@ async fn acceptance_send_intent_and_terminal_require_the_current_owner() {
         .record_terminal(RecordTerminal::new(
             key.clone(),
             2,
-            RelayInvocationOutcome::OutcomeUnknown {
+            RelayCompletionDetails::OutcomeUnknown {
                 reason: "fenced".to_owned(),
             },
         ))
@@ -322,7 +358,7 @@ async fn fencing_after_send_intent_lets_only_the_replacement_finish() {
         .record_terminal(RecordTerminal::new(
             key.clone(),
             1,
-            RelayInvocationOutcome::OutcomeUnknown {
+            RelayCompletionDetails::OutcomeUnknown {
                 reason: "stale".to_owned(),
             },
         ))
@@ -334,7 +370,7 @@ async fn fencing_after_send_intent_lets_only_the_replacement_finish() {
         .record_terminal(RecordTerminal::new(
             key.clone(),
             2,
-            RelayInvocationOutcome::OutcomeUnknown {
+            RelayCompletionDetails::OutcomeUnknown {
                 reason: "owner replaced after intent".to_owned(),
             },
         ))
@@ -380,7 +416,7 @@ async fn restore_epoch_travels_with_each_transition() {
             RecordTerminal::new(
                 key.clone(),
                 1,
-                RelayInvocationOutcome::OutcomeUnknown {
+                RelayCompletionDetails::OutcomeUnknown {
                     reason: "epoch checked".to_owned(),
                 },
             )

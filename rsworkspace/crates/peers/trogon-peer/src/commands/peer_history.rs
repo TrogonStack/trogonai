@@ -24,26 +24,30 @@ impl PeerHistory {
         }
     }
 
-    pub fn evolve(mut self, event: &PeerEvent) -> Result<Self, EvolveError> {
+    pub fn evolve(self, event: &PeerEvent) -> Result<Self, EvolveError> {
+        let mut history = self;
         match event.event.as_ref() {
             Some(PeerEventCase::PeerMessageAccepted(accepted)) => {
-                self.accepted
-                    .push(message_rules::fold_accepted(&mut self.state, accepted)?);
+                history
+                    .accepted
+                    .push(message_rules::fold_accepted(&mut history.state, accepted)?);
             }
             Some(PeerEventCase::PeerMessageIntakeRecorded(intake)) => {
-                self.inbox.push(message_rules::fold_intake(&mut self.state, intake)?);
+                history
+                    .inbox
+                    .push(message_rules::fold_intake(&mut history.state, intake)?);
             }
             Some(PeerEventCase::PeerMessageDisposed(disposed)) => {
-                let replacements = message_rules::fold_disposed(&mut self.state, disposed)?;
-                self.replace_inbox_entries(replacements);
+                let replacements = message_rules::fold_disposed(&mut history.state, disposed)?;
+                history.replace_inbox_entries(replacements);
             }
             Some(PeerEventCase::PeerBatchPrepared(prepared)) => {
-                let replacements = message_rules::fold_prepared(&mut self.state, prepared)?;
-                self.replace_inbox_entries(replacements);
+                let replacements = message_rules::fold_prepared(&mut history.state, prepared)?;
+                history.replace_inbox_entries(replacements);
             }
-            _ => self.state = self.state.evolve(event)?,
+            _ => history.state = history.state.evolve(event)?,
         }
-        Ok(self)
+        Ok(history)
     }
 
     fn replace_inbox_entries(&mut self, replacements: Vec<InboxReplacement>) {

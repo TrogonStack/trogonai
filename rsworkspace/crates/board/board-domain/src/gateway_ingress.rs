@@ -414,10 +414,11 @@ impl SnapshotType for GatewayBindingState {
 impl Evolve<GatewayBindingEvent> for GatewayBindingState {
     type Error = GatewayIngressError;
 
-    fn evolve(mut self, event: &GatewayBindingEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &GatewayBindingEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
             Some(GatewayBindingEventCase::LocationBound(bound)) => {
-                if !self.0.board_id.is_empty() {
+                if !state.0.board_id.is_empty() {
                     return Err(GatewayIngressError::AlreadyBound);
                 }
                 if bound.board_id.trim().is_empty() {
@@ -425,7 +426,7 @@ impl Evolve<GatewayBindingEvent> for GatewayBindingState {
                 }
                 let integration = bound.integration.as_option().ok_or(GatewayIngressError::InvalidEvent)?;
                 let location = bound.location.as_option().ok_or(GatewayIngressError::InvalidEvent)?;
-                if !self.matches_location(integration, location) {
+                if !state.matches_location(integration, location) {
                     return Err(GatewayIngressError::StreamMismatch);
                 }
                 Self::try_from(state_v1::GatewayBindingStateSnapshot {
@@ -435,10 +436,10 @@ impl Evolve<GatewayBindingEvent> for GatewayBindingState {
                 })
             }
             Some(GatewayBindingEventCase::LocationUnbound(unbound)) => {
-                if self.0.board_id.is_empty() {
+                if state.0.board_id.is_empty() {
                     return Err(GatewayIngressError::NotBound);
                 }
-                if unbound.board_id != self.0.board_id {
+                if unbound.board_id != state.0.board_id {
                     return Err(GatewayIngressError::WrongBoard);
                 }
                 let integration = unbound
@@ -446,11 +447,11 @@ impl Evolve<GatewayBindingEvent> for GatewayBindingState {
                     .as_option()
                     .ok_or(GatewayIngressError::InvalidEvent)?;
                 let location = unbound.location.as_option().ok_or(GatewayIngressError::InvalidEvent)?;
-                if !self.matches_location(integration, location) {
+                if !state.matches_location(integration, location) {
                     return Err(GatewayIngressError::StreamMismatch);
                 }
-                self.0.board_id.clear();
-                Ok(self)
+                state.0.board_id.clear();
+                Ok(state)
             }
             None => Err(GatewayIngressError::InvalidEvent),
         }
@@ -764,7 +765,8 @@ impl SnapshotType for GatewayIngressState {
 impl Evolve<GatewayIngressEvent> for GatewayIngressState {
     type Error = GatewayIngressError;
 
-    fn evolve(mut self, event: &GatewayIngressEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &GatewayIngressEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
             Some(GatewayIngressEventCase::PoisonRecorded(record)) => {
                 let integration = record
@@ -775,16 +777,16 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
                 if record.delivery_id.trim().is_empty() || record.payload_sha256.trim().is_empty() {
                     return Err(GatewayIngressError::InvalidEvent);
                 }
-                if self.is_recorded(&record.delivery_id) {
+                if state.is_recorded(&record.delivery_id) {
                     return Err(GatewayIngressError::AlreadyRecorded);
                 }
-                if let Some(existing) = self.0.integration.as_option()
+                if let Some(existing) = state.0.integration.as_option()
                     && existing != integration
                 {
                     return Err(GatewayIngressError::StreamMismatch);
                 }
-                self.0.integration = record.integration.clone();
-                self.0.poison_records.push(state_v1::GatewayPoisonRecord {
+                state.0.integration = record.integration.clone();
+                state.0.poison_records.push(state_v1::GatewayPoisonRecord {
                     delivery_id: record.delivery_id.clone(),
                     subject: record.subject.clone(),
                     reason: record.reason.clone(),
@@ -795,20 +797,20 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
                     payload_retained: record.payload_retained,
                     ..Default::default()
                 });
-                Ok(self)
+                Ok(state)
             }
             Some(GatewayIngressEventCase::PoisonDismissed(dismissed)) => {
-                let record = self.record_mut(&dismissed.delivery_id)?;
+                let record = state.record_mut(&dismissed.delivery_id)?;
                 check_recorded_at(record, dismissed.recorded_at_ms)?;
                 if poison_record_resolved(record) {
                     return Err(GatewayIngressError::AlreadyResolved);
                 }
                 record.resolution = state_v1::GatewayPoisonResolution::GATEWAY_POISON_RESOLUTION_DISMISSED.into();
                 record.resolved_at_ms = dismissed.dismissed_at_ms;
-                Ok(self)
+                Ok(state)
             }
             Some(GatewayIngressEventCase::PoisonReplayed(replayed)) => {
-                let record = self.record_mut(&replayed.delivery_id)?;
+                let record = state.record_mut(&replayed.delivery_id)?;
                 check_recorded_at(record, replayed.recorded_at_ms)?;
                 if poison_record_resolved(record) {
                     return Err(GatewayIngressError::AlreadyResolved);
@@ -818,10 +820,10 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
                 }
                 record.resolution = state_v1::GatewayPoisonResolution::GATEWAY_POISON_RESOLUTION_REPLAYED.into();
                 record.resolved_at_ms = replayed.replayed_at_ms;
-                Ok(self)
+                Ok(state)
             }
             Some(GatewayIngressEventCase::PoisonReplayFailed(failed)) => {
-                let record = self.record_mut(&failed.delivery_id)?;
+                let record = state.record_mut(&failed.delivery_id)?;
                 check_recorded_at(record, failed.recorded_at_ms)?;
                 if poison_record_resolved(record) {
                     return Err(GatewayIngressError::AlreadyResolved);
@@ -831,25 +833,26 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
                 }
                 record.replay_attempts = failed.attempt;
                 record.reason = failed.reason.clone();
-                Ok(self)
+                Ok(state)
             }
             Some(GatewayIngressEventCase::PoisonExpired(expired)) => {
-                let before = self.0.poison_records.len();
-                self.0
+                let before = state.0.poison_records.len();
+                state
+                    .0
                     .poison_records
                     .retain(|record| record.delivery_id != expired.delivery_id);
-                if self.0.poison_records.len() == before {
+                if state.0.poison_records.len() == before {
                     return Err(GatewayIngressError::NotRecorded);
                 }
-                Ok(self)
+                Ok(state)
             }
             Some(GatewayIngressEventCase::PoisonLocated(located)) => {
-                let record = self.record_mut(&located.delivery_id)?;
+                let record = state.record_mut(&located.delivery_id)?;
                 if located.event_sequence == 0 || record.recorded_at_ms != located.recorded_at_ms {
                     return Err(GatewayIngressError::InvalidEvent);
                 }
                 record.recorded_event_sequence = located.event_sequence;
-                Ok(self)
+                Ok(state)
             }
             None => Err(GatewayIngressError::InvalidEvent),
         }

@@ -159,6 +159,7 @@ fn hold_bind_release_and_rehold_preserve_claim_identity() {
     )
     .expect("hold");
     let claim = state.present().expect("present");
+    let original = std::ptr::from_ref(claim);
     assert_eq!(claim.claim_id.as_option(), Some(&claim_id()));
     assert_eq!(claim.fingerprint.as_option(), Some(&fingerprint()));
     assert_eq!(
@@ -180,6 +181,7 @@ fn hold_bind_release_and_rehold_preserve_claim_identity() {
 
     let state = decide(state, &bind("connection-a")).expect("bind");
     let claim = state.present().expect("present");
+    assert_eq!(std::ptr::from_ref(claim), original);
     assert_eq!(
         claim.lifecycle.as_known(),
         Some(v1::ProviderAccountClaimLifecycle::Bound)
@@ -193,6 +195,7 @@ fn hold_bind_release_and_rehold_preserve_claim_identity() {
     )
     .expect("release");
     let claim = state.present().expect("present");
+    assert_eq!(std::ptr::from_ref(claim), original);
     assert_eq!(
         claim.lifecycle.as_known(),
         Some(v1::ProviderAccountClaimLifecycle::Released)
@@ -205,6 +208,7 @@ fn hold_bind_release_and_rehold_preserve_claim_identity() {
     let rehold = ReholdProviderAccount(hold("connection-b", "attempt-b"));
     let state = decide(state, &rehold).expect("rehold");
     let claim = state.present().expect("present");
+    assert_eq!(std::ptr::from_ref(claim), original);
     assert_eq!(
         claim.lifecycle.as_known(),
         Some(v1::ProviderAccountClaimLifecycle::Held)

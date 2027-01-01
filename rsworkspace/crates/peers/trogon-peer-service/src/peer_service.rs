@@ -141,10 +141,10 @@ where
                         .map_err(EnrollServiceError::ResumeGuard)?;
                         current
                     }
-                    Err(error) => return Err(EnrollServiceError::Attach(error)),
+                    Err(error) => return Err(EnrollServiceError::Attach(error.without_terminal_state())),
                 }
             }
-            Err(error) => return Err(EnrollServiceError::Execution(error)),
+            Err(error) => return Err(EnrollServiceError::Execution(error.without_terminal_state())),
         };
         let state = state_v1alpha1::PeerState::from(state);
         Ok(v1alpha1::EnrollResponse {

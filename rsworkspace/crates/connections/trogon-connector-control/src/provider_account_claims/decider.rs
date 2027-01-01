@@ -297,162 +297,148 @@ impl Evolve<ProviderAccountClaimEvent> for ProviderAccountClaimState {
     type Error = ProviderAccountClaimEvolveError;
 
     fn evolve(self, event: &ProviderAccountClaimEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
+        let existing = match state.0.state.as_mut() {
+            Some(state_v1::state::State::Present(claim)) => Some(claim.as_mut()),
+            _ => None,
+        };
         match event
             .0
             .event
             .as_ref()
             .ok_or(ProviderAccountClaimEvolveError::MissingEvent)?
         {
-            v1::provider_account_claim_event::Event::Held(held) => self.held(held),
-            v1::provider_account_claim_event::Event::ProvisionedHeld(held) => self.provisioned_held(held),
-            v1::provider_account_claim_event::Event::Bound(bound) => self.bound(bound),
-            v1::provider_account_claim_event::Event::Released(released) => self.released(released),
-        }
-    }
-}
-
-impl ProviderAccountClaimState {
-    fn held(self, held: &v1::ProviderAccountHeld) -> Result<Self, ProviderAccountClaimEvolveError> {
-        let claim_id = held.claim_id.as_option().ok_or_else(|| invalid("missing claim id"))?;
-        let fingerprint = held
-            .fingerprint
-            .as_option()
-            .ok_or_else(|| invalid("missing fingerprint"))?;
-        validate_fingerprint(fingerprint)?;
-        let parent = held
-            .resource_parent
-            .as_option()
-            .ok_or_else(|| invalid("missing resource parent"))?;
-        validate_parent(parent)?;
-        if held.connection_id.as_option().is_none_or(|id| id.value.is_empty()) {
-            return Err(invalid("missing holder connection id"));
-        }
-        if held.attempt_id.as_option().is_none_or(|id| id.value.is_empty()) {
-            return Err(invalid("missing holding attempt id"));
-        }
-        let claim = match self.present().cloned() {
-            None => {
+            v1::provider_account_claim_event::Event::Held(held) => {
+                let claim_id = held.claim_id.as_option().ok_or_else(|| invalid("missing claim id"))?;
+                let fingerprint = held
+                    .fingerprint
+                    .as_option()
+                    .ok_or_else(|| invalid("missing fingerprint"))?;
+                validate_fingerprint(fingerprint)?;
+                let parent = held
+                    .resource_parent
+                    .as_option()
+                    .ok_or_else(|| invalid("missing resource parent"))?;
+                validate_parent(parent)?;
+                if held.connection_id.as_option().is_none_or(|id| id.value.is_empty()) {
+                    return Err(invalid("missing holder connection id"));
+                }
+                if held.attempt_id.as_option().is_none_or(|id| id.value.is_empty()) {
+                    return Err(invalid("missing holding attempt id"));
+                }
+                match existing {
+                    None => {
+                        require_claim_identity(claim_id, fingerprint)?;
+                        state = Self::from_present(state_v1::ProviderAccountClaim {
+                            claim_id: held.claim_id.clone(),
+                            fingerprint: held.fingerprint.clone(),
+                            lifecycle: v1::ProviderAccountClaimLifecycle::Held.into(),
+                            holder: held.connection_id.clone(),
+                            holding_attempt_id: held.attempt_id.clone(),
+                            resource_parent: held.resource_parent.clone(),
+                            provisioning: Default::default(),
+                        });
+                    }
+                    Some(claim) => {
+                        if claim.lifecycle.as_known() != Some(v1::ProviderAccountClaimLifecycle::Released) {
+                            return Err(ProviderAccountClaimEvolveError::AlreadyStarted);
+                        }
+                        if claim.claim_id.as_option() != Some(claim_id)
+                            || claim.resource_parent.as_option() != Some(parent)
+                        {
+                            return Err(ProviderAccountClaimEvolveError::IdentityMismatch);
+                        }
+                        if claim.fingerprint.as_option() != Some(fingerprint) {
+                            return Err(ProviderAccountClaimEvolveError::FingerprintMismatch);
+                        }
+                        claim.lifecycle = v1::ProviderAccountClaimLifecycle::Held.into();
+                        claim.holder = held.connection_id.clone();
+                        claim.holding_attempt_id = held.attempt_id.clone();
+                        claim.provisioning = Default::default();
+                    }
+                }
+            }
+            v1::provider_account_claim_event::Event::ProvisionedHeld(held) => {
+                if existing.is_some() {
+                    return Err(ProviderAccountClaimEvolveError::AlreadyStarted);
+                }
+                let claim_id = held.claim_id.as_option().ok_or_else(|| invalid("missing claim id"))?;
+                let fingerprint = held
+                    .fingerprint
+                    .as_option()
+                    .ok_or_else(|| invalid("missing fingerprint"))?;
                 require_claim_identity(claim_id, fingerprint)?;
-                state_v1::ProviderAccountClaim {
+                let provisioning = held
+                    .provisioning
+                    .as_option()
+                    .ok_or_else(|| invalid("missing provisioning reference"))?;
+                let connection = validate_provisioning(provisioning)?;
+                state = Self::from_present(state_v1::ProviderAccountClaim {
                     claim_id: held.claim_id.clone(),
                     fingerprint: held.fingerprint.clone(),
                     lifecycle: v1::ProviderAccountClaimLifecycle::Held.into(),
-                    holder: held.connection_id.clone(),
-                    holding_attempt_id: held.attempt_id.clone(),
-                    resource_parent: held.resource_parent.clone(),
-                    provisioning: Default::default(),
-                }
+                    holder: connection.connection_id.clone(),
+                    holding_attempt_id: Default::default(),
+                    resource_parent: connection.resource_parent.clone(),
+                    provisioning: held.provisioning.clone(),
+                });
             }
-            Some(mut claim) => {
-                if claim.lifecycle.as_known() != Some(v1::ProviderAccountClaimLifecycle::Released) {
-                    return Err(ProviderAccountClaimEvolveError::AlreadyStarted);
+            v1::provider_account_claim_event::Event::Bound(bound) => {
+                let claim = existing.ok_or(ProviderAccountClaimEvolveError::MissingGenesis)?;
+                if claim.lifecycle.as_known() != Some(v1::ProviderAccountClaimLifecycle::Held) {
+                    return Err(ProviderAccountClaimEvolveError::LifecycleConflict);
                 }
+                let claim_id = bound.claim_id.as_option().ok_or_else(|| invalid("missing claim id"))?;
+                let parent = bound
+                    .resource_parent
+                    .as_option()
+                    .ok_or_else(|| invalid("missing resource parent"))?;
                 if claim.claim_id.as_option() != Some(claim_id) || claim.resource_parent.as_option() != Some(parent) {
                     return Err(ProviderAccountClaimEvolveError::IdentityMismatch);
                 }
-                if claim.fingerprint.as_option() != Some(fingerprint) {
-                    return Err(ProviderAccountClaimEvolveError::FingerprintMismatch);
+                if claim.holder.as_option() != bound.connection_id.as_option() {
+                    return Err(ProviderAccountClaimEvolveError::HolderMismatch);
                 }
-                claim.lifecycle = v1::ProviderAccountClaimLifecycle::Held.into();
-                claim.holder = held.connection_id.clone();
-                claim.holding_attempt_id = held.attempt_id.clone();
+                claim.lifecycle = v1::ProviderAccountClaimLifecycle::Bound.into();
+                claim.holding_attempt_id = Default::default();
                 claim.provisioning = Default::default();
-                claim
             }
-        };
-        Ok(Self::from_present(claim))
-    }
-
-    fn provisioned_held(self, held: &v1::ProvisionedAccountHeld) -> Result<Self, ProviderAccountClaimEvolveError> {
-        if self.present().is_some() {
-            return Err(ProviderAccountClaimEvolveError::AlreadyStarted);
+            v1::provider_account_claim_event::Event::Released(released) => {
+                let claim = existing.ok_or(ProviderAccountClaimEvolveError::MissingGenesis)?;
+                if !matches!(
+                    claim.lifecycle.as_known(),
+                    Some(v1::ProviderAccountClaimLifecycle::Held | v1::ProviderAccountClaimLifecycle::Bound)
+                ) {
+                    return Err(ProviderAccountClaimEvolveError::LifecycleConflict);
+                }
+                let claim_id = released
+                    .claim_id
+                    .as_option()
+                    .ok_or_else(|| invalid("missing claim id"))?;
+                let parent = released
+                    .resource_parent
+                    .as_option()
+                    .ok_or_else(|| invalid("missing resource parent"))?;
+                if claim.claim_id.as_option() != Some(claim_id) || claim.resource_parent.as_option() != Some(parent) {
+                    return Err(ProviderAccountClaimEvolveError::IdentityMismatch);
+                }
+                if claim.holder.as_option() != released.connection_id.as_option() {
+                    return Err(ProviderAccountClaimEvolveError::HolderMismatch);
+                }
+                if released
+                    .reason
+                    .as_known()
+                    .is_none_or(|reason| reason == v1::ProviderAccountReleaseReason::Unspecified)
+                {
+                    return Err(invalid("release reason is required"));
+                }
+                claim.lifecycle = v1::ProviderAccountClaimLifecycle::Released.into();
+                claim.holder = Default::default();
+                claim.holding_attempt_id = Default::default();
+                claim.provisioning = Default::default();
+            }
         }
-        let claim_id = held.claim_id.as_option().ok_or_else(|| invalid("missing claim id"))?;
-        let fingerprint = held
-            .fingerprint
-            .as_option()
-            .ok_or_else(|| invalid("missing fingerprint"))?;
-        require_claim_identity(claim_id, fingerprint)?;
-        let provisioning = held
-            .provisioning
-            .as_option()
-            .ok_or_else(|| invalid("missing provisioning reference"))?;
-        let connection = validate_provisioning(provisioning)?;
-        Ok(Self::from_present(state_v1::ProviderAccountClaim {
-            claim_id: held.claim_id.clone(),
-            fingerprint: held.fingerprint.clone(),
-            lifecycle: v1::ProviderAccountClaimLifecycle::Held.into(),
-            holder: connection.connection_id.clone(),
-            holding_attempt_id: Default::default(),
-            resource_parent: connection.resource_parent.clone(),
-            provisioning: held.provisioning.clone(),
-        }))
-    }
-
-    fn bound(mut self, bound: &v1::ProviderAccountBound) -> Result<Self, ProviderAccountClaimEvolveError> {
-        let mut claim = self
-            .present()
-            .cloned()
-            .ok_or(ProviderAccountClaimEvolveError::MissingGenesis)?;
-        if claim.lifecycle.as_known() != Some(v1::ProviderAccountClaimLifecycle::Held) {
-            return Err(ProviderAccountClaimEvolveError::LifecycleConflict);
-        }
-        let claim_id = bound.claim_id.as_option().ok_or_else(|| invalid("missing claim id"))?;
-        let parent = bound
-            .resource_parent
-            .as_option()
-            .ok_or_else(|| invalid("missing resource parent"))?;
-        if claim.claim_id.as_option() != Some(claim_id) || claim.resource_parent.as_option() != Some(parent) {
-            return Err(ProviderAccountClaimEvolveError::IdentityMismatch);
-        }
-        if claim.holder.as_option() != bound.connection_id.as_option() {
-            return Err(ProviderAccountClaimEvolveError::HolderMismatch);
-        }
-        claim.lifecycle = v1::ProviderAccountClaimLifecycle::Bound.into();
-        claim.holding_attempt_id = Default::default();
-        claim.provisioning = Default::default();
-        self = Self::from_present(claim);
-        Ok(self)
-    }
-
-    fn released(mut self, released: &v1::ProviderAccountReleased) -> Result<Self, ProviderAccountClaimEvolveError> {
-        let mut claim = self
-            .present()
-            .cloned()
-            .ok_or(ProviderAccountClaimEvolveError::MissingGenesis)?;
-        if !matches!(
-            claim.lifecycle.as_known(),
-            Some(v1::ProviderAccountClaimLifecycle::Held | v1::ProviderAccountClaimLifecycle::Bound)
-        ) {
-            return Err(ProviderAccountClaimEvolveError::LifecycleConflict);
-        }
-        let claim_id = released
-            .claim_id
-            .as_option()
-            .ok_or_else(|| invalid("missing claim id"))?;
-        let parent = released
-            .resource_parent
-            .as_option()
-            .ok_or_else(|| invalid("missing resource parent"))?;
-        if claim.claim_id.as_option() != Some(claim_id) || claim.resource_parent.as_option() != Some(parent) {
-            return Err(ProviderAccountClaimEvolveError::IdentityMismatch);
-        }
-        if claim.holder.as_option() != released.connection_id.as_option() {
-            return Err(ProviderAccountClaimEvolveError::HolderMismatch);
-        }
-        if released
-            .reason
-            .as_known()
-            .is_none_or(|reason| reason == v1::ProviderAccountReleaseReason::Unspecified)
-        {
-            return Err(invalid("release reason is required"));
-        }
-        claim.lifecycle = v1::ProviderAccountClaimLifecycle::Released.into();
-        claim.holder = Default::default();
-        claim.holding_attempt_id = Default::default();
-        claim.provisioning = Default::default();
-        self = Self::from_present(claim);
-        Ok(self)
+        Ok(state)
     }
 }
 

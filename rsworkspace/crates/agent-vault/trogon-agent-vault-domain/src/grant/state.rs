@@ -152,8 +152,9 @@ pub fn evolve(
 impl Evolve<v1alpha1::VaultUseGrantEvent> for GrantState {
     type Error = EvolveError;
 
-    fn evolve(mut self, event: &v1alpha1::VaultUseGrantEvent) -> Result<Self, Self::Error> {
-        let state = &mut self.0;
+    fn evolve(self, event: &v1alpha1::VaultUseGrantEvent) -> Result<Self, Self::Error> {
+        let mut next = self;
+        let state = &mut next.0;
         match event.event.as_ref().ok_or(EvolveError::MissingEvent)? {
             VaultUseGrantEventCase::VaultUseGranted(granted) => {
                 if state.live.unwrap_or(false) {
@@ -184,7 +185,7 @@ impl Evolve<v1alpha1::VaultUseGrantEvent> for GrantState {
                 state.agent_id = granted.agent_id.clone();
                 state.use_kind = Some(granted.use_kind);
                 state.live = Some(true);
-                self.validate()?;
+                next.validate()?;
             }
             VaultUseGrantEventCase::VaultUseGrantRevoked(revoked) => {
                 let grant_id = revoked
@@ -205,7 +206,7 @@ impl Evolve<v1alpha1::VaultUseGrantEvent> for GrantState {
                 state.live = Some(false);
             }
         }
-        Ok(self)
+        Ok(next)
     }
 }
 

@@ -94,7 +94,7 @@ where
                 retries_left -= 1;
                 continue;
             }
-            break result.map_err(PeerApplicationError::Heartbeat)?;
+            break result.map_err(|error| PeerApplicationError::Heartbeat(error.without_terminal_state()))?;
         };
         Ok(proto::HeartbeatResponse {
             attachment: state_v1alpha1::PeerState::from(result.state).attachment,
@@ -173,7 +173,7 @@ where
                     .map_err(PeerApplicationError::LifetimeHistory)?;
                 Ok(proto::DetachResponse {})
             }
-            Err(error) => Err(PeerApplicationError::Detach(error)),
+            Err(error) => Err(PeerApplicationError::Detach(error.without_terminal_state())),
         }
     }
 }

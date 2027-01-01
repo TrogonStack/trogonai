@@ -8,7 +8,10 @@ and [`Terminal`](../../../../docs/architecture/decider.md#when-state-is-terminal
 Applications run `CommandExecution::new(&store, &command).execute().await` through
 [`trogon-decider-runtime`](../trogon-decider-runtime/README.md).
 A command that ends the stream succeeds. A subsequent attempt returns
-`DecisionError::Terminal(outcome)` before `decide` runs.
+`DecisionError::Terminal { state, outcome }` before `decide` runs.
+Use a `Copy` enum for the reason and keep the payload in state.
+Implement `evolve(self, event: &Event)` and use `let mut state = self;`
+only when the transition needs to update fields.
 
 The crate also provides the `Decision` enum
 (`Decision::Events` and the `Decision::act()` multi-step builder), `WritePrecondition`, and the

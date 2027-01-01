@@ -15,14 +15,14 @@ use trogonai_board_issues_proto::v1;
 
 use crate::{Family, Store};
 
-#[derive(Clone, Debug, PartialEq)]
-struct IssueHomeBindingOutcome {
-    location: v1::IssueLocation,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IssueHomeBindingOutcome {
+    Bound,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Binding {
-    Home(IssueHomeBindingOutcome),
+    Home(v1::IssueLocation),
     Owner(Box<v1::Transfer>),
 }
 
@@ -54,7 +54,7 @@ impl EventEncode for Binding {
     type Error = Infallible;
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         Ok(match self {
-            Self::Home(home) => home.location.encode_to_vec(),
+            Self::Home(home) => home.encode_to_vec(),
             Self::Owner(owner) => owner.encode_to_vec(),
         })
     }
@@ -74,16 +74,16 @@ impl EventDecode for Binding {
     type Error = BindingError;
     fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let event = match data.event_type {
-            "issue.home" => Self::Home(IssueHomeBindingOutcome {
-                location: v1::IssueLocation::decode_from_slice(data.payload).map_err(|_| BindingError::Invalid)?,
-            }),
+            "issue.home" => {
+                Self::Home(v1::IssueLocation::decode_from_slice(data.payload).map_err(|_| BindingError::Invalid)?)
+            }
             "issue.owner" => Self::Owner(Box::new(
                 <v1::Transfer as buffa::Message>::decode_from_slice(data.payload).map_err(|_| BindingError::Invalid)?,
             )),
             _ => return Err(BindingError::Invalid),
         };
         match &event {
-            Binding::Home(home) => validate_home(&home.location)?,
+            Binding::Home(home) => validate_home(home)?,
             Binding::Owner(owner) => {
                 crate::issues::proto::transfer_from_proto(owner).map_err(|_| BindingError::Invalid)?;
             }
@@ -113,13 +113,14 @@ impl Bound {
 
 impl Evolve<Binding> for Bound {
     type Error = BindingError;
-    fn evolve(mut self, event: &Binding) -> Result<Self, BindingError> {
-        match self.compare(event) {
-            Ok(()) => self.0 = Some(event.clone()),
+    fn evolve(self, event: &Binding) -> Result<Self, BindingError> {
+        let mut state = self;
+        match state.compare(event) {
+            Ok(()) => state.0 = Some(event.clone()),
             Err(BindingError::AlreadyBound | BindingError::Stale) => {}
             Err(error) => return Err(error),
         }
-        Ok(self)
+        Ok(state)
     }
 }
 
@@ -128,7 +129,7 @@ impl Terminal for Bound {
 
     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
         match state.0.as_ref()? {
-            Binding::Home(home) => Some(home.clone()),
+            Binding::Home(_) => Some(IssueHomeBindingOutcome::Bound),
             Binding::Owner(_) => None,
         }
     }
@@ -172,8 +173,8 @@ impl Store {
             | Err(CommandError::Decision(DecisionError::Rejected(BindingError::AlreadyBound | BindingError::Stale))) => {
                 Ok(())
             }
-            Err(CommandError::Decision(DecisionError::Terminal(home))) => {
-                if command.binding == Binding::Home(home) {
+            Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
+                if state.0.as_ref() == Some(&command.binding) {
                     Ok(())
                 } else {
                     Err(BindingError::Conflict.into())
@@ -193,12 +194,10 @@ impl Store {
     ) -> Result<()> {
         let owner = Box::new(crate::issues::proto::transfer_to_proto(transfer));
         let id = &transfer.receipt.source.id;
-        let home = IssueHomeBindingOutcome {
-            location: v1::IssueLocation {
-                board: transfer.home.clone(),
-                id: id.clone(),
-                number: transfer.home_number,
-            },
+        let home = v1::IssueLocation {
+            board: transfer.home.clone(),
+            id: id.clone(),
+            number: transfer.home_number,
         };
         let owner_subject = format!("trogonai.board.v1.events.{}.issue_owner.{id}", transfer.home);
         let canonical = self.for_board(&transfer.home).await?;

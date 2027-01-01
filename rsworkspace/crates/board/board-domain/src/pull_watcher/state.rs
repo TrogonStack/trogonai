@@ -191,18 +191,19 @@ impl PullWatcherState {
 impl Evolve<v1::PullWatcherEvent> for PullWatcherState {
     type Error = PullWatcherEvolveError;
 
-    fn evolve(mut self, event: &v1::PullWatcherEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::PullWatcherEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
             Some(PullWatcherEventCase::Registered(event)) => {
                 let registration = event
                     .registration
                     .as_option()
                     .ok_or(PullWatcherEvolveError::Invalid("registration"))?;
-                self.register(registration_from_proto(registration)?);
+                state.register(registration_from_proto(registration)?);
             }
             Some(PullWatcherEventCase::Scanned(event)) => {
                 let matches = event.matches.iter().map(pending_from_proto).collect::<Result<_, _>>()?;
-                self.scan(event.through, matches);
+                state.scan(event.through, matches);
             }
             Some(PullWatcherEventCase::MatchesChanged(event)) => {
                 let changes = event
@@ -210,16 +211,16 @@ impl Evolve<v1::PullWatcherEvent> for PullWatcherState {
                     .iter()
                     .map(match_change_from_proto)
                     .collect::<Result<_, _>>()?;
-                self.change_matches(changes);
+                state.change_matches(changes);
             }
-            Some(PullWatcherEventCase::WakeReserved(event)) => self.wake_after_ms = event.next_ms,
+            Some(PullWatcherEventCase::WakeReserved(event)) => state.wake_after_ms = event.next_ms,
             Some(PullWatcherEventCase::InboxReceived(event)) => {
                 let events = event
                     .events
                     .iter()
                     .map(inbox_event_from_proto)
                     .collect::<Result<_, _>>()?;
-                self.receive(events);
+                state.receive(events);
             }
             Some(PullWatcherEventCase::InboxChanged(event)) => {
                 let changes = event
@@ -227,11 +228,11 @@ impl Evolve<v1::PullWatcherEvent> for PullWatcherState {
                     .iter()
                     .map(inbox_change_from_proto)
                     .collect::<Result<_, _>>()?;
-                self.change_inbox(changes);
+                state.change_inbox(changes);
             }
             None => return Err(PullWatcherEvolveError::Invalid("pull watcher event")),
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

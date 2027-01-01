@@ -84,12 +84,18 @@ fn cancelled_batch_plan_chunks_do_not_count_toward_a_new_attempt() {
 #[test]
 fn a_completed_batch_returns_its_winning_manifest() {
     let manifest = (*attempt("one").manifest).clone();
-    TestCase::new()
-        .given([AdmissionEvent::Completed(manifest.clone())])
-        .when(record(AdmissionEvent::Started(attempt("two"))))
-        .then_terminal(TaskBatchAdmissionOutcome {
-            manifest: Arc::new(manifest),
-        });
+    let state = AdmissionState::default()
+        .evolve(&AdmissionEvent::Completed(manifest.clone()))
+        .unwrap();
+    let command = record(AdmissionEvent::Started(attempt("two")));
+    let Err(DecisionError::Terminal {
+        state,
+        outcome: TaskBatchAdmissionOutcome::Completed,
+    }) = trogon_decider_testing::evaluate_decision(state, &command)
+    else {
+        panic!("expected the completed batch");
+    };
+    assert_eq!(state.accepted(), Some(&manifest));
 }
 
 #[test]

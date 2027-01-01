@@ -58,12 +58,14 @@ enum FixtureState {
     #[default]
     New,
     Opened,
-    Funded(AccountFundingOutcome),
+    Funded {
+        amount: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct AccountFundingOutcome {
-    amount: u32,
+enum AccountFundingOutcome {
+    Funded,
 }
 
 impl Evolve<FixtureEvent> for FixtureState {
@@ -72,9 +74,7 @@ impl Evolve<FixtureEvent> for FixtureState {
     fn evolve(self, event: &FixtureEvent) -> Result<Self, Self::Error> {
         match (self, event) {
             (Self::New, FixtureEvent::Opened { .. }) => Ok(Self::Opened),
-            (Self::Opened, FixtureEvent::Funded { amount }) => {
-                Ok(Self::Funded(AccountFundingOutcome { amount: *amount }))
-            }
+            (Self::Opened, FixtureEvent::Funded { amount }) => Ok(Self::Funded { amount: *amount }),
             _ => Err(FixtureEvolveError),
         }
     }
@@ -85,7 +85,7 @@ impl trogon_decider::Terminal for FixtureState {
 
     fn terminal_outcome(state: trogon_decider::TerminalCheck<Self>) -> Option<Self::Outcome> {
         match state.into_state() {
-            Self::Funded(outcome) => Some(*outcome),
+            Self::Funded { .. } => Some(AccountFundingOutcome::Funded),
             _ => None,
         }
     }
@@ -234,7 +234,7 @@ fn act_decision_matches_native_evaluation() {
 
     assert_eq!(bridge_events, expected_events);
     assert_eq!(bridge_state, native_state);
-    assert_eq!(native_state, FixtureState::Funded(AccountFundingOutcome { amount: 42 }));
+    assert_eq!(native_state, FixtureState::Funded { amount: 42 });
 
     let mut folded_state = FixtureState::New;
     for event in bridge_events {
@@ -246,7 +246,7 @@ fn act_decision_matches_native_evaluation() {
 
 #[test]
 fn an_existing_outcome_stays_typed_natively_and_is_a_safe_wire_rejection() {
-    let state = FixtureState::Funded(AccountFundingOutcome { amount: 42 });
+    let state = FixtureState::Funded { amount: 42 };
     let command = OpenAndFund {
         id: "acct-1".to_string(),
         amount: 99,
@@ -258,9 +258,10 @@ fn an_existing_outcome_stays_typed_natively_and_is_a_safe_wire_rejection() {
     assert!(error.details.is_empty());
     assert_eq!(
         evaluate_decision(state, &command),
-        Err(trogon_decider::DecisionError::Terminal(AccountFundingOutcome {
-            amount: 42
-        }))
+        Err(trogon_decider::DecisionError::Terminal {
+            state,
+            outcome: AccountFundingOutcome::Funded
+        })
     );
 }
 
@@ -293,7 +294,7 @@ fn act_rejection_matches_native_evaluation() {
         trogon_decider::DecisionError::Rejected(error) => {
             assert_eq!(error, FixtureDecideError::AlreadyOpen);
         }
-        trogon_decider::DecisionError::Terminal(_) => panic!("unexpected terminal state"),
+        trogon_decider::DecisionError::Terminal { .. } => panic!("unexpected terminal state"),
         trogon_decider::DecisionError::Evolve(_) => panic!("expected a decide rejection, not an evolve failure"),
     }
 }

@@ -19,8 +19,8 @@ use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use super::{AcquisitionPort, AdmissionError, AdmittedInvocation, BrokerOnlyAcquisition, WorkloadUse};
 use crate::acquisition::VerifiedCredential;
 use crate::journal::{
-    ClaimInvocation, RecordAcceptance, RecordSendIntent, RecordTerminal, RelayInvocationKey, RelayInvocationKeyError,
-    RelayInvocationOutcome, RelayInvocationState, RelayJournal, RelayPhase,
+    ClaimInvocation, RecordAcceptance, RecordSendIntent, RecordTerminal, RelayCompletionDetails, RelayInvocationKey,
+    RelayInvocationKeyError, RelayInvocationState, RelayJournal, RelayPhase,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -984,7 +984,7 @@ where
                     .record_terminal(RecordTerminal::new(
                         key.clone(),
                         owner_fence,
-                        RelayInvocationOutcome::NotSent {
+                        RelayCompletionDetails::NotSent {
                             reason: "durable acceptance was not acknowledged".to_owned(),
                         },
                     ))
@@ -1016,7 +1016,7 @@ where
                     .record_terminal(RecordTerminal::new(
                         key.clone(),
                         owner_fence,
-                        RelayInvocationOutcome::NotSent {
+                        RelayCompletionDetails::NotSent {
                             reason: "send intent was not acknowledged".to_owned(),
                         },
                     ))
@@ -1029,7 +1029,7 @@ where
                     .record_terminal(RecordTerminal::new(
                         key.clone(),
                         owner_fence,
-                        RelayInvocationOutcome::OutcomeUnknown {
+                        RelayCompletionDetails::OutcomeUnknown {
                             reason: "send intent acknowledgement was lost; no provider request was sent".to_owned(),
                         },
                     ))
@@ -1058,7 +1058,7 @@ where
                 .record_terminal(RecordTerminal::new(
                     key.clone(),
                     owner_fence,
-                    RelayInvocationOutcome::NotSent {
+                    RelayCompletionDetails::NotSent {
                         reason: reason.to_owned(),
                     },
                 ))
@@ -1082,7 +1082,7 @@ where
             .record_terminal(RecordTerminal::new(
                 key.clone(),
                 owner_fence,
-                RelayInvocationOutcome::OutcomeUnknown {
+                RelayCompletionDetails::OutcomeUnknown {
                     reason: reason.to_owned(),
                 },
             ))
@@ -1116,11 +1116,11 @@ where
                 JournaledHttpOutcome::ResponseRejected(rejection),
             ),
         };
-        let terminal = RelayInvocationOutcome::Completed {
+        let terminal = RelayCompletionDetails::Completed {
             result: result.to_owned(),
             response_bytes,
         };
-        let mut command = RecordTerminal::new(key.clone(), owner_fence, terminal.clone());
+        let mut command = RecordTerminal::new(key.clone(), owner_fence, terminal);
         if let Some(status) = provider_status {
             command = command.with_provider_status(status);
         }
@@ -1137,7 +1137,10 @@ where
                     && state.completion().is_some_and(|completion| {
                         completion.provider_status == provider_status
                             && completion.provider_bytes_read == provider_bytes_read
-                            && completion.outcome == terminal
+                            && matches!(&completion.details,
+                                RelayCompletionDetails::Completed { result: recorded, response_bytes: bytes }
+                                    if recorded == result && *bytes == response_bytes
+                            )
                     }) =>
             {
                 outcome

@@ -624,24 +624,29 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
         revoked.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Revoked)
     );
-    assert_eq!(
-        evaluate_decision(revoked, &expire_command("grant-1")).unwrap_err(),
-        DecisionError::Terminal(ConnectionGrantOutcome::Revoked)
-    );
+    assert!(matches!(
+        evaluate_decision(revoked, &expire_command("grant-1")),
+        Err(DecisionError::Terminal {
+            outcome: ConnectionGrantOutcome::Revoked,
+            ..
+        })
+    ));
 
     let expired = apply(prepared.clone(), &expire_command("grant-1"));
     assert_eq!(
         expired.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Expired)
     );
-    assert_eq!(
+    assert!(matches!(
         evaluate_decision(
             expired,
             &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::ConnectionRevoked)
-        )
-        .unwrap_err(),
-        DecisionError::Terminal(ConnectionGrantOutcome::Expired)
-    );
+        ),
+        Err(DecisionError::Terminal {
+            outcome: ConnectionGrantOutcome::Expired,
+            ..
+        })
+    ));
 
     let orphaned = apply(prepared.clone(), &orphan_command("grant-1"));
     assert_eq!(

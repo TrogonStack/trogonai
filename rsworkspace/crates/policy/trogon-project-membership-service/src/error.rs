@@ -53,7 +53,7 @@ impl ServiceError {
 }
 
 pub(crate) fn map_command_error<D, Ev, RS, RR, AP, ET, EE, DE>(
-    error: CommandError<D, Ev, RS, RR, AP, ET, EE, DE>,
+    error: CommandError<D, Ev, RS, RR, AP, ET, EE, DE, trogon_project_membership_domain::ProjectMembershipStateView>,
     is_conflict: impl FnOnce(&AP) -> bool,
 ) -> ServiceError
 where

@@ -185,7 +185,7 @@ impl AuthorizationAttemptStore {
                 .recover_command(attempt_id, command_id, command, None)
                 .await?
                 .ok_or_else(|| match error {
-                    CommandError::Decision(DecisionError::Terminal(_)) => {
+                    CommandError::Decision(DecisionError::Terminal { .. }) => {
                         AuthorizationAttemptStoreError::Command(AuthorizationAttemptCommandError::LifecycleConflict)
                     }
                     CommandError::Decision(DecisionError::Rejected(error)) => {
@@ -223,7 +223,7 @@ impl AuthorizationAttemptStore {
                 .recover_command(attempt_id, command_id, command, Some(expected_revision))
                 .await?
                 .ok_or_else(|| match error {
-                    CommandError::Decision(DecisionError::Terminal(_)) => {
+                    CommandError::Decision(DecisionError::Terminal { .. }) => {
                         AuthorizationAttemptStoreError::Command(AuthorizationAttemptCommandError::LifecycleConflict)
                     }
                     CommandError::Decision(DecisionError::Rejected(error)) => {

@@ -98,9 +98,10 @@ fn the_second_step_observes_state_evolved_by_the_first() {
                 steps_observed_before: 1,
             },
         ]);
+    assert_eq!(completed.resulting_state().steps_applied, 2);
     assert_eq!(
         trogon_decider_testing::terminal_outcome(completed.resulting_state()),
-        Some(TwoStepPlanOutcome { steps_applied: 2 })
+        Some(TwoStepPlanOutcome::Applied)
     );
 }
 
@@ -111,7 +112,7 @@ fn replay_prevents_running_a_plan_again() {
         .when(RunTwoStepPlan {
             stream_id: "plan-7".to_owned(),
         })
-        .then_terminal(TwoStepPlanOutcome { steps_applied: 1 });
+        .then_terminal(TwoStepPlanOutcome::Applied);
 }
 
 #[test]
@@ -125,7 +126,7 @@ fn command_and_snapshot_wire_match_the_wasm_host_contract() -> Result<(), Decode
 
     let state_wire = b"\x08\x96\x01";
     let mut state = PlanState::decode_from_slice(state_wire)?;
-    assert_eq!(state.progress.steps_applied, 150);
+    assert_eq!(state.steps_applied, 150);
     assert_eq!(state.encode_to_vec(), state_wire);
     state.clear();
     assert_eq!(state.encode_to_vec(), b"\x08\x00");
@@ -137,7 +138,7 @@ fn future_fields_are_ignored_and_duplicate_singular_fields_replace() -> Result<(
     let command = RunTwoStepPlan::decode_from_slice(b"\x10\x01\x0a\x03old\x0a\x03new")?;
     assert_eq!(command.stream_id, "new");
     let state = PlanState::decode_from_slice(b"\x12\x01x\x08\x01\x08\x02")?;
-    assert_eq!(state.progress.steps_applied, 2);
+    assert_eq!(state.steps_applied, 2);
     Ok(())
 }
 

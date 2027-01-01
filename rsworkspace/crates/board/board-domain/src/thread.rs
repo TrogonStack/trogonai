@@ -2632,50 +2632,51 @@ impl trogon_decider_runtime::SnapshotType for ThreadState {
 impl Evolve<ThreadEvent> for ThreadState {
     type Error = ThreadError;
 
-    fn evolve(mut self, event: &ThreadEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &ThreadEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.change.change.as_ref() {
             Some(ThreadChangeCase::TransferFenceAcquired(fence)) => {
-                if self.transfer_fence.is_some()
-                    || self.task().is_some()
-                    || self.closed_transfer_fences.contains(&fence.transfer_id)
-                    || self
+                if state.transfer_fence.is_some()
+                    || state.task().is_some()
+                    || state.closed_transfer_fences.contains(&fence.transfer_id)
+                    || state
                         .declined_transfer_fences
                         .iter()
                         .any(|prior| prior.transfer_id == fence.transfer_id)
                 {
                     return Err(ThreadError::Invalid("transfer fence acquisition"));
                 }
-                self.0.transfer_fence = Some(fence.transfer_id.clone());
-                return Ok(self);
+                state.0.transfer_fence = Some(fence.transfer_id.clone());
+                return Ok(state);
             }
             Some(ThreadChangeCase::TransferFenceDeclined(fence)) => {
                 if fence.reason == v1::transfer_fence_declined::Reason::Unspecified
-                    || self.transfer_fence.is_some()
-                    || self.closed_transfer_fences.contains(&fence.transfer_id)
-                    || self
+                    || state.transfer_fence.is_some()
+                    || state.closed_transfer_fences.contains(&fence.transfer_id)
+                    || state
                         .declined_transfer_fences
                         .iter()
                         .any(|prior| prior.transfer_id == fence.transfer_id)
                 {
                     return Err(ThreadError::Invalid("transfer fence refusal"));
                 }
-                self.0.declined_transfer_fences.push(*fence.clone());
-                return Ok(self);
+                state.0.declined_transfer_fences.push(*fence.clone());
+                return Ok(state);
             }
             Some(ThreadChangeCase::TransferFenceReleased(fence)) => {
-                if self.closed_transfer_fences.contains(&fence.transfer_id)
-                    || self
+                if state.closed_transfer_fences.contains(&fence.transfer_id)
+                    || state
                         .declined_transfer_fences
                         .iter()
                         .any(|declined| declined.transfer_id == fence.transfer_id)
                 {
                     return Err(ThreadError::Invalid("transfer fence release"));
                 }
-                if self.transfer_fence.as_deref() == Some(fence.transfer_id.as_str()) {
-                    self.0.transfer_fence = None;
+                if state.transfer_fence.as_deref() == Some(fence.transfer_id.as_str()) {
+                    state.0.transfer_fence = None;
                 }
-                self.0.closed_transfer_fences.push(fence.transfer_id.clone());
-                return Ok(self);
+                state.0.closed_transfer_fences.push(fence.transfer_id.clone());
+                return Ok(state);
             }
             _ => {}
         }
@@ -2689,7 +2690,7 @@ impl Evolve<ThreadEvent> for ThreadState {
                 return Err(ThreadError::Invalid("message receipt revision"));
             }
         }
-        if self.thread_id.is_none() {
+        if state.thread_id.is_none() {
             if event_message.id != event.thread_id
                 || !matches!(
                     event.change.as_option().and_then(|change| change.change.as_ref()),
@@ -2702,9 +2703,9 @@ impl Evolve<ThreadEvent> for ThreadState {
                 .channel
                 .parse::<ChannelPath>()
                 .map_err(|_| ThreadError::Invalid("channel path"))?;
-            self.0.thread_id = Some(event.thread_id.clone());
-            self.0.channel = Some(event.channel.clone());
-        } else if self.thread_id.as_ref() != Some(&event.thread_id) || self.channel.as_ref() != Some(&event.channel) {
+            state.0.thread_id = Some(event.thread_id.clone());
+            state.0.channel = Some(event.channel.clone());
+        } else if state.thread_id.as_ref() != Some(&event.thread_id) || state.channel.as_ref() != Some(&event.channel) {
             return Err(ThreadError::Invalid("event stream"));
         }
         if let Some(ThreadChangeCase::ConnectorDelivery(change)) =
@@ -2714,8 +2715,8 @@ impl Evolve<ThreadEvent> for ThreadState {
                 .delivery
                 .as_option()
                 .ok_or(ThreadError::Invalid("connector receipt event"))?;
-            let root = self.root();
-            let saved = self.message(&event_message.id);
+            let root = state.root();
+            let saved = state.message(&event_message.id);
             if event.actor_is_workload != Some(true)
                 || event.actor != delivery.owner().value.replace('%', "%25").replace('+', "%2B")
                 || root.is_none_or(MessageExt::is_deleted)
@@ -2736,17 +2737,17 @@ impl Evolve<ThreadEvent> for ThreadState {
             change,
             Some(ThreadChangeCase::Posted(_) | ThreadChangeCase::TaskCreated(_))
         );
-        match (is_new, self.message(&event_message.id)) {
+        match (is_new, state.message(&event_message.id)) {
             (false, Some(old))
                 if matches!(change, Some(ThreadChangeCase::ConnectorDelivery(_)))
                     && old == event_message
                     && !old.is_deleted() => {}
             (false, Some(old))
                 if old == event_message
-                    && matches!(event.change().and_then(|c|c.task_event()).and_then(|e|e.case()),Some(TaskEventCase::DependencyChanged(change)) if self.task().is_some_and(|t|t.completed_needs().contains(&change.dependency)==change.completed)) =>
+                    && matches!(event.change().and_then(|c|c.task_event()).and_then(|e|e.case()),Some(TaskEventCase::DependencyChanged(change)) if state.task().is_some_and(|t|t.completed_needs().contains(&change.dependency)==change.completed)) =>
                 {}
             (true, None) if event_message.revision == 1 => {
-                self.0.message_order.push(event_message.id.clone());
+                state.0.message_order.push(event_message.id.clone());
             }
             (false, Some(old))
                 if matches!(change, Some(ThreadChangeCase::Linked(_))) && !old.is_deleted() && {
@@ -2781,7 +2782,7 @@ impl Evolve<ThreadEvent> for ThreadState {
         }
         match change {
             Some(ThreadChangeCase::ConnectorDelivery(delivery)) => {
-                self.connector_delivery_mut().apply(
+                state.connector_delivery_mut().apply(
                     &event_message.id,
                     delivery
                         .delivery
@@ -2790,7 +2791,7 @@ impl Evolve<ThreadEvent> for ThreadState {
                 )?;
             }
             Some(ThreadChangeCase::Collaboration(collaboration)) => {
-                self.conversation_mut().apply(
+                state.conversation_mut().apply(
                     collaboration
                         .action
                         .as_option()
@@ -2798,25 +2799,25 @@ impl Evolve<ThreadEvent> for ThreadState {
                     &event.actor,
                 );
             }
-            Some(ThreadChangeCase::Deleted(_)) => self.conversation_mut().forget(&event_message.id),
+            Some(ThreadChangeCase::Deleted(_)) => state.conversation_mut().forget(&event_message.id),
             _ => {}
         }
         if let Some(task) = event.task.as_option() {
-            if self.transfer_fence.is_some()
-                || (event_message.id != event.thread_id && self.root().is_none_or(MessageExt::is_deleted))
+            if state.transfer_fence.is_some()
+                || (event_message.id != event.thread_id && state.root().is_none_or(MessageExt::is_deleted))
             {
                 return Err(ThreadError::Invalid("task root"));
             }
-            self.0.task = task.clone().into();
+            state.0.task = task.clone().into();
         }
         if event_message.id == event.thread_id && event_message.is_deleted() {
-            self.0.task = Default::default();
+            state.0.task = Default::default();
         }
-        self.insert_message(event_message.id.clone(), event_message.clone());
+        state.insert_message(event_message.id.clone(), event_message.clone());
         if let Some(receipt) = event.receipt.as_option() {
-            self.insert_receipt(event.actor.clone(), receipt.key.clone(), receipt.clone());
+            state.insert_receipt(event.actor.clone(), receipt.key.clone(), receipt.clone());
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

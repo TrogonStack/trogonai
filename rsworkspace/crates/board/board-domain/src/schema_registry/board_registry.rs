@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
 use trogonai_board_threads_proto::schemas::{BoardSchemaEventCase, v1};
 
@@ -14,53 +12,60 @@ use super::{
 /// The data schemas one board registered, in registration order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardSchemaRegistry {
-    schemas: BoardSchemaRegistryOutcome,
+    schemas: Vec<RegisteredBoardSchema>,
 }
 
-/// The immutable registrations that determine whether a retry matches an existing version.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct BoardSchemaRegistryOutcome(Arc<Vec<RegisteredBoardSchema>>);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BoardSchemaRegistryOutcome {
+    AtCapacity,
+}
 
-impl BoardSchemaRegistryOutcome {
-    pub fn registration_error(&self, schema: &RegisteredBoardSchema) -> Option<BoardSchemaDecideError> {
-        let existing = self.find(&schema.name, schema.version)?;
-        Some(if !equivalent(&existing.schema, &schema.schema) {
-            BoardSchemaDecideError::ImmutableDefinition
-        } else if existing.description != schema.description {
-            BoardSchemaDecideError::ImmutableDescription
-        } else {
-            BoardSchemaDecideError::AlreadyRegistered(Box::new(existing.clone()))
-        })
+fn check_retry(
+    existing: &RegisteredBoardSchema,
+    proposed: &RegisteredBoardSchema,
+) -> Result<(), BoardSchemaDecideError> {
+    if !equivalent(&existing.schema, &proposed.schema) {
+        return Err(BoardSchemaDecideError::ImmutableDefinition);
     }
-
-    fn find(&self, name: &str, version: u32) -> Option<&RegisteredBoardSchema> {
-        self.0
-            .iter()
-            .find(|schema| schema.name == name && schema.version == version)
+    if existing.description != proposed.description {
+        return Err(BoardSchemaDecideError::ImmutableDescription);
     }
+    Ok(())
 }
 
 impl BoardSchemaRegistry {
-    pub fn find(&self, name: &str, version: u32) -> Option<&RegisteredBoardSchema> {
-        self.schemas.find(name, version)
+    pub fn into_schema(self, name: &str, version: u32) -> Option<RegisteredBoardSchema> {
+        self.schemas
+            .into_iter()
+            .find(|schema| schema.name == name && schema.version == version)
+    }
+
+    pub fn into_registration(
+        self,
+        proposed: &RegisteredBoardSchema,
+    ) -> Result<Option<RegisteredBoardSchema>, BoardSchemaDecideError> {
+        let Some(existing) = self.into_schema(&proposed.name, proposed.version) else {
+            return Ok(None);
+        };
+        check_retry(&existing, proposed)?;
+        Ok(Some(existing))
     }
 
     pub fn into_schemas(self) -> Vec<RegisteredBoardSchema> {
-        Arc::unwrap_or_clone(self.schemas.0)
+        self.schemas
     }
 }
 
 impl Evolve<v1::BoardSchemaEvent> for BoardSchemaRegistry {
     type Error = SchemaEvolveError;
 
-    fn evolve(mut self, event: &v1::BoardSchemaEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::BoardSchemaEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
-            Some(BoardSchemaEventCase::Registered(event)) => {
-                Arc::make_mut(&mut self.schemas.0).push(board_schema_from_proto(event)?)
-            }
+            Some(BoardSchemaEventCase::Registered(event)) => state.schemas.push(board_schema_from_proto(event)?),
             None => return Err(SchemaEvolveError::Invalid("board schema event")),
         }
-        Ok(self)
+        Ok(state)
     }
 }
 
@@ -68,7 +73,7 @@ impl Terminal for BoardSchemaRegistry {
     type Outcome = BoardSchemaRegistryOutcome;
 
     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        (state.schemas.0.len() >= MAX_BOARD_SCHEMAS).then(|| state.schemas.clone())
+        (state.schemas.len() >= MAX_BOARD_SCHEMAS).then_some(BoardSchemaRegistryOutcome::AtCapacity)
     }
 }
 
@@ -92,8 +97,13 @@ impl Decider for RegisterBoardSchema {
 
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let schema = &command.schema;
-        if let Some(error) = state.schemas.registration_error(schema) {
-            return Err(error);
+        if let Some(existing) = state
+            .schemas
+            .iter()
+            .find(|existing| existing.name == schema.name && existing.version == schema.version)
+        {
+            check_retry(existing, schema)?;
+            return Err(BoardSchemaDecideError::AlreadyRegistered(Box::new(existing.clone())));
         }
         Ok(Decision::event(board_schema_registered(schema)))
     }

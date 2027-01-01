@@ -61,10 +61,7 @@ fn rejection_replay_requires_every_subject_and_its_original_digest() {
         decision: rejection.into(),
     };
     let finished = finished.evolve(&event(cancellation.into())).unwrap();
-    assert!(matches!(
-        terminal_outcome(&finished),
-        Some(IssueTransferOutcome::Rejected(_))
-    ));
+    assert_eq!(terminal_outcome(&finished), Some(IssueTransferOutcome::Rejected));
     finished.verify_recorded(&completed).unwrap();
     let mut divergent = effects[0].clone();
     divergent.input_digest[0] = 2;

@@ -12,7 +12,7 @@ use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError, VaultItemO
 use trogon_agent_vault_domain::vault::{
     AdmitVaultItemError, CloseAgentVaultError, OpenAgentVaultError, ReleaseVaultItemError,
 };
-use trogon_decider_runtime::{AdmissionError, CommandError, DecisionError, ReplayError, StoreError};
+use trogon_decider_runtime::{AdmissionError, CommandError, DecisionError, ReplayError, StoreError, Terminal};
 
 /// A domain refusal carries a stable code within the Agent Vault error domain.
 pub trait Refusal: Display {
@@ -119,13 +119,14 @@ impl From<VaultItemOutcome> for ServiceError {
     }
 }
 
-pub(crate) fn map_command_error<D, Ev, RS, RR, AP, ET, EE, DE, Outcome, RestoreError>(
-    error: CommandError<D, Ev, RS, RR, AP, ET, EE, DE, Outcome, RestoreError>,
+pub(crate) fn map_command_error<D, Ev, RS, RR, AP, ET, EE, DE, State, RestoreError>(
+    error: CommandError<D, Ev, RS, RR, AP, ET, EE, DE, State, RestoreError>,
     is_conflict: impl FnOnce(&AP) -> bool,
 ) -> ServiceError
 where
     D: Refusal,
-    Outcome: std::fmt::Debug + Into<ServiceError>,
+    State: Terminal,
+    State::Outcome: Into<ServiceError>,
     Ev: Display,
     RS: Display,
     RR: Display,
@@ -136,7 +137,7 @@ where
     RestoreError: Display,
 {
     match error {
-        CommandError::Decision(DecisionError::Terminal(outcome)) => outcome.into(),
+        CommandError::Decision(DecisionError::Terminal { outcome, .. }) => outcome.into(),
         CommandError::Decision(DecisionError::Rejected(refusal)) => ServiceError::refused(&refusal),
         CommandError::Admission(AdmissionError::Unauthorized(error)) => ServiceError::Denied(error.to_string()),
         CommandError::Admission(AdmissionError::Overloaded(error)) => ServiceError::Overloaded(error.to_string()),

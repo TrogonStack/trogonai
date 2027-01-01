@@ -251,9 +251,14 @@ impl Evolve<ReleaseEvent> for ReleaseState {
             .event
             .as_ref()
             .ok_or(ConnectorReleaseEvolveError::MissingEvent)?;
+        let mut state = self;
+        let existing = match state.0.state.as_mut() {
+            Some(state_v1::state::State::Present(release)) => Some(release.as_mut()),
+            _ => None,
+        };
         match event {
             v1::connector_release_event::Event::Published(published) => {
-                if self.present().is_some() {
+                if existing.is_some() {
                     return Err(ConnectorReleaseEvolveError::AlreadyPublished);
                 }
                 let release = ConnectorRelease {
@@ -266,15 +271,10 @@ impl Evolve<ReleaseEvent> for ReleaseState {
                     block_reason: None,
                     resource_parent: published.resource_parent.clone(),
                 };
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(release))),
-                }))
+                state.0.state = Some(state_v1::state::State::Present(Box::new(release)));
             }
             v1::connector_release_event::Event::Deprecated(deprecated) => {
-                let mut release = self
-                    .present()
-                    .cloned()
-                    .ok_or(ConnectorReleaseEvolveError::MissingGenesis)?;
+                let release = existing.ok_or(ConnectorReleaseEvolveError::MissingGenesis)?;
                 if release.release_id != deprecated.release_id || release.resource_parent != deprecated.resource_parent
                 {
                     return Err(ConnectorReleaseEvolveError::IdentityMismatch);
@@ -288,15 +288,9 @@ impl Evolve<ReleaseEvent> for ReleaseState {
                 }
                 release.standing = v1::ConnectorReleaseStanding::Deprecated.into();
                 release.deprecation = deprecated.notice.clone();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(release))),
-                }))
             }
             v1::connector_release_event::Event::Blocked(blocked) => {
-                let mut release = self
-                    .present()
-                    .cloned()
-                    .ok_or(ConnectorReleaseEvolveError::MissingGenesis)?;
+                let release = existing.ok_or(ConnectorReleaseEvolveError::MissingGenesis)?;
                 if release.release_id != blocked.release_id || release.resource_parent != blocked.resource_parent {
                     return Err(ConnectorReleaseEvolveError::IdentityMismatch);
                 }
@@ -305,11 +299,9 @@ impl Evolve<ReleaseEvent> for ReleaseState {
                 }
                 release.standing = v1::ConnectorReleaseStanding::Blocked.into();
                 release.block_reason = Some(blocked.reason);
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(release))),
-                }))
             }
         }
+        Ok(state)
     }
 }
 

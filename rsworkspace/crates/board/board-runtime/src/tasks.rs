@@ -328,7 +328,7 @@ impl<'a> TaskQueue<'a> {
                 match state {
                     TaskClaimState::Empty => continue,
                     TaskClaimState::Won(winner) => {
-                        let pin = &winner.pin;
+                        let pin = winner.pin;
                         let state = self.claimed_state(board, &pin.thread, req).await?;
                         if state
                             .task()
@@ -343,7 +343,7 @@ impl<'a> TaskQueue<'a> {
                         if caller.is_some() {
                             presence.won(clock_ms()?);
                         }
-                        return Ok(Some((pin.thread.clone(), state)));
+                        return Ok(Some((pin.thread, state)));
                     }
                     TaskClaimState::Pinned { pin, .. } => {
                         self.finish_pin(board, &id, req, (&pin, pin_sequence), &claimant)

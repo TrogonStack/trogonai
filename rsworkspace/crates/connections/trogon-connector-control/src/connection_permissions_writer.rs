@@ -1134,7 +1134,7 @@ where
         >,
 {
     trogon_decider_runtime::validate_command(state, command).map_err(|error| match error {
-        DecisionError::Terminal(outcome) => match outcome {},
+        DecisionError::Terminal { outcome, .. } => match outcome {},
         DecisionError::Rejected(error) => ConnectionPermissionWriteError::Command(error),
         DecisionError::Evolve(error) => ConnectionPermissionWriteError::Evolve(error),
     })

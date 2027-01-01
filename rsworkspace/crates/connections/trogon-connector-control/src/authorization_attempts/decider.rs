@@ -627,9 +627,11 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
             .event
             .as_ref()
             .ok_or(AuthorizationAttemptEvolveError::MissingEvent)?;
-        match event {
+        let mut state = self;
+        let existing = state.0.as_deref_mut().map(|record| &mut record.attempt);
+        let next_phase = match event {
             v1::authorization_attempt_event::Event::Begun(begun) => {
-                if self.present().is_some() {
+                if existing.is_some() {
                     return Err(AuthorizationAttemptEvolveError::AlreadyStarted);
                 }
                 let parent = begun
@@ -660,7 +662,7 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                         .ok_or_else(|| invalid("expiry is required"))?,
                     parent,
                 )?;
-                Self::record(state_v1::AuthorizationAttempt {
+                return Self::record(state_v1::AuthorizationAttempt {
                     attempt_id: begun.attempt_id.clone(),
                     target: begun.target.clone(),
                     request: begun.request.clone(),
@@ -673,14 +675,12 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                     authorization_generation: None,
                     failure: Default::default(),
                     resource_parent: begun.resource_parent.clone(),
-                })
+                });
             }
             v1::authorization_attempt_event::Event::CallbackClaimed(claimed) => {
-                let mut attempt = self
-                    .into_present()
-                    .ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
+                let attempt = existing.ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
                 ensure_identity(
-                    &attempt,
+                    attempt,
                     claimed
                         .attempt_id
                         .as_option()
@@ -690,16 +690,13 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                         .as_option()
                         .ok_or_else(|| invalid("event parent is required"))?,
                 )?;
-                require_phase(&attempt, &[v1::AuthorizationAttemptPhase::AwaitingConsent])?;
-                attempt.phase = v1::AuthorizationAttemptPhase::CallbackClaimed.into();
-                Self::record(attempt)
+                require_phase(attempt, &[v1::AuthorizationAttemptPhase::AwaitingConsent])?;
+                v1::AuthorizationAttemptPhase::CallbackClaimed
             }
             v1::authorization_attempt_event::Event::ExchangeStarted(started) => {
-                let mut attempt = self
-                    .into_present()
-                    .ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
+                let attempt = existing.ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
                 ensure_identity(
-                    &attempt,
+                    attempt,
                     started
                         .attempt_id
                         .as_option()
@@ -709,7 +706,7 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                         .as_option()
                         .ok_or_else(|| invalid("event parent is required"))?,
                 )?;
-                require_phase(&attempt, &[v1::AuthorizationAttemptPhase::CallbackClaimed])?;
+                require_phase(attempt, &[v1::AuthorizationAttemptPhase::CallbackClaimed])?;
                 let request = attempt
                     .request
                     .as_option()
@@ -724,16 +721,13 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                 if origin.host.is_empty() || origin.port == 0 {
                     return Err(invalid("exchange origin is invalid"));
                 }
-                attempt.phase = v1::AuthorizationAttemptPhase::Exchanging.into();
                 attempt.exchange_origin = started.exchange_origin.clone();
-                Self::record(attempt)
+                v1::AuthorizationAttemptPhase::Exchanging
             }
             v1::authorization_attempt_event::Event::ExchangeUnknownRecorded(recorded) => {
-                let mut attempt = self
-                    .into_present()
-                    .ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
+                let attempt = existing.ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
                 ensure_identity(
-                    &attempt,
+                    attempt,
                     recorded
                         .attempt_id
                         .as_option()
@@ -743,16 +737,13 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                         .as_option()
                         .ok_or_else(|| invalid("event parent is required"))?,
                 )?;
-                require_phase(&attempt, &[v1::AuthorizationAttemptPhase::Exchanging])?;
-                attempt.phase = v1::AuthorizationAttemptPhase::OutcomeUnknown.into();
-                Self::record(attempt)
+                require_phase(attempt, &[v1::AuthorizationAttemptPhase::Exchanging])?;
+                v1::AuthorizationAttemptPhase::OutcomeUnknown
             }
             v1::authorization_attempt_event::Event::GrantedAuthorityCaptured(captured) => {
-                let mut attempt = self
-                    .into_present()
-                    .ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
+                let attempt = existing.ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
                 ensure_identity(
-                    &attempt,
+                    attempt,
                     captured
                         .attempt_id
                         .as_option()
@@ -763,7 +754,7 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                         .ok_or_else(|| invalid("event parent is required"))?,
                 )?;
                 require_phase(
-                    &attempt,
+                    attempt,
                     &[
                         v1::AuthorizationAttemptPhase::Exchanging,
                         v1::AuthorizationAttemptPhase::OutcomeUnknown,
@@ -784,14 +775,12 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                         .ok_or_else(|| invalid("attempt parent is missing"))?,
                 )?;
                 attempt.captured = captured.clone().into();
-                Self::record(attempt)
+                return Ok(state);
             }
             v1::authorization_attempt_event::Event::Completed(completed) => {
-                let mut attempt = self
-                    .into_present()
-                    .ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
+                let attempt = existing.ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
                 ensure_identity(
-                    &attempt,
+                    attempt,
                     completed
                         .attempt_id
                         .as_option()
@@ -802,7 +791,7 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                         .ok_or_else(|| invalid("event parent is required"))?,
                 )?;
                 require_phase(
-                    &attempt,
+                    attempt,
                     &[
                         v1::AuthorizationAttemptPhase::Exchanging,
                         v1::AuthorizationAttemptPhase::OutcomeUnknown,
@@ -811,20 +800,17 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                 if !attempt.captured.is_set() {
                     return Err(invalid("completion requires captured authority"));
                 }
-                let expected = expected_generation(&attempt);
+                let expected = expected_generation(attempt);
                 if completed.authorization_generation != expected {
                     return Err(invalid("completion generation does not match the target"));
                 }
-                attempt.phase = v1::AuthorizationAttemptPhase::Completed.into();
                 attempt.authorization_generation = Some(completed.authorization_generation);
-                Self::record(attempt)
+                v1::AuthorizationAttemptPhase::Completed
             }
             v1::authorization_attempt_event::Event::Failed(failed) => {
-                let mut attempt = self
-                    .into_present()
-                    .ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
+                let attempt = existing.ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
                 ensure_identity(
-                    &attempt,
+                    attempt,
                     failed
                         .attempt_id
                         .as_option()
@@ -838,17 +824,14 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                     .failure
                     .as_option()
                     .ok_or_else(|| invalid("failure is required"))?;
-                validate_failure_transition(&attempt, failure)?;
-                attempt.phase = v1::AuthorizationAttemptPhase::Failed.into();
+                validate_failure_transition(attempt, failure)?;
                 attempt.failure = failure.clone().into();
-                Self::record(attempt)
+                v1::AuthorizationAttemptPhase::Failed
             }
             v1::authorization_attempt_event::Event::Cancelled(cancelled) => {
-                let mut attempt = self
-                    .into_present()
-                    .ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
+                let attempt = existing.ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
                 ensure_identity(
-                    &attempt,
+                    attempt,
                     cancelled
                         .attempt_id
                         .as_option()
@@ -859,21 +842,18 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                         .ok_or_else(|| invalid("event parent is required"))?,
                 )?;
                 require_phase(
-                    &attempt,
+                    attempt,
                     &[
                         v1::AuthorizationAttemptPhase::AwaitingConsent,
                         v1::AuthorizationAttemptPhase::CallbackClaimed,
                     ],
                 )?;
-                attempt.phase = v1::AuthorizationAttemptPhase::Cancelled.into();
-                Self::record(attempt)
+                v1::AuthorizationAttemptPhase::Cancelled
             }
             v1::authorization_attempt_event::Event::Expired(expired) => {
-                let mut attempt = self
-                    .into_present()
-                    .ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
+                let attempt = existing.ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
                 ensure_identity(
-                    &attempt,
+                    attempt,
                     expired
                         .attempt_id
                         .as_option()
@@ -884,16 +864,22 @@ impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
                         .ok_or_else(|| invalid("event parent is required"))?,
                 )?;
                 require_phase(
-                    &attempt,
+                    attempt,
                     &[
                         v1::AuthorizationAttemptPhase::AwaitingConsent,
                         v1::AuthorizationAttemptPhase::CallbackClaimed,
                     ],
                 )?;
-                attempt.phase = v1::AuthorizationAttemptPhase::Expired.into();
-                Self::record(attempt)
+                v1::AuthorizationAttemptPhase::Expired
             }
-        }
+        };
+        let record = state
+            .0
+            .as_deref_mut()
+            .ok_or(AuthorizationAttemptEvolveError::MissingGenesis)?;
+        record.phase = next_phase;
+        record.attempt.phase = next_phase.into();
+        Ok(state)
     }
 }
 

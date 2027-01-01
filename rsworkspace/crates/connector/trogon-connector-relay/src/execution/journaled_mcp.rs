@@ -29,8 +29,8 @@ use super::{
     McpToolRequest, McpToolResponse,
 };
 use crate::journal::{
-    ClaimInvocation, RecordAcceptance, RecordSendIntent, RecordTerminal, RelayInvocationKey, RelayInvocationKeyError,
-    RelayInvocationOutcome, RelayInvocationState, RelayJournal, RelayPhase,
+    ClaimInvocation, RecordAcceptance, RecordSendIntent, RecordTerminal, RelayCompletionDetails, RelayInvocationKey,
+    RelayInvocationKeyError, RelayInvocationState, RelayJournal, RelayPhase,
 };
 
 /// Opaque MCP binding identity fixed by trusted admission.
@@ -742,7 +742,7 @@ where
             self.record_terminal_with_restore(
                 authority,
                 state.restore_epoch(),
-                RelayInvocationOutcome::NotSent {
+                RelayCompletionDetails::NotSent {
                     reason: "restore epoch did not match the admitted invocation".to_owned(),
                 },
             )
@@ -956,7 +956,7 @@ where
                         RecordTerminal::new(
                             key,
                             authority.owner_fence(),
-                            RelayInvocationOutcome::NotSent {
+                            RelayCompletionDetails::NotSent {
                                 reason: "durable acceptance was not acknowledged".to_owned(),
                             },
                         )
@@ -1000,7 +1000,7 @@ where
                         RecordTerminal::new(
                             key,
                             authority.owner_fence(),
-                            RelayInvocationOutcome::NotSent {
+                            RelayCompletionDetails::NotSent {
                                 reason: "send intent was not acknowledged".to_owned(),
                             },
                         )
@@ -1018,7 +1018,7 @@ where
                         RecordTerminal::new(
                             key,
                             authority.owner_fence(),
-                            RelayInvocationOutcome::OutcomeUnknown {
+                            RelayCompletionDetails::OutcomeUnknown {
                                 reason: "send intent acknowledgement was lost; no provider request was sent".to_owned(),
                             },
                         )
@@ -1049,7 +1049,7 @@ where
                     RecordTerminal::new(
                         key,
                         authority.owner_fence(),
-                        RelayInvocationOutcome::NotSent {
+                        RelayCompletionDetails::NotSent {
                             reason: reason.to_owned(),
                         },
                     )
@@ -1065,7 +1065,7 @@ where
         &self,
         authority: &McpExecutionAuthority,
         restore_epoch: u64,
-        outcome: RelayInvocationOutcome,
+        outcome: RelayCompletionDetails,
     ) -> Result<(), JournaledMcpError> {
         let key = authority.journal_key()?;
         self.journal
@@ -1101,7 +1101,7 @@ where
                 RecordTerminal::new(
                     key,
                     authority.owner_fence(),
-                    RelayInvocationOutcome::OutcomeUnknown {
+                    RelayCompletionDetails::OutcomeUnknown {
                         reason: reason.to_owned(),
                     },
                 )
@@ -1116,7 +1116,7 @@ where
         authority: &McpExecutionAuthority,
         response: McpToolResponse,
     ) -> JournaledMcpOutcome {
-        let terminal = RelayInvocationOutcome::Completed {
+        let terminal = RelayCompletionDetails::Completed {
             result: MCP_TOOL_RESULT.to_owned(),
             response_bytes: 0,
         };
@@ -1129,7 +1129,7 @@ where
         if self
             .journal
             .record_terminal(
-                RecordTerminal::new(key.clone(), authority.owner_fence(), terminal.clone())
+                RecordTerminal::new(key.clone(), authority.owner_fence(), terminal)
                     .with_restore_epoch(authority.restore_epoch()),
             )
             .await
@@ -1141,9 +1141,12 @@ where
             Ok(state)
                 if state.phase() == RelayPhase::Completed
                     && state.owner_fence() == authority.owner_fence()
-                    && state
-                        .completion()
-                        .is_some_and(|completion| completion.outcome == terminal) =>
+                    && state.completion().is_some_and(|completion| {
+                        matches!(&completion.details,
+                            RelayCompletionDetails::Completed { result, response_bytes: 0 }
+                                if result == MCP_TOOL_RESULT
+                        )
+                    }) =>
             {
                 JournaledMcpOutcome::Completed(response)
             }

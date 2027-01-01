@@ -243,8 +243,9 @@ pub fn evolve(
 impl Evolve<v1alpha1::AgentVaultEvent> for VaultState {
     type Error = EvolveError;
 
-    fn evolve(mut self, event: &v1alpha1::AgentVaultEvent) -> Result<Self, Self::Error> {
-        let state = &mut self.0;
+    fn evolve(self, event: &v1alpha1::AgentVaultEvent) -> Result<Self, Self::Error> {
+        let mut next = self;
+        let state = &mut next.0;
         let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
         if let AgentVaultEventCase::AgentVaultOpened(opened) = case {
             if state.open.unwrap_or(false) {
@@ -271,8 +272,8 @@ impl Evolve<v1alpha1::AgentVaultEvent> for VaultState {
             state.owner_principal_id = MessageField::some(owner.clone());
             state.identity_version = Some(identity_version.into());
             state.open = Some(true);
-            self.validate()?;
-            return Ok(self);
+            next.validate()?;
+            return Ok(next);
         }
         if !state.vault_id.is_set() {
             return Err(EvolveError::NotOpened);
@@ -352,6 +353,6 @@ impl Evolve<v1alpha1::AgentVaultEvent> for VaultState {
                 }
             }
         }
-        Ok(self)
+        Ok(next)
     }
 }

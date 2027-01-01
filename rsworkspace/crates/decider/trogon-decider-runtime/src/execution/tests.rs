@@ -564,7 +564,22 @@ type TestExecutionError = CommandError<
     TestInfraError,
     TestInfraError,
     serde_json::Error,
+    TestState,
 >;
+
+#[test]
+fn an_open_stream_keeps_the_stage_and_cause_without_reserving_space_for_state() {
+    let error = TestExecutionError::Decision(DecisionError::Rejected(TestDecisionError::Missing));
+    assert!(matches!(
+        error.without_terminal_state(),
+        CommandError::Decision(DecisionError::Rejected(TestDecisionError::Missing))
+    ));
+    let error = TestExecutionError::Store(StoreError::ReadStream(TestInfraError::ReadStream));
+    assert!(matches!(
+        error.without_terminal_state(),
+        CommandError::Store(StoreError::ReadStream(TestInfraError::ReadStream))
+    ));
+}
 
 #[test]
 fn tokio_snapshot_task_scheduler_reports_missing_runtime() {
@@ -2680,6 +2695,7 @@ fn a_shed_command_is_recorded_as_shed_rather_than_faulted() {
         std::convert::Infallible,
         std::convert::Infallible,
         std::convert::Infallible,
+        TestState,
     > = CommandError::Admission(AdmissionError::Overloaded(overloaded));
 
     assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Shed);
@@ -2860,6 +2876,7 @@ fn a_denied_command_is_recorded_as_denied_rather_than_faulted() {
         std::convert::Infallible,
         std::convert::Infallible,
         std::convert::Infallible,
+        TestState,
     > = CommandError::Admission(AdmissionError::Unauthorized(UnauthorizedError::Denied(
         AuthorizationDeniedError::new("decider.write is required"),
     )));
@@ -3426,16 +3443,16 @@ impl crate::Terminal for TestState {
 #[derive(Debug, Default)]
 struct RemovalState(Option<String>);
 
-#[derive(Debug, PartialEq, Eq)]
-struct RemovalOutcome {
-    id: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemovalOutcome {
+    Removed,
 }
 
 impl crate::Terminal for RemovalState {
     type Outcome = RemovalOutcome;
 
     fn terminal_outcome(state: crate::TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.0.as_ref().map(|id| RemovalOutcome { id: id.clone() })
+        state.0.as_ref().map(|_| RemovalOutcome::Removed)
     }
 }
 
@@ -3445,6 +3462,7 @@ impl Evolve<TestEvent> for RemovalState {
     fn evolve(self, event: &TestEvent) -> Result<Self, Self::Error> {
         match event {
             TestEvent::Removed { id } => Ok(Self(Some(id.clone()))),
+            TestEvent::Registered { .. } => Ok(Self::default()),
             TestEvent::Broken { .. } => Err(TestCommandError::BrokenEvent),
             _ => Ok(self),
         }
@@ -3478,7 +3496,8 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome()
     let runtime = ContendedRuntime::losing(0);
     let command = RemoveOnce::default();
     let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
-    assert_eq!(result.terminal_outcome, Some(RemovalOutcome { id: "alpha".into() }));
+    assert_eq!(result.terminal_outcome, Some(RemovalOutcome::Removed));
+    assert_eq!(result.state.0.as_deref(), Some("alpha"));
     assert_eq!(result.events.len(), 1);
     let runtime = runtime.starting_at(
         result.stream_position,
@@ -3488,7 +3507,13 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome()
     assert_eq!(outcome.observed, Some(result.stream_position));
     let error = outcome.result.unwrap_err();
     assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Rejected);
-    assert!(matches!(error, CommandError::Decision(DecisionError::Terminal(RemovalOutcome { id })) if id == "alpha"));
+    assert!(!format!("{error:?}").contains("alpha"));
+    assert!(matches!(error, CommandError::Decision(DecisionError::Terminal {
+        state, outcome: RemovalOutcome::Removed,
+    }) if state.0.as_deref() == Some("alpha")));
+    let recovered = CommandSuccess::recover(RemovalState::default(), result.events, result.stream_position).unwrap();
+    assert_eq!(recovered.terminal_outcome, Some(RemovalOutcome::Removed));
+    assert_eq!(recovered.state.0, result.state.0);
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);
 }
@@ -3513,7 +3538,7 @@ fn execution_and_recovery_report_only_the_final_outcome_of_an_atomic_act() {
                 .execute(|_, _| Decision::event(TestEvent::Removed { id: "first".into() }))
                 .execute(|state, _| {
                     assert_eq!(state.0.as_deref(), Some("first"));
-                    Decision::event(TestEvent::Removed { id: "last".into() })
+                    Decision::event(TestEvent::Registered { id: "last".into() })
                 })
                 .into()
         }
@@ -3521,9 +3546,16 @@ fn execution_and_recovery_report_only_the_final_outcome_of_an_atomic_act() {
 
     let runtime = ContendedRuntime::losing(0);
     let success = block_on(CommandExecution::new(&runtime, &RemoveBatch).execute()).unwrap();
-    assert_eq!(success.events.len(), 2);
+    assert_eq!(
+        success.events.as_slice(),
+        &[
+            TestEvent::Removed { id: "first".into() },
+            TestEvent::Registered { id: "last".into() },
+        ]
+    );
     assert_eq!(runtime.attempts(), 1);
-    assert_eq!(success.terminal_outcome, Some(RemovalOutcome { id: "last".into() }));
+    assert_eq!(success.terminal_outcome, None);
+    assert_eq!(success.state.0, None);
 
     let recovered = CommandSuccess::recover(RemovalState::default(), success.events, success.stream_position).unwrap();
     assert_eq!(recovered.terminal_outcome, success.terminal_outcome);
@@ -3540,7 +3572,7 @@ fn a_retry_checks_the_outcome_left_by_the_other_writer_before_deciding_again() {
             .execute(),
     );
     assert!(
-        matches!(result, Err(CommandError::Decision(DecisionError::Terminal(RemovalOutcome { id }))) if id == "alpha")
+        matches!(result, Err(CommandError::Decision(DecisionError::Terminal { state, outcome: RemovalOutcome::Removed })) if state.0.as_deref() == Some("alpha"))
     );
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);

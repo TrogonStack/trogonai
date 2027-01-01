@@ -121,25 +121,26 @@ fn seal_digest(entries: &[[u8; 32]]) -> Vec<u8> {
 }
 impl Evolve<Record> for Prefix {
     type Error = PrefixError;
-    fn evolve(mut self, record: &Record) -> Result<Self, PrefixError> {
-        self.deleted |= record.kind == "issue.deletion_fence";
-        self.last_fence = (record.kind == super::constants::FENCE_EVENT).then(|| record.payload.clone());
+    fn evolve(self, record: &Record) -> Result<Self, PrefixError> {
+        let mut state = self;
+        state.deleted |= record.kind == "issue.deletion_fence";
+        state.last_fence = (record.kind == super::constants::FENCE_EVENT).then(|| record.payload.clone());
         if record.kind == STAGE_SEAL {
             let seal = TransferStageSeal::decode_from_slice(&record.payload)?;
-            if self.seal.is_some()
-                || seal.count != self.entries.len() as u64
-                || seal.digest != seal_digest(&self.entries)
+            if state.seal.is_some()
+                || seal.count != state.entries.len() as u64
+                || seal.digest != seal_digest(&state.entries)
             {
                 return Err(PrefixError::Divergent);
             }
-            self.seal = Some(seal);
+            state.seal = Some(seal);
         } else if !is_issue_fence(&record.kind) {
-            if self.seal.is_some() {
+            if state.seal.is_some() {
                 return Err(PrefixError::Divergent);
             }
-            self.entries.push(record.digest()?);
+            state.entries.push(record.digest()?);
         }
-        Ok(self)
+        Ok(state)
     }
 }
 
@@ -321,7 +322,10 @@ async fn apply(store: &Store, subject: &str, records: &[Record], seal: Option<&s
             Err(CommandError::Decision(DecisionError::Rejected(PrefixError::Recorded))) => return Ok(()),
             Err(CommandError::Decision(
                 DecisionError::Rejected(PrefixError::Divergent)
-                | DecisionError::Terminal(IssueTransferPrefixOutcome::Deleted),
+                | DecisionError::Terminal {
+                    outcome: IssueTransferPrefixOutcome::Deleted,
+                    ..
+                },
             )) => {
                 return Err(ContentError::Collision.into());
             }
@@ -392,7 +396,10 @@ pub(super) async fn append_fence(store: &Store, subject: &str, transfer_id: &str
         Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(PrefixError::Recorded))) => Ok(()),
         Err(CommandError::Decision(
             DecisionError::Rejected(PrefixError::Divergent)
-            | DecisionError::Terminal(IssueTransferPrefixOutcome::Deleted),
+            | DecisionError::Terminal {
+                outcome: IssueTransferPrefixOutcome::Deleted,
+                ..
+            },
         )) => Err(ContentError::Collision.into()),
         Err(error) => Err(error.into()),
     }

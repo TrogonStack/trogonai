@@ -108,7 +108,7 @@ fn admitted_command_preserves_its_identifier() {
 
 #[test]
 fn unrecognized_history_does_not_change_existing_state() {
-    let state = FixtureState::Funded(AccountFundingOutcome { amount: 42 });
+    let state = FixtureState::Funded { amount: 42 };
     let replayed = evolve_one::<OpenAndFund, _>(
         state,
         WireEvent {

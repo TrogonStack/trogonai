@@ -71,11 +71,12 @@ impl History {
                 self.events.extend(events.iter().cloned());
                 Some(events)
             }
-            Err(DecisionError::Terminal(ScheduleOutcome::Removed)) => {
-                assert_eq!(
-                    status(&self.state),
-                    state_v1::StateValue::STATE_VALUE_DELETED
-                );
+            Err(DecisionError::Terminal {
+                state,
+                outcome: ScheduleOutcome::Removed,
+            }) => {
+                assert_eq!(state, self.state);
+                assert_eq!(status(&state), state_v1::StateValue::STATE_VALUE_DELETED);
                 None
             }
             Err(DecisionError::Evolve(error)) => panic!("unexpected evolve error: {error:?}"),

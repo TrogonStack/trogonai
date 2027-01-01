@@ -30,8 +30,8 @@ class AdmissionTests(unittest.TestCase):
                 (ADMISSION, "S::terminal_outcome(TerminalCheck { state })", "None", "fn terminal_outcome"),
                 (ADMISSION, "self.state", "unreachable!()", "impl<S> Deref for TerminalCheck"),
                 (ADMISSION, "self.state", "unreachable!()", "impl<S> Deref for Active"),
-                (EVALUATE, "map_err(DecisionError::Terminal)", "map_err(DecisionError::Rejected)",
-                 "fn evaluate_decision"),
+                (EVALUATE, "DecisionError::Terminal { state, outcome }",
+                 "DecisionError::Terminal { state: Default::default(), outcome }", "fn evaluate_decision"),
             ):
                 with self.subTest(item=item):
                     path = workspace / source
@@ -48,7 +48,7 @@ class AdmissionTests(unittest.TestCase):
         check = Value("TerminalCheck", (wrapped,))
         domain.evaluate.return_value = some(Value("Removed"))
         result = admit_and_decide(domain, None, "terminal", "decide", wrapped, command)
-        self.assertEqual(result, ".terminal .Removed")
+        self.assertEqual(result, ".terminal (status, completed) .Removed")
         domain.evaluate.assert_called_once_with("terminal", check)
         domain.reset_mock()
         domain.evaluate.side_effect = [NONE, Value("Err", (Value("AlreadyActive", (IDENTIFIER,)),))]

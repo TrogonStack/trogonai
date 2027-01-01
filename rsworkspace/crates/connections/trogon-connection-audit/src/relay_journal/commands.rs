@@ -4,7 +4,7 @@ use trogonai_connection_audit_proto::audit::v1alpha1::{ModelInferenceUse, Worklo
 use super::acknowledgement::RelayAuditAcknowledgement;
 use super::event::{AcceptanceRecorded, Claimed, OwnerFenced, RelayInvocationEvent, SendIntent, Terminal};
 use super::key::{RelayAuditEvent, RelayInvocationKey};
-use super::state::{RelayInvocationOutcome, RelayInvocationState, RelayPhase};
+use super::state::{RelayCompletionDetails, RelayInvocationState, RelayPhase};
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RelayCommandError {
@@ -367,20 +367,20 @@ pub struct RecordTerminal {
     key: RelayInvocationKey,
     pub owner_fence: u64,
     pub restore_epoch: u64,
-    pub outcome: RelayInvocationOutcome,
+    pub details: RelayCompletionDetails,
     provider_status: Option<u16>,
     provider_bytes_read: Option<u64>,
     stream_id: String,
 }
 
 impl RecordTerminal {
-    pub fn new(key: RelayInvocationKey, owner_fence: u64, outcome: RelayInvocationOutcome) -> Self {
+    pub fn new(key: RelayInvocationKey, owner_fence: u64, details: RelayCompletionDetails) -> Self {
         let stream_id = key.stream_id();
         Self {
             key,
             owner_fence,
             restore_epoch: 0,
-            outcome,
+            details,
             provider_status: None,
             provider_bytes_read: None,
             stream_id,
@@ -435,7 +435,7 @@ impl Decider for RecordTerminal {
             return Err(RelayCommandError::OwnerFenceMismatch);
         }
         let has_evidence = command.provider_status.is_some() || command.provider_bytes_read.is_some();
-        if (has_evidence && !matches!(command.outcome, RelayInvocationOutcome::Completed { .. }))
+        if (has_evidence && !matches!(command.details, RelayCompletionDetails::Completed { .. }))
             || command
                 .provider_status
                 .is_some_and(|status| !(200..=599).contains(&status))
@@ -443,8 +443,8 @@ impl Decider for RecordTerminal {
             return Err(RelayCommandError::InvalidProviderStatus);
         }
         let event_id = command.key.audit_event_id(RelayAuditEvent::Completion);
-        let terminal = match (&command.outcome, state.phase()) {
-            (RelayInvocationOutcome::Completed { result, response_bytes }, RelayPhase::SendIntent) => {
+        let terminal = match (&command.details, state.phase()) {
+            (RelayCompletionDetails::Completed { result, response_bytes }, RelayPhase::SendIntent) => {
                 if result.is_empty() {
                     return Err(RelayCommandError::MissingResult);
                 }
@@ -458,7 +458,7 @@ impl Decider for RecordTerminal {
                     provider_bytes_read: command.provider_bytes_read,
                 }
             }
-            (RelayInvocationOutcome::NotSent { reason }, RelayPhase::Claimed | RelayPhase::Audited) => {
+            (RelayCompletionDetails::NotSent { reason }, RelayPhase::Claimed | RelayPhase::Audited) => {
                 if reason.is_empty() {
                     return Err(RelayCommandError::MissingResult);
                 }
@@ -469,7 +469,7 @@ impl Decider for RecordTerminal {
                     reason: reason.clone(),
                 }
             }
-            (RelayInvocationOutcome::OutcomeUnknown { reason }, RelayPhase::SendIntent) => {
+            (RelayCompletionDetails::OutcomeUnknown { reason }, RelayPhase::SendIntent) => {
                 if reason.is_empty() {
                     return Err(RelayCommandError::MissingResult);
                 }

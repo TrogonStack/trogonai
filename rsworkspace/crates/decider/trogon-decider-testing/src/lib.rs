@@ -655,10 +655,7 @@ where
     }
 
     /// Asserts that the stream already had this outcome before the command.
-    pub fn then_terminal(self, expected: TerminalOutcome<C>) -> ThenError<C::Event, TerminalOutcome<C>>
-    where
-        TerminalOutcome<C>: PartialEq,
-    {
+    pub fn then_terminal(self, expected: TerminalOutcome<C>) -> ThenError<C::Event, TerminalOutcome<C>> {
         let When {
             history,
             state,
@@ -667,7 +664,7 @@ where
         } = self.complete_into_stage();
         assert_expected_state(expected_state, &state);
         let outcome = match evaluate_decision(state, &command) {
-            Err(DecisionError::Terminal(outcome)) => outcome,
+            Err(DecisionError::Terminal { outcome, .. }) => outcome,
             Err(error) => panic!("then_terminal(...) expected an existing outcome, got {error:?}"),
             Ok((_, events)) => panic!("then_terminal(...) expected an existing outcome, got {events:?}"),
         };
@@ -691,7 +688,7 @@ where
         let actual = evaluate_decision(state, &command);
 
         match actual {
-            Err(DecisionError::Terminal(outcome)) => {
+            Err(DecisionError::Terminal { outcome, .. }) => {
                 panic!("then_error(...) expected a domain error, but the stream already ended with {outcome:?}")
             }
             Err(DecisionError::Rejected(error)) => assert_eq!(
@@ -831,7 +828,7 @@ where
                 resulting_state,
             }
         }
-        Err(DecisionError::Terminal(outcome)) => {
+        Err(DecisionError::Terminal { outcome, .. }) => {
             panic!("then(...) expected events, but the stream already ended with {outcome:?}")
         }
         Err(DecisionError::Rejected(error)) => panic!(

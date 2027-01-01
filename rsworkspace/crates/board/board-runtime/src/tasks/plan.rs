@@ -214,11 +214,11 @@ impl TaskQueue<'_> {
                 .state::<TaskPlanState, TaskPlanEvent>(board, Family::TaskPlan, &id),
         )
         .await?;
-        let Some(recorded) = state.recorded() else {
+        let Some(recorded) = state.into_recorded() else {
             return Ok(None);
         };
         ensure!(recorded.fingerprint == fingerprint, PlanError::KeyConflict);
-        Ok(Some(recorded.threads.clone()))
+        Ok(Some(recorded.threads))
     }
 
     /// Records `threads` as the receipt of `actor`'s plan `key` and returns the ids the key holds.
@@ -241,38 +241,27 @@ impl TaskQueue<'_> {
             fingerprint: fingerprint.to_vec(),
             threads,
         };
-        for _ in 0..PLAN_ATTEMPTS {
-            if let Some(threads) = self.record_plan_once(board, &adapter, receipt.clone()).await? {
-                return Ok(threads);
-            }
-        }
-        Err(anyhow!("plan receipt kept changing under concurrent plans"))
-    }
-
-    /// One decision. `None` means a concurrent plan moved the stream and the caller decides again.
-    async fn record_plan_once(
-        &self,
-        board: &str,
-        adapter: &crate::aggregate::Aggregate,
-        receipt: TaskPlanRecorded,
-    ) -> Result<Option<Vec<String>>> {
         let command = RecordTaskPlan::new(receipt);
-        match CommandExecution::new(adapter, &command)
-            .with_headers(Headers::from_entries([("board", board)])?)
-            .execute()
-            .await
-        {
-            Ok(_) => Ok(Some(command.receipt.threads)),
-            Err(CommandError::Decision(DecisionError::Terminal(recorded))) => Ok(Some(command.resolve(recorded)?)),
-            Err(error) => {
-                let error = anyhow::Error::from(error);
-                if is_revision_conflict(&error) {
-                    Ok(None)
-                } else {
-                    Err(error)
+        for _ in 0..PLAN_ATTEMPTS {
+            match CommandExecution::new(&adapter, &command)
+                .with_headers(Headers::from_entries([("board", board)])?)
+                .execute()
+                .await
+            {
+                Ok(_) => return Ok(command.receipt.threads),
+                Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
+                    let recorded = state.into_recorded().ok_or(PlanError::Invalid)?;
+                    return Ok(command.resolve(recorded)?);
+                }
+                Err(error) => {
+                    let error = anyhow::Error::from(error);
+                    if !is_revision_conflict(&error) {
+                        return Err(error);
+                    }
                 }
             }
         }
+        Err(anyhow!("plan receipt kept changing under concurrent plans"))
     }
 }
 

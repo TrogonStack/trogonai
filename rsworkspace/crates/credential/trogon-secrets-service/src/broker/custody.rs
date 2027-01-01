@@ -121,18 +121,20 @@ impl Evolve<CustodyOperationEvent> for CustodyOperationState {
                 _ => Err(CustodyOperationEvolveError::MissingGenesis),
             },
             Self::Present(mut current) => {
-                let expected = current
+                let receipt = current
                     .receipt
+                    .as_option_mut()
+                    .ok_or(CustodyOperationEvolveError::MissingField)?;
+                let expected = receipt
+                    .operation
                     .as_option()
-                    .and_then(|receipt| receipt.operation.as_option())
                     .ok_or(CustodyOperationEvolveError::MissingField)?;
                 if expected != operation {
                     return Err(CustodyOperationEvolveError::ScopeMismatch);
                 }
-                let settlement = current
-                    .receipt
-                    .as_option()
-                    .and_then(|receipt| receipt.settlement.clone())
+                let settlement = receipt
+                    .settlement
+                    .as_ref()
                     .ok_or(CustodyOperationEvolveError::MissingField)?;
                 match payload {
                     custody_operation_event::Event::Claimed(_) => Err(CustodyOperationEvolveError::UnexpectedClaim),
@@ -140,16 +142,15 @@ impl Evolve<CustodyOperationEvent> for CustodyOperationState {
                         if !matches!(settlement, custody_operation_receipt::Settlement::Pending(_)) {
                             return Err(CustodyOperationEvolveError::InvalidTransition);
                         }
-                        let refresh = (**refresh).clone();
-                        if !valid_recovery_inputs(&refresh)
+                        if !valid_recovery_inputs(refresh)
                             || current
                                 .linked_refreshes
                                 .iter()
-                                .any(|previous| same_refresh(previous, &refresh))
+                                .any(|previous| same_refresh(previous, refresh))
                         {
                             return Err(CustodyOperationEvolveError::InvalidTransition);
                         }
-                        current.linked_refreshes.push(refresh);
+                        current.linked_refreshes.push((**refresh).clone());
                         Ok(Self::Present(current))
                     }
                     custody_operation_event::Event::ConsumptiveExchangeReserved(_) => {
@@ -165,10 +166,8 @@ impl Evolve<CustodyOperationEvent> for CustodyOperationState {
                         if !matches!(settlement, custody_operation_receipt::Settlement::Pending(_)) {
                             return Err(CustodyOperationEvolveError::InvalidTransition);
                         }
-                        set_settlement(
-                            &mut current,
-                            custody_operation_receipt::Settlement::OutcomeUnknown(Box::default()),
-                        )?;
+                        receipt.settlement =
+                            Some(custody_operation_receipt::Settlement::OutcomeUnknown(Box::default()));
                         Ok(Self::Present(current))
                     }
                     custody_operation_event::Event::Succeeded(metadata) => {
@@ -179,10 +178,7 @@ impl Evolve<CustodyOperationEvent> for CustodyOperationState {
                         ) {
                             return Err(CustodyOperationEvolveError::InvalidTransition);
                         }
-                        set_settlement(
-                            &mut current,
-                            custody_operation_receipt::Settlement::Succeeded(metadata.clone()),
-                        )?;
+                        receipt.settlement = Some(custody_operation_receipt::Settlement::Succeeded(metadata.clone()));
                         Ok(Self::Present(current))
                     }
                     custody_operation_event::Event::Failed(failure) => {
@@ -193,10 +189,7 @@ impl Evolve<CustodyOperationEvent> for CustodyOperationState {
                         ) {
                             return Err(CustodyOperationEvolveError::InvalidTransition);
                         }
-                        set_settlement(
-                            &mut current,
-                            custody_operation_receipt::Settlement::Failed(failure.clone()),
-                        )?;
+                        receipt.settlement = Some(custody_operation_receipt::Settlement::Failed(failure.clone()));
                         Ok(Self::Present(current))
                     }
                 }
@@ -224,20 +217,6 @@ fn claim_operation(
         linked_refreshes: Vec::new(),
         consumptive_exchange_reserved: false,
     }))
-}
-
-fn set_settlement(
-    operation: &mut CustodyOperation,
-    settlement: custody_operation_receipt::Settlement,
-) -> Result<(), CustodyOperationEvolveError> {
-    let mut receipt = operation
-        .receipt
-        .as_option()
-        .cloned()
-        .ok_or(CustodyOperationEvolveError::MissingField)?;
-    receipt.settlement = Some(settlement);
-    operation.receipt = MessageField::some(receipt);
-    Ok(())
 }
 
 /// Why a custody operation command cannot be decided.
