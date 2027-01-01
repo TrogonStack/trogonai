@@ -294,16 +294,16 @@ schemars = "=1.2.3"
 # Async runtime & networking
 async-compat = "=0.2.7"
 async-nats = { version = "=0.53.0", default-features = false, features = ["aws-lc-rs"] }
-async-trait = "=0.1.92"
+async-trait = "=0.1.95"
 axum = { version = "=0.8.9", features = ["ws"] }
 axum-server = { version = "=0.9.2", default-features = false, features = ["tls-rustls"] }
 bollard = { version = "=0.20.2", default-features = false, features = ["pipe"] }
 bytes = "=1.12.2"
 base64 = "=0.23.1"
 bs58 = "=0.5.1"
-buffa = { version = "=0.9.2", features = ["json"] }
-buffa-types = { version = "=0.9.2", features = ["json"] }
-buffa-descriptor = { version = "=0.9.2" }
+buffa = { version = "=0.10.0", features = ["json"] }
+buffa-types = { version = "=0.10.0", features = ["json"] }
+buffa-descriptor = { version = "=0.10.0" }
 futures = "=0.3.34"
 futures-channel = { version = "=0.3.34", default-features = false, features = ["std"] }
 futures-core = { version = "=0.3.34", default-features = false, features = ["alloc"] }
@@ -311,15 +311,15 @@ futures-executor = "=0.3.34"
 futures-util = "=0.3.34"
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", default-features = false }
-hyper-util = { version = "=0.1.21", default-features = false, features = ["client", "client-legacy", "http1", "tokio"] }
+hyper-util = { version = "=0.1.23", default-features = false, features = ["client", "client-legacy", "http1", "tokio"] }
 hyperlocal = { version = "=0.9.1", default-features = false, features = ["client"] }
-tokio = "=1.54.1"
+tokio = "=1.55.1"
 tikv-jemallocator = "=0.6.1"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
 tokio-stream = "=0.1.19"
 tokio-util = "=0.7.20"
 tokio-vsock = { version = "=0.7.3", default-features = false, features = ["axum08"] }
-tokio-tungstenite = "=0.29.0"
+tokio-tungstenite = "=0.30.0"
 tower = "=0.5.3"
 tower-http = { version = "=0.7.1", features = ["trace", "limit", "timeout"] }
 
@@ -350,19 +350,19 @@ opentelemetry-proto = { version = "=0.33.1", default-features = false }
 opentelemetry-semantic-conventions = { version = "=0.32.1", features = ["semconv_experimental"] }
 opentelemetry_sdk = "=0.33.1"
 prometheus = { version = "=0.14.0", default-features = false }
-tracing = "=0.1.44"
+tracing = "=0.1.45"
 tracing-opentelemetry = "=0.34.0"
-tracing-subscriber = "=0.3.23"
+tracing-subscriber = "=0.3.24"
 
 # Board
 async-stream = "=0.3.6"
-connectrpc = "=0.9.1"
-connectrpc-build = "=0.9.0"
+connectrpc = "=0.10.0"
+connectrpc-build = "=0.10.0"
 emojis = "=0.9.1"
 heck = "=0.5.0"
 humantime = "=2.4.0"
 serde_yaml_ng = "=0.10.0"
-sfv = "=0.16.1"
+sfv = "=0.17.0"
 ulid = "=3.0.0"
 
 # Google Cloud Pub/Sub
@@ -376,39 +376,39 @@ twilight-model = "=0.18.0"
 
 # Error handling
 anyhow = "=1.0.105"
-thiserror = "=2.0.21"
+thiserror = "=2.0.27"
 
 # SpiceDB / authzed gRPC (feature-gated SpiceDB-backed import gate)
 authzed = { package = "spicedb-grpc-tonic", version = "=1.0.0" }
-tonic = { version = "=0.14.9", default-features = false, features = ["transport", "codegen", "router"] }
+tonic = { version = "=0.14.11", default-features = false, features = ["transport", "codegen", "router"] }
 tonic-health = "=0.14.9"
-tonic-prost = "=0.14.9"
+tonic-prost = "=0.14.11"
 moka = { version = "=0.12.16", features = ["future"] }
 
 # Object storage
-object_store = { version = "=0.14.2", default-features = false, features = ["aws", "azure", "fs", "gcp"] }
+object_store = { version = "=0.14.3", default-features = false, features = ["aws", "azure", "fs", "gcp"] }
 
 # Misc
 criterion = { version = "=0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
 aes-gcm = "=0.11.1"
-aws-lc-rs = "=1.18.1"
+aws-lc-rs = "=1.20.0"
 fs2 = "=0.4.3"
 getrandom = "=0.4.4"
 goblin = { version = "=0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
-httpmock = "=0.9.0"
-libc = "=0.2.191"
+httpmock = "=0.9.1"
+libc = "=0.2.192"
 ssh-key = { version = "=0.7.0-rc.11", default-features = false, features = ["std", "ed25519"] }
 signal-hook-registry = "=1.4.9"
 nix = { version = "=0.32.0", default-features = false, features = ["fs", "signal", "term", "user"] }
-chrono = "=0.4.45"
+chrono = "=0.4.46"
 ipnet = "=2.12.3"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 k8s-openapi = { version = "=0.28.0", features = ["latest"] }
-kube = { version = "=4.2.1", default-features = false, features = ["aws-lc-rs", "client", "runtime", "rustls-tls", "ws"] }
+kube = { version = "=5.3.0", default-features = false, features = ["aws-lc-rs", "client", "runtime", "rustls-tls", "ws"] }
 chrono-tz = "=0.10.4"
 ed25519-dalek = { version = "=2.2.0", features = ["std", "rand_core"] }
 ext4-view = { version = "=1.0.0", features = ["std"] }
-flate2 = "=1.1.11"
+flate2 = "=1.2.0"
 # Runs Wasm components in Hyperlight guests. The fork tracks a host release whose
 # snapshots save to and load from an OCI image layout, which cross-host restore needs.
 hyperlight-wasm = { git = "https://github.com/yordis/hyperlight-wasm.git", rev = "28b6c052eaf2c0eade8c73de48c530e29eccc422" }
@@ -419,9 +419,9 @@ toml = "=1.2.0"
 trogon_object_id = { version = "=0.1.0", git = "https://github.com/TrogonStack/rusty-monorepo", rev = "e4bc5a93e866c275f65100f8a0bc5618a59442c6", default-features = false }
 # Off by default: each user names the features it needs, so a crate that
 # wants a lean runtime, such as a decider, can have one.
-wasmtime = { version = "=51.0.2", default-features = false }
-pollster = "=0.4.0"
-wgpu = { version = "=30.0.2", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl", "naga-ir"] }
+wasmtime = { version = "=52.0.1", default-features = false }
+pollster = "=1.0.3"
+wgpu = { version = "=31.0.1", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl", "naga-ir"] }
 http = "=1.6.0"
 regex = "=1.12.3"
 http-auth = { version = "=0.1.10", default-features = false }
@@ -435,8 +435,8 @@ reqwest = { version = "=0.12.28", default-features = false, features = ["json", 
 # second alias for it, so every member shares this one.
 otlp-reqwest = { package = "reqwest", version = "=0.13.4", default-features = false, features = ["blocking", "rustls"] }
 rrule = "=0.14.0"
-rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std"] }
-russh = { version = "=0.65.1", default-features = false, features = ["aws-lc-rs", "flate2"] }
+rustix = { version = "=1.1.7", default-features = false, features = ["fs", "std"] }
+russh = { version = "=0.67.1", default-features = false, features = ["aws-lc-rs", "flate2"] }
 sha2 = "=0.11.3"
 which = "=8.0.7"
 landlock = "=0.4.8"
@@ -475,7 +475,7 @@ windows = { version = "=0.101.0", features = [
 # The watchdog that removes a killed run's containers is Unix-only (signal-hook), so each crate
 # turns it on under `cfg(unix)`.
 testcontainers-modules = { version = "=0.15.0", features = ["nats"] }
-tar = { version = "=0.4.46", default-features = false }
+tar = { version = "=0.4.47", default-features = false }
 tempfile = "=3.27.0"
 time = "=0.3.55"
 unicode-ident = "=1.0.27"
@@ -486,52 +486,52 @@ httparse = "=1.10.1"
 http-body = "=1.1.0"
 webpki-roots = "=1.0.12"
 ruzstd = "=0.9.1"
-signal-hook = { version = "=0.4.6", default-features = false }
+signal-hook = { version = "=0.4.7", default-features = false }
 webpki-root-certs = "=1.0.12"
-deno_core = "=0.414.0"
-walkdir = "=3.1.0"
+deno_core = "=0.415.0"
+walkdir = "=3.1.1"
 uuid = { version = "=1.29.3", features = ["v4", "v7"] }
 prost = "=0.14.6"
-prost-build = "=0.14.3"
+prost-build = "=0.14.6"
 prost-reflect = { version = "=0.16.5", features = ["serde"] }
-virtax-client = "=0.1.12"
+virtax-client = "=0.1.26"
 prost-types = "=0.14.6"
 protox = "=0.10.0"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
-wasmtime-wasi = "=51.0.2"
-wasmtime-wasi-http = "=51.0.2"
+wasmtime-wasi = "=52.0.1"
+wasmtime-wasi-http = "=52.0.1"
 wat = "=1.264.0"
 wasmparser = "=0.264.0"
 wasm-encoder = { version = "=0.264.0", features = ["wasmparser", "component-model"] }
-wac-graph = "=0.12.0"
-wit-bindgen = "=0.64.0"
+wac-graph = "=0.12.1"
+wit-bindgen = "=0.64.1"
 
 # Auth callout
 hex = "=0.4.3"
 rand_core = { version = "=0.6.4", features = ["getrandom", "std"] }
 secrecy = "=0.10.3"
-sigstore = { version = "=0.15.0", default-features = false, features = ["cosign", "registry", "rustls-tls", "verify"] }
+sigstore = { version = "=0.15.1", default-features = false, features = ["cosign", "registry", "rustls-tls", "verify"] }
 zeroize = "=1.9.2"
 hmac = "=0.13.0"
 hkdf = "=0.13.0"
-jsonwebtoken = { version = "=11.1.0", features = ["rust_crypto"] }
+jsonwebtoken = { version = "=12.0.0", features = ["rust_crypto"] }
 nats-jwt-rs = "=0.1.1"
-nkeys = { version = "=0.4.5", features = ["xkeys"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "std"] }
+nkeys = { version = "=0.6.0", features = ["xkeys"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws-lc-rs", "std"] }
 rustls-pemfile = "=2.2.0"
 rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std", "alloc", "ring"] }
 x509-parser = "=0.18.1"
-spiffe = { version = "=0.19.0", default-features = false }
+spiffe = { version = "=0.20.1", default-features = false }
 
 # Sandbox egress proxy
 aho-corasick = "=1.1.5"
-rcgen = { version = "=0.14.8", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 rsa = { version = "=0.9.10", features = ["pem"] }
 rustls-native-certs = "=0.8.5"
 sha1 = "=0.11.0"
-socket2 = { version = "=0.6.5", features = ["all"] }
+socket2 = { version = "=0.6.7", features = ["all"] }
 subtle = "=2.6.1"
 # The local UTC offset and zone abbreviation for a timestamp, from TZ or the
 # system zone, without unsafe or a libc lookup.
