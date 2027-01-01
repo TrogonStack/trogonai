@@ -29,7 +29,7 @@ use trogonai_harness_host::http::HttpError;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{ConnectionLifecycle, ConsoleError, Profile, Profiles, ProviderConsole, failure, same_origin};
+use super::{ConnectionLifecycle, ConsoleError, Profile, Profiles, ProviderConsole, failure};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -137,7 +137,7 @@ pub(in crate::console) async fn test_prompt(
 ) -> axum::response::Result<Response> {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
-    if !same_origin(headers, &app.origin) {
+    if !app.auth.admits_origin(headers, &app.origin) {
         return Err(StatusCode::FORBIDDEN.into());
     }
     let session = app.auth.authenticate(headers).await?;

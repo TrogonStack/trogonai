@@ -1,4 +1,5 @@
 use super::Cli;
+use crate::console::ConsoleError;
 use clap::Parser;
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::Path;
@@ -228,6 +229,51 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
     assert!(config(["--auth-mode", "jwt-only", "--proxy-audience", " "]).is_err());
     assert!(config(["--auth-mode", "trusted-proxy", "--proxy-audience", " "]).is_err());
     assert!(config(["--auth-mode", "direct-oidc", "--client-id", " "]).is_err());
+}
+
+#[test]
+fn api_tokens_need_direct_sign_in_and_an_audience_of_their_own() {
+    let parse = |extra: &[&str]| {
+        let args = [
+            "trogon-provider-gateway",
+            "serve-provider-console",
+            "--origin",
+            "https://console.example",
+            "--issuer",
+            "https://login.example",
+            "--port",
+            "8081",
+            "--tenant",
+            "account",
+        ];
+        Cli::try_parse_from(args.into_iter().chain(extra.iter().copied()))
+    };
+    let direct = ["--auth-mode=direct-oidc", "--client-id=console"];
+    let api = "--api-audience=console-api";
+    for mode in ["trusted-proxy", "jwt-only"] {
+        let mode = format!("--auth-mode={mode}");
+        assert!(parse(&[&mode, "--proxy-audience=console", api]).is_err());
+        assert!(parse(&[&mode, api]).is_err());
+    }
+    // These rules read the ID token, so an API token would pass without them.
+    for rule in ["--require-claim=groups=console-users", "--require-verified-email"] {
+        assert!(parse(&[direct[0], direct[1], api, rule]).is_err());
+    }
+    let config = |audience: &str| {
+        let audience = format!("--api-audience={audience}");
+        let Some(super::Command::ServeProviderConsole { origin, auth, .. }) =
+            parse(&[direct[0], direct[1], &audience]).unwrap().command
+        else {
+            panic!("expected a Console command");
+        };
+        auth.config(&origin)
+    };
+    let (auth, _) = config("console-api").unwrap();
+    assert_eq!(auth.as_direct_oidc().unwrap().client_id.as_str(), "console");
+    let expected = trogon_oidc::JwtConfig::try_new("https://login.example", ["console-api"]).unwrap();
+    assert_eq!(auth.bearer(), Some(&expected));
+    assert!(matches!(config("console"), Err(ConsoleError::ApiAudience)));
+    assert!(matches!(config(" "), Err(ConsoleError::Configuration)));
 }
 
 #[test]
