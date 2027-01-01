@@ -210,6 +210,13 @@ Use the full SHA of an ancestor with a successful full check or submission in th
 
 The comparison includes check definitions, source and control files, adjacent TLA+ modules and tool pins. Hydro build scripts and Lean metaprogramming can read other inputs. The CLI flags those checks for a fresh run when it detects them. An unchanged result only describes the recorded inputs.
 
+The private `evidence/.local-context` file associates each packet with a digest
+of the method flags, host platform, Python version and relevant environment
+passed to the producer. Machine paths stay out of portable proof packets.
+A missing, damaged or changed context selects fresh work for affected checks.
+Run a full check in the current environment to establish a new baseline.
+A focused run cannot replace the full report or grant approval.
+
 If either commit contains a [requirements manifest](trace-requirements.md),
 read `requirement_impact` alongside the check lists. It identifies requirements
 needing review, unchanged inputs and removed rules. For example, a change to
