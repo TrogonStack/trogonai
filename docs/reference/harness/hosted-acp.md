@@ -205,6 +205,12 @@ Supply `history` in chronological order. An assistant entry can contain
 the same order. IDs must be distinct in a batch. Both ID and name must
 match. Historical calls grant no execution rights.
 
+On Responses routes, check for the `responsePhases` feature before replaying
+assistant text with a `phase`. Preserve `commentary` and `final_answer` on
+their original entries. A tool call without text cannot carry a phase.
+The export keeps separate assistant messages in order and omits private
+reasoning and provider item IDs.
+
 ```json
 [
   {"role":"user","text":"Look up my order."},
@@ -461,6 +467,11 @@ to avoid a new write, or grant a write that expires no later than its parent.
 The launcher checks the scope, expiry, settings and conversation prefix,
 then sends only the new input with `previous_response_id`. The fingerprint
 checks consistency. It grants no authorization.
+
+The launcher ignores empty annotation and log probability lists when
+matching a prefix. It withholds a checkpoint if one message contains
+multiple text parts or annotations the history cannot preserve. If the
+requested export is unavailable, use the host's approved transcript.
 
 Omit `responses` to send full history with storage off. A mismatch fails
 before transport. After reconciliation the host can start a fresh process

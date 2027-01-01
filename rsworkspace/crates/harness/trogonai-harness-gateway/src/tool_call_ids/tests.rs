@@ -124,6 +124,32 @@ fn tool_call_id_projection_never_rewrites_protected_identities() {
 }
 
 #[test]
+fn phased_replay_with_provider_ids_still_protects_shared_call_ids() {
+    for parts_json in [
+        r#"[{"type":"message","offset":0,"length":9,"phase":"commentary"},
+            {"type":"function_call_id","call_id":"call:0","id":"fc_1"}]"#,
+        r#"[{"type":"message","offset":0,"length":9,"phase":"commentary","id":"msg_1"}]"#,
+    ] {
+        let messages = [
+            Message::assistant(None, vec![call("call:0")]),
+            Message::Assistant {
+                content: Some("Checking.".to_owned()),
+                tool_calls: vec![call("call:0")],
+                provider_replay: Some(trogonai_harness_types::chat::ProviderReplay {
+                    source: route(trogonai_harness_types::ProviderId::Codex, "test"),
+                    parts_json: parts_json.to_owned(),
+                }),
+                standalone_response: false,
+            },
+        ];
+        assert!(matches!(
+            ToolCallProjection::new(&messages),
+            Err(ToolCallIdError::ProtectedToolCallId)
+        ));
+    }
+}
+
+#[test]
 fn tool_call_id_projection_reuses_aliases_across_settled_steps() {
     let call = call("call:0");
     let messages = [

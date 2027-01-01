@@ -57,7 +57,7 @@ pub(crate) fn check(params: &Value) -> Result<(), &'static str> {
         }
         let history = serde_json::from_value(entries.clone())
             .map_err(|_| "provide history as user, assistant and tool messages with valid fields and object inputs")?;
-        history::decode(history).map_err(
+        history::decode(history, None).map_err(
             |_| "check history tool inputs and images, then pair each call with its result in order by ID and name",
         )?;
     }

@@ -644,16 +644,18 @@ fn hosted_policy_cannot_reuse_a_responses_parent_after_shedding_its_prefix() {
     settings["history"] = json!([]);
     let script = || {
         ScriptedTransport::new().answering(ScriptedReply::json(
-        r#"{"id":"resp_ok","status":"completed","store":true,"output":[{"type":"message","role":"assistant","id":"msg_ok","content":[{"type":"output_text","text":"Done."}]}]}"#,
+        r#"{"id":"resp_ok","status":"completed","store":true,"output":[{"type":"message","role":"assistant","id":"msg_ok","phase":"final_answer","content":[{"type":"output_text","text":"Done."}]}]}"#,
     ))
     };
-    let mut opening = Turn::start(4096, settings.clone(), script());
+    let policy = advisor(Some(2048), RecoveryAdvice::RetryShorter);
+    let mut opening = Turn::with_policy(4096, settings.clone(), script(), Some(policy));
     opening.answer(
         "_libtrogonai/before_model_call",
         1,
         json!({"messages":[],"responses":{"store":true,"expiresAt":4102444800_u64}}),
     );
     let metadata = &opening.last()["result"]["_meta"]["libtrogonai"]["hosted"];
+    assert_eq!(metadata["history"][1]["phase"], "final_answer");
     assert_eq!(metadata["responseCheckpoint"]["responseId"], "resp_ok");
     settings["history"] = metadata["history"].clone();
     let grant = json!({"messages":[],"responses":{"store":false,"parent":metadata["responseCheckpoint"]}});
