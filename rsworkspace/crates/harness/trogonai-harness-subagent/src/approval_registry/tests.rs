@@ -97,6 +97,7 @@ impl ApprovalPersistence for FakePersistence {
 struct FakeWaiter {
     request_id: u64,
     response: Mutex<Option<PromptResponse>>,
+    review_pending: std::cell::Cell<bool>,
     yields_before_commit: bool,
 }
 
@@ -105,6 +106,7 @@ impl FakeWaiter {
         Rc::new(Self {
             request_id,
             response: Mutex::new(None),
+            review_pending: std::cell::Cell::new(false),
             yields_before_commit: false,
         })
     }
@@ -113,6 +115,7 @@ impl FakeWaiter {
         Rc::new(Self {
             request_id,
             response: Mutex::new(None),
+            review_pending: std::cell::Cell::new(false),
             yields_before_commit: true,
         })
     }
@@ -128,6 +131,10 @@ impl FakeWaiter {
 
 #[async_trait(?Send)]
 impl ApprovalWaiter for FakeWaiter {
+    fn grant_review_pending(&self) -> bool {
+        self.review_pending.get()
+    }
+
     async fn submit_response_after_commit(
         &self,
         expected_request_id: u64,
@@ -948,6 +955,47 @@ fn detaching_worker_routes_retires_them_and_refuses_the_next_one() {
             .register_tool(&tracer, tool_registration(&request, &waiter))
             .await;
         assert_eq!(refused, Err(RegistryError::RegistryClosed));
+    });
+}
+
+#[test]
+fn an_oversized_grant_offer_cannot_register_a_pending_review() {
+    let registry = Registry::new(FakePersistence::default());
+    let waiter = FakeWaiter::waiting_on(51);
+    waiter.review_pending.set(true);
+    let request = PermissionRequest::new(51, "write_file").unwrap();
+    let mut registration = tool_registration(&request, &waiter);
+    registration.grants = vec![SessionGrant::new("write_file", "/w/note.txt"); AdmissionGrants::MAX_ITEMS + 1];
+    let result = futures_executor::block_on(registry.register_tool(&Tracer::disabled(), registration));
+    assert_eq!(result, Err(RegistryError::CommitFailed));
+    assert!(registry.persistence().held().registered.is_empty());
+    assert!(registry.pending_routes(0, 8).routes.is_empty());
+}
+
+#[test]
+fn a_pending_grant_review_rejects_always_without_consuming_the_route() {
+    futures_executor::block_on(async {
+        let tracer = Tracer::disabled();
+        let registry = Registry::new(FakePersistence::default());
+        let waiter = FakeWaiter::waiting_on(51);
+        waiter.review_pending.set(true);
+        let request = PermissionRequest::new(51, "write_file").unwrap();
+        registry
+            .register_tool(&tracer, tool_registration(&request, &waiter))
+            .await
+            .unwrap();
+        let id = operation("approval-tool");
+        let child = session("child");
+        let answer = || registry.resolve(&tracer, &id, &child, PromptAnswer::Always, None, UnixMillis::new(2));
+        assert_eq!(answer().await.unwrap(), ResolveResult::Rejected);
+        assert_eq!(registry.persistence().held().commits, 0);
+        assert_eq!(waiter.answer(), None);
+        assert_eq!(registry.pending_revision(), 1);
+
+        waiter.review_pending.set(false);
+        assert_eq!(answer().await.unwrap(), ResolveResult::Accepted);
+        assert_eq!(registry.persistence().held().commits, 1);
+        assert_eq!(waiter.answer(), Some(PromptAnswer::Always));
     });
 }
 

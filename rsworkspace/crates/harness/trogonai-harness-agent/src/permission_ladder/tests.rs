@@ -4,33 +4,48 @@ use std::sync::Arc;
 use trogonai_harness_contracts::DenialReason;
 use trogonai_harness_contracts::mutation::MutationInput;
 use trogonai_harness_contracts::{
-    FileMutationTool, PermissionMode, PermissionTarget, ToolContext, ToolError, ToolRisk, ToolSpec,
+    FileMutationTool, PermissionAction, PermissionMode, PermissionTarget, Tool, ToolContext, ToolError, ToolRisk,
+    ToolSpec,
 };
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_host::trace::Tracer;
+use trogonai_harness_permissions::approval_policy::{
+    ApprovalContext, ApprovalDecisionPolicy, ApprovalOrigin, ApprovalPolicyDecision,
+};
 use trogonai_harness_permissions::auto_review::AutomaticReviewer;
 use trogonai_harness_permissions::classification::{Decision, Rationale, ReviewRequest, Risk, Verdict};
 use trogonai_harness_permissions::command_effect::TargetOs;
-use trogonai_harness_permissions::grant::SessionGrants;
+use trogonai_harness_permissions::grant::{SessionGrant, SessionGrants};
 use trogonai_harness_permissions::mutation::FileTargetPreparer;
-use trogonai_harness_permissions::rule::PermissionRuleSet;
-use trogonai_harness_permissions::session_state::SessionPermissions;
+use trogonai_harness_permissions::prompt::{PromptAnswer, PromptResponse};
+use trogonai_harness_permissions::prompter::{PromptFailedError, Prompter};
+use trogonai_harness_permissions::request::PermissionRequest;
+use trogonai_harness_permissions::rule::{PermissionRule, PermissionRuleSet};
+use trogonai_harness_permissions::session_state::{
+    ConfirmedDecision, ConfirmedRuleEvent, DisplayIdentity, SessionPermissions, SetRule,
+};
 use trogonai_harness_permissions::target::WorkspaceTargets;
-use trogonai_harness_tooling::command_admission::HumanApprovalProvenance;
-use trogonai_harness_tooling::command_admission::ToolExecutionAuthority;
+use trogonai_harness_tooling::command_admission::{
+    AdmissionFingerprint, CommandContext, CommandExecutionAuthority, HumanApprovalProvenance, PermissionOutcome,
+    ShellAuthorizationSource, ToolExecutionAuthority,
+};
 use trogonai_harness_tooling::mutation_call::prepare_file_mutation_call;
+use trogonai_harness_tooling::mutation_permission::prepared_file_mutation_permission;
+use trogonai_harness_tooling::permission_identity::{CallSubject, call_rule_key};
 use trogonai_harness_tooling::tool_admission::CallAdmission;
 use trogonai_harness_tooling::{
-    AutomaticReview, CallJudgement, CommandHost, HostSandboxDefault, NoDynamicTools, Registry,
+    AutomaticReview, CallJudgement, CommandHost, HostSandboxDefault, NoDynamicTools, Registry, ResolvedAdmission,
+    ordinary_outcome, shell_outcome,
 };
 use trogonai_harness_types::{SessionId, ToolCall, ToolCallId, ToolName};
 use trogonai_harness_workspace::{AccessScope, PathResolver, WorkspaceRoot};
 
 use crate::runtime_deps::GrantPropagation;
 use crate::step_run::{CallChange, CallPermission};
+use crate::tool_admission::PermissionRequestFailedError;
+use crate::tool_contracts::LivePermissionRevalidation;
 
-use super::TurnCallPermission;
-use trogonai_harness_contracts::Tool;
+use super::{TurnCallPermission, approval_origin, restore_feedback};
 
 /// A tool that only ever reads a path, the way `read_file` does.
 struct ReadFile {
@@ -208,6 +223,17 @@ impl Bench {
         reviewer: Option<&dyn AutomaticReviewer>,
         body: impl FnOnce(&TurnCallPermission<'_>) -> T,
     ) -> T {
+        self.with_policy(mode, reviewer, None, body)
+    }
+
+    /// The same seam, with optional automatic review and approval policy.
+    fn with_policy<T>(
+        &self,
+        mode: PermissionMode,
+        reviewer: Option<&dyn AutomaticReviewer>,
+        policy: Option<&dyn ApprovalDecisionPolicy>,
+        body: impl FnOnce(&TurnCallPermission<'_>) -> T,
+    ) -> T {
         let command = CommandHost {
             workspace_root: &self.root,
             resolver: &self.resolver,
@@ -238,6 +264,10 @@ impl Bench {
             &self.tracer,
             trogonai_harness_host::trace::TraceContext::default(),
         );
+        let seam = match policy {
+            Some(policy) => seam.with_approval_policy(policy),
+            None => seam,
+        };
         body(&seam)
     }
 }
@@ -274,6 +304,113 @@ impl AutomaticReviewer for Reviewing {
     }
 }
 
+/// A reviewer that answers from a scripted sequence, counting every question.
+struct SequenceReviewing {
+    decisions: std::sync::Mutex<std::collections::VecDeque<Option<Decision>>>,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl SequenceReviewing {
+    fn new(decisions: impl IntoIterator<Item = Option<Decision>>) -> Self {
+        Self {
+            decisions: std::sync::Mutex::new(decisions.into_iter().collect()),
+            asked: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl AutomaticReviewer for SequenceReviewing {
+    async fn review<'a>(&self, _request: &ReviewRequest<'a>) -> Option<Verdict> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let decision = self
+            .decisions
+            .lock()
+            .expect("uncontended in a test")
+            .pop_front()
+            .flatten()?;
+        Some(Verdict {
+            risk: Risk::Low,
+            decision,
+            rationale: Rationale::parse("scripted review").expect("a rationale"),
+        })
+    }
+}
+
+struct DefaultApprovalPolicy;
+
+impl ApprovalDecisionPolicy for DefaultApprovalPolicy {}
+
+struct RevalidateRememberedWrite;
+
+impl ApprovalDecisionPolicy for RevalidateRememberedWrite {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.tool_risk == Some(ToolRisk::Irreversible)
+            && context.mode == PermissionMode::Auto
+            && context.origin == ApprovalOrigin::RememberedDecision
+            && !context.revalidated
+        {
+            ApprovalPolicyDecision::Revalidate
+        } else {
+            ApprovalPolicyDecision::Accept
+        }
+    }
+}
+
+/// Escalates admitted effects that can change state, leaving read-only calls alone.
+struct EscalateRiskyEffects;
+
+impl ApprovalDecisionPolicy for EscalateRiskyEffects {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.tool_risk.is_some_and(|risk| !risk.is_auto_approvable()) {
+            ApprovalPolicyDecision::Escalate
+        } else {
+            ApprovalPolicyDecision::Accept
+        }
+    }
+}
+
+/// Revalidates an admission that came from an automatic review.
+struct RevalidateAutomaticReview;
+
+impl ApprovalDecisionPolicy for RevalidateAutomaticReview {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.origin == ApprovalOrigin::AutomaticReview && !context.revalidated {
+            ApprovalPolicyDecision::Revalidate
+        } else {
+            ApprovalPolicyDecision::Accept
+        }
+    }
+}
+
+/// Revalidates every admitted decision once.
+struct RevalidateAll;
+
+impl ApprovalDecisionPolicy for RevalidateAll {
+    fn decide(&self, _context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        ApprovalPolicyDecision::Revalidate
+    }
+}
+
+/// Escalates a risky effect admitted by a configured rule.
+struct EscalateConfiguredRule;
+
+impl ApprovalDecisionPolicy for EscalateConfiguredRule {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.origin == ApprovalOrigin::ConfiguredRule
+            && context.tool_risk.is_some_and(|risk| !risk.is_auto_approvable())
+        {
+            ApprovalPolicyDecision::Escalate
+        } else {
+            ApprovalPolicyDecision::Accept
+        }
+    }
+}
+
 /// A `memory` save: a real tool that needs approval and does not only read,
 /// so in automatic mode nothing but a reviewer or a person settles it.
 fn a_memory_save() -> ToolCall {
@@ -291,6 +428,16 @@ struct Decided {
 /// What `call` is decided as in automatic mode, with `reviewer` asked
 /// against the turn that requested it when `reviewed` is set.
 fn decided_in_auto(reviewer: &Reviewing, call: &ToolCall, reviewed: bool) -> Decided {
+    decided_in_auto_with_policy(reviewer, None, call, reviewed)
+}
+
+/// What `call` is decided as with an automatic reviewer and an optional approval policy.
+fn decided_in_auto_with_policy(
+    reviewer: &dyn AutomaticReviewer,
+    policy: Option<&dyn ApprovalDecisionPolicy>,
+    call: &ToolCall,
+    reviewed: bool,
+) -> Decided {
     let model = trogonai_harness_types::ModelId::new("openai/gpt-5").expect("a model id");
     let pending = trogonai_harness_types::Message::Assistant {
         content: None,
@@ -307,7 +454,7 @@ fn decided_in_auto(reviewer: &Reviewing, call: &ToolCall, reviewed: bool) -> Dec
     .for_call(call)
     .expect("the pending message asked for the call");
     let bench = Bench::new();
-    bench.with_reviewed_seam(PermissionMode::Auto, Some(reviewer), |seam| {
+    bench.with_policy(PermissionMode::Auto, Some(reviewer), policy, |seam| {
         let unchanged = CallChange::none();
         futures_executor::block_on(seam.decide(call, &unchanged, None, None, reviewed.then_some(turn)))
             .map(|outcome| Decided {
@@ -617,5 +764,742 @@ fn a_change_to_a_file_is_decided_rather_than_failing_the_turn() {
             ),
             "an admitted change carries the authority the write is committed under"
         );
+    });
+}
+
+#[test]
+fn a_policy_escalates_a_risky_admission_but_not_a_read_only_one() {
+    let bench = Bench::new();
+    bench.with_policy(PermissionMode::Yolo, None, Some(&EscalateRiskyEffects), |seam| {
+        let unchanged = CallChange::none();
+        let read = futures_executor::block_on(seam.decide(
+            &a_call("read_file", r#"{"path":"/w/a"}"#),
+            &unchanged,
+            None,
+            None,
+            None,
+        ))
+        .expect("the ladder answers about a read");
+        assert!(!read.is_denied(), "a read-only effect is not escalated");
+
+        let write = futures_executor::block_on(seam.decide(&a_memory_save(), &unchanged, None, None, None))
+            .expect("the ladder answers about a write");
+        assert_eq!(
+            write.denial_reason(),
+            Some(DenialReason::PermissionRequired),
+            "the policy narrows an admitted irreversible effect"
+        );
+        assert!(
+            write.execution_authority().is_none(),
+            "an escalated decision carries no execution authority"
+        );
+    });
+}
+
+#[test]
+fn an_approval_policy_cannot_override_a_host_deny() {
+    let mut bench = Bench::new();
+    bench.rules = PermissionRuleSet::new(vec![PermissionRule::new("*", "*", PermissionAction::Deny)]);
+    let reviewer = Reviewing::answering(Some(Decision::Clear));
+    let call = a_memory_save();
+    let model = trogonai_harness_types::ModelId::new("openai/gpt-5").expect("a model id");
+    let pending = trogonai_harness_types::Message::Assistant {
+        content: None,
+        tool_calls: vec![call.clone()],
+        provider_replay: None,
+        standalone_response: false,
+    };
+    let turn = crate::review_turn::StepReviewTurn {
+        root: crate::review_turn::tests::ROOT,
+        model: &model,
+        messages: std::slice::from_ref(&pending),
+    }
+    .for_call(&call)
+    .expect("the pending message asked for the call");
+
+    bench.with_policy(
+        PermissionMode::Auto,
+        Some(&reviewer),
+        Some(&EscalateRiskyEffects),
+        |seam| {
+            let unchanged = CallChange::none();
+            let outcome = futures_executor::block_on(seam.decide(&call, &unchanged, None, None, Some(turn)))
+                .expect("the ladder always answers");
+            assert_eq!(outcome.denial_reason(), Some(DenialReason::PolicyDenied));
+            assert_eq!(reviewer.asked(), 0, "the host deny stops before review or policy");
+        },
+    );
+}
+
+#[test]
+fn a_policy_revalidates_an_automatic_review_and_a_later_caution_refuses() {
+    let reviewer = SequenceReviewing::new([Some(Decision::Clear), Some(Decision::Caution)]);
+
+    let decided = decided_in_auto_with_policy(&reviewer, Some(&RevalidateAutomaticReview), &a_memory_save(), true);
+
+    assert_eq!(decided.denial, Some(DenialReason::PermissionRequired));
+    assert_eq!(decided.verdict, Some(Decision::Caution));
+    assert_eq!(reviewer.asked(), 2, "revalidation asks the reviewer again");
+}
+
+#[test]
+fn a_policy_revalidation_keeps_a_clear_decision_after_reasking() {
+    let reviewer = SequenceReviewing::new([Some(Decision::Clear), Some(Decision::Clear)]);
+
+    let decided = decided_in_auto_with_policy(&reviewer, Some(&RevalidateAutomaticReview), &a_memory_save(), true);
+
+    assert_eq!(decided.denial, None);
+    assert_eq!(decided.verdict, Some(Decision::Clear));
+    assert_eq!(reviewer.asked(), 2);
+}
+
+#[test]
+fn a_policy_revalidation_keeps_an_admitted_file_mutation() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .expect("a write to a file inside the workspace prepares");
+    let change = CallChange::of(Some(Box::new(prepared)));
+
+    bench.with_policy(PermissionMode::Yolo, None, Some(&RevalidateAll), |seam| {
+        let outcome = futures_executor::block_on(seam.decide(&call, &change, None, None, None))
+            .expect("the revalidation answers about the prepared change");
+
+        assert!(!outcome.is_denied());
+        assert!(matches!(
+            outcome.execution_authority(),
+            Some(ToolExecutionAuthority::FileMutation(_))
+        ));
+    });
+}
+
+#[test]
+fn a_policy_sees_a_rule_admitted_risky_effect_and_can_escalate_it() {
+    let mut bench = Bench::new();
+    bench.rules = PermissionRuleSet::new(vec![PermissionRule::new("memory", "*", PermissionAction::Allow)]);
+
+    bench.with_policy(PermissionMode::Ask, None, Some(&EscalateConfiguredRule), |seam| {
+        let unchanged = CallChange::none();
+        let outcome = futures_executor::block_on(seam.decide(&a_memory_save(), &unchanged, None, None, None))
+            .expect("the ladder answers about the rule-admitted call");
+
+        assert_eq!(outcome.denial_reason(), Some(DenialReason::PermissionRequired));
+        assert!(outcome.execution_authority().is_none());
+    });
+}
+
+#[test]
+fn the_default_policy_accepts_an_admitted_decision() {
+    let reviewer = Reviewing::answering(Some(Decision::Clear));
+    let decided = decided_in_auto_with_policy(&reviewer, Some(&DefaultApprovalPolicy), &a_memory_save(), true);
+
+    assert_eq!(decided.denial, None);
+    assert_eq!(decided.verdict, Some(Decision::Clear));
+    assert_eq!(reviewer.asked(), 1);
+}
+
+#[test]
+fn a_policy_sees_risk_origin_mode_and_revalidation_state() {
+    let tool = name("write_file");
+    let mut context = ApprovalContext {
+        tool_name: &tool,
+        tool_risk: Some(ToolRisk::Irreversible),
+        origin: ApprovalOrigin::RememberedDecision,
+        mode: PermissionMode::Auto,
+        review: None,
+        revalidated: false,
+    };
+
+    assert_eq!(
+        RevalidateRememberedWrite.decide(&context),
+        ApprovalPolicyDecision::Revalidate
+    );
+    context.revalidated = true;
+    assert_eq!(
+        RevalidateRememberedWrite.decide(&context),
+        ApprovalPolicyDecision::Accept
+    );
+}
+
+fn admission_for<'a>(seam: &'a TurnCallPermission<'_>, grants: &'a SessionGrants) -> ResolvedAdmission<'a> {
+    ResolvedAdmission {
+        judgement: seam.judgement,
+        rules: seam.rules,
+        scope: seam.scope,
+        grants,
+        state: seam.state,
+        answered_now: None,
+        review: seam.review,
+        sandbox_default: seam.sandbox_default,
+        mode: seam.mode,
+    }
+}
+
+#[test]
+fn command_approval_keeps_the_authority_source_unless_a_person_answered() {
+    let bench = Bench::new();
+    bench.with_seam(PermissionMode::Ask, |seam| {
+        let grants = SessionGrants::new();
+        let admission = admission_for(seam, &grants);
+        let command = CommandContext::new("pwd", "/w", false, TargetOs::MacOs);
+        let origin = |outcome: PermissionOutcome<'_>| {
+            approval_origin(
+                &admission,
+                outcome.execution_authority().unwrap(),
+                outcome.human_approval(),
+                false,
+                ApprovalOrigin::Unknown,
+            )
+        };
+        for (source, expected) in [
+            (ShellAuthorizationSource::ConfiguredRule, ApprovalOrigin::ConfiguredRule),
+            (
+                ShellAuthorizationSource::SessionState,
+                ApprovalOrigin::RememberedDecision,
+            ),
+            (
+                ShellAuthorizationSource::SessionGrant,
+                ApprovalOrigin::RememberedDecision,
+            ),
+            (ShellAuthorizationSource::InteractiveOnce, ApprovalOrigin::HumanOnce),
+            (ShellAuthorizationSource::InteractiveAlways, ApprovalOrigin::HumanAlways),
+            (ShellAuthorizationSource::AutoMode, ApprovalOrigin::AutomaticMode),
+            (
+                ShellAuthorizationSource::AutoClassifier,
+                ApprovalOrigin::AutomaticReview,
+            ),
+            (ShellAuthorizationSource::Yolo, ApprovalOrigin::Yolo),
+            (ShellAuthorizationSource::JsHost, ApprovalOrigin::HostAuthority),
+        ] {
+            assert_eq!(
+                origin(shell_outcome(&command, HumanApprovalProvenance::None, source)),
+                expected
+            );
+        }
+        for (answer, expected) in [
+            (HumanApprovalProvenance::Once, ApprovalOrigin::HumanOnce),
+            (HumanApprovalProvenance::Always, ApprovalOrigin::HumanAlways),
+        ] {
+            assert_eq!(
+                origin(shell_outcome(
+                    &command,
+                    answer,
+                    ShellAuthorizationSource::ConfiguredRule
+                )),
+                expected
+            );
+        }
+        let direct = CommandExecutionAuthority::DirectOnly(AdmissionFingerprint::new(&command));
+        assert_eq!(
+            origin(PermissionOutcome::admitted(ToolExecutionAuthority::RunCommand(direct))),
+            ApprovalOrigin::BuiltIn
+        );
+    });
+}
+
+#[test]
+fn a_remembered_read_only_matches_its_authorized_target() {
+    let bench = Bench::new();
+    bench.with_seam(PermissionMode::Ask, |seam| {
+        let call = a_call("read_file", r#"{"path":"/w/a"}"#);
+        let arguments = serde_json::from_str(&call.arguments_json).unwrap();
+        let origin = |target: &str| {
+            let mut grants = SessionGrants::new();
+            grants.allow_call(bench.registry.get(&call.name).unwrap().spec(), target);
+            let admission = admission_for(seam, &grants);
+            let mut origin = ApprovalOrigin::Unknown;
+            let _outcome =
+                futures_executor::block_on(admission.outcome_recording_origin(&call, &arguments, None, &mut origin))
+                    .unwrap();
+            origin
+        };
+        assert_eq!(origin("/w/a"), ApprovalOrigin::RememberedDecision);
+        assert_eq!(origin("/w/b"), ApprovalOrigin::Unknown);
+    });
+}
+
+#[test]
+fn revalidating_an_answer_keeps_its_scope_without_creating_a_new_grant() {
+    let bench = Bench::new();
+    bench.with_policy(PermissionMode::Ask, None, Some(&RevalidateAll), |seam| {
+        let unchanged = CallChange::none();
+        let held = LivePermissionRevalidation::Action {
+            authority: ToolExecutionAuthority::Ordinary,
+            human_approval: HumanApprovalProvenance::Once,
+        };
+        let outcome = futures_executor::block_on(seam.decide(&a_memory_save(), &unchanged, None, Some(&held), None))
+            .expect("the user approved this action");
+        assert_eq!(outcome.human_approval(), HumanApprovalProvenance::Once);
+        assert!(seam.kept_grants().grants().is_empty());
+        let unknown = a_call("unknown_tool", "{}");
+        assert!(futures_executor::block_on(seam.decide(&unknown, &unchanged, None, Some(&held), None)).is_err());
+    });
+}
+
+#[test]
+fn revalidation_keeps_prior_feedback_only_when_no_newer_feedback_arrived() {
+    let answered = || ordinary_outcome(HumanApprovalProvenance::Once);
+    let restored = restore_feedback(answered(), Some("original".to_owned()));
+    assert_eq!(restored.feedback(), Some("original"));
+    let refreshed = answered().with_feedback(Some("newer".to_owned()));
+    let kept = restore_feedback(refreshed, Some("original".to_owned()));
+    assert_eq!(kept.feedback(), Some("newer"));
+}
+
+struct BrokenPrompt;
+
+#[async_trait::async_trait(?Send)]
+impl Prompter for BrokenPrompt {
+    async fn request(
+        &self,
+        _request: PermissionRequest,
+        _call: &ToolCall,
+        _review: Option<&trogonai_harness_text::FileReview<'_>>,
+        _grant_offer: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailedError> {
+        Err(PromptFailedError::Broken("approval channel closed".to_owned()))
+    }
+}
+
+#[test]
+fn a_broken_write_prompt_fails_closed_on_initial_admission_and_policy_revalidation() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .expect("prepared write");
+    let change = CallChange::of(Some(Box::new(prepared)));
+    bench.with_policy(PermissionMode::Ask, None, Some(&RevalidateAll), |seam| {
+        let grants = SessionGrants::new();
+        let admission = admission_for(seam, &grants);
+        let arguments = serde_json::from_str(&call.arguments_json).unwrap();
+        let prompt = Some((&BrokenPrompt as &dyn Prompter, 1));
+        let previous = futures_executor::block_on(prepared_file_mutation_permission(
+            &ResolvedAdmission {
+                mode: PermissionMode::Yolo,
+                ..admission
+            },
+            &call,
+            change.prepared().expect("prepared write").clone(),
+            change.held(),
+            None,
+            None,
+        ))
+        .expect("previously admitted write");
+        assert!(matches!(
+            previous.execution_authority(),
+            Some(ToolExecutionAuthority::FileMutation(_))
+        ));
+        let initial = futures_executor::block_on(seam.decide_asking(&call, &change, None, None, None, prompt));
+        let refreshed = futures_executor::block_on(seam.apply_approval_policy(
+            &admission,
+            &call,
+            &arguments,
+            ApprovalOrigin::Yolo,
+            &change,
+            None,
+            false,
+            prompt,
+            previous,
+            None,
+            None,
+        ));
+        for result in [initial, refreshed] {
+            let Err(PermissionRequestFailedError::Unavailable(reason)) = result else {
+                panic!("a broken prompt cannot authorize the write");
+            };
+            assert!(reason.contains("approval channel closed"));
+        }
+        assert!(seam.kept_grants().grants().is_empty());
+    });
+}
+
+struct EscalateRemembered;
+
+impl ApprovalDecisionPolicy for EscalateRemembered {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        if context.origin == ApprovalOrigin::RememberedDecision {
+            ApprovalPolicyDecision::Escalate
+        } else {
+            ApprovalPolicyDecision::Accept
+        }
+    }
+}
+
+#[test]
+fn a_confirmed_read_reaches_the_policy_as_a_remembered_decision() {
+    let mut bench = Bench::new();
+    let call = a_call("read_file", r#"{"path":"/w/a"}"#);
+    let key = bench.with_seam(PermissionMode::Ask, |seam| {
+        let arguments = serde_json::from_str(&call.arguments_json).unwrap();
+        let targets = futures_executor::block_on(seam.judgement.targets(&call.name, &arguments)).unwrap();
+        call_rule_key(&call, CallSubject::Structured(&targets)).unwrap()
+    });
+    bench.state = SessionPermissions::new()
+        .apply(&ConfirmedRuleEvent::Set(SetRule {
+            key,
+            display_identity: DisplayIdentity::new("read /w/a").unwrap(),
+            decision: ConfirmedDecision::Allow,
+            expected_generation: None,
+        }))
+        .applied();
+    assert!(bench.state.is_some());
+
+    for mode in [PermissionMode::Ask, PermissionMode::Auto] {
+        bench.with_policy(mode, None, Some(&EscalateRemembered), |seam| {
+            let unchanged = CallChange::none();
+            let revalidation = LivePermissionRevalidation::Action {
+                authority: ToolExecutionAuthority::Ordinary,
+                human_approval: HumanApprovalProvenance::None,
+            };
+            for held in [None, Some(&revalidation)] {
+                let outcome = futures_executor::block_on(seam.decide(&call, &unchanged, None, held, None)).unwrap();
+                assert_eq!(
+                    outcome.denial_reason(),
+                    Some(DenialReason::PermissionRequired),
+                    "{mode:?}"
+                );
+                assert!(outcome.execution_authority().is_none());
+            }
+        });
+    }
+}
+
+struct AllowWriteOnce;
+
+#[async_trait::async_trait(?Send)]
+impl Prompter for AllowWriteOnce {
+    async fn request(
+        &self,
+        request: PermissionRequest,
+        _call: &ToolCall,
+        review: Option<&trogonai_harness_text::FileReview<'_>>,
+        _grant_offer: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailedError> {
+        assert_eq!(request.id(), 42);
+        assert!(request.file().unwrap().preview().path().as_str().ends_with('a'));
+        assert!(review.is_some());
+        Ok(PromptResponse::new(PromptAnswer::Once, Some("checked".into())))
+    }
+}
+
+#[test]
+fn a_policy_escalation_asks_about_the_prepared_write_before_allowing_it_once() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .expect("prepared write");
+    let change = CallChange::of(Some(Box::new(prepared)));
+
+    bench.with_policy(PermissionMode::Yolo, None, Some(&EscalateRiskyEffects), |seam| {
+        let refused = futures_executor::block_on(seam.decide(&call, &change, None, None, None)).unwrap();
+        assert_eq!(refused.denial_reason(), Some(DenialReason::PermissionRequired));
+        assert!(refused.execution_authority().is_none());
+
+        let outcome = futures_executor::block_on(seam.decide_asking(
+            &call, &change, None, None, None, Some((&AllowWriteOnce, 42)),
+        )).unwrap();
+        assert_eq!(outcome.human_approval(), HumanApprovalProvenance::Once);
+        assert_eq!(outcome.feedback(), Some("checked"));
+        let Some(ToolExecutionAuthority::FileMutation(authorization)) = outcome.execution_authority() else {
+            panic!("only the reviewed write can run");
+        };
+        let prepared = authorization.prepared().unwrap();
+        assert_eq!(prepared.after_content(), "bye");
+        assert!(prepared.binding().matches(call.id.as_str(), &call.arguments_json));
+        assert!(!prepared.binding().matches(call.id.as_str(), r#"{"path":"/w/a","content":"other"}"#));
+        assert!(seam.kept_grants().grants().is_empty());
+
+        let refreshed = futures_executor::block_on(prepared_file_mutation_permission(
+            &admission_for(seam, &SessionGrants::new()),
+            &call,
+            change.prepared().unwrap().clone(),
+            change.held(),
+            None,
+            Some(&trogonai_harness_tooling::AnsweredChange {
+                authority: outcome.execution_authority().unwrap(),
+                human_approval: outcome.human_approval(),
+            }),
+        )).unwrap();
+        let Some(ToolExecutionAuthority::FileMutation(rechecked)) = refreshed.execution_authority() else {
+            panic!("the approved mutation must survive revalidation");
+        };
+        assert_eq!(rechecked.prepared().unwrap().preview(), prepared.preview());
+
+        let broken = futures_executor::block_on(seam.decide_asking(
+            &call, &change, None, None, None, Some((&BrokenPrompt, 42)),
+        ));
+        assert!(matches!(broken, Err(PermissionRequestFailedError::Unavailable(reason)) if reason.contains("approval channel closed")));
+    });
+}
+
+#[derive(Default)]
+struct RememberWrite(std::cell::OnceCell<Vec<SessionGrant>>);
+
+#[async_trait::async_trait(?Send)]
+impl Prompter for RememberWrite {
+    async fn request(
+        &self,
+        request: PermissionRequest,
+        _call: &ToolCall,
+        review: Option<&trogonai_harness_text::FileReview<'_>>,
+        grant_offer: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailedError> {
+        assert_eq!(request.id(), 42);
+        assert!(review.is_some());
+        assert!(!grant_offer.is_empty());
+        self.0.set(grant_offer.to_vec()).expect("ask only once");
+        Ok(PromptResponse::new(PromptAnswer::Always, Some("remember".into())))
+    }
+}
+
+#[test]
+fn revalidating_an_always_answer_keeps_only_the_grants_shown_for_the_write() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .unwrap();
+    let change = CallChange::of(Some(Box::new(prepared)));
+    bench.with_policy(PermissionMode::Ask, None, Some(&RevalidateAll), |seam| {
+        let prompt = RememberWrite::default();
+        let outcome =
+            futures_executor::block_on(seam.decide_asking(&call, &change, None, None, None, Some((&prompt, 42))))
+                .expect("the approved write must retain the offer through revalidation");
+        assert_eq!(outcome.human_approval(), HumanApprovalProvenance::Always);
+        assert_eq!(outcome.feedback(), Some("remember"));
+        let Some(ToolExecutionAuthority::FileMutation(authorization)) = outcome.execution_authority() else {
+            panic!("the reviewed write must be admitted");
+        };
+        let offered = prompt.0.get().unwrap().as_slice();
+        assert_eq!(authorization.grant_offer().unwrap().grants(), offered);
+        assert_eq!(seam.kept_grants().grants(), offered);
+        let prepared = authorization.prepared().unwrap();
+        assert_eq!(prepared.after_content(), "bye");
+        assert!(prepared.binding().matches(call.id.as_str(), &call.arguments_json));
+
+        let answer = trogonai_harness_tooling::AnsweredChange {
+            authority: outcome.execution_authority().unwrap(),
+            human_approval: outcome.human_approval(),
+        };
+        let grants = SessionGrants::new();
+        let deny = PermissionRuleSet::new(vec![PermissionRule::new("*", "*", PermissionAction::Deny)]);
+        let denied = futures_executor::block_on(prepared_file_mutation_permission(
+            &ResolvedAdmission {
+                rules: &deny,
+                ..admission_for(seam, &grants)
+            },
+            &call,
+            change.prepared().unwrap().clone(),
+            change.held(),
+            None,
+            Some(&answer),
+        ))
+        .unwrap();
+        assert_eq!(denied.denial_reason(), Some(DenialReason::PolicyDenied));
+        assert!(denied.execution_authority().is_none());
+
+        let other = a_call("write_file", r#"{"path":"/w/a","content":"different"}"#);
+        let different = futures_executor::block_on(prepare_file_mutation_call(
+            &bench.registry,
+            &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+            &bench.root,
+            &other,
+        ))
+        .unwrap();
+        let mismatch = futures_executor::block_on(prepared_file_mutation_permission(
+            &admission_for(seam, &grants),
+            &other,
+            different,
+            change.held(),
+            None,
+            Some(&answer),
+        ))
+        .unwrap();
+        assert_eq!(mismatch.denial_reason(), Some(DenialReason::PolicyDenied));
+        assert!(mismatch.execution_authority().is_none());
+    });
+}
+
+struct EscalateRevalidatedWrite;
+
+impl ApprovalDecisionPolicy for EscalateRevalidatedWrite {
+    fn decide(&self, context: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
+        assert!(context.revalidated);
+        assert_eq!(context.origin, ApprovalOrigin::HumanAlways);
+        ApprovalPolicyDecision::Escalate
+    }
+}
+
+struct DenyWrite;
+
+#[async_trait::async_trait(?Send)]
+impl Prompter for DenyWrite {
+    async fn request(
+        &self,
+        _request: PermissionRequest,
+        _call: &ToolCall,
+        review: Option<&trogonai_harness_text::FileReview<'_>>,
+        _grant_offer: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailedError> {
+        assert!(review.is_some());
+        Ok(PromptResponse::new(PromptAnswer::Deny, Some("stop".into())))
+    }
+}
+
+#[test]
+fn escalating_a_revalidated_always_write_requires_fresh_consent() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .unwrap();
+    let change = CallChange::of(Some(Box::new(prepared)));
+    bench.with_policy(PermissionMode::Ask, None, Some(&RevalidateAll), |initial| {
+        let first = RememberWrite::default();
+        let PermissionOutcome::Admitted {
+            authority,
+            human_approval,
+            ..
+        } = futures_executor::block_on(initial.decide_asking(&call, &change, None, None, None, Some((&first, 42))))
+            .unwrap()
+        else {
+            panic!("the original write must be admitted");
+        };
+        assert_eq!(human_approval, HumanApprovalProvenance::Always);
+        let previous = LivePermissionRevalidation::Action {
+            authority,
+            human_approval,
+        };
+        bench.with_policy(PermissionMode::Ask, None, Some(&EscalateRevalidatedWrite), |seam| {
+            let ask = |prompt: Option<&dyn Prompter>| {
+                futures_executor::block_on(seam.decide_asking(
+                    &call,
+                    &change,
+                    None,
+                    Some(&previous),
+                    None,
+                    prompt.map(|p| (p, 42)),
+                ))
+                .unwrap()
+            };
+            let unavailable = ask(None);
+            assert_eq!(unavailable.denial_reason(), Some(DenialReason::PermissionRequired));
+            assert!(unavailable.execution_authority().is_none());
+
+            let denied = ask(Some(&DenyWrite));
+            assert_eq!(denied.denial_reason(), Some(DenialReason::UserDenied));
+            assert_eq!(denied.feedback(), Some("stop"));
+            assert!(denied.execution_authority().is_none());
+
+            let fresh = RememberWrite::default();
+            let approved = ask(Some(&fresh));
+            assert_eq!(approved.human_approval(), HumanApprovalProvenance::Always);
+            let Some(ToolExecutionAuthority::FileMutation(write)) = approved.execution_authority() else {
+                panic!("only a fresh answer can authorize the write");
+            };
+            let offered = first.0.get().unwrap().as_slice();
+            assert_eq!(fresh.0.get().unwrap().as_slice(), offered);
+            assert_eq!(write.grant_offer().unwrap().grants(), offered);
+            assert!(
+                write
+                    .prepared()
+                    .unwrap()
+                    .binding()
+                    .matches(call.id.as_str(), &call.arguments_json)
+            );
+        });
+    });
+}
+
+#[derive(Default)]
+struct NarrowWrite {
+    initial: RememberWrite,
+}
+
+#[async_trait::async_trait(?Send)]
+impl Prompter for NarrowWrite {
+    async fn request(
+        &self,
+        request: PermissionRequest,
+        call: &ToolCall,
+        review: Option<&trogonai_harness_text::FileReview<'_>>,
+        grant_offer: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailedError> {
+        if let Some(offered) = self.initial.0.get() {
+            assert_eq!(grant_offer, offered.as_slice());
+            assert!(review.is_some());
+            return Ok(PromptResponse::new(PromptAnswer::Once, Some(String::new())));
+        }
+        self.initial.request(request, call, review, grant_offer).await
+    }
+}
+
+#[test]
+fn escalating_an_always_write_can_narrow_it_to_once_without_losing_feedback() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .unwrap();
+    let change = CallChange::of(Some(Box::new(prepared)));
+    bench.with_policy(PermissionMode::Ask, None, Some(&EscalateRiskyEffects), |seam| {
+        let prompt = NarrowWrite::default();
+        let outcome =
+            futures_executor::block_on(seam.decide_asking(&call, &change, None, None, None, Some((&prompt, 42))))
+                .unwrap();
+        assert_eq!(outcome.human_approval(), HumanApprovalProvenance::Once);
+        assert_eq!(outcome.feedback(), Some("remember"));
+        assert!(seam.kept_grants().grants().is_empty());
+
+        let PermissionOutcome::Admitted {
+            authority,
+            human_approval,
+            ..
+        } = outcome
+        else {
+            panic!("the fresh Once answer must admit the write");
+        };
+        let previous = LivePermissionRevalidation::Action {
+            authority,
+            human_approval,
+        };
+        let denied = futures_executor::block_on(seam.decide_asking(
+            &call,
+            &change,
+            None,
+            Some(&previous),
+            None,
+            Some((&DenyWrite, 43)),
+        ))
+        .unwrap();
+        assert_eq!(denied.denial_reason(), Some(DenialReason::UserDenied));
+        assert!(denied.execution_authority().is_none());
     });
 }

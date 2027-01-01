@@ -17,10 +17,10 @@ mkdir -p target/components
 
 # The world is the isolation boundary: a dependency that reaches for anything
 # else has to be noticed here, not when the host refuses to link it.
-allowed='^(wasi:cli/(stdin|stdout|types)|wasi:clocks/(system-clock|monotonic-clock|types)|wasi:random/random)@|^trogonstack:trogonai/(types|hosted-model|hosted-hooks|hosted-policy)@0\.1\.0$|^trogonstack:trogonai-hook/types@0\.3\.0$'
+allowed='^(wasi:cli/(stdin|stdout|types)|wasi:clocks/(system-clock|monotonic-clock|types)|wasi:random/random)@|^trogonstack:trogonai/(types|hosted-model|hosted-hooks|hosted-policy|hosted-context-policy|hosted-policy-config)@0\.1\.0$|^trogonstack:trogonai-hook/types@0\.3\.0$'
 imports="$("$wasm_tools_bin" component wit target/components/trogonai-hosted-acp.wasm |
   sed -n '/^world root {$/,/^}$/s/^  import \(.*\);$/\1/p')"
-for interface in hosted-model hosted-hooks hosted-policy; do
+for interface in hosted-model hosted-hooks hosted-policy hosted-context-policy hosted-policy-config; do
   if ! printf '%s\n' "$imports" | grep -Fx "trogonstack:trogonai/$interface@0.1.0" >/dev/null; then
     echo "trogonai-hosted-acp.wasm is missing its $interface import" >&2
     exit 1

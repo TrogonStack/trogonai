@@ -32,12 +32,22 @@ use trogonai_harness_sdk::{
     CanonicalSessions, Error, HostCapabilities, HostProfile, LocalHostFactory, SessionReopenError,
 };
 
-struct ReadOnlyNative {
+struct NativeFactory {
     workspace: PathBuf,
     sessions_root: Option<PathBuf>,
 }
 
-impl LocalHostFactory for ReadOnlyNative {
+impl LocalHostFactory for NativeFactory {
+    fn register_file_writes(
+        &self,
+        tools: &mut trogonai_harness_tooling::Registry,
+        workspace: &Path,
+        clock: Arc<dyn trogonai_harness_host::Clock>,
+        tracer: Arc<trogonai_harness_host::Tracer>,
+    ) -> Result<(), Error> {
+        file_tools::register_writes(tools, workspace, clock, tracer)
+    }
+
     fn register_file_tools(
         &self,
         tools: &mut trogonai_harness_tooling::Registry,
@@ -248,7 +258,7 @@ impl LocalHost {
             context_provider,
             search_provider,
         } = self;
-        let factory = Rc::new(ReadOnlyNative {
+        let factory = Rc::new(NativeFactory {
             workspace: factory_workspace,
             sessions_root,
         });

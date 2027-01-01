@@ -89,6 +89,13 @@ the available prices. Missing or ambiguous usage leaves the total unknown.
 With `--require-usage`, incomplete price or cache data fails the run. Check
 `failures`, `timeouts` and `duplicate_attempts` alongside latency.
 
+The live report groups rows by round, client, case and normalized workload
+digest. `paired.matched` counts complete groups. `paired.first_text` uses
+only groups where every launcher passed, so a failure in one launcher
+cannot improve its timing by removing a slow prompt from its sample alone.
+`answer_mismatch` means the model completed normally with text other than
+the exact expected answer. It still fails the run and counts toward cost.
+
 ## Verify the Linux worker
 
 Use a Linux x86-64 agent, Docker and an existing `python:3.14-slim-bookworm`
@@ -106,6 +113,23 @@ experiments/harness-benchmarks/hosted-comparison/linux-worker \
   rsworkspace/target/x86_64-unknown-linux-gnu/release/trogonai-agent \
   rsworkspace/target/components/trogonai-hosted-acp.wasm
 ```
+
+Use `--verify-release` to check the mounted files *before* executing the
+launcher. Export `TROGONAI_HOSTED_EXPECTED_AGENT_SHA256` from the verified
+release manifest and, for an external guest, export
+`TROGONAI_HOSTED_EXPECTED_COMPONENT_SHA256` from the same manifest.
+The runner checks the Docker daemon architecture, the container machine
+type and the launcher ELF architecture. A mismatch, missing digest, or
+failed supervisor check stops the run before the first trial.
+
+```sh
+WORKER_PLATFORM=linux/amd64 ./linux-worker "$AGENT" embedded --verify-release --rounds 3
+```
+
+The full CI release binary job also records three rounds of native and
+embedded timings on Linux x86-64 with the optimized Bazel launcher.
+That job exercises the protocol on the runner. The isolated container
+checks the separate network and filesystem restrictions.
 
 The container verifies a release in isolation. Deployment validation also
 requires the actual worker image, network policy, approved model route and
@@ -215,3 +239,54 @@ Run `python3 -B -m unittest` and `node --test test_preflight.mjs` here to
 check accounting and the preflight without a provider. Set `COMPARE_AGENT`
 to a launcher with the embedded guest and `COMPARE_PI_ROOT` to the Pi
 installation to include the binary tests against the local fixture server.
+
+## Live comparison on Linux ARM64
+
+On 1 January 2027, the three launchers returned the exact expected answer
+on all 36 requests to a self-hosted DeepSeek V4.1 Flash endpoint. No
+request timed out or made a second attempt. Each launcher generated 24
+tokens across 12 requests. Streamed usage included cache counts on every
+request.
+
+| Launcher | Exact answers | Cached / input tokens | Cache hit fraction | Median time to first text | p95 time to first text |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native | 12/12 | 10,263 / 18,777 | 54.7% | 301.82 ms | 586.58 ms |
+| Embedded WASM | 12/12 | 9,342 / 18,777 | 49.8% | 323.91 ms | 736.92 ms |
+| Pi | 12/12 | 10,276 / 18,777 | 54.7% | 417.00 ms | 812.28 ms |
+
+For each workload in each round, we subtracted the second launcher's time
+to first text from the first launcher's time. Each round shows the median
+of four paired differences. A positive gap means the first launcher
+returned text later.
+
+| Launcher pair | Round 1 | Round 2 | Round 3 | Lowest to highest round median |
+| --- | ---: | ---: | ---: | ---: |
+| Embedded WASM minus native | 36.85 ms | 96.08 ms | 50.49 ms | 36.85 to 96.08 ms |
+| Pi minus native | 199.19 ms | 182.02 ms | 77.10 ms | 77.10 to 199.19 ms |
+| Pi minus embedded WASM | 167.90 ms | 89.29 ms | 47.51 ms | 47.51 to 167.90 ms |
+
+The median gap had the same sign in each round, but its size varied.
+For example, the gap between embedded WASM and native varied by 59.23 ms,
+more than the 36.85 ms gap in the first round.
+
+Three single-client rounds rotated the first launcher. Each trial used
+a fresh process, one of four matched workloads, a 128-token output limit
+and a 60-second timeout. Node 26.15.1 ran Pi 1.5.2. The worker ran in a
+read-only Linux ARM64 container with external networking disabled.
+A loopback relay forwarded the synthetic prompts through standard streams
+to a host process that contacted the remote inference server over TLS.
+
+The latency includes the relay and network. Cache state was shared and
+other builds ran on the client machine. The sample is too small to rank
+production performance. The comparison incurred no metered API charges.
+Hardware costs and commercial provider prices remain unknown.
+
+This run used the earlier precompiled launcher. It does not validate later
+runtime edits or native x86-64 performance.
+
+| Input | SHA-256 |
+| --- | --- |
+| Launcher | `b3f4ff2b251843919595e59e74c7096ffb5115ceffacb00299897639447e024c` |
+| Driver | `916ac7b72d378baf0971c1db12157202a33c0a2c84afc37a8bacbb4c26ce1bd2` |
+| Pi driver | `4067180bc48c4fae8a2aa8bdfdde4f2a8bef703b5dc0d1a0ab8ff72d3ac6e45c` |
+| Container image | `a88c50361ba6461c9483a2111a016703a7db5a20aee89140c4b271b6b2a7b071` |

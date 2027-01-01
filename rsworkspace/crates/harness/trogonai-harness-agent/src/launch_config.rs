@@ -109,12 +109,22 @@ pub struct LaunchConfig<Transport> {
     /// Whether a session is offered only [`Self::tool_registry`], with none of
     /// the tools or skills a host adds around it.
     pub composed_tools_only: bool,
+    /// Bind an explicitly supplied sandbox to the composed turn registry.
+    pub composed_scripts: bool,
+    /// Offer subagents through the session-scoped backend factory.
+    pub composed_subagents: bool,
     /// Show retained results within the configured byte limit without a retrieval handle.
     pub inline_tool_results: bool,
     /// Whether a bounded turn tells the model how many steps it has left.
     pub step_pacing: StepPacing,
     /// Per-turn presentation and recovery choices, resolved after settings.
     pub turn_policy: crate::runtime_config::TurnPolicy,
+    /// Request presentation for root turns.
+    pub request_policy: crate::runtime_config::RequestPolicy,
+    /// A host-bound task contract applied to each new session before the first model call.
+    pub host_contract: Option<trogonai_harness_types::contract::TaskContract>,
+    /// A host may require a stricter decision after tool admission.
+    pub approval_policy: Option<Arc<dyn trogonai_harness_permissions::approval_policy::ApprovalDecisionPolicy>>,
     /// How a turn keeps its conversation inside the model's context window.
     pub history_strategy: HistoryStrategy,
     /// Sees, and may replace, every request a turn sends to the model.
@@ -206,9 +216,14 @@ impl<Transport> LaunchConfig<Transport> {
             allow_acp_mcp: true,
             allow_native_tools: true,
             composed_tools_only: false,
+            composed_scripts: false,
+            composed_subagents: false,
             inline_tool_results: false,
             step_pacing: StepPacing::default(),
             turn_policy: Default::default(),
+            request_policy: Default::default(),
+            host_contract: None,
+            approval_policy: None,
             history_strategy: HistoryStrategy::default(),
             model_call_hook: None,
             tool_registry: Registry::new(),

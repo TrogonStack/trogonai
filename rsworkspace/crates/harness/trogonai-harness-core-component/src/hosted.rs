@@ -95,7 +95,7 @@ fn create_runtime(registry: &str) -> Option<Runtime> {
     let model = PinnedModel::new(definition.request_url());
     let route = HostedRoute::new(registry, Credential::new(HOST_HELD_CREDENTIAL).ok()?)
         .ok()?
-        .with_policy(Arc::new(policy::LauncherPolicy));
+        .with_policy(Arc::new(policy::LauncherPolicy::new()));
     let output = Arc::new(PendingOutput::default());
     let state = route.server(model, Box::new(QueuedOutput(Arc::clone(&output))), host());
     state.connection.borrow_mut().lifecycle_view = hooks::runtime()?;

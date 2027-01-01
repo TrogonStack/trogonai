@@ -5,17 +5,20 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use trogonai_harness_host::CancelToken;
-use trogonai_harness_permissions::{PermissionRequest, PromptFailed, PromptResponse, Prompter, SessionGrant};
+use trogonai_harness_permissions::{
+    PermissionRequest, PromptAnswer, PromptFailed, PromptResponse, Prompter, SessionGrant,
+};
 use trogonai_harness_subagent::approval_registry::{
     ApprovalCommit, ApprovalWaiter, PersistenceError, ResolveResult, ResponseSubmission, ToolRegistration,
 };
 use trogonai_harness_subagent::communication::{Invalidation, PreparedFingerprint, stable_approval_id};
 use trogonai_harness_subagent::name::OperationId;
-use trogonai_harness_subagent::work_events::{ApprovalTransition, await_approval};
+use trogonai_harness_subagent::work_events::{ApprovalTransition, await_approval, resume_approval};
 use trogonai_harness_text::FileReview;
 use trogonai_harness_types::{SessionId, ToolCall, UnixMillis, WorkId};
 
 use super::runtime::Runtime;
+use crate::subagent_execution::turn_context::permission::ApprovalWorkMove;
 
 /// Per-call dispatch state supplied after the child's permission ladder admits it.
 pub trait AdmittedChildDispatch {
@@ -27,6 +30,11 @@ pub trait AdmittedChildDispatch {
 
 /// Rebuilds a surface's dispatch state for one admitted child call.
 pub trait ChildDispatchFactory {
+    /// Host restrictions that apply to the child before dispatch.
+    fn approval_policy(&self) -> Option<&dyn trogonai_harness_permissions::approval_policy::ApprovalDecisionPolicy> {
+        None
+    }
+
     /// Carries the exact admission through the surface's final dispatch gate.
     fn for_call(&self, request: &crate::tool_contracts::ToolExecutionRequest<'_>) -> Box<dyn AdmittedChildDispatch>;
 }
@@ -62,6 +70,7 @@ impl<'runtime> Runtime<'runtime> {
 #[derive(Debug)]
 struct ForwardedAnswer {
     request_id: u64,
+    grant_review_pending: Cell<bool>,
     response: RefCell<Option<PromptResponse>>,
     cancelled: Cell<bool>,
     cancel: CancelToken,
@@ -69,6 +78,10 @@ struct ForwardedAnswer {
 
 #[async_trait(?Send)]
 impl ApprovalWaiter for ForwardedAnswer {
+    fn grant_review_pending(&self) -> bool {
+        self.grant_review_pending.get()
+    }
+
     async fn submit_response_after_commit(
         &self,
         request_id: u64,
@@ -96,6 +109,44 @@ impl ApprovalWaiter for ForwardedAnswer {
 }
 
 impl ForwardingPrompter<'_, '_> {
+    async fn transition_work(
+        &self,
+        work: &OperationId,
+        target: ApprovalWorkMove,
+        timestamp: UnixMillis,
+    ) -> Result<(), PromptFailed> {
+        let mut transaction = self
+            .runtime
+            .scheduler
+            .lock(self.runtime.host, &self.child)
+            .await
+            .map_err(Self::broken)?;
+        let mut record = transaction.control().load().await.map_err(Self::broken)?;
+        let moved = match target {
+            ApprovalWorkMove::ToAwaitingApproval => await_approval(&mut record, work, timestamp),
+            ApprovalWorkMove::ToRunning => {
+                let ledger = transaction.ledger().load().await.map_err(Self::broken)?;
+                if ledger
+                    .approvals()
+                    .iter()
+                    .any(|approval| approval.resolution.is_pending() && approval.subject.work_id() == Some(work))
+                {
+                    return Ok(());
+                }
+                resume_approval(&mut record, work, timestamp)
+            }
+        }
+        .map_err(Self::broken)?;
+        if self.cancel.is_cancelled() {
+            return Err(PromptFailed::Unavailable);
+        }
+        match moved {
+            ApprovalTransition::Changed => transaction.control().save(&record).await.map_err(Self::broken),
+            ApprovalTransition::AlreadyInState => Ok(()),
+            ApprovalTransition::CancellationWon | ApprovalTransition::StaleWork => Err(PromptFailed::Unavailable),
+        }
+    }
+
     fn now(&self) -> Result<UnixMillis, PromptFailed> {
         UnixMillis::from_system_time(self.runtime.host.clock.now())
             .ok_or_else(|| PromptFailed::Broken("the permission clock is unavailable".into()))
@@ -114,6 +165,31 @@ impl Prompter for ForwardingPrompter<'_, '_> {
         call: &ToolCall,
         review: Option<&FileReview<'_>>,
         grant_offer: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailed> {
+        self.forward(request, call, review, grant_offer, None).await
+    }
+
+    async fn request_with_grant_check(
+        &self,
+        request: PermissionRequest,
+        call: &ToolCall,
+        review: Option<&FileReview<'_>>,
+        grant_offer: &[SessionGrant],
+        requires_escalation: &dyn Fn() -> bool,
+    ) -> Result<PromptResponse, PromptFailed> {
+        self.forward(request, call, review, grant_offer, Some(requires_escalation))
+            .await
+    }
+}
+
+impl ForwardingPrompter<'_, '_> {
+    async fn forward(
+        &self,
+        request: PermissionRequest,
+        call: &ToolCall,
+        review: Option<&FileReview<'_>>,
+        grant_offer: &[SessionGrant],
+        requires_escalation: Option<&dyn Fn() -> bool>,
     ) -> Result<PromptResponse, PromptFailed> {
         if self.cancel.is_cancelled() {
             return Err(PromptFailed::Unavailable);
@@ -179,6 +255,7 @@ impl Prompter for ForwardingPrompter<'_, '_> {
         }
         let waiter = Rc::new(ForwardedAnswer {
             request_id: request.id(),
+            grant_review_pending: Cell::new(requires_escalation.is_some()),
             response: RefCell::new(None),
             cancelled: Cell::new(false),
             cancel: self.cancel.clone(),
@@ -207,24 +284,10 @@ impl Prompter for ForwardingPrompter<'_, '_> {
             )
             .await
             .map_err(Self::broken)?;
-        let mut parent_unavailable = false;
+        let mut withdraw = false;
         let forwarded = async {
-            {
-                let mut transaction = self
-                    .runtime
-                    .scheduler
-                    .lock(self.runtime.host, &self.child)
-                    .await
-                    .map_err(Self::broken)?;
-                let mut record = transaction.control().load().await.map_err(Self::broken)?;
-                match await_approval(&mut record, &work, timestamp).map_err(Self::broken)? {
-                    ApprovalTransition::Changed => transaction.control().save(&record).await.map_err(Self::broken)?,
-                    ApprovalTransition::AlreadyInState => {}
-                    ApprovalTransition::CancellationWon | ApprovalTransition::StaleWork => {
-                        return Err(PromptFailed::Unavailable);
-                    }
-                }
-            }
+            self.transition_work(&work, ApprovalWorkMove::ToAwaitingApproval, timestamp)
+                .await?;
             let asking = self.parent.request(request, call, review, grant_offer);
             futures_util::pin_mut!(asking);
             let cancelled = self.cancel.cancelled();
@@ -232,7 +295,7 @@ impl Prompter for ForwardingPrompter<'_, '_> {
             let response = match futures_util::future::select(asking, cancelled).await {
                 futures_util::future::Either::Left((Ok(response), _)) => response,
                 futures_util::future::Either::Left((Err(PromptFailed::Unavailable), _)) => {
-                    parent_unavailable = true;
+                    withdraw = true;
                     return Err(PromptFailed::Unavailable);
                 }
                 other => {
@@ -250,6 +313,14 @@ impl Prompter for ForwardingPrompter<'_, '_> {
                     };
                 }
             };
+            // Resolving Always would publish the root grant before the fresh answer.
+            if response.answer() == PromptAnswer::Always {
+                if requires_escalation.is_some_and(|check| check()) {
+                    withdraw = true;
+                    return Ok(response);
+                }
+                waiter.grant_review_pending.set(false);
+            }
             let resolved = registry
                 .resolve(
                     self.runtime.host.tracer,
@@ -268,13 +339,15 @@ impl Prompter for ForwardingPrompter<'_, '_> {
             answer.ok_or(PromptFailed::Unavailable)
         }
         .await;
-        if parent_unavailable && !self.cancel.is_cancelled() {
+        if withdraw && !self.cancel.is_cancelled() {
             waiter.cancelled.set(true);
             registry
                 .withdraw_tool_request(self.runtime.host.tracer, &stable_id, &self.child, self.now()?)
                 .await
                 .map_err(Self::broken)?;
-        } else if forwarded.is_err() {
+            self.transition_work(&work, ApprovalWorkMove::ToRunning, self.now()?)
+                .await?;
+        } else if withdraw || forwarded.is_err() {
             let _ = registry
                 .invalidate_child(
                     self.runtime.host.tracer,
@@ -284,6 +357,9 @@ impl Prompter for ForwardingPrompter<'_, '_> {
                 )
                 .await;
         }
+        if self.cancel.is_cancelled() && forwarded.is_ok() {
+            return Err(PromptFailed::Unavailable);
+        }
         forwarded
     }
 }
@@ -291,7 +367,7 @@ impl Prompter for ForwardingPrompter<'_, '_> {
 /// Adds the parent's approval surface to a child's ordinary permission ladder.
 pub struct ChildCallPermission<'a> {
     /// The policy and live authority that settle the call first.
-    pub inner: &'a dyn crate::step_run::CallPermission,
+    pub inner: &'a crate::permission_ladder::TurnCallPermission<'a>,
     /// The same target judgement used by that policy.
     pub judgement: &'a trogonai_harness_tooling::CallJudgement<'a>,
     /// The authorized parent surface, when this runner can reach one.
@@ -313,7 +389,14 @@ impl crate::step_run::CallPermission for ChildCallPermission<'_> {
         trogonai_harness_tooling::command_admission::PermissionOutcome<'grant>,
         crate::tool_admission::PermissionRequestFailedError,
     > {
-        let settled = self.inner.decide(call, change, authority, revalidation, review).await?;
+        let prompt = change.prepared().and_then(|_| self.file_prompt());
+        let settled = self
+            .inner
+            .decide_asking(call, change, authority, revalidation, review, prompt)
+            .await?;
+        if change.prepared().is_some() {
+            return Ok(settled);
+        }
         self.ask(settled, self.judgement, call).await
     }
 
@@ -327,12 +410,29 @@ impl crate::step_run::CallPermission for ChildCallPermission<'_> {
         trogonai_harness_tooling::command_admission::PermissionOutcome<'grant>,
         crate::tool_admission::PermissionRequestFailedError,
     > {
-        let settled = self.inner.decide_nested(call, change, existence, authority).await?;
+        let prompt = change.prepared().and_then(|_| self.file_prompt());
+        let settled = self
+            .inner
+            .decide_nested_asking(call, change, existence, authority, prompt)
+            .await?;
+        if change.prepared().is_some() {
+            return Ok(settled);
+        }
         self.ask(settled, &self.judgement.judging_by(existence), call).await
     }
 }
 
 impl ChildCallPermission<'_> {
+    fn request_id(&self) -> u64 {
+        let id = self.next_request.get();
+        self.next_request.set(id.saturating_add(1));
+        id
+    }
+
+    fn file_prompt(&self) -> Option<(&dyn Prompter, u64)> {
+        self.prompter.map(|prompter| (prompter, self.request_id()))
+    }
+
     /// Puts a refusal a person could answer to the parent's surface, and
     /// returns what they said.
     async fn ask<'grant>(
@@ -345,8 +445,7 @@ impl ChildCallPermission<'_> {
         crate::tool_admission::PermissionRequestFailedError,
     > {
         let arguments = serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
-        let id = self.next_request.get();
-        self.next_request.set(id.saturating_add(1));
+        let id = self.request_id();
         trogonai_harness_tooling::permission_prompt::permission_outcome_asking(
             settled,
             judgement,

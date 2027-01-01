@@ -1480,7 +1480,9 @@ pub async fn revalidate_under_live_authority<'mutation>(
             AuthorityRevalidation::AskAgain => {
                 validated = generation;
                 let PermissionOutcome::Admitted {
-                    authority: prepared, ..
+                    authority: prepared,
+                    feedback,
+                    ..
                 } = outcome
                 else {
                     break;
@@ -1488,7 +1490,7 @@ pub async fn revalidate_under_live_authority<'mutation>(
                 let Some(next) = ask.ask(refreshed, prepared, approval).await? else {
                     return Ok(Revalidated::Stopped);
                 };
-                outcome = next;
+                outcome = crate::permission_ladder::restore_feedback(next, feedback);
                 approval.revalidated(outcome.human_approval());
             }
         }

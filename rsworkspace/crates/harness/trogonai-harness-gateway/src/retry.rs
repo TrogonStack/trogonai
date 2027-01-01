@@ -1,6 +1,7 @@
 //! What the runtime does when a gateway request fails on the way there or back.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use trogonai_harness_contracts::provider::{Delivery, NetworkFailure, NetworkFailureCause, ProviderError};
@@ -16,6 +17,139 @@ pub use constants::{
     AGENT_STREAM_STALL_TIMEOUT, CONNECTION_SETUP_TIMEOUT, DEFAULT_ATTEMPT_LIMIT, RETRY_AFTER_MAX, RETRY_BASE_DELAY,
     SUSPEND_GAP_TOLERANCE,
 };
+
+/// The bounded delivery policy one gateway provider runs under.
+///
+/// The policy owns only waits and ceilings. It cannot make an unsafe failure
+/// retryable, rewrite delivery evidence, or bypass provider admission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GatewayRetryPolicy {
+    attempt_limit: NonZeroUsize,
+    setup_timeout: Duration,
+    base_delay: Duration,
+    retry_after_max: Duration,
+    stream_stall_timeout: Duration,
+}
+
+impl GatewayRetryPolicy {
+    /// The policy every gateway route uses unless its host supplies another.
+    pub const DEFAULT: Self = Self {
+        attempt_limit: match NonZeroUsize::new(DEFAULT_ATTEMPT_LIMIT) {
+            Some(limit) => limit,
+            None => NonZeroUsize::MIN,
+        },
+        setup_timeout: CONNECTION_SETUP_TIMEOUT,
+        base_delay: RETRY_BASE_DELAY,
+        retry_after_max: RETRY_AFTER_MAX,
+        stream_stall_timeout: AGENT_STREAM_STALL_TIMEOUT,
+    };
+
+    /// The default policy with a different attempt ceiling.
+    #[must_use]
+    pub const fn with_attempt_limit(mut self, limit: NonZeroUsize) -> Self {
+        self.attempt_limit = limit;
+        self
+    }
+
+    /// The same policy with a different whole-setup deadline.
+    #[must_use]
+    pub const fn with_setup_timeout(mut self, timeout: Duration) -> Self {
+        self.setup_timeout = timeout;
+        self
+    }
+
+    /// The same policy with a different first implicit retry wait.
+    #[must_use]
+    pub const fn with_base_delay(mut self, delay: Duration) -> Self {
+        self.base_delay = delay;
+        self
+    }
+
+    /// The same policy with a different ceiling for a provider-named wait.
+    #[must_use]
+    pub const fn with_retry_after_max(mut self, timeout: Duration) -> Self {
+        self.retry_after_max = timeout;
+        self
+    }
+
+    /// The same policy with a different mid-stream silence window.
+    #[must_use]
+    pub const fn with_stream_stall_timeout(mut self, timeout: Duration) -> Self {
+        self.stream_stall_timeout = timeout;
+        self
+    }
+
+    /// How many setup attempts one request may spend.
+    #[must_use]
+    pub const fn attempt_limit(self) -> usize {
+        self.attempt_limit.get()
+    }
+
+    /// The whole-setup deadline.
+    #[must_use]
+    pub const fn setup_timeout(self) -> Duration {
+        self.setup_timeout
+    }
+
+    /// The first implicit retry wait.
+    #[must_use]
+    pub const fn base_delay(self) -> Duration {
+        self.base_delay
+    }
+
+    /// The ceiling for a provider-named wait.
+    #[must_use]
+    pub const fn retry_after_max(self) -> Duration {
+        self.retry_after_max
+    }
+
+    /// The mid-stream silence window.
+    #[must_use]
+    pub const fn stream_stall_timeout(self) -> Duration {
+        self.stream_stall_timeout
+    }
+
+    /// Keeps the stricter of two attempt ceilings and setup deadlines.
+    pub(crate) fn retain_stricter_bounds(self, other: Self) -> Self {
+        let attempt_limit = if self.attempt_limit.get() <= other.attempt_limit.get() {
+            self.attempt_limit
+        } else {
+            other.attempt_limit
+        };
+        let setup_timeout = if self.setup_timeout <= other.setup_timeout {
+            self.setup_timeout
+        } else {
+            other.setup_timeout
+        };
+        Self {
+            attempt_limit,
+            setup_timeout,
+            ..other
+        }
+    }
+
+    /// The implicit wait after `attempt`, counting from zero.
+    #[must_use]
+    pub fn backoff_delay(self, attempt: usize) -> Duration {
+        self.base_delay
+            .saturating_mul(u32::try_from(attempt.saturating_add(1)).unwrap_or(u32::MAX))
+    }
+
+    /// A provider-named wait, capped by this policy.
+    #[must_use]
+    pub fn retry_after_delay(self, headers: &BTreeMap<String, String>) -> Option<Duration> {
+        retry_after_seconds(header_value(headers, "retry-after")?)
+            .map(Duration::from_secs)
+            .map(|delay| delay.min(self.retry_after_max))
+    }
+
+    /// The wait before the next response request, provider advice first.
+    #[must_use]
+    pub fn delay_for_response(self, headers: &BTreeMap<String, String>, attempt: usize) -> Duration {
+        self.retry_after_delay(headers)
+            .unwrap_or_else(|| self.backoff_delay(attempt))
+    }
+}
 
 /// Whether the connection itself went away.
 ///

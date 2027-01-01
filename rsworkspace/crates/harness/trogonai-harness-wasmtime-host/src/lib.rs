@@ -61,10 +61,12 @@ pub mod guest_journal;
 pub mod headless;
 pub mod hook_values;
 pub mod host_mutations;
+mod host_policies;
 pub mod host_provider_adapter;
 mod host_provider_binding;
 pub mod host_provider_service;
 mod host_skills;
+pub use host_policies::HostLifecycleHooks;
 pub mod hosted;
 mod hosts;
 mod json_object;
@@ -203,6 +205,11 @@ pub struct HostState {
     available_capabilities: BTreeSet<Capability>,
     clipboard: Option<String>,
     telemetry: Option<Arc<dyn trogonai_harness_telemetry::TelemetrySink>>,
+    lifecycle_hooks: Option<HostLifecycleHooks>,
+    model_call: Option<Arc<trogonai_harness_host_native::model_call_component::ModelCallComponent>>,
+    contract_checker: Option<Arc<trogonai_harness_host_native::contract_checker::ContractCheckerComponent>>,
+    contract_approver: Option<Arc<trogonai_harness_host_native::contract_approver::ContractApproverComponent>>,
+    contract_binding: Option<host_policies::HostContractBinding>,
     definitions: Arc<dyn DefinitionSource>,
     limits: StoreLimits,
     interruption: Interruption,
@@ -1470,6 +1477,11 @@ impl HostState {
             available_capabilities: BTreeSet::new(),
             clipboard: None,
             telemetry: None,
+            lifecycle_hooks: None,
+            model_call: None,
+            contract_checker: None,
+            contract_approver: None,
+            contract_binding: None,
             definitions: Arc::new(NoDefinitions),
             limits: ResourceBudget::default().store_limits(),
             interruption: Interruption::default(),
@@ -1484,6 +1496,43 @@ impl HostState {
     #[must_use]
     pub fn with_telemetry_sink(mut self, sink: Arc<dyn trogonai_harness_telemetry::TelemetrySink>) -> Self {
         self.telemetry = Some(sink);
+        self
+    }
+
+    /// Installs the lifecycle hook components this host selected.
+    #[must_use]
+    pub fn with_lifecycle_hooks(mut self, hooks: HostLifecycleHooks) -> Self {
+        self.lifecycle_hooks = Some(hooks);
+        self
+    }
+
+    /// Installs the model-call plugin this host selected.
+    #[must_use]
+    pub fn with_model_call_component(
+        mut self,
+        component: trogonai_harness_host_native::model_call_component::ModelCallComponent,
+    ) -> Self {
+        self.model_call = Some(Arc::new(component));
+        self
+    }
+
+    /// Installs the task-contract checker this host selected.
+    #[must_use]
+    pub fn with_contract_checker_component(
+        mut self,
+        component: trogonai_harness_host_native::contract_checker::ContractCheckerComponent,
+    ) -> Self {
+        self.contract_checker = Some(Arc::new(component));
+        self
+    }
+
+    /// Installs the task-contract approver this host selected.
+    #[must_use]
+    pub fn with_contract_approver_component(
+        mut self,
+        component: trogonai_harness_host_native::contract_approver::ContractApproverComponent,
+    ) -> Self {
+        self.contract_approver = Some(Arc::new(component));
         self
     }
 

@@ -38,11 +38,11 @@ The hook cannot change tool arguments or approve a call.
 
 For [history and overflow decisions](hosted-acp.md#restrict-history-fitting-and-recovery-with-webassembly),
 set `TROGONAI_HOSTED_POLICY_COMPONENT` to the absolute path of a policy
-component. This works with a native turn or a guest that imports both
-`hosted-policy` functions. The policy can reduce how much completed history
-a turn keeps or stop a retry when the client enables `autoFitContext`.
-It receives no messages, credentials or tools. Each retry still needs a
-new client approval.
+component. Both native and guest turns support the numeric budget policy.
+A guest with `hosted-context-policy` and `hosted-policy-config` also supports
+structured exchange selection and bounded summaries. The client must enable
+`autoFitContext`. Only the launcher can opt into text excerpts. Each retry
+still needs a new client approval.
 
 ## Startup cost
 

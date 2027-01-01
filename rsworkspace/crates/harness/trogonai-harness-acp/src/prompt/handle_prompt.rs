@@ -1133,6 +1133,15 @@ impl AcpPromptHandler {
             explicit_skills_prompt_section: explicit_skills.text,
             custom_tool_guidance: projection.custom_tool_guidance,
         };
+        if let Some(bound) = handles.cfg.host_contract.as_ref()
+            && !handles.session.contract_started.get()
+        {
+            let mut request = handles.session.contract_request.borrow_mut();
+            if request.as_ref().is_some_and(|given| given != bound) {
+                return Ok(internal_error("task contract differs from the host binding".to_owned()));
+            }
+            *request = Some(bound.clone());
+        }
         if let Err(error) = handles
             .session
             .start_task_contract(&handles.host, workspace_root.as_path())

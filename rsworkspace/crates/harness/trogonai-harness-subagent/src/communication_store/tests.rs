@@ -424,6 +424,44 @@ fn schema_v6_rejects_a_malformed_later_grant_without_leaking_partial_state() {
 }
 
 #[test]
+fn grant_review_survives_reload_and_cannot_be_stripped_from_an_offer() {
+    let mut record = ledger("child");
+    record
+        .register_approval(approval_input(ask(
+            "review-grant",
+            tool_subject(
+                None,
+                admissible(&[("write_file", "/tmp/workspace/**")]).with_review(true),
+            ),
+            4,
+            "file_mutation",
+        )))
+        .unwrap();
+    let encoded = encode(&record).unwrap();
+    let restored = decode(encoded.as_bytes()).unwrap();
+    assert!(restored.approvals()[0].subject.requires_grant_review());
+    let grants = restored.approvals()[0].subject.admission_grants().unwrap();
+    assert!(!grants.is_empty());
+    assert_eq!(grants.len(), 1);
+    let mut oversized: Value = serde_json::from_slice(&encode_transport(&restored).unwrap()).unwrap();
+    let offered = &mut oversized["ledger"]["approvals"][0]["grants"];
+    *offered = Value::Array(vec![offered[0].clone(); AdmissionGrants::MAX_ITEMS + 1]);
+    assert_eq!(
+        decode_transport(&serde_json::to_vec(&oversized).unwrap(), &session("child")).unwrap_err(),
+        LoadError::Invalid
+    );
+    for replacement in [
+        "",
+        r#""requires_grant_review":false,"#,
+        r#""requires_grant_review":"true","#,
+    ] {
+        let changed = encoded.replace(r#""requires_grant_review":true,"#, replacement);
+        assert_ne!(encoded, changed);
+        assert_eq!(decode(changed.as_bytes()).unwrap_err(), LoadError::Invalid);
+    }
+}
+
+#[test]
 fn schema_v6_file_approval_projection_round_trips_as_independent_owned_state() {
     let preview = FileChangePreview::new(
         PreviewPath::new("note.txt".to_owned(), 0, false).expect("the test names a previewable path"),

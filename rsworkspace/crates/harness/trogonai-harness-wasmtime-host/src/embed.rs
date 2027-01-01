@@ -34,6 +34,9 @@ wasmtime::component::bindgen!({
         "trogonstack:trogonai-invocation/capability-discovery": crate::core::trogonstack::trogonai_invocation::capability_discovery,
         "trogonstack:trogonai-telemetry/types": crate::core::trogonstack::trogonai_telemetry::types,
         "trogonstack:trogonai-telemetry/sink": crate::core::trogonstack::trogonai_telemetry::sink,
+        "trogonstack:trogonai/host-lifecycle-hooks": crate::core::trogonstack::trogonai::host_lifecycle_hooks,
+        "trogonstack:trogonai/host-model-call": crate::core::trogonstack::trogonai::host_model_call,
+        "trogonstack:trogonai/host-contracts": crate::core::trogonstack::trogonai::host_contracts,
     },
     require_store_data_send: true,
 });

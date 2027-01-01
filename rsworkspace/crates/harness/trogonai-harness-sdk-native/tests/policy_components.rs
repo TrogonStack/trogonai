@@ -1,5 +1,6 @@
 //! Integration tests for native policy component loaders and `LocalHost`
 //! opt-in capability preservation.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::future::Future;
 use std::num::{NonZeroU32, NonZeroU64};
@@ -472,4 +473,56 @@ fn local_host_profiles_keep_policy_services_opt_out_by_default_and_preserve_atta
     assert_eq!(opted_in_durable.task_contract(), Some(&contract));
     assert!(opted_in_durable.has_context_provider());
     assert!(opted_in_durable.has_search_provider());
+}
+
+#[cfg(trogonai_sdk_embedded_write_tool)]
+#[test]
+fn only_a_session_granted_file_writes_advertises_the_staged_writer() {
+    struct InspectTools {
+        writes_granted: bool,
+        inspected: AtomicBool,
+    }
+
+    #[async_trait]
+    impl StreamProvider for InspectTools {
+        async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
+            let offered = |name| request.tools.iter().any(|tool| tool.name.as_str() == name);
+            assert!(offered("read_file"));
+            assert_eq!(offered("write_file"), self.writes_granted);
+            assert!(!offered("shell"));
+            self.inspected.store(true, Ordering::SeqCst);
+            Err(ProviderError::BadRequest("inspected tools".to_owned()))
+        }
+
+        async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
+            Ok(vec![ModelId::new("gpt-4").unwrap()])
+        }
+    }
+
+    let workspace = TempDir::new("writes");
+    for writes_granted in [true, false] {
+        let profile = LocalHost::read_only(&workspace.0).unwrap().profile().unwrap();
+        let provider = Arc::new(InspectTools {
+            writes_granted,
+            inspected: AtomicBool::new(false),
+        });
+        let system = System::builder()
+            .host(if writes_granted {
+                profile.with_file_writes()
+            } else {
+                profile
+            })
+            .model(ModelId::new("gpt-4").unwrap())
+            .provider(provider.clone())
+            .build()
+            .unwrap();
+        let session = block_bounded(system.open()).unwrap();
+        let run = block_bounded(session.start(Prompt::identified(
+            RequestId::new("inspect-tools").unwrap(),
+            "Inspect the available tools",
+        )))
+        .unwrap();
+        let _outcome = block_bounded(run.finish());
+        assert!(provider.inspected.load(Ordering::SeqCst));
+    }
 }

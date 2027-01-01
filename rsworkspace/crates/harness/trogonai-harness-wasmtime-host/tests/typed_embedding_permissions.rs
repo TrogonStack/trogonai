@@ -15,6 +15,10 @@ use async_trait::async_trait;
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamEvent,
 };
+#[cfg(unix)]
+use trogonai_harness_host_native::contract_checker::ContractCheckerComponent;
+#[cfg(unix)]
+use trogonai_harness_types::contract::TaskContract;
 use trogonai_harness_types::{FinishReason, ModelId, ProviderCompletion, ToolCall, ToolCallId, ToolName};
 use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::{
     config_store, host_tools, prompt_history, result_store, session_store, workspace,
@@ -26,6 +30,8 @@ use trogonai_harness_wasmtime_host::embed::exports::trogonstack::trogonai::agent
 use trogonai_harness_wasmtime_host::{
     Capability, HostPolicy, HostProviderBackend, HostState, embed, embed_linker, engine, store,
 };
+#[cfg(unix)]
+use trogonai_harness_wasmtime_host::{NativeCapabilityOptions, NativeHostPolicy};
 use wasmtime::StoreContextMut;
 use wasmtime::component::{Component, Source, StreamConsumer, StreamResult};
 
@@ -414,6 +420,115 @@ async fn live_permission_response_executes_the_host_tool_once() -> anyhow::Resul
 #[tokio::test]
 async fn cancellation_releases_the_pending_permission_without_execution() -> anyhow::Result<()> {
     permission_turn(true).await
+}
+
+#[cfg(unix)]
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built embedding and contract checker components"
+)]
+#[tokio::test]
+async fn cancelling_a_turn_reaps_the_pending_contract_check() -> anyhow::Result<()> {
+    let (engine, component) = component();
+    let directory = tempfile::tempdir_in(support::temp_dir())?;
+    let root = directory.path().to_string_lossy().into_owned();
+    let info = workspace::WorkspaceInfo {
+        root: root.clone(),
+        cwd: root,
+        home: String::new(),
+        git_available: false,
+        ephemeral: true,
+        permission: workspace::CommandPermission::Prompt,
+    };
+    let capabilities = NativeCapabilityOptions::default().with_workspace_info(info);
+    let checker = ContractCheckerComponent::from_file(&support::required_component("trogonai-contract-checker.wasm"))?;
+    let mut host = HostState::with_policy(NativeHostPolicy::new(capabilities))
+        .with_available_capabilities([
+            Capability::ConfigStore,
+            Capability::PromptHistory,
+            Capability::SessionStore,
+            Capability::ResultStore,
+            Capability::WorkspaceInfo,
+        ])
+        .with_provider_service(support::host_provider_service(Arc::new(Provider {
+            requests: Arc::new(AtomicUsize::new(1)),
+            steering_deliveries: Arc::default(),
+            sent: Arc::default(),
+        })))
+        .with_contract_checker_component(checker);
+    let contract = TaskContract::from_json(
+        r#"{
+        "id":"cancel", "goal":"Check the workspace", "max_attempts":1,
+        "checks":[{"id":"held","run":["sh","-c","echo $$ > checking.pid; exec sleep 60"],"timeout_secs":90}]
+    }"#,
+    )?;
+    host.bind_host_contract(contract).await?;
+    let mut store = store(engine, host);
+    let instance = embed::Embed::instantiate_async(&mut store, component, &embed_linker(engine)?).await?;
+    let agent = instance.trogonstack_trogonai_agent();
+    let session = store
+        .run_concurrent(async |accessor| agent.call_open(accessor, Some(OPEN.to_vec())).await)
+        .await??
+        .map_err(|error| anyhow::anyhow!("open: {error:?}"))?;
+    let receipt = store
+        .run_concurrent(async |accessor| {
+            agent
+                .session()
+                .call_prompt(accessor, session, "turn".to_owned(), "finish".to_owned(), Vec::new())
+                .await
+        })
+        .await??;
+    assert_eq!(receipt.disposition, Disposition::Pending);
+    let stream = store
+        .run_concurrent(async |accessor| agent.session().call_events(accessor, session, None).await)
+        .await??
+        .map_err(|error| anyhow::anyhow!("events: {error:?}"))?;
+    let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+    stream.pipe(&mut store, Forward(send))?;
+    let marker = directory.path().join("checking.pid");
+    let pid = tokio::time::timeout(
+        support::HANG_GUARD,
+        store.run_concurrent(async |_| {
+            loop {
+                if let Some(pid) = std::fs::read_to_string(&marker)
+                    .ok()
+                    .and_then(|line| line.trim().parse().ok())
+                    .and_then(rustix::process::Pid::from_raw)
+                {
+                    break pid;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("contract command did not start"))??;
+    assert!(rustix::process::test_kill_process(pid).is_ok());
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        store.run_concurrent(async |accessor| {
+            let result = agent
+                .session()
+                .call_cancel(accessor, session, "cancel".to_owned())
+                .await?;
+            assert_eq!(result.disposition, Disposition::Accepted);
+            loop {
+                let event = receive.recv().await.expect("terminal event");
+                if let Observation::TurnFinished(outcome) = event.event {
+                    assert!(matches!(outcome, TurnOutcome::Interrupted));
+                    break;
+                }
+            }
+            while rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Ok::<(), anyhow::Error>(())
+        }),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("cancel did not interrupt and reap the pending contract check"))???;
+    session.resource_drop_async(&mut store).await?;
+    Ok(())
 }
 
 struct StalledProvider {

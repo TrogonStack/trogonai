@@ -9,6 +9,7 @@
 
 pub mod amendment;
 pub mod approval;
+pub mod approval_policy;
 pub mod approval_prompt;
 pub mod auto_review;
 pub mod classification;
@@ -47,6 +48,7 @@ pub mod target;
 
 pub use amendment::{AmendedChoice, Amendment};
 pub use approval::{Action, AmendmentPolicy, ApprovalDecision, DraftEdit, Event, OfferedAnswers};
+pub use approval_policy::{ApprovalContext, ApprovalDecisionPolicy, ApprovalOrigin, ApprovalPolicyDecision};
 pub use approval_prompt::{ApprovalPrompt, Projection, RuleManagementRefused, RuleManagementRefusedError};
 pub use auto_review::AutomaticReviewer;
 pub use classification::{

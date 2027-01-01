@@ -38,6 +38,25 @@ pub(crate) fn register(
     admit(compiled, tools, workspace, directories, files, clock, tracer)
 }
 
+pub(crate) fn register_writes(
+    tools: &mut Registry,
+    workspace: &Path,
+    clock: Arc<dyn Clock>,
+    tracer: Arc<Tracer>,
+) -> Result<(), Error> {
+    let components = constants::WRITE.ok_or_else(missing)?;
+    let compiled = constants::COMPILED_WRITE
+        .get_or_init(|| compile(components))
+        .clone()
+        .map_err(Error::Runtime)?;
+    let roles = NativeToolRoles::from_compiled_admitted(compiled, Some(workspace), None, None, None, None)
+        .map_err(|error| Error::Runtime(format!("workspace write component: {error:#}")))?;
+    component_tools(roles, clock, tracer)
+        .map_err(|error| Error::Runtime(error.to_string()))?
+        .register_into(tools)
+        .map_err(|error| Error::Runtime(error.to_string()))
+}
+
 /// Why a build without the components opens no session.
 fn missing() -> Error {
     Error::Runtime("this build carries no file-tool components; run `mise run components` and rebuild".to_owned())

@@ -141,6 +141,13 @@ pub struct PersistedApproval<'call> {
     pub operation_identity_admitted: bool,
 }
 
+/// A commit issued through the registered worker after its grant check.
+#[derive(Debug)]
+pub struct WorkerResponse<'a> {
+    pub(crate) response: &'a ApprovalResponse,
+    pub(crate) identity: IdentityFingerprint,
+}
+
 /// The durable shell an approval is written through.
 ///
 /// [`Self::commit_response`] must revalidate the child's attachment and
@@ -167,6 +174,15 @@ pub trait ApprovalPersistence: fmt::Debug {
         response: &ApprovalResponse,
         identity_fingerprint: IdentityFingerprint,
     ) -> Result<(), PersistenceError>;
+
+    /// Commits the response the live waiter accepted.
+    ///
+    /// # Errors
+    ///
+    /// Returns the persistence error if the approval no longer matches.
+    async fn commit_worker_response(&self, checked: WorkerResponse<'_>) -> Result<(), PersistenceError> {
+        self.commit_response(checked.response, checked.identity).await
+    }
 
     /// Retires an approval nobody is going to answer.
     ///
@@ -195,12 +211,14 @@ pub enum ResponseSubmission {
 
 /// The turn that is blocked on an approval, and can be woken by one.
 ///
-/// Only the two things the registry does to a blocked turn are here, because a seam wider than
-/// that would be a seam that could drift.
-///
 /// No [`Send`] or [`Sync`] bound.
 #[async_trait(?Send)]
 pub trait ApprovalWaiter: fmt::Debug {
+    /// External answers cannot publish a grant while the host still has to review it.
+    fn grant_review_pending(&self) -> bool {
+        false
+    }
+
     /// Offers an answer, running `commit` before the waiter can see it.
     ///
     /// The answer becomes visible and the waiter wakes only once `commit` has
@@ -468,7 +486,9 @@ impl<P: ApprovalPersistence> Registry<P> {
                 command: bounded(request.command().map(ApprovalProjection::new))?,
                 repository_git_programs: bounded(request.repository_git_programs_text().map(ApprovalProjection::new))?,
                 file: request.file().cloned(),
-                grants: AdmissionGrants::new(registration.grants).map_err(|_| RegistryError::CommitFailed)?,
+                grants: AdmissionGrants::new(registration.grants)
+                    .map_err(|_| RegistryError::CommitFailed)?
+                    .with_review(registration.worker.grant_review_pending()),
             },
             prepared_fingerprint,
             label: DeliveryContent::new(request.label()).map_err(|_| RegistryError::CommitFailed)?,
@@ -603,6 +623,14 @@ impl<P: ApprovalPersistence> Registry<P> {
                 );
                 return Err(RegistryError::StaleRequest);
             }
+            if decision == PromptAnswer::Always
+                && binding
+                    .worker
+                    .as_ref()
+                    .is_some_and(|route| route.waiter.grant_review_pending())
+            {
+                return Ok(ResolveResult::Rejected);
+            }
             if binding.response_in_flight {
                 trace_log!(
                     tracer,
@@ -638,7 +666,10 @@ impl<P: ApprovalPersistence> Registry<P> {
                 let commit = || -> Pin<Box<dyn Future<Output = Result<(), PersistenceError>> + '_>> {
                     Box::pin(async {
                         persistence
-                            .commit_response(&response, identity_fingerprint)
+                            .commit_worker_response(WorkerResponse {
+                                response: &response,
+                                identity: identity_fingerprint,
+                            })
                             .await
                             .inspect_err(|error| {
                                 trace_log!(

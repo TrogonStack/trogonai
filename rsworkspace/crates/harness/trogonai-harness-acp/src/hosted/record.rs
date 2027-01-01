@@ -44,6 +44,7 @@ struct Progress {
     pending: Vec<String>,
     received: Vec<String>,
     calls: Vec<Value>,
+    staged_live: Option<Vec<Message>>,
     transcript: Vec<Message>,
     omitted_history_messages: usize,
 }
@@ -93,23 +94,28 @@ impl TurnRecord {
         Some(messages)
     }
 
-    pub(crate) fn answered(&self, report: &ModelCallReport<'_>, omitted: &[Message]) -> Option<Vec<String>> {
-        if !self.export && !self.usage && !self.track && omitted.is_empty() {
+    // Request projection can fold duplicate reads across the history boundary.
+    pub(crate) fn stage_live(&self, messages: &[Message]) -> Option<()> {
+        if self.export {
+            self.progress.lock().ok()?.staged_live = Some(messages.to_vec());
+        }
+        Some(())
+    }
+
+    pub(crate) fn answered(
+        &self,
+        report: &ModelCallReport<'_>,
+        history: &[Message],
+        omitted_history_messages: usize,
+    ) -> Option<Vec<String>> {
+        if !self.export && !self.usage && !self.track && omitted_history_messages == 0 {
             return Some(Vec::new());
         }
         let mut state = self.progress.lock().ok()?;
-        state.omitted_history_messages = omitted.len();
+        state.omitted_history_messages = omitted_history_messages;
         if self.export {
-            state.transcript = omitted
-                .iter()
-                .chain(
-                    report
-                        .sent
-                        .iter()
-                        .skip_while(|message| matches!(message, Message::System { .. })),
-                )
-                .cloned()
-                .collect();
+            let live = state.staged_live.take()?;
+            state.transcript = history.iter().cloned().chain(live).collect();
             let provider_replay = self
                 .responses_route
                 .as_ref()

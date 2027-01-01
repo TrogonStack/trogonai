@@ -37,10 +37,11 @@ use crate::context_contract::{
 };
 use crate::context_rule_report::reports;
 use crate::runtime_context::{
-    append_focused_verification_context, append_static, append_workspace_access_context, permission_mode_context,
+    RuntimeContextPolicy, append_focused_verification_context_with_policy, append_static,
+    append_workspace_access_context_with_policy, permission_mode_context,
 };
 use crate::tool_preparation::ApplicableTarget;
-use crate::turn_context::turn_context_fragment_for_host;
+use crate::turn_context::turn_context_fragment_for_host_with_git;
 
 use crate::constants::{
     NONINTERACTIVE_GUIDANCE, OMISSION_SOURCE_PREFIX_BYTES, PROJECT_CONTEXT_TRACE_SCOPE, PROJECT_INSTRUCTION_GUIDANCE,
@@ -310,6 +311,7 @@ impl SelectionScratch {
 
 /// The provider that looks for a project's own instructions.
 pub struct DefaultContextProvider {
+    policy: RuntimeContextPolicy,
     /// Everything outside the process this provider has to reach.
     host: Arc<Host>,
     /// What the machine says about itself, for the turn's opening block.
@@ -351,7 +353,15 @@ impl DefaultContextProvider {
             target_os,
             home,
             command_shell: None,
+            policy: RuntimeContextPolicy::default(),
         }
+    }
+
+    /// Limit optional context without changing workspace access.
+    #[must_use]
+    pub const fn with_runtime_context(mut self, policy: RuntimeContextPolicy) -> Self {
+        self.policy = policy;
+        self
     }
 
     /// Reports the shell `source` settles instead of the one `SHELL` names.
@@ -472,19 +482,20 @@ impl ContextProvider for DefaultContextProvider {
             Some(source) => Some(source.command_shell().await),
             None => None,
         };
-        let turn_context = turn_context_fragment_for_host(
+        let turn_context = turn_context_fragment_for_host_with_git(
             &self.host,
             self.environment.as_ref(),
             command_shell.as_ref(),
             input.workspace_root,
             input.host_workspace,
+            self.policy.include_git_metadata(),
         )
         .await;
         messages.push(Message::system(match input.interactivity {
             Interactivity::Interactive => turn_context,
             Interactivity::Noninteractive => format!("{turn_context}\n{NONINTERACTIVE_GUIDANCE}"),
         }));
-        append_workspace_access_context(input.access_scope, messages);
+        append_workspace_access_context_with_policy(input.access_scope, self.policy, messages);
         messages.push(Message::system(
             permission_mode_context(input.permission_mode).to_owned(),
         ));
@@ -497,7 +508,7 @@ impl ContextProvider for DefaultContextProvider {
                 },
             });
         }
-        append_focused_verification_context(input.tracker, messages);
+        append_focused_verification_context_with_policy(input.tracker, self.policy, messages);
     }
 }
 

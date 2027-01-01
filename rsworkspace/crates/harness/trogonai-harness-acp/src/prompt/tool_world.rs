@@ -409,6 +409,10 @@ macro_rules! assemble_tool_world {
             tracer.as_ref(),
             ::trogonai_harness_host::trace::TraceContext::default(),
         );
+        let ladder = match $handles.cfg.approval_policy.as_deref() {
+            Some(policy) => ladder.with_approval_policy(policy),
+            None => ladder,
+        };
         let permission = $crate::prompt::tool_world::AcpCallPermission::new(
             &ladder,
             &judgement,

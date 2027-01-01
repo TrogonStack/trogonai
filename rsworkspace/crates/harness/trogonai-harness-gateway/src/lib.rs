@@ -159,12 +159,12 @@ pub use request_body::{
 };
 pub use request_shape::{MAX_PROMPT_SHAPE_ENTRIES, request_shape_summary};
 pub use retry::{
-    AGENT_STREAM_STALL_TIMEOUT, CONNECTION_SETUP_TIMEOUT, ClockSample, Interruption, RETRY_AFTER_MAX, RETRY_BASE_DELAY,
-    ResolvedModelHeader, SUSPEND_GAP_TOLERANCE, SetupAction, SetupEpoch, SetupOutcome, SetupSnapshot, SetupTiming,
-    connected_failure, decide_setup, failed_gateway_json_status, find_resolved_model_header, header_value,
-    is_connection_broken, is_connectivity_failure, is_network_interruption, is_resolved_model_header_name,
-    is_retryable_status, is_setup_retryable, network_failure_evidence, retry_after_delay, retry_after_seconds,
-    retry_backoff_delay, retry_delay_for_response, suspend_gap_detected,
+    AGENT_STREAM_STALL_TIMEOUT, CONNECTION_SETUP_TIMEOUT, ClockSample, GatewayRetryPolicy, Interruption,
+    RETRY_AFTER_MAX, RETRY_BASE_DELAY, ResolvedModelHeader, SUSPEND_GAP_TOLERANCE, SetupAction, SetupEpoch,
+    SetupOutcome, SetupSnapshot, SetupTiming, connected_failure, decide_setup, failed_gateway_json_status,
+    find_resolved_model_header, header_value, is_connection_broken, is_connectivity_failure, is_network_interruption,
+    is_resolved_model_header_name, is_retryable_status, is_setup_retryable, network_failure_evidence,
+    retry_after_delay, retry_after_seconds, retry_backoff_delay, retry_delay_for_response, suspend_gap_detected,
 };
 pub use session_header::{InvalidSessionHeader, InvalidSessionHeaderError, SessionHeader};
 pub use sse::{FixedSource, SseError, SseReadError, SseReader, SseSource};

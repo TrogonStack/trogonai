@@ -2275,3 +2275,22 @@ fn a_row_that_never_opened_gets_one_so_the_stop_has_somewhere_to_go() {
     assert_eq!(outcomes, vec![ToolOutcomeKind::Cancelled]);
     assert_eq!(said(&sink).len(), 1, "the ending has a row to go on");
 }
+
+#[test]
+fn live_revalidation_keeps_the_approval_note_unless_the_person_replaces_it() {
+    for note in [None, Some("updated")] {
+        let ask = Reasked::saying(Some(
+            answered(HumanApprovalProvenance::Once).with_feedback(note.map(str::to_owned)),
+        ));
+        let final_answer = stands(revalidated(
+            &Rows::default(),
+            &Heard::default(),
+            &Moved(9, LiveToolAuthorityDecision::Allow),
+            &ask,
+            answered(HumanApprovalProvenance::Always).with_feedback(Some("original".into())),
+            None,
+        ));
+        assert_eq!(final_answer.outcome.feedback(), Some(note.unwrap_or("original")));
+        assert_eq!(final_answer.approval.provenance(), HumanApprovalProvenance::Once);
+    }
+}

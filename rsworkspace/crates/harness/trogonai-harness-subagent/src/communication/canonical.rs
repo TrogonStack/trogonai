@@ -228,6 +228,9 @@ pub(super) fn approval_charge(approval: &Approval) -> usize {
         opaque(approval.identity_fingerprint.as_bytes()),
     );
     object.insert("label".to_owned(), Value::from(approval.label.as_str()));
+    if approval.subject.requires_grant_review() {
+        object.insert("requires_grant_review".to_owned(), Value::Bool(true));
+    }
     object.insert(
         "explanation".to_owned(),
         approval
@@ -633,6 +636,9 @@ fn approval_value(approval: &Approval, form: TextForm) -> Value {
         opaque(approval.identity_fingerprint.as_bytes()),
     );
     object.insert("label".to_owned(), Value::from(approval.label.as_str()));
+    if approval.subject.requires_grant_review() {
+        object.insert("requires_grant_review".to_owned(), Value::Bool(true));
+    }
     object.insert(
         "explanation".to_owned(),
         approval

@@ -228,7 +228,10 @@ impl RelationshipApproval {
 
 /// The grants an approval would hand out if it were answered with "always".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AdmissionGrants(Vec<SessionGrant>);
+pub struct AdmissionGrants {
+    grants: Vec<SessionGrant>,
+    requires_review: bool,
+}
 
 impl AdmissionGrants {
     /// The most grants one approval may carry.
@@ -251,31 +254,48 @@ impl AdmissionGrants {
                 return Err(MutationError::InvalidApproval);
             }
         }
-        Ok(Self(grants))
+        Ok(Self {
+            grants,
+            requires_review: false,
+        })
     }
 
     /// No grants at all.
     #[must_use]
     pub const fn empty() -> Self {
-        Self(Vec::new())
+        Self {
+            grants: Vec::new(),
+            requires_review: false,
+        }
+    }
+
+    pub(crate) const fn with_review(mut self, required: bool) -> Self {
+        self.requires_review = required;
+        self
+    }
+
+    /// Whether only the waiting host can authorize a persistent grant.
+    #[must_use]
+    pub const fn requires_review(&self) -> bool {
+        self.requires_review
     }
 
     /// The grants, in the order they were given.
     #[must_use]
     pub fn as_slice(&self) -> &[SessionGrant] {
-        &self.0
+        &self.grants
     }
 
     /// Whether there are none.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.grants.is_empty()
     }
 
     /// How many there are.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.grants.len()
     }
 }
 
@@ -359,6 +379,12 @@ impl ApprovalSubject {
             Self::Tool { .. } => None,
             Self::Relationship(approval) => Some(approval),
         }
+    }
+
+    /// Whether an Always answer must pass through the waiting host's policy.
+    #[must_use]
+    pub fn requires_grant_review(&self) -> bool {
+        self.admission_grants().is_some_and(AdmissionGrants::requires_review)
     }
 
     /// What answering "always" would hand out.
@@ -853,6 +879,9 @@ fn identity_fingerprint(parts: IdentityParts<'_>) -> IdentityFingerprint {
     if let Some(programs) = parts.subject.repository_git_programs() {
         hasher.update(b"repository-git-programs\0");
         hash_string(&mut hasher, programs.as_str());
+    }
+    if parts.subject.requires_grant_review() {
+        hasher.update(b"grant-review-required\0");
     }
     hash_normalized_grants(&mut hasher, parts.subject.grants());
     if let Some(file) = parts.subject.file() {

@@ -24,6 +24,21 @@ pub use crate::constants::{
     STEP_LIMIT_WRAP_UP_MARK,
 };
 
+/// Presentation choices that cannot authorize new tools or enable unsupported cache features.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RequestPolicy {
+    /// Fold identical completed reads according to the host policy.
+    pub duplicate_reads: crate::repeated_reads::DuplicateReadPolicy,
+    /// Put the skill catalog before tool guidance, keeping system instructions first.
+    pub skills_before_guidance: bool,
+    /// Omit explicit prompt caching and the session cache key.
+    pub disable_prompt_caching: bool,
+    /// Retain only the latest complete runtime snapshot in the current turn.
+    pub omit_superseded_context: bool,
+    /// Order and limit the already admitted schemas.
+    pub tools: crate::tool_schema_advertisement::ToolAdvertisementPolicy,
+}
+
 /// Everything the runtime says to the model before the conversation starts.
 ///
 /// The four stable pieces are what a provider may cache: they are the same on
@@ -61,11 +76,19 @@ impl SystemPreamble {
     /// nothing in it still costs a turn boundary the provider has to read.
     #[must_use]
     pub fn stable_prefix(&self) -> Vec<Message> {
+        self.ordered_prefix(false)
+    }
+
+    pub(crate) fn ordered_prefix(&self, skills_before_guidance: bool) -> Vec<Message> {
         let mut messages = Vec::new();
         if !self.system_prompt.is_empty() {
             messages.push(Message::system(self.system_prompt.clone()));
         }
-        for section in [&self.custom_tool_guidance, &self.skills_section] {
+        let mut sections = [&self.custom_tool_guidance, &self.skills_section];
+        if skills_before_guidance {
+            sections.reverse();
+        }
+        for section in sections {
             if !section.is_empty() {
                 messages.push(Message::system(section.clone()));
             }
@@ -413,6 +436,8 @@ pub enum HistoryStrategy {
 pub struct RuntimeConfig {
     /// What the model is told before the conversation.
     pub preamble: SystemPreamble,
+    /// Request presentation for this run.
+    pub request_policy: RequestPolicy,
     /// Where its requests go and what they may spend.
     pub gateway: GatewayTarget,
     /// How far the turn may go on its own.
@@ -483,6 +508,7 @@ impl RuntimeConfig {
     pub fn new(gateway: GatewayTarget, cancel: CancelToken) -> Self {
         Self {
             preamble: SystemPreamble::default(),
+            request_policy: RequestPolicy::default(),
             gateway,
             steps: StepBudget::default(),
             turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,

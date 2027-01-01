@@ -128,6 +128,7 @@ pub(super) const APPROVAL_FIELDS: &[&str] = &[
     "repository_git_programs",
     "file",
     "grants",
+    "requires_grant_review",
     "status",
     "created_at_ms",
     "resolved_at_ms",

@@ -29,6 +29,7 @@ use trogonai_harness_contracts::provider::{
 use trogonai_harness_host::memory::{FixedClock, MemoryFileSystem, memory_host};
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{Environment, MapEnvironment};
+use trogonai_harness_host_native::model_call_component::ModelCallComponent;
 use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_session::DecodeLimits;
 use trogonai_harness_session::durable_state_codec::decode_state;
@@ -38,7 +39,7 @@ use trogonai_harness_types::chat::Message as ProviderMessage;
 use trogonai_harness_types::{
     Credential, FinishReason, ModelId, ProviderCompletion, ProviderId, ProviderUsage, ToolCall, ToolCallId, ToolName,
 };
-use trogonai_harness_wasmtime_host::SessionBackend;
+use trogonai_harness_wasmtime_host::component_roles::hook::HookComponent;
 use trogonai_harness_wasmtime_host::embed::exports::trogonstack::trogonai::agent::{
     Observation, PermissionChoice, TurnOutcome,
 };
@@ -47,6 +48,7 @@ use trogonai_harness_wasmtime_host::{
     LeaseGeneration, NativeCapabilityOptions, NativeWorkspaceExecutor, ProviderLeaseBinding, StoreScope, core,
     core_linker, engine, store,
 };
+use trogonai_harness_wasmtime_host::{HostLifecycleHooks, SessionBackend};
 use trogonai_harness_wasmtime_host::{embed, embed_linker};
 use wasmtime::component::Component;
 use wasmtime_wasi::WasiCtx;
@@ -391,6 +393,7 @@ async fn built_core_runs_under_the_definition_parts_its_host_serves() -> anyhow:
         &path,
         NativeCapabilityOptions::default().with_workspace_info(workspace),
         Some(definitions.path()),
+        None,
     )
     .await?;
 
@@ -412,11 +415,35 @@ async fn built_core_runs_under_the_definition_parts_its_host_serves() -> anyhow:
 async fn core_composed_with_the_shipped_definition_runs_it_with_no_host_source() -> anyhow::Result<()> {
     let path = required_component("trogonai-core-builtin.wasm");
 
-    let (system_prompt, request) = first_request_under(&path, NativeCapabilityOptions::default(), None).await?;
+    let (system_prompt, request) = first_request_under(&path, NativeCapabilityOptions::default(), None, None).await?;
 
     let shipped = trogonai_harness_agent::builtin_prompt::AgentDefinition::builtin();
     assert_eq!(system_prompt, shipped.system_prompt());
     assert!(request.contains(shipped.policy().shared().turn_guidance()));
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built core and hook components")]
+#[tokio::test]
+async fn built_core_applies_host_lifecycle_and_model_call_policies_to_one_request() -> anyhow::Result<()> {
+    let hook = HookComponent::load(
+        &engine()?,
+        required_component("trogonai-reference-hook.wasm"),
+        Default::default(),
+        trogonai_harness_host::CancelToken::new(),
+        None,
+    )
+    .await?;
+    let plugin = ModelCallComponent::from_bytes(trogonai_harness_host::model_call_plugin::fixture::component())?;
+    let (system, request) = first_request_under(
+        &required_component("trogonai-core.wasm"),
+        NativeCapabilityOptions::default(),
+        None,
+        Some((HostLifecycleHooks::new(vec![hook])?, plugin)),
+    )
+    .await?;
+    assert_eq!(system.matches(" +first").count(), 1, "{system}");
+    assert_eq!(request.matches("plugin note").count(), 1, "{request}");
     Ok(())
 }
 
@@ -427,6 +454,7 @@ async fn first_request_under(
     path: &Path,
     capabilities: NativeCapabilityOptions,
     definitions: Option<&Path>,
+    policies: Option<(HostLifecycleHooks, ModelCallComponent)>,
 ) -> anyhow::Result<(String, String)> {
     let backend = Arc::new(ScenarioBackend::new());
     let input = QueuedInput::default();
@@ -441,6 +469,7 @@ async fn first_request_under(
             capabilities,
             max_steps: "1",
             definitions,
+            policies,
         },
         input,
         output.clone(),
@@ -872,6 +901,7 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
             capabilities,
             max_steps: "4",
             definitions: None,
+            policies: None,
         },
         input,
         output.clone(),
@@ -1748,6 +1778,7 @@ async fn run_core_queued(
             capabilities,
             max_steps: "1",
             definitions: None,
+            policies: None,
         },
         input,
         output,
@@ -1761,6 +1792,7 @@ struct CoreRunOptions<'a> {
     /// The directory the host serves the agent definition from; `None` serves
     /// none, so the guest runs its built-in one.
     definitions: Option<&'a Path>,
+    policies: Option<(HostLifecycleHooks, ModelCallComponent)>,
 }
 
 struct PreparedCoreComponent {
@@ -1796,6 +1828,9 @@ async fn run_core_queued_with_capabilities(
     let mut state = HostState::native_with_wasi(stores, options.capabilities, wasi)
         .with_store_scope(scope)
         .with_provider_service(provider);
+    if let Some((hooks, plugin)) = options.policies {
+        state = state.with_lifecycle_hooks(hooks).with_model_call_component(plugin);
+    }
     if let Some(directory) = options.definitions {
         state = state.with_definitions(Arc::new(DirectoryDefinitions::new(directory)));
     }
@@ -2717,6 +2752,7 @@ async fn core_native_child_with_fragment(action: &str, fragmented: bool) -> anyh
             capabilities,
             max_steps: "10",
             definitions: None,
+            policies: None,
         },
         input,
         output.clone(),
@@ -2865,6 +2901,7 @@ async fn retained_core_mutation(action: &str) -> anyhow::Result<()> {
                 .with_tool_roles(support::file_tool_roles(std::path::Path::new(&root_text)).await?),
             max_steps: "3",
             definitions: None,
+            policies: None,
         },
         input,
         output.clone(),

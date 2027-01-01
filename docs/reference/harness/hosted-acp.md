@@ -268,7 +268,7 @@ removed, after output or tool execution, or if delivery is uncertain.
 
 `omittedHistoryMessages` in terminal metadata counts the supplied messages
 omitted from the last accepted model request. It is zero before any acceptance.
-With `exportHistory`, the export includes the omitted prefix. The host still
+With `exportHistory`, the export includes all omitted exchanges. The host still
 owns retention and the next turn's history. Estimates can differ from the
 provider's accounting. If the live input alone exceeds capacity or recovery
 fails, check the terminal error and shorten the next request.
@@ -276,14 +276,14 @@ fails, check the terminal error and shorten the next request.
 ### Restrict history fitting and recovery with WebAssembly
 
 Set `TROGONAI_HOSTED_POLICY_COMPONENT` to the absolute path of a binary
-[`hosted-policy-plugin`](../../../rsworkspace/wit/hosted-policy.wit) component.
+[`hosted-policy-plugin` or `hosted-context-policy-plugin`](../../../rsworkspace/wit/README.md#hosted-history-policies) component.
 The launcher accepts files up to 8 MiB and rejects imports. Each decision
 gets a fresh instance with one million fuel units and a 16 MiB limit per
 linear memory. The same policy runs for native and guest-backed turns.
-A selected policy requires a guest with both policy imports. Leave the
+A selected policy requires the matching guest imports. Leave the
 variable unset to keep the built-in behavior.
 
-With `autoFitContext` enabled, the policy receives only numeric bounds.
+With `autoFitContext` enabled, the original `hosted-policy-plugin` receives only numeric bounds.
 
 - `history-budget` receives the estimated tokens available after tools and
   live input, and the number of messages still removable. Return the same
@@ -294,6 +294,21 @@ With `autoFitContext` enabled, the policy receives only numeric bounds.
   only for an eligible opening overflow. Return `stop` to keep the original
   error or `retry-shorter` to request the usual fresh approval. Failure stops
   recovery. The policy cannot add attempts or authorize a POST.
+
+The structured `hosted-context-policy-plugin` can choose complete exchanges
+and supply a summary. It sees exchange IDs, estimated token and message
+counts, tool pair counts, up to eight tool names per exchange, and flags
+for images and tool errors. It does not receive tool arguments or results.
+Set `TROGONAI_HOSTED_POLICY_EXCERPTS=1` only for a trusted structured policy.
+This sends up to 256 UTF-8 bytes each of user and assistant text for the
+newest 32 exchanges. These excerpts can contain sensitive content.
+
+Keep IDs in chronological order and select each at most once. The launcher
+rejects unknown IDs, a plan over budget or a summary with no omitted
+exchange. Summary text must fit 4,096 bytes and the prefixed summary must
+fit 1,024 estimated tokens and the remaining budget. The model sees the
+summary as user context. An overflow plan must reduce both exchange count
+and token cost. A shorter request needs a new approval.
 
 The launcher still checks Responses prefixes and exports the original
 history. The client cannot select the component or use it to enable fitting.

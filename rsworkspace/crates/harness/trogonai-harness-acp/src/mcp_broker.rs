@@ -11,6 +11,7 @@ use trogonai_harness_mcp::call_result::CallResult;
 use trogonai_harness_mcp::runtime::{
     CallMeta, DynamicToolAdmission, DynamicToolCaller, DynamicToolCatalog, DynamicToolDirectory, RuntimeError,
 };
+pub use trogonai_harness_mcp::{call_result, runtime};
 
 /// The configured server a brokered tool belongs to, and the name that server
 /// itself publishes the tool under.

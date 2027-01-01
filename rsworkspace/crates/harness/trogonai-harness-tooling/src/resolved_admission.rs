@@ -2,6 +2,7 @@
 
 use trogonai_harness_contracts::{DenialReason, PermissionMode, RuleDecision};
 use trogonai_harness_host::trace_log;
+use trogonai_harness_permissions::approval_policy::ApprovalOrigin;
 use trogonai_harness_permissions::classification::ReviewTurnContext;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::rule::{PermissionRule, PermissionRuleSet};
@@ -143,6 +144,23 @@ impl ResolvedAdmission<'_> {
         arguments: &serde_json::Value,
         review_turn: Option<ReviewTurnContext<'_>>,
     ) -> Result<PermissionOutcome<'mutation>, ResolvedAdmissionError> {
+        let mut origin = ApprovalOrigin::Unknown;
+        self.outcome_recording_origin(call, arguments, review_turn, &mut origin)
+            .await
+    }
+
+    /// Records rule and session decisions against the exact targets used for admission.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::outcome`].
+    pub async fn outcome_recording_origin<'mutation>(
+        &self,
+        call: &ToolCall,
+        arguments: &serde_json::Value,
+        review_turn: Option<ReviewTurnContext<'_>>,
+        origin: &mut ApprovalOrigin,
+    ) -> Result<PermissionOutcome<'mutation>, ResolvedAdmissionError> {
+        *origin = ApprovalOrigin::Unknown;
         let registry = self.judgement.registry;
         if registry.declares_file_mutation(&call.name) {
             return Err(ResolvedAdmissionError::FileMutationNotPrepared);
@@ -214,6 +232,7 @@ impl ResolvedAdmission<'_> {
                 }
                 ConfirmedDecision::Allow if runs_repository_programs => {}
                 ConfirmedDecision::Allow => {
+                    *origin = ApprovalOrigin::RememberedDecision;
                     return Ok(bound_to_vision_paths(
                         self.decided(call, arguments, ShellAuthorizationSource::SessionState)
                             .await,
@@ -237,8 +256,10 @@ impl ResolvedAdmission<'_> {
 
         if all_by_rule {
             let source = if used_grant {
+                *origin = ApprovalOrigin::RememberedDecision;
                 ShellAuthorizationSource::SessionGrant
             } else {
+                *origin = ApprovalOrigin::ConfiguredRule;
                 ShellAuthorizationSource::ConfiguredRule
             };
             return Ok(bound_to_vision_paths(
@@ -247,6 +268,7 @@ impl ResolvedAdmission<'_> {
             ));
         }
         if grants.allows_all(tool, policy_targets) {
+            *origin = ApprovalOrigin::RememberedDecision;
             return Ok(bound_to_vision_paths(
                 self.decided(call, arguments, ShellAuthorizationSource::SessionGrant)
                     .await,

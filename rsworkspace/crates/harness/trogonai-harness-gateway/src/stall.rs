@@ -11,7 +11,7 @@ use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::clock::{Clock, Timer};
 use trogonai_harness_host::http::{HttpError, HttpResponse, ResponseBody};
 
-use crate::retry::AGENT_STREAM_STALL_TIMEOUT;
+use crate::retry::{AGENT_STREAM_STALL_TIMEOUT, GatewayRetryPolicy};
 
 mod constants;
 use constants::RESPONSE_HEAD_TIMEOUT;
@@ -30,6 +30,20 @@ impl StallWindow {
     pub fn for_agent_stream(clock: Arc<dyn Clock>, timer: Arc<dyn Timer>) -> Self {
         Self {
             timeout: AGENT_STREAM_STALL_TIMEOUT,
+            clock,
+            timer,
+        }
+    }
+
+    /// The agent-stream window named by `policy`.
+    #[must_use]
+    pub fn for_agent_stream_with_policy(
+        policy: GatewayRetryPolicy,
+        clock: Arc<dyn Clock>,
+        timer: Arc<dyn Timer>,
+    ) -> Self {
+        Self {
+            timeout: policy.stream_stall_timeout(),
             clock,
             timer,
         }

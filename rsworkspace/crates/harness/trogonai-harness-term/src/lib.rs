@@ -25,6 +25,8 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use futures_util::future::Either;
 use trogonai_harness_agent::context_contract::Registry as ContextRegistry;
+use trogonai_harness_agent::contract_gate::ContractSlot;
+use trogonai_harness_agent::model_call_hook::ModelCallHook;
 use trogonai_harness_agent::parallel_execution::ToolRunError;
 use trogonai_harness_agent::run_command_tool::{WorkspaceExecuteError, WorkspaceExecutor};
 use trogonai_harness_agent::startup_skills::LoadedSkills;
@@ -33,12 +35,13 @@ use trogonai_harness_agent::tool_contracts::{
     ToolCallValidationResult, ToolExecutionRequest, ToolExecutionResult, ToolFailureKind,
 };
 use trogonai_harness_agent::turn_context::HostWorkspace;
+use trogonai_harness_agent::{LifecycleContext, dispatch_session_end, dispatch_session_start};
 use trogonai_harness_background::notification::{Cue, Notification, NotificationProvider, Preferences};
 use trogonai_harness_background::notification_queue::{
     Attention, CuePlayer, NotificationQueue, NotificationSink, TURN_END_HANDLER, TurnEnd,
 };
 use trogonai_harness_contracts::hook::DuplicateHandlerName;
-use trogonai_harness_contracts::{AttentionKind, HandlerName};
+use trogonai_harness_contracts::{AttentionKind, HandlerName, Scope};
 use trogonai_harness_core::app::{
     App as HostedApp, AppProviders, AppRuntimeComposition, AppliedInteractiveLaunch, CommandAttachment,
     InteractiveNotificationProvider, LaunchResumeTarget, run_wasm_terminal_with_bootstrap_async,
@@ -298,12 +301,15 @@ async fn run_component(startup: Startup) -> Result<(), TerminalRunError> {
         || "/workspace".to_owned(),
         |workspace| workspace.info.root.display().to_string(),
     );
-    let runtime = Rc::new(wit_bindgen::rt::async_support::block_on(Runtime::load(
-        clock,
-        workspace_root,
-        startup.launch.model.clone(),
-        startup.launch.permission_mode,
-    )));
+    let runtime = Rc::new(
+        wit_bindgen::rt::async_support::block_on(Runtime::load(
+            clock,
+            workspace_root,
+            startup.launch.model.clone(),
+            startup.launch.permission_mode,
+        ))
+        .map_err(|_| TerminalRunError::Failed)?,
+    );
     *runtime.self_handle.borrow_mut() = Rc::downgrade(&runtime);
     let provider = host_provider::provider();
     let credits = NoCredits;
@@ -370,6 +376,7 @@ async fn run_component(startup: Startup) -> Result<(), TerminalRunError> {
         &runtime,
         trogonai_harness_types::history::InterruptedTerminalReason::Cancelled,
     );
+    runtime.policies.sync_session(&runtime.workspace_root, None).await;
     if let Some(language) = &runtime.language {
         language.services.shutdown().await;
     }
@@ -1335,6 +1342,48 @@ struct Runtime {
     journal_granted: bool,
     mcp: Option<Arc<trogonai_harness_guest_backend::terminal_backend::WitMcpBroker>>,
     scripts: Option<Arc<dyn trogonai_harness_host::script_sandbox::ScriptSandbox>>,
+    policies: TerminalPolicies,
+}
+
+#[derive(Default)]
+struct TerminalPolicies {
+    lifecycle_view: HookRuntimeView,
+    announced_session: RefCell<Option<(SessionId, bool)>>,
+    model_call_hook: Option<Arc<dyn ModelCallHook>>,
+    contract_slot: ContractSlot,
+}
+
+impl TerminalPolicies {
+    fn requires_agent(&self) -> bool {
+        self.lifecycle_view.has_turn_start()
+            || self.contract_slot.current().is_some()
+            || self.model_call_hook.is_some()
+            || self.lifecycle_view.has_prepare_request()
+            || self.lifecycle_view.has_stop()
+            || self.lifecycle_view.has_post_turn_end()
+            || self.lifecycle_view.has_attention_required()
+            || self.lifecycle_view.has_pre_tool_use()
+    }
+
+    async fn sync_session(&self, workspace_root: &str, live: Option<(SessionId, bool)>) {
+        if !self.lifecycle_view.has_session_start() && !self.lifecycle_view.has_session_end() {
+            return;
+        }
+        if *self.announced_session.borrow() == live {
+            return;
+        }
+        let previous = self.announced_session.replace(live.clone());
+        if let Some((id, _)) = previous
+            && live.as_ref().is_none_or(|(next, _)| *next != id)
+        {
+            let scope = Scope::interactive(workspace_root).in_session(id);
+            dispatch_session_end(&LifecycleContext::new(&self.lifecycle_view, &scope)).await;
+        }
+        if let Some((id, resumable)) = live {
+            let scope = Scope::interactive(workspace_root).in_session(id);
+            dispatch_session_start(&LifecycleContext::new(&self.lifecycle_view, &scope), resumable).await;
+        }
+    }
 }
 
 impl Runtime {
@@ -1343,7 +1392,7 @@ impl Runtime {
         workspace_root: String,
         requested_model: Option<ModelId>,
         requested_permission_mode: Option<trogonai_harness_contracts::PermissionMode>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let model_override = requested_model.clone();
         let initial_model = initial_model(
             requested_model,
@@ -1378,9 +1427,21 @@ impl Runtime {
             .then(|| Arc::new(trogonai_harness_guest_backend::terminal_backend::WitMcpBroker::new()));
         let language = trogonai_harness_guest_backend::terminal_backend::open_language(&workspace_root);
         let scripts = (mcp.is_some() || language.is_some())
-            .then(|| trogonai_harness_guest_backend::terminal_backend::script_sandbox())
+            .then(trogonai_harness_guest_backend::terminal_backend::script_sandbox)
             .flatten();
-        Self {
+        let lifecycle_view =
+            trogonai_harness_guest_backend::host_policies::lifecycle_view(Arc::new(Tracer::new(clock.clone()))).await?;
+        let model_call_hook = trogonai_harness_guest_backend::host_policies::model_call_hook().await;
+        let contract_slot = match trogonai_harness_guest_backend::host_policies::bound_contract().await? {
+            Some((terms, checker)) => {
+                let active = trogonai_harness_agent::contract_gate::ActiveContract::activate(terms, checker)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                ContractSlot::holding(Arc::new(active))
+            }
+            None => ContractSlot::default(),
+        };
+        Ok(Self {
             self_handle: RefCell::new(std::rc::Weak::new()),
             interaction: Arc::new(interaction::Interaction::new(Arc::new(Tracer::new(clock.clone())))),
             host_definitions,
@@ -1404,12 +1465,18 @@ impl Runtime {
             rendering: RefCell::new(rendering::Rendering::default()),
             mcp,
             scripts,
+            policies: TerminalPolicies {
+                lifecycle_view,
+                announced_session: RefCell::default(),
+                model_call_hook,
+                contract_slot,
+            },
             session_state: RefCell::new(RuntimeSessionState {
                 persistence,
                 session: SessionRuntime::new(trogonai_harness_core::app::MAX_PROMPT_HISTORY),
                 usage: trogonai_harness_types::ProviderUsage::default(),
             }),
-        }
+        })
     }
 
     fn has_host_tool(&self, name: &ToolName) -> bool {
@@ -1422,7 +1489,9 @@ impl Runtime {
             trogonai_harness_types::history::InterruptedTerminalReason::Cancelled,
         )?;
         let mut state = self.session_state.borrow_mut();
-        apply_resume_request_to_state(request, self.host_store.as_ref(), &mut state)?;
+        let Some(id) = apply_resume_request_to_state(request, self.host_store.as_ref(), &mut state)? else {
+            return Ok(());
+        };
         let history = state.session.snapshot_history();
         let retained_turns = state
             .session
@@ -1441,6 +1510,7 @@ impl Runtime {
                 .map_err(|error| error.to_string())?,
         ));
         drop(state);
+        wit_bindgen::rt::async_support::block_on(self.policies.sync_session(&self.workspace_root, Some((id, true))));
         for notice in self.host_store.restore_notices.take() {
             self.write_transcript_block(&format!("image: {} ({})", notice.reason, notice.sha256_hex))?;
         }
@@ -1473,9 +1543,12 @@ impl Runtime {
             trogonai_harness_config::ConfigSource::UserGlobal,
             self.turns.model(),
         );
+        let id = state.id.clone();
         runtime.persistence.install_fresh_host_session(state);
+        drop(runtime);
         self.host_store.images.borrow_mut().clear();
         self.image_id.set(trogonai_harness_images::ImageIdCounter::default());
+        wit_bindgen::rt::async_support::block_on(self.policies.sync_session(&self.workspace_root, Some((id, false))));
         Ok(())
     }
 
@@ -2528,7 +2601,7 @@ fn apply_resume_request_to_state(
     request: ResumeRequest<'_>,
     store: &dyn HostSessionStore,
     runtime: &mut RuntimeSessionState,
-) -> Result<(), String> {
+) -> Result<Option<SessionId>, String> {
     let target = match request {
         ResumeRequest::Last => runtime
             .persistence
@@ -2542,12 +2615,12 @@ fn apply_resume_request_to_state(
                 .persistence
                 .list_host_sessions()
                 .map_err(|error| error.to_string())?;
-            return Ok(());
+            return Ok(None);
         }
         ResumeRequest::Id(id) => Some(SessionId::new(id).map_err(|error| error.to_string())?),
     };
     let Some(id) = target else {
-        return Ok(());
+        return Ok(None);
     };
     let loaded = store
         .load(&id)
@@ -2563,7 +2636,7 @@ fn apply_resume_request_to_state(
         ..trogonai_harness_types::ProviderUsage::default()
     };
     runtime.persistence.install_loaded_host_session(loaded);
-    Ok(())
+    Ok(Some(id))
 }
 
 /// What the turn sees when the host refused a tool call outright.

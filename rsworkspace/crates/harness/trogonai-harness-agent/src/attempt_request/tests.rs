@@ -1,15 +1,31 @@
-use trogonai_harness_contracts::provider::{ToolChoice, ToolDescriptions};
-use trogonai_harness_host::{CancelToken, TraceContext};
+use crate::context_contract::{ContextProvider, Interactivity, TransientContextInput};
+use crate::project_context::DefaultContextProvider;
+use crate::runtime_context::{RuntimeContextPolicy, STALE_SHELL_HANDLES_CONTEXT};
+use futures_executor::block_on;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+use trogonai_harness_contracts::provider::{ResponsesCacheKey, ToolChoice, ToolDescriptions};
+use trogonai_harness_contracts::{PermissionMode, ToolRisk};
+use trogonai_harness_host::memory::{MemoryFileSystem, memory_host_builder};
+use trogonai_harness_host::{CancelToken, MapEnvironment, TraceContext, Tracer};
+use trogonai_harness_permissions::command_effect::TargetOs;
+use trogonai_harness_session::runtime::SessionRuntime;
+use trogonai_harness_types::context_note::{CapturedRuntimeContext, ContextNote, ContextNoteKind};
 use trogonai_harness_types::gateway::Credential;
 use trogonai_harness_types::lifecycle_id::{StepId, ToolPresentationGroupId};
-use trogonai_harness_types::{ModelId, ToolName, TurnId};
+use trogonai_harness_types::{ModelId, ProviderReplay, ToolName, TurnId};
+use trogonai_harness_workspace::{AccessScope, ChangeTracker, FileChange, Preimage, WorkspaceRoot};
 
 use super::*;
-use crate::loop_state::{LastWord, TurnLoopStart};
+use crate::loop_state::{LastWord, StepRequestInput, TurnLoopStart};
+use crate::prompt_context::StepOverlay;
 use crate::prompt_queue::{PermissionSnapshot, PromptRoute};
+use crate::repeated_reads::DuplicateReadPolicy;
 use crate::request_image_budget::RequestByteLimit;
-use crate::runtime_config::GatewayTarget;
+use crate::runtime_config::{GatewayTarget, SystemPreamble};
 use crate::tool_contracts::{SelectedDynamicTool, ToolExecutionResult};
+use crate::tool_schema_advertisement::{SchemaKeyOrder, ToolSchemaOrder};
 use crate::turn_execution::advertised_dynamic_tool_names;
 use trogonai_harness_tooling::command_contract::CommandStatus;
 use trogonai_harness_tooling::managed_execution::{Snapshot, SnapshotState};
@@ -1329,9 +1345,11 @@ impl trogonai_harness_contracts::Tool for ParallelRead {
 /// The request sent after one step in which the model called `tool`, a
 /// parallel-safe read, once per `(call id, arguments, answer)`.
 fn a_request_after_one_read_step(tool: &str, calls: &[(&str, &str, &str)]) -> AttemptRequest {
-    let job = a_job();
-    let config = a_config();
-    let state = a_state(&config, &job);
+    let (registry, history) = read_step(tool, calls);
+    request_after_step(&a_config(), &registry, &history)
+}
+
+fn read_step(tool: &str, calls: &[(&str, &str, &str)]) -> (Registry, Vec<Message>) {
     let tool = ToolName::new(tool).expect("a tool name");
     let mut registry = trogonai_harness_tooling::Registry::new();
     registry
@@ -1368,8 +1386,14 @@ fn a_request_after_one_read_step(tool: &str, calls: &[(&str, &str, &str)]) -> At
         )
     }));
 
+    (registry, history)
+}
+
+fn request_after_step(config: &RuntimeConfig, registry: &Registry, history: &[Message]) -> AttemptRequest {
+    let job = a_job();
+    let state = a_state(config, &job);
     AttemptRequest::prepare(AttemptRequestInput {
-        config: &config,
+        config,
         job: &job,
         state: &state,
         capabilities: &Capabilities::for_model(job.route.model.as_str()),
@@ -1377,14 +1401,14 @@ fn a_request_after_one_read_step(tool: &str, calls: &[(&str, &str, &str)]) -> At
         messages: GatewayRequestMessages::build(
             &[Message::system("be careful")],
             &[],
-            &history,
+            history,
             Message::user(&job.prompt),
             &[],
         ),
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: Vec::new(),
-        registry: &registry,
+        registry,
     })
     .expect("a request that can be laid out")
 }
@@ -1589,4 +1613,346 @@ fn a_recovery_note_stays_out_of_the_tool_result_on_every_route() {
 
     // The Responses encoder is private to the gateway; its own tests cover
     // a note placed after a tool result.
+}
+
+#[test]
+fn presentation_policy_orders_offered_tools_and_can_only_disable_cache_markers() {
+    let mut config = a_config();
+    config.prompt_cache_key = ResponsesCacheKey::new(&"a".repeat(32));
+    let job = a_job();
+    let state = a_state(&config, &job);
+    let mut first = a_read_file_tool();
+    first.name = ToolName::new("alpha").expect("tool name");
+    let offered = vec![a_read_file_tool(), first];
+    let ordinary = a_request_offering(&config, &job, &state, an_opening(None), offered.clone());
+    assert_eq!(ordinary.exposure().tools(), offered);
+    assert!(ordinary.provider_options().prompt_caching);
+    assert!(ordinary.provider_options().prompt_cache_key.is_some());
+    config.request_policy.disable_prompt_caching = true;
+    config.request_policy.tools = config.request_policy.tools.with_order(ToolSchemaOrder::CanonicalName);
+    let request = a_request_offering(
+        &config,
+        &job,
+        &state,
+        an_opening(Some(LastWord::StepLimitWrapUp)),
+        offered.clone(),
+    );
+    assert!(!request.provider_options().prompt_caching);
+    assert!(request.provider_options().prompt_cache_key.is_none());
+    assert_eq!(request.exposure().tools(), &[offered[1].clone(), offered[0].clone()]);
+    assert_eq!(request.exposure().choice(), &ToolChoice::None);
+}
+
+#[test]
+fn a_host_can_disable_duplicate_read_coalescing() {
+    let (registry, history) = read_step("get_iban", &[("a", "{}", "DE89"), ("b", "{}", "DE89")]);
+    let mut config = a_config();
+    config.request_policy.duplicate_reads = DuplicateReadPolicy::DEFAULT.without_coalescing();
+    let request = request_after_step(&config, &registry, &history);
+    assert_eq!(sent_call_ids(&request), ["a", "b"]);
+    assert_eq!(sent_results(&request), [("a", "DE89"), ("b", "DE89")]);
+}
+
+#[test]
+fn a_host_can_require_more_than_two_identical_reads_before_folding() {
+    let mut config = a_config();
+    config.request_policy.duplicate_reads = DuplicateReadPolicy::DEFAULT.with_minimum_copies(3);
+    let calls = [("a", "{}", "DE89"), ("b", "{}", "DE89"), ("c", "{}", "DE89")];
+    let (registry, pair) = read_step("get_iban", &calls[..2]);
+    let two = request_after_step(&config, &registry, &pair);
+    assert_eq!(sent_call_ids(&two), ["a", "b"]);
+    assert_eq!(sent_results(&two), [("a", "DE89"), ("b", "DE89")]);
+
+    let (_, triple) = read_step("get_iban", &calls);
+    let three = request_after_step(&config, &registry, &triple);
+    assert_eq!(sent_call_ids(&three), ["a"]);
+    let results = sent_results(&three);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].0, "a");
+    assert!(results[0].1.contains("asked 3 times"));
+}
+
+#[test]
+fn an_uncertain_replay_is_not_folded_even_when_the_arguments_match() {
+    let (_, history) = read_step("read_inbox", &[("a", "{}", "one"), ("b", "{}", "one")]);
+    let request = request_after_step(&a_config(), &Registry::new(), &history);
+    assert_eq!(sent_call_ids(&request), ["a", "b"]);
+    assert_eq!(sent_results(&request), [("a", "one"), ("b", "one")]);
+}
+
+#[test]
+fn a_copy_with_a_missing_answer_is_not_counted_toward_the_threshold() {
+    let mut config = a_config();
+    config.request_policy.duplicate_reads = DuplicateReadPolicy::DEFAULT.with_minimum_copies(3);
+    let (registry, mut history) = read_step(
+        "get_iban",
+        &[("a", "{}", "DE89"), ("b", "{}", "DE89"), ("c", "{}", "DE89")],
+    );
+    history.pop();
+    let request = request_after_step(&config, &registry, &history);
+    assert_eq!(sent_call_ids(&request), ["a", "b", "c"]);
+    assert_eq!(sent_results(&request), [("a", "DE89"), ("b", "DE89")]);
+}
+
+#[test]
+fn schema_ordering_preserves_arrays_and_caps_after_sorting() {
+    let mut config = a_config();
+    config.request_policy.tools = config
+        .request_policy
+        .tools
+        .with_order(ToolSchemaOrder::CanonicalName)
+        .with_schema_keys(SchemaKeyOrder::CanonicalLexicographic)
+        .with_max_dynamic_tools(Some(1));
+    assert_eq!(config.request_policy.tools.max_dynamic_tools(), Some(1));
+    let job = a_job();
+    let mut state = a_state(&config, &job);
+    for name in ["zeta", "alpha"] {
+        state.selected_dynamic_tools.record(&ToolExecutionResult {
+            selected_dynamic_tool: Some(SelectedDynamicTool {
+                name: name.to_owned(),
+                schema_json: serde_json::json!({
+                    "name": name,
+                    "description": name,
+                    "inputSchema": {"properties": {"z":true, "a":false}, "enum":["z", "a"]},
+                })
+                .to_string(),
+                mcp_binding: None,
+            }),
+            ..ToolExecutionResult::success(String::new())
+        });
+    }
+    let request = a_request(&config, &job, &state, an_opening(None));
+    let dynamic = request.exposure().dynamic();
+    assert_eq!(dynamic.len(), 1);
+    assert_eq!(dynamic[0].name.as_str(), "alpha");
+    assert_eq!(
+        dynamic[0].input_schema.to_string(),
+        r#"{"enum":["z","a"],"properties":{"a":false,"z":true}}"#
+    );
+}
+
+#[test]
+fn omitting_superseded_snapshots_preserves_prompt_and_latest_context() {
+    let snapshot = |value: &str| Message::ContextNote {
+        note: ContextNote {
+            kind: ContextNoteKind::RuntimeContext(CapturedRuntimeContext {
+                fixed: Vec::new(),
+                current: vec![value.to_owned()],
+            }),
+            sources: Vec::new(),
+            text: String::new(),
+        },
+    };
+    let suffix = [snapshot("superseded-snapshot"), snapshot("latest-snapshot")];
+    let mut config = a_config();
+    config.request_policy.omit_superseded_context = true;
+    let mut state = a_state(&config, &a_job());
+    let request = state.open_request(
+        &config,
+        &StepOverlay::default(),
+        StepRequestInput {
+            stable_prefix: &[Message::system("required")],
+            durable_history: &[],
+            current_user_message: &Message::user("current prompt"),
+            within_turn_suffix: &suffix,
+        },
+        &Tracer::disabled(),
+    );
+    assert_eq!(request.current_user_message_index(), 1);
+    let rendered = format!("{:?}", request.messages());
+    assert!(rendered.contains("current prompt"));
+    assert!(rendered.contains("latest-snapshot"), "{rendered}");
+    assert!(!rendered.contains("superseded-snapshot"));
+}
+
+#[test]
+fn a_read_without_its_first_answer_cannot_absorb_a_later_result() {
+    let (registry, mut history) = read_step("read_inbox", &[("first", "{}", "one"), ("second", "{}", "one")]);
+    history.remove(2);
+    let request = request_after_step(&a_config(), &registry, &history);
+    assert_eq!(sent_call_ids(&request), ["first", "second"]);
+    assert_eq!(sent_results(&request), [("second", "one")]);
+}
+
+#[test]
+fn replay_keeps_the_specific_read_it_names_while_unreferenced_copies_fold() {
+    let (registry, mut history) = read_step(
+        "read_inbox",
+        &[("first", "{}", "one"), ("bound", "{}", "one"), ("last", "{}", "one")],
+    );
+    let Message::Assistant { provider_replay, .. } = &mut history[1] else {
+        panic!("expected an assistant read step");
+    };
+    *provider_replay = Some(ProviderReplay {
+        source: ProviderSelection {
+            provider: ProviderId::Gateway,
+            model: a_model(),
+        },
+        parts_json: r#"[{"id":"bound"}]"#.to_owned(),
+    });
+    let request = request_after_step(&a_config(), &registry, &history);
+    assert_eq!(sent_call_ids(&request), ["first", "bound"]);
+    let results = sent_results(&request);
+    assert_eq!(results.len(), 2);
+    assert!(results[0].1.contains("asked 2 times"));
+    assert_eq!(results[1], ("bound", "one"));
+}
+
+#[test]
+fn risk_order_breaks_ties_by_name_and_preserves_the_offered_permissions() {
+    let mut config = a_config();
+    config.request_policy.tools = config
+        .request_policy
+        .tools
+        .with_order(ToolSchemaOrder::RiskThenName)
+        .with_schema_keys(SchemaKeyOrder::CanonicalLexicographic);
+    assert_eq!(config.request_policy.tools.order(), ToolSchemaOrder::RiskThenName);
+    assert_eq!(
+        config.request_policy.tools.schema_keys(),
+        SchemaKeyOrder::CanonicalLexicographic
+    );
+    let job = a_job();
+    let state = a_state(&config, &job);
+    let offered = [
+        ("delete", ToolRisk::Irreversible),
+        ("view", ToolRisk::ReadOnly),
+        ("edit", ToolRisk::Reversible),
+        ("inspect", ToolRisk::ReadOnly),
+    ]
+    .map(|(name, risk)| ToolSpec {
+        name: ToolName::new(name).expect("tool name"),
+        risk,
+        input_schema: serde_json::json!({"type":"object","properties":{"z":true,"a":false}}),
+        ..a_read_file_tool()
+    });
+    let request = a_request_offering(&config, &job, &state, an_opening(None), offered.to_vec());
+    let tools = request.exposure().tools();
+    assert_eq!(tools.len(), offered.len());
+    for (tool, index) in tools.iter().zip([3, 1, 2, 0]) {
+        assert_eq!(tool, &offered[index]);
+        assert_eq!(
+            tool.input_schema.to_string(),
+            r#"{"properties":{"a":false,"z":true},"type":"object"}"#
+        );
+    }
+}
+
+#[test]
+fn skills_can_precede_guidance_without_displacing_the_system_instructions() {
+    let preamble = SystemPreamble {
+        system_prompt: "system".to_owned(),
+        custom_tool_guidance: "guidance".to_owned(),
+        skills_section: "skills".to_owned(),
+        ..SystemPreamble::default()
+    };
+    assert_eq!(
+        preamble.ordered_prefix(true),
+        ["system", "skills", "guidance"].map(Message::system)
+    );
+    assert_eq!(
+        preamble.stable_prefix(),
+        ["system", "guidance", "skills"].map(Message::system)
+    );
+}
+
+#[test]
+fn omitting_superseded_context_keeps_an_ordinary_exchange_without_snapshots() {
+    let suffix = [Message::assistant(Some("answer".to_owned()), Vec::new())];
+    let request = GatewayRequestMessages::project_request(&[], &[], &[], Message::user("question"), &suffix, true);
+    assert_eq!(request.messages(), &[Message::user("question"), suffix[0].clone()]);
+}
+
+#[test]
+fn omitting_git_metadata_keeps_workspace_identity_without_branch_or_remote() {
+    let ordinary = transient_context(RuntimeContextPolicy::DEFAULT);
+    assert!(ordinary.contains("git_branch: main"));
+    assert!(ordinary.contains("github_repo:"));
+    let text = transient_context(RuntimeContextPolicy::DEFAULT.with_include_git_metadata(false));
+    assert!(text.contains("workspace_root: /repo"));
+    assert!(text.contains("git_available: false"));
+    assert!(!text.contains("git_branch:"));
+    assert!(!text.contains("github_repo:"));
+}
+
+fn transient_context(policy: RuntimeContextPolicy) -> String {
+    let files = MemoryFileSystem::new()
+        .with_file("/repo/.git/HEAD", "ref: refs/heads/main\n")
+        .with_file(
+            "/repo/.git/config",
+            "[remote \"origin\"]\n\turl = git@github.com:TrogonStack/trogonai.git\n",
+        );
+    let provider = DefaultContextProvider::new(
+        Arc::new(memory_host_builder(files).with_working_directory("/repo").build()),
+        Arc::new(MapEnvironment::new()),
+        Arc::new(Tracer::disabled()),
+        TargetOs::MacOs,
+        None,
+    )
+    .with_runtime_context(policy);
+    let root = |path: &str| WorkspaceRoot::new(path).expect("absolute fixture root");
+    let scope = AccessScope::new(root("/repo"), [root("/first"), root("/second")]);
+    let mut tracker = ChangeTracker::new();
+    for path in ["tests/one.test.ts", "tests/two.test.ts"] {
+        tracker.record(
+            SystemTime::UNIX_EPOCH,
+            FileChange::Written {
+                path: PathBuf::from(path),
+                previous: Preimage::Absent,
+            },
+        );
+    }
+    let mut messages = Vec::new();
+    block_on(provider.append_transient(
+        &TransientContextInput {
+            workspace_root: Path::new("/repo"),
+            host_workspace: None,
+            access_scope: Some(&scope),
+            interactivity: Interactivity::Noninteractive,
+            permission_mode: PermissionMode::Ask,
+            tracker: Some(&tracker),
+            history: SessionRuntime::new(8).history(),
+            stale_shell_handles: true,
+        },
+        &mut messages,
+    ));
+    request_after_step(&a_config(), &Registry::new(), &messages)
+        .messages()
+        .iter()
+        .filter_map(Message::content)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_host_can_bound_advisory_lists_without_hiding_the_count_of_changes() {
+    let policy = RuntimeContextPolicy::DEFAULT
+        .with_max_named_test_files(1)
+        .with_max_additional_directories(Some(1));
+    let notes = transient_context(policy);
+    assert!(notes.contains("- /first\n"));
+    assert!(!notes.contains("/second"));
+    assert!(notes.contains("omitted_additional_directories=1"));
+    assert!(notes.contains("tracked_changes=2"));
+    assert!(notes.contains("tests/one.test.ts"));
+    assert!(!notes.contains("tests/two.test.ts"));
+    assert_eq!(
+        policy.with_max_named_test_files(usize::MAX).max_named_test_files(),
+        RuntimeContextPolicy::DEFAULT.max_named_test_files()
+    );
+}
+
+#[test]
+fn disabling_advisories_preserves_workspace_identity_and_mandatory_guidance() {
+    let policy = RuntimeContextPolicy::DEFAULT
+        .with_include_git_metadata(false)
+        .with_include_workspace_access_summary(false)
+        .with_include_focused_verification(false);
+    let notes = transient_context(policy);
+    assert!(notes.contains("workspace_root: /repo"));
+    assert!(notes.contains("noninteractive run"));
+    assert!(notes.contains("permission mode is ask"));
+    assert!(notes.contains(STALE_SHELL_HANDLES_CONTEXT));
+    assert!(!notes.contains("git_branch:"));
+    assert!(!notes.contains("additional directories"));
+    assert!(!notes.contains("tracked_changes"));
 }

@@ -19,6 +19,8 @@ workspace_crate(
     compile_data = [
         "//rsworkspace:wit",
         "src/storage.rs",
+        "tests/hosted_acp/policy_fixture.rs",
+        "tests/support/artifacts.rs",
         # A unit test includes the shared list of the file-tool components.
         "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
     ],

@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DateTimePicker, validDateTimeFields } from './date-time-picker';
 import { TimeInput } from './time-input';
@@ -29,6 +29,14 @@ function Harness({
 }
 
 describe('Base UI date and time controls', () => {
+  beforeEach(() => {
+    // DayPicker adds "Today" to the accessible name of the current date.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 15, 12) });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('highlights the UTC midnight date, keyboard navigates days and retains seconds on apply', async () => {
     const user = userEvent.setup();
     const change = vi.fn();

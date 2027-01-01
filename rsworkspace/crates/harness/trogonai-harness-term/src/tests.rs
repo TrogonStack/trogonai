@@ -2,8 +2,15 @@ use std::future::Future;
 use std::path::Path;
 
 use futures_util::FutureExt;
-use trogonai_harness_contracts::{AttentionRequiredInput, Invocation, PostTurnEndInput, Scope};
-use trogonai_harness_types::TurnPresentationOutcome;
+use trogonai_harness_agent::contract_gate::ActiveContract;
+use trogonai_harness_agent::model_call_hook::{CallMessages, ModelCallIndex};
+use trogonai_harness_contracts::{
+    AttentionRequiredInput, HandlerError, Hook, Invocation, PostTurnEndInput, Scope, SessionEndHandler,
+    SessionEndInput, SessionStartHandler, SessionStartInput, TurnStartHandler, TurnStartInput,
+};
+use trogonai_harness_host::ScriptedContractChecker;
+use trogonai_harness_types::contract::TaskContract;
+use trogonai_harness_types::{Message, TurnPresentationOutcome};
 
 use super::*;
 
@@ -717,5 +724,117 @@ fn a_requested_footer_frame_is_one_the_component_painter_owes() {
             .transcript
             .render_requests
             .has_reason(trogonai_harness_render::render_request::Reason::Footer)
+    );
+}
+
+struct Veto;
+
+#[async_trait(?Send)]
+impl ModelCallHook for Veto {
+    async fn before_call(&self, _: ModelCallIndex, _: &[Message]) -> CallMessages {
+        CallMessages::Abort
+    }
+}
+
+#[test]
+fn a_tool_free_turn_cannot_stream_past_a_model_veto_or_an_active_contract() {
+    let policies = TerminalPolicies::default();
+    assert!(!policies.requires_agent());
+    let veto = TerminalPolicies {
+        model_call_hook: Some(Arc::new(Veto)),
+        ..Default::default()
+    };
+    assert!(veto.requires_agent());
+
+    let terms = TaskContract::from_json(
+        r#"{"id":"proof","goal":"check","max_attempts":1,"checks":[{"id":"unit","run":["check"]}],"protect":["proof.txt"]}"#,
+    )
+    .expect("test contract");
+    let active = ActiveContract::activate(terms, Arc::new(ScriptedContractChecker::new()))
+        .now_or_never()
+        .expect("scripted baseline")
+        .expect("contract activates");
+    policies.contract_slot.hold(Arc::new(active));
+    assert!(policies.requires_agent());
+}
+
+struct Observer {
+    name: HandlerName,
+    events: Mutex<Vec<(Invocation, Option<bool>)>>,
+}
+
+impl Hook for Observer {
+    fn name(&self) -> &HandlerName {
+        &self.name
+    }
+}
+
+#[async_trait]
+impl SessionStartHandler for Observer {
+    async fn run(&self, input: SessionStartInput) -> Result<(), HandlerError> {
+        self.events
+            .lock()
+            .expect("events")
+            .push((input.invocation, Some(input.resumable)));
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl SessionEndHandler for Observer {
+    async fn run(&self, input: SessionEndInput) -> Result<(), HandlerError> {
+        self.events.lock().expect("events").push((input.invocation, None));
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl TurnStartHandler for Observer {
+    async fn run(&self, _: TurnStartInput) -> Result<(), HandlerError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_tool_free_turn_announces_only_session_changes_and_the_first_successful_save() {
+    let observer = Arc::new(Observer {
+        name: HandlerName::new("test").expect("name"),
+        events: Mutex::default(),
+    });
+    let mut hooks = HookRuntime::new(Arc::new(Tracer::disabled()));
+    hooks.register_session_start(observer.clone()).expect("session start");
+    hooks.register_session_end(observer.clone()).expect("session end");
+    hooks.register_turn_start(observer.clone()).expect("turn start");
+    let policies = TerminalPolicies {
+        lifecycle_view: hooks.freeze(),
+        ..Default::default()
+    };
+    assert!(policies.requires_agent());
+    let first = SessionId::new("first").expect("id");
+    let resumed = SessionId::new("resumed").expect("id");
+    for live in [
+        Some((first.clone(), false)),
+        Some((first.clone(), true)),
+        Some((first.clone(), true)),
+        Some((resumed.clone(), true)),
+        None,
+        None,
+    ] {
+        policies
+            .sync_session("/workspace", live)
+            .now_or_never()
+            .expect("synchronous observer");
+    }
+    let first = Invocation::new(Scope::interactive("/workspace").in_session(first));
+    let resumed = Invocation::new(Scope::interactive("/workspace").in_session(resumed));
+    assert_eq!(
+        *observer.events.lock().expect("events"),
+        [
+            (first.clone(), Some(false)),
+            (first.clone(), Some(true)),
+            (first, None),
+            (resumed.clone(), Some(true)),
+            (resumed, None)
+        ]
     );
 }

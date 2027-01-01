@@ -41,6 +41,12 @@ fn main() -> io::Result<()> {
             std::path::Path::new(&manifest).join("../../../target/components")
         });
     let directory = std::path::absolute(&directory)?;
+    writeln!(
+        directives,
+        "cargo:rustc-check-cfg=cfg(trogonai_sdk_embedded_write_tool)"
+    )?;
+    let write_tool = directory.join("trogonai-write-tool.wasm");
+    writeln!(directives, "cargo:rerun-if-changed={}", write_tool.display())?;
     let mut all_there = true;
     for name in FILE_TOOL_COMPONENTS {
         let path = directory.join(name);
@@ -51,6 +57,10 @@ fn main() -> io::Result<()> {
         // The compiler reads copies: Bazel gives it this script's output, and the
         // components themselves only to this script.
         let copies = PathBuf::from(std::env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("cargo sets OUT_DIR"))?);
+        if write_tool.is_file() {
+            fs::write(copies.join("trogonai-write-tool.wasm"), fs::read(write_tool)?)?;
+            writeln!(directives, "cargo:rustc-cfg=trogonai_sdk_embedded_write_tool")?;
+        }
         for name in FILE_TOOL_COMPONENTS {
             // Not `fs::copy`, which would carry over a read-only mode and fail the next run.
             fs::write(copies.join(name), fs::read(directory.join(name))?)?;

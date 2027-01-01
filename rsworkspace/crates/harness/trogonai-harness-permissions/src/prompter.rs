@@ -59,6 +59,22 @@ pub trait Prompter {
         grant_offer: &[SessionGrant],
     ) -> Result<PromptResponse, PromptFailedError>;
 
+    /// Asks about a file when the host may require another decision before saving a grant.
+    ///
+    /// Transports that commit grants before returning must check an Always answer first.
+    /// If the check requests escalation, retire the question without saving its grant and
+    /// return the answer to the ladder for the follow-up prompt.
+    async fn request_with_grant_check(
+        &self,
+        request: PermissionRequest,
+        call: &ToolCall,
+        review: Option<&FileReview<'_>>,
+        grant_offer: &[SessionGrant],
+        _requires_escalation: &dyn Fn() -> bool,
+    ) -> Result<PromptResponse, PromptFailedError> {
+        self.request(request, call, review, grant_offer).await
+    }
+
     /// Keeps a grant in whatever state the transport owns, if it owns any.
     ///
     /// A transport that does keep them is the one place a grant can outlive a single call

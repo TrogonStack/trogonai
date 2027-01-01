@@ -777,6 +777,7 @@ pub async fn run_with_permission_dispatch(
     let scope = scope.numbered(subagent_ordinal.get());
 
     let runtime_config = RuntimeConfig {
+        request_policy: Default::default(),
         preamble: SystemPreamble {
             system_prompt: context.config().system_prompt.clone(),
             custom_tool_guidance: context.config().custom_tool_guidance.clone(),
@@ -947,6 +948,10 @@ pub async fn run_with_permission_dispatch(
         &tracer,
         TraceContext::default(),
     );
+    let permission = match dispatch.and_then(|host| host.approval_policy()) {
+        Some(policy) => permission.with_approval_policy(policy),
+        None => permission,
+    };
     let permission = crate::subagent_execution::tool_host_runtime::permission::ChildCallPermission {
         inner: &permission,
         judgement: &judgement,

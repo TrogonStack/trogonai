@@ -74,6 +74,9 @@ world core {
   import trogonstack:trogonai-context/workspace-context@0.2.0;
   import trogonstack:trogonai-invocation/capability-discovery@0.1.0;
   import trogonstack:trogonai-telemetry/sink@0.1.0;
+  import host-lifecycle-hooks;
+  import host-model-call;
+  import host-contracts;
 
   export core-lifecycle;
 }
@@ -120,6 +123,10 @@ world terminal {
   // Child turns start the shared guest runtime, which asks for its definition.
   import definitions;
   import script-runs;
+
+  import host-lifecycle-hooks;
+  import host-model-call;
+  import host-contracts;
 
   export terminal-lifecycle;
 }

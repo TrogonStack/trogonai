@@ -1108,7 +1108,7 @@
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-upgrade/Cargo.toml eb2514e1de23fc9b6a128c9f2f3fb0adb3f10957f002acfb292b9f81a4da7292",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-session/Cargo.toml 320a6aaaa505991164c60837d17a49bb1413479aba512879439991665a13d0a6",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-usage/Cargo.toml 2a56e6e735bd9f7f3a9a1bc9493374d16a2e0f60319b8941eb3fb9b91bd932dd",
-          "FILE:@@//rsworkspace/crates/harness/trogonai-harness-wasmtime-host/Cargo.toml a52c786cf91352a83373854f8175e5c145aa1110b45474a345d69b5eaa0a2bc4",
+          "FILE:@@//rsworkspace/crates/harness/trogonai-harness-wasmtime-host/Cargo.toml 39ad870ca0ce03dc11a76c24d92b8e72dbfe0ee473d6faeb360e5077b9cb6dbd",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-acp/Cargo.toml 5816f5e00d8c0b348aa391354667f04a62e2ecacdf8e16bba48ab37ab9f95b56",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-agent/Cargo.toml 3827c61c2094730a1992205d376404ecb9cbcfc48544e4120bbb3df34b26d147",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-background/Cargo.toml 5810a4627cbbdc9ac8323c6ce7ecfb6342c49cbb94c45513d553ff6bfc80520f",

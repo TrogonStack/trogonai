@@ -1,10 +1,13 @@
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use futures_util::StreamExt;
 use trogonai_harness_contracts::provider::{RequestOptions, ToolChoice, VerifiedImages};
-use trogonai_harness_gateway::TracedNetworkCall;
-use trogonai_harness_host::memory::FixedClock;
-use trogonai_harness_types::{FinishReason, Message};
+use trogonai_harness_gateway::{Attempts, GatewayProvider, TracedNetworkCall};
+use trogonai_harness_host::clock::{Clock, Timer};
+use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport};
+use trogonai_harness_host::memory::{FixedClock, FixedTimer, ScriptedReply, ScriptedTransport};
+use trogonai_harness_types::{Credential, FinishReason, Message};
 
 use super::*;
 
@@ -20,6 +23,25 @@ fn calls(journal: &SessionTraceJournal) -> Vec<TracedNetworkCall> {
 }
 
 type Script = fn() -> Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>;
+
+const ONE_TURN: &str = concat!(
+    "data: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"hola\"}\n\n",
+    "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"stop\"}}\n\n",
+    "data: [DONE]\n\n",
+);
+
+const PARTIAL_TURN: &str = "data: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"hola\"}\n\n";
+
+/// A shared scripted transport, so the provider and the test can both read it.
+#[derive(Clone)]
+struct SharedScriptedTransport(Arc<ScriptedTransport>);
+
+#[async_trait]
+impl HttpTransport for SharedScriptedTransport {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        self.0.send(request).await
+    }
+}
 
 /// Answers every request with the events its script makes.
 struct Scripted(Script);
@@ -59,11 +81,42 @@ fn journaled(scripted: Scripted, journal: &Arc<SessionTraceJournal>, purpose: Mo
     )
 }
 
+fn journaled_gateway(transport: &Arc<ScriptedTransport>, journal: &Arc<SessionTraceJournal>) -> JournaledProvider {
+    let clock = Arc::new(FixedClock::new());
+    let timer = FixedTimer::on((*clock).clone());
+    let gateway = GatewayProvider::new(
+        SharedScriptedTransport(Arc::clone(transport)),
+        Credential::new("sk-test-secret").expect("a credential"),
+    )
+    .retrying(Attempts::new(
+        NonZeroUsize::new(2).expect("a limit of at least one attempt"),
+        Arc::clone(&clock) as Arc<dyn Clock>,
+        Arc::new(timer) as Arc<dyn Timer>,
+    ));
+    JournaledProvider::new(
+        Arc::new(gateway),
+        Arc::clone(journal) as Arc<dyn NetworkJournal>,
+        clock,
+        ModelPurpose::Title,
+    )
+}
+
 fn drain(provider: &JournaledProvider) -> Result<(), ProviderError> {
     futures_executor::block_on(async {
         let mut stream = provider.stream(request()).await?;
         while stream.next().await.is_some() {}
         Ok(())
+    })
+}
+
+fn drain_events(provider: &JournaledProvider) -> Vec<Result<StreamEvent, ProviderError>> {
+    futures_executor::block_on(async {
+        let mut stream = provider.stream(request()).await.expect("accepted");
+        let mut events = Vec::new();
+        while let Some(event) = stream.next().await {
+            events.push(event);
+        }
+        events
     })
 }
 
@@ -150,4 +203,54 @@ fn a_stream_that_ends_without_finishing_is_journaled_as_malformed() {
         calls[0].failure().map(trogonai_harness_text::Capped::text),
         Some("malformed")
     );
+}
+
+#[test]
+fn a_safe_transport_retry_is_one_journaled_call() {
+    let journal = journal();
+    let transport = Arc::new(
+        ScriptedTransport::new()
+            .refusing(HttpError::Transport {
+                message: "no route to host".to_owned(),
+                possibly_delivered: false,
+            })
+            .answering(ScriptedReply::new(200).body(ONE_TURN.as_bytes())),
+    );
+    let provider = journaled_gateway(&transport, &journal);
+
+    drain(&provider).expect("the retried turn settled");
+
+    let calls = calls(&journal);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(!calls[0].is_error(), "{calls:?}");
+    assert_eq!(transport.sent().len(), 2);
+    transport.assert_consumed();
+}
+
+#[test]
+fn an_interrupted_stream_is_one_journaled_call_and_is_not_retried() {
+    let journal = journal();
+    let transport = Arc::new(
+        ScriptedTransport::new().answering(ScriptedReply::new(200).body(PARTIAL_TURN.as_bytes()).failing_body(
+            HttpError::Transport {
+                message: "connection reset by peer".to_owned(),
+                possibly_delivered: true,
+            },
+        )),
+    );
+    let provider = journaled_gateway(&transport, &journal);
+
+    let events = drain_events(&provider);
+
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Err(ProviderError::Transport { .. }))),
+        "{events:?}"
+    );
+    let calls = calls(&journal);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(calls[0].is_error(), "{calls:?}");
+    assert_eq!(transport.sent().len(), 1);
+    transport.assert_consumed();
 }

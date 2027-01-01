@@ -57,11 +57,10 @@ pub struct BlockingTimer;
 #[async_trait::async_trait]
 impl Timer for BlockingTimer {
     async fn sleep(&self, duration: Duration) {
-        Sleep {
-            deadline: Instant::now() + duration,
-            alarm: None,
-        }
-        .await;
+        let Some(deadline) = Instant::now().checked_add(duration) else {
+            return std::future::pending().await;
+        };
+        Sleep { deadline, alarm: None }.await;
     }
 }
 

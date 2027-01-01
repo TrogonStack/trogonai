@@ -38,3 +38,11 @@ pub(super) static COMPILED: OnceLock<Result<Arc<CompiledToolRoles>, String>> = O
 /// crates read too.
 #[cfg(test)]
 pub(super) mod shared;
+
+#[cfg(trogonai_sdk_embedded_write_tool)]
+pub(super) const WRITE: Option<&Embedded> = Some(embedded!("trogonai-write-tool.wasm"));
+
+#[cfg(not(trogonai_sdk_embedded_write_tool))]
+pub(super) const WRITE: Option<&Embedded> = None;
+
+pub(super) static COMPILED_WRITE: OnceLock<Result<Arc<CompiledToolRoles>, String>> = OnceLock::new();

@@ -82,7 +82,7 @@ pub async fn turn_context_fragment(
     let git = GitReader::new(host.file_system(), host.clock_source())
         .collect(workspace_root)
         .await;
-    write_fragment(host, environment, command_shell, workspace_root, &git)
+    write_fragment(host, environment, command_shell, workspace_root, Some(&git))
 }
 
 /// The block that opens a turn, on a host that describes its own workspace.
@@ -99,8 +99,28 @@ pub async fn turn_context_fragment_for_host(
     workspace_root: &Path,
     host_workspace: Option<&HostWorkspace>,
 ) -> String {
+    turn_context_fragment_for_host_with_git(host, environment, command_shell, workspace_root, host_workspace, true)
+        .await
+}
+
+/// [`turn_context_fragment_for_host`], with optional git metadata collection
+/// controlled by `include_git_metadata`.
+///
+/// When `include_git_metadata` is `false`, git reads are skipped and the block
+/// explicitly states `git_available: false` and `git_worktree: unavailable`.
+pub async fn turn_context_fragment_for_host_with_git(
+    host: &Host,
+    environment: &dyn Environment,
+    command_shell: Option<&CommandShell>,
+    workspace_root: &Path,
+    host_workspace: Option<&HostWorkspace>,
+    include_git_metadata: bool,
+) -> String {
     let Some(workspace) = host_workspace else {
-        return turn_context_fragment(host, environment, command_shell, workspace_root).await;
+        if include_git_metadata {
+            return turn_context_fragment(host, environment, command_shell, workspace_root).await;
+        }
+        return write_fragment(host, environment, command_shell, workspace_root, None);
     };
 
     let mut fragment = String::new();
@@ -133,7 +153,7 @@ fn write_fragment(
     environment: &dyn Environment,
     command_shell: Option<&CommandShell>,
     workspace_root: &Path,
-    git: &GitInfo,
+    git: Option<&GitInfo>,
 ) -> String {
     let root = shown(workspace_root);
     let cwd = host.working_directory().map(shown);
@@ -160,6 +180,10 @@ fn write_fragment(
         home = scalar(home.as_deref().unwrap_or(UNKNOWN)),
     );
 
+    let Some(git) = git else {
+        fragment.push_str("git_available: false\ngit_worktree: unavailable\n</trogonai-turn-context>");
+        return fragment;
+    };
     if let Some(head) = &git.head {
         let _ = writeln!(fragment, "git_branch: {}", scalar(&head.to_string()));
     }

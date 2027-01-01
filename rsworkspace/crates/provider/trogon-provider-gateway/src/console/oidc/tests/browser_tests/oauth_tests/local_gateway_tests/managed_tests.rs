@@ -837,6 +837,21 @@ async fn legacy_history_can_only_be_disconnected_by_its_owner_without_granting_a
     crate::test_gateway_history::persist_connection(&js, &old)
         .await
         .unwrap();
+    assert!(removal(&js, &id, &person, Provider::ChatGpt).await.unwrap().is_none());
+
+    // Replay requires activation at generation one. Reconnect to build the legacy removal profile.
+    let runtime = super::connections(&js).await.unwrap();
+    let (_, revision) = runtime.load_connection(&project(), &id).await.unwrap();
+    old.authorization.get_or_insert_default().authorization_generation = 2;
+    let reconnect = trogonai_connections_proto::connections::v1alpha1::CompleteReconnect {
+        connection_id: old.id,
+        resource_parent: old.resource_parent,
+        authorization: old.authorization,
+        mcp_protected_resource: old.mcp_protected_resource,
+    };
+    let command = trogon_connector_control::connections::UpdateConnection::try_from(reconnect).unwrap();
+    runtime.update_connection(&command, revision.unwrap()).await.unwrap();
+
     let found = removal(&js, &id, &person, Provider::ChatGpt).await.unwrap();
     assert!(found.is_some_and(|removal| removal.legacy));
     assert!(removal(&js, &id, &person, Provider::OpenRouter).await.is_err());
@@ -877,7 +892,6 @@ async fn legacy_history_can_only_be_disconnected_by_its_owner_without_granting_a
         .await
         .unwrap();
     }
-    let runtime = super::connections(&js).await.unwrap();
     let (history, _) = runtime.load_connection(&project(), &id).await.unwrap();
     assert_eq!(
         history.present().unwrap().lifecycle.as_known(),

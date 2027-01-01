@@ -138,11 +138,16 @@ impl HostedCall {
         let Ok(mut corrections) = self.before_reply.lock() else {
             return self.refuse();
         };
-        if self.history.is_empty() && corrections.is_empty() && queued.is_empty() && latest.is_empty() {
-            return CallMessages::Keep;
-        }
         let (system, conversation) =
             assembled.split_at(assembled.partition_point(|m| matches!(m, Message::System { .. })));
+        if self.history.is_empty() && corrections.is_empty() && queued.is_empty() && latest.is_empty() {
+            if let Some(turn) = &self.turn
+                && turn.record.stage_live(conversation).is_none()
+            {
+                return self.refuse();
+            }
+            return CallMessages::Keep;
+        }
         let mut messages = Vec::with_capacity(assembled.len() + self.history.len());
         messages.extend_from_slice(system);
 
@@ -170,15 +175,20 @@ impl HostedCall {
         if let Some(current) = corrections.get(&replies) {
             messages.extend(current.iter().map(Message::user));
         }
-        let policy = self.turn.as_ref().and_then(|turn| turn.requests.policy.as_deref());
-        let Some(omitted) = self
-            .context
-            .as_ref()
-            .map_or(Some(0), |context| context.fit(&self.history, &messages, policy))
-        else {
+        if let Some(turn) = &self.turn
+            && turn.record.stage_live(&messages[system.len()..]).is_none()
+        {
             return self.refuse();
-        };
-        messages.splice(system.len()..system.len(), self.history[omitted..].iter().cloned());
+        }
+        let policy = self.turn.as_ref().and_then(|turn| turn.requests.policy.as_deref());
+        if let Some(context) = &self.context {
+            let Some(fitted) = context.fit(&self.history, &messages, policy) else {
+                return self.refuse();
+            };
+            messages.splice(system.len()..system.len(), fitted);
+        } else {
+            messages.splice(system.len()..system.len(), self.history.iter().cloned());
+        }
         CallMessages::Replace(messages)
     }
 }
@@ -223,7 +233,8 @@ impl ModelCallHook for HostedCall {
         {
             return self.refuse();
         }
-        if call.call.get() == 1
+        if !matches!(layout, CallMessages::Abort)
+            && call.call.get() == 1
             && call.attempt.get() == 1
             && call.step.get() == 1
             && let Some(context) = &self.context
@@ -243,7 +254,7 @@ impl ModelCallHook for HostedCall {
         if call.call.get() != 1 || call.attempt.get() != 1 || call.step.get() != 1 {
             return None;
         }
-        let opening = context.take_opening(&turn.requests, error)?;
+        let opening = context.take_opening(&self.history, &turn.requests, error)?;
         // The ledger skips before_call for restored messages. Obtain a separate
         // approval, including any new corrections and Responses grant, here.
         let retry = ModelCallIndex {
@@ -273,8 +284,15 @@ impl ModelCallHook for HostedCall {
             if let Some(state) = &turn.tool_state {
                 state.begin_batch(&report.reply.tool_calls, &turn.exclusive_tools);
             }
-            let omitted = self.context.as_ref().map_or(0, context::ContextFit::omitted);
-            let Some(received) = turn.record.answered(report, &self.history[..omitted]) else {
+            let Some(omitted_count) = self
+                .context
+                .as_ref()
+                .map_or(Some(0), context::ContextFit::omitted_count)
+            else {
+                self.refuse();
+                return None;
+            };
+            let Some(received) = turn.record.answered(report, &self.history, omitted_count) else {
                 self.refuse();
                 return None;
             };

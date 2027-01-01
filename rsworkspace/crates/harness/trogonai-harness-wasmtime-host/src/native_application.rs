@@ -461,7 +461,7 @@ impl NativeSessionBackend {
                         .ok_or(session_store::SessionError::Unavailable)?,
                 };
                 trogonai_harness_subagent::approval_persistence::DurableRegistry::new(&scheduler, &host)
-                    .commit_response(&response, approval.identity_fingerprint)
+                    .prepare_application_response(&response, approval.identity_fingerprint)
                     .await
                     .map_err(|_| session_store::SessionError::Failed)
             })

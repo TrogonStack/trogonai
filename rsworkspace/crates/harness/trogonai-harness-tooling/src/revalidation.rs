@@ -13,6 +13,7 @@
 //! its own authority went stale, so the model gets a message and the ladder is
 //! not consulted about widening anything.
 
+use trogonai_harness_permissions::approval_policy::ApprovalOrigin;
 use trogonai_harness_permissions::classification::ReviewTurnContext;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_types::ToolCall;
@@ -54,7 +55,6 @@ pub enum RevalidationError {
 /// Returns [`RevalidationError`] when the call cannot be put down the ladder,
 /// when its targets cannot be judged, or when a vision call's arguments no
 /// longer describe the files it was authorized to read.
-#[expect(clippy::expect_used, reason = "canonical arguments are JSON built here")]
 pub async fn revalidate_live_action<'mutation>(
     admission: &ResolvedAdmission<'_>,
     call: &ToolCall,
@@ -62,6 +62,33 @@ pub async fn revalidate_live_action<'mutation>(
     review_turn: Option<ReviewTurnContext<'_>>,
     authority: &ToolExecutionAuthority<'_>,
     human_approval: HumanApprovalProvenance,
+) -> Result<PermissionOutcome<'mutation>, RevalidationError> {
+    let mut origin = ApprovalOrigin::Unknown;
+    revalidate_live_action_recording_origin(
+        admission,
+        call,
+        arguments,
+        review_turn,
+        authority,
+        human_approval,
+        &mut origin,
+    )
+    .await
+}
+
+/// Preserves the origin of the revalidated decision even when its paths were canonicalized.
+///
+/// # Errors
+/// Returns the same errors as [`revalidate_live_action`].
+#[expect(clippy::expect_used, reason = "canonical arguments are JSON built here")]
+pub async fn revalidate_live_action_recording_origin<'mutation>(
+    admission: &ResolvedAdmission<'_>,
+    call: &ToolCall,
+    arguments: &serde_json::Value,
+    review_turn: Option<ReviewTurnContext<'_>>,
+    authority: &ToolExecutionAuthority<'_>,
+    human_approval: HumanApprovalProvenance,
+    origin: &mut ApprovalOrigin,
 ) -> Result<PermissionOutcome<'mutation>, RevalidationError> {
     let answered: SessionGrants;
     let answered_now = if human_approval == HumanApprovalProvenance::None {
@@ -87,7 +114,7 @@ pub async fn revalidate_live_action<'mutation>(
             let mut canonical_call = call.clone();
             canonical_call.arguments_json = serde_json::to_string(&canonical_arguments).expect(CANONICAL_IS_JSON);
             match reread
-                .outcome(&canonical_call, &canonical_arguments, review_turn)
+                .outcome_recording_origin(&canonical_call, &canonical_arguments, review_turn, origin)
                 .await?
             {
                 PermissionOutcome::Admitted {
@@ -108,7 +135,9 @@ pub async fn revalidate_live_action<'mutation>(
             let canonical = canonical_vision_path_call(call, expected)?;
             let canonical_arguments: serde_json::Value =
                 serde_json::from_str(&canonical.arguments_json).expect(CANONICAL_IS_JSON);
-            let refreshed = reread.outcome(&canonical, &canonical_arguments, review_turn).await?;
+            let refreshed = reread
+                .outcome_recording_origin(&canonical, &canonical_arguments, review_turn, origin)
+                .await?;
             let still_the_same = match &refreshed {
                 PermissionOutcome::Refused { .. } => true,
                 PermissionOutcome::Admitted {
@@ -126,7 +155,9 @@ pub async fn revalidate_live_action<'mutation>(
             }
         }
         ToolExecutionAuthority::RunCommand(expected) => {
-            let outcome = reread.outcome(call, arguments, review_turn).await?;
+            let outcome = reread
+                .outcome_recording_origin(call, arguments, review_turn, origin)
+                .await?;
             match &outcome {
                 PermissionOutcome::Refused { .. } => outcome,
                 PermissionOutcome::Admitted { authority, .. } => {
@@ -144,7 +175,9 @@ pub async fn revalidate_live_action<'mutation>(
             }
         }
         ToolExecutionAuthority::Ordinary | ToolExecutionAuthority::FileMutation(_) => {
-            reread.outcome(call, arguments, review_turn).await?
+            reread
+                .outcome_recording_origin(call, arguments, review_turn, origin)
+                .await?
         }
     };
 

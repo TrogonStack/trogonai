@@ -1309,6 +1309,9 @@ pub(crate) fn add_core_imports(linker: &mut Linker<HostState>) -> wasmtime::Resu
     workspace_context::add_to_linker::<_, HostData>(linker, |state| state)?;
     capability_discovery::add_to_linker::<_, HostData>(linker, |state| state)?;
     crate::core::trogonstack::trogonai_telemetry::sink::add_to_linker::<_, HostData>(linker, |state| state)?;
+    crate::core::trogonstack::trogonai::host_lifecycle_hooks::add_to_linker::<_, HostData>(linker, |state| state)?;
+    crate::core::trogonstack::trogonai::host_model_call::add_to_linker::<_, HostData>(linker, |state| state)?;
+    crate::core::trogonstack::trogonai::host_contracts::add_to_linker::<_, HostData>(linker, |state| state)?;
     Ok(())
 }
 

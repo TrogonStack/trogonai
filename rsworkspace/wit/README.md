@@ -48,10 +48,17 @@ imports.
 destination, credential and approval for each POST. The `hosted-hooks`
 import offers the lifecycle events of the isolated hook the launcher
 selected. Without a hook the guest receives an empty event list.
+
+### Hosted history policies
+
+The [hosted policy worlds](hosted-policy.wit) define the decisions a launcher can delegate.
 The `hosted-policy` import lets the launcher reduce the history budget or
 stop an opening overflow retry. The optional `hosted-policy-plugin` world
 exports those decisions and has no imports. It receives numeric limits,
-message counts and HTTP status codes. See the
+message counts and HTTP status codes. The separate `hosted-context-policy-plugin`
+world selects whole exchanges, supplies bounded summaries and can narrow the
+opening retry. The launcher controls text excerpts via `hosted-policy-config`.
+See the
 [hosted launcher](../../docs/reference/harness/hosted-wasm.md).
 
 First-party packages live under `wit/deps/trogonstack-trogonai-*-0.1.0/` so they
@@ -276,9 +283,31 @@ grants them. The host builds every message: the guest may keep the request,
 stop it, or append one user message, and a failed or invalid decision stops
 the call. `trogonai-agent acp` and `trogonai-agent ask` load one when their
 launcher sets `TROGONAI_AGENT_MODEL_CALL_COMPONENT` to an absolute path, and
-refuse to start when that selection does not load. Subagents do not inherit it.
+refuse to start when that selection does not load. Child turns get a separate hook
+that sees only the child's request outline.
 
-MCP: legacy `mcp-server` exports lifecycle, capability discovery, tools,
+### Host policies and SDK grants
+
+The [Rust SDK service grants](../crates/harness/trogonai-harness-sdk/README.md#grant-a-service-to-a-session)
+apply to individual sessions. Loading a policy component does not grant
+write access or permission to run tools.
+
+The `core`, `terminal` and embedding worlds import `host-lifecycle-hooks`,
+`host-model-call` and `host-contracts`. Rebuild hosts and guests together.
+The host links the interfaces even when it selects no components. In that
+case the guest sees no handlers, model policy or active contract.
+
+Use `HostState::with_lifecycle_hooks` to register components in execution order.
+Use `with_model_call_component` for an outline-only plugin. The host rejects
+requests that include excerpts. To enforce a contract, install a checker,
+select an optional approver and call `bind_host_contract` before running the
+guest. The host pins the canonical workspace and protected file baseline.
+A guest cannot add a command, change the baseline or reset the attempt budget.
+The single-turn `hosted-acp` world keeps its separate, narrower imports.
+
+### MCP
+
+The legacy `mcp-server` exports lifecycle, capability discovery, tools,
 resources/templates, prompts, and completion, and imports `host-callbacks`
 (progress, elicitation, and client-notification).
 The admitted loader is `mcp-server-next` (import `server-callbacks`, export

@@ -87,7 +87,7 @@ opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "tra
 prost = { workspace = true }
 tempfile = { workspace = true }
 trogonai-harness-terminal = { workspace = true }
-trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-host = { workspace = true, features = ["memory", "test-support"] }
 rustix = { workspace = true }
 wat = { workspace = true }
 

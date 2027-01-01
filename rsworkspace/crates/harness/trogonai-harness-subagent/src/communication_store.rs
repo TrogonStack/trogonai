@@ -743,6 +743,11 @@ fn decode_approval(value: &Value, form: WireForm, backfill_revision: Option<u64>
         .map(|entry| decode_grant(entry, form.grant_text))
         .collect::<Result<Vec<_>, _>>()?;
 
+    let requires_review = match object.get("requires_grant_review") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err(LoadError::Invalid),
+    };
     let subject = match text(object, "kind")? {
         "tool" => {
             if relationship.is_some() {
@@ -753,7 +758,9 @@ fn decode_approval(value: &Value, form: WireForm, backfill_revision: Option<u64>
                 command,
                 repository_git_programs,
                 file,
-                grants: AdmissionGrants::new(grants).map_err(|_| LoadError::Invalid)?,
+                grants: AdmissionGrants::new(grants)
+                    .map_err(|_| LoadError::Invalid)?
+                    .with_review(requires_review),
             }
         }
         "relationship" => {
@@ -761,6 +768,7 @@ fn decode_approval(value: &Value, form: WireForm, backfill_revision: Option<u64>
                 || command.is_some()
                 || repository_git_programs.is_some()
                 || file.is_some()
+                || requires_review
                 || !grants.is_empty()
             {
                 return Err(LoadError::Invalid);
