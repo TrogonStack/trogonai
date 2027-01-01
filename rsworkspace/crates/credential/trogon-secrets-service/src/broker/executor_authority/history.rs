@@ -223,9 +223,9 @@ impl Decider for WithdrawExecutorRegistration {
 }
 
 impl Terminal for ExecutorRegistrationState {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         // A withdrawn registration can be reissued at a higher revision.
         None
     }

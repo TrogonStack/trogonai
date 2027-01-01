@@ -145,15 +145,15 @@ impl Evolve<Record> for Prefix {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum IssueTransferPrefixOutcome {
+enum IssueTransferPrefixTerminalReason {
     Deleted,
 }
 
 impl Terminal for Prefix {
-    type Outcome = IssueTransferPrefixOutcome;
+    type Reason = IssueTransferPrefixTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.deleted.then_some(IssueTransferPrefixOutcome::Deleted)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.deleted.then_some(IssueTransferPrefixTerminalReason::Deleted)
     }
 }
 
@@ -323,7 +323,7 @@ async fn apply(store: &Store, subject: &str, records: &[Record], seal: Option<&s
             Err(CommandError::Decision(
                 DecisionError::Rejected(PrefixError::Divergent)
                 | DecisionError::Terminal {
-                    outcome: IssueTransferPrefixOutcome::Deleted,
+                    reason: IssueTransferPrefixTerminalReason::Deleted,
                     ..
                 },
             )) => {
@@ -397,7 +397,7 @@ pub(super) async fn append_fence(store: &Store, subject: &str, transfer_id: &str
         Err(CommandError::Decision(
             DecisionError::Rejected(PrefixError::Divergent)
             | DecisionError::Terminal {
-                outcome: IssueTransferPrefixOutcome::Deleted,
+                reason: IssueTransferPrefixTerminalReason::Deleted,
                 ..
             },
         )) => Err(ContentError::Collision.into()),

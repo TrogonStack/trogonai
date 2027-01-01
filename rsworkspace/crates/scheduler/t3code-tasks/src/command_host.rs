@@ -34,7 +34,7 @@ use uuid::Uuid;
 use crate::commands::domain::{
     Instant, Occurrence, RunError, RunId, TaskDefinition, TaskId, TaskKey, TaskStreamId, ThreadId,
 };
-use crate::commands::state::{TaskOutcome, TaskStateView};
+use crate::commands::state::{TaskStateView, TaskTerminalReason};
 use crate::commands::{
     BindTaskThread, CreateTask, DisableTask, EnableTask, FinishTaskRun, RemoveTask, RunSource, SkipTaskOccurrence,
     StartTaskRun, TaskRefusalError, UpdateTask,
@@ -409,7 +409,7 @@ impl Handler {
                 return Err(match error {
                     CommandError::Decision(DecisionError::Rejected(refusal)) => refused(refusal),
                     CommandError::Decision(DecisionError::Terminal {
-                        outcome: TaskOutcome::Removed,
+                        reason: TaskTerminalReason::Removed,
                         ..
                     }) => status::rejected(
                         ERROR_DOMAIN,

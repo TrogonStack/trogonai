@@ -45,7 +45,7 @@ pub struct UploadTicket {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttachmentUploadOutcome {
+pub enum AttachmentUploadTerminalReason {
     Finished,
 }
 
@@ -112,11 +112,11 @@ impl Evolve<v1::UploadEvent> for UploadState {
 }
 
 impl Terminal for UploadState {
-    type Outcome = AttachmentUploadOutcome;
+    type Reason = AttachmentUploadTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         match state.stage()? {
-            UploadStage::Finished(_) => Some(AttachmentUploadOutcome::Finished),
+            UploadStage::Finished(_) => Some(AttachmentUploadTerminalReason::Finished),
             UploadStage::Pending | UploadStage::Uploaded(_) => None,
         }
     }

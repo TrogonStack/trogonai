@@ -16,7 +16,7 @@ use trogonai_board_issues_proto::v1;
 use crate::{Family, Store};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum IssueHomeBindingOutcome {
+enum IssueHomeBindingTerminalReason {
     Bound,
 }
 
@@ -125,11 +125,11 @@ impl Evolve<Binding> for Bound {
 }
 
 impl Terminal for Bound {
-    type Outcome = IssueHomeBindingOutcome;
+    type Reason = IssueHomeBindingTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         match state.0.as_ref()? {
-            Binding::Home(_) => Some(IssueHomeBindingOutcome::Bound),
+            Binding::Home(_) => Some(IssueHomeBindingTerminalReason::Bound),
             Binding::Owner(_) => None,
         }
     }

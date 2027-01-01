@@ -2692,9 +2692,9 @@ impl Evolve<ThreadEvent> for ThreadState {
 }
 
 impl Terminal for ThreadState {
-    type Outcome = std::convert::Infallible;
+    type Reason = std::convert::Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }

@@ -38,7 +38,7 @@ use trogon_decider_runtime::{
     AdmissionError, CommandError, CommandExecution, CommandPrincipal, DecisionError, EventEncode, EventId, EventType,
     Headers, StoreError, StreamPosition,
 };
-use trogon_scheduler_domain::{CommandWireError, ScheduleOutcome, ScheduleState};
+use trogon_scheduler_domain::{CommandWireError, ScheduleState, ScheduleTerminalReason};
 use trogonai_base_proto::google::rpc::Status;
 use trogonai_base_proto::trogonai::decider::v1::{DecideResponse, DecidedEvent};
 use trogonai_scheduler_proto::{
@@ -267,7 +267,7 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
             }
             Err(CommandError::Decision(
                 error @ DecisionError::Terminal {
-                    outcome: ScheduleOutcome::Removed,
+                    reason: ScheduleTerminalReason::Removed,
                     ..
                 },
             )) => {

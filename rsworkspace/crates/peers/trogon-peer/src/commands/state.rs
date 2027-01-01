@@ -8,9 +8,9 @@ pub use super::peer_state::PeerState;
 pub(super) use super::state_values::{compare_time, read_time, timestamp_seconds_supported, validate_attachment};
 
 impl Terminal for PeerState {
-    type Outcome = std::convert::Infallible;
+    type Reason = std::convert::Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }

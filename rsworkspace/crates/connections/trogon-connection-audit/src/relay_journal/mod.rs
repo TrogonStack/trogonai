@@ -19,7 +19,8 @@ pub use key::{AUDIT_EVENT_NAMESPACE, RelayAuditEvent, RelayInvocationKey, RelayI
 pub use restore::{RESTORE_FENCE_BUCKET, RESTORE_FENCE_KEY, RestoreFence, RestoreFenceError};
 pub use retention::{NONCE_RETENTION_SAFETY_MARGIN, NoncePruneRefusal, NonceRetention, NonceRetentionError};
 pub use state::{
-    RelayCompletion, RelayCompletionDetails, RelayEvolveError, RelayInvocationOutcome, RelayInvocationState, RelayPhase,
+    RelayCompletion, RelayCompletionDetails, RelayEvolveError, RelayInvocationState, RelayInvocationTerminalReason,
+    RelayPhase,
 };
 pub use store::{
     DeciderJournal, JetStreamRelayJournal, JournalError, RelayJournal, RelayJournalError, RelaySubjects,

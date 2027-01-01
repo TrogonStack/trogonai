@@ -16,7 +16,7 @@ pub struct BoardSchemaRegistry {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BoardSchemaRegistryOutcome {
+pub enum BoardSchemaRegistryTerminalReason {
     AtCapacity,
 }
 
@@ -70,10 +70,10 @@ impl Evolve<v1::BoardSchemaEvent> for BoardSchemaRegistry {
 }
 
 impl Terminal for BoardSchemaRegistry {
-    type Outcome = BoardSchemaRegistryOutcome;
+    type Reason = BoardSchemaRegistryTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        (state.schemas.len() >= MAX_BOARD_SCHEMAS).then_some(BoardSchemaRegistryOutcome::AtCapacity)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        (state.schemas.len() >= MAX_BOARD_SCHEMAS).then_some(BoardSchemaRegistryTerminalReason::AtCapacity)
     }
 }
 

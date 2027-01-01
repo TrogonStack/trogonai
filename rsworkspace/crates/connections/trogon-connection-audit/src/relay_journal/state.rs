@@ -19,7 +19,7 @@ pub enum RelayPhase {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RelayInvocationOutcome {
+pub enum RelayInvocationTerminalReason {
     Completed,
     NotSent,
     OutcomeUnknown,
@@ -173,13 +173,13 @@ pub enum RelayEvolveError {
 }
 
 impl DeciderTerminal for RelayInvocationState {
-    type Outcome = RelayInvocationOutcome;
+    type Reason = RelayInvocationTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         Some(match &state.completion()?.details {
-            RelayCompletionDetails::Completed { .. } => RelayInvocationOutcome::Completed,
-            RelayCompletionDetails::NotSent { .. } => RelayInvocationOutcome::NotSent,
-            RelayCompletionDetails::OutcomeUnknown { .. } => RelayInvocationOutcome::OutcomeUnknown,
+            RelayCompletionDetails::Completed { .. } => RelayInvocationTerminalReason::Completed,
+            RelayCompletionDetails::NotSent { .. } => RelayInvocationTerminalReason::NotSent,
+            RelayCompletionDetails::OutcomeUnknown { .. } => RelayInvocationTerminalReason::OutcomeUnknown,
         })
     }
 }

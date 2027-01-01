@@ -65,7 +65,7 @@ pub struct PlanState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TwoStepPlanOutcome {
+pub enum TwoStepPlanTerminalReason {
     Applied,
 }
 
@@ -125,10 +125,10 @@ pub enum PlanEvent {
 pub struct PlanEvolveError;
 
 impl Terminal for PlanState {
-    type Outcome = TwoStepPlanOutcome;
+    type Reason = TwoStepPlanTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        (state.steps_applied != 0).then_some(TwoStepPlanOutcome::Applied)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        (state.steps_applied != 0).then_some(TwoStepPlanTerminalReason::Applied)
     }
 }
 

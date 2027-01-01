@@ -5,7 +5,7 @@ use crate::{
 };
 use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType};
-use trogon_decider_testing::terminal_outcome;
+use trogon_decider_testing::terminal_reason;
 use trogonai_board_coordination_proto::schedules::{state_v1, v1};
 
 fn created() -> ScheduleEvent {
@@ -77,7 +77,7 @@ fn schedule_decisions_reject_stale_occurrences_and_in_flight_cancellation() {
 #[test]
 fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
     let first = scheduled().evolve(&ScheduleEvent::Started { due_at_ms: 100 }).unwrap();
-    assert_eq!(terminal_outcome(&first), None);
+    assert_eq!(terminal_reason(&first), None);
     assert_eq!(
         first.clone().evolve(&ScheduleEvent::Canceled),
         Err(ScheduleError::InFlight)
@@ -95,7 +95,7 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
         }),
         Err(ScheduleError::Inactive)
     );
-    assert_eq!(terminal_outcome(&next), None);
+    assert_eq!(terminal_reason(&next), None);
     let finished = next
         .evolve(&ScheduleEvent::Started { due_at_ms: 110 })
         .unwrap()
@@ -104,23 +104,23 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
             message_id: None,
         })
         .unwrap();
-    assert_eq!(terminal_outcome(&finished), Some(BoardScheduleOutcome::Finished));
+    assert_eq!(terminal_reason(&finished), Some(BoardScheduleTerminalReason::Finished));
     let finished = finished.0.unwrap();
     assert_eq!(finished.status, ScheduleStatus::Finished);
     assert_eq!(finished.delivered, 2);
 }
 #[test]
 fn canceled_or_revoked_schedules_never_start_an_occurrence() {
-    for (terminal, outcome) in [
-        (ScheduleEvent::Canceled, BoardScheduleOutcome::Canceled),
-        (ScheduleEvent::AccessRevoked, BoardScheduleOutcome::AccessRevoked),
+    for (terminal, reason) in [
+        (ScheduleEvent::Canceled, BoardScheduleTerminalReason::Canceled),
+        (ScheduleEvent::AccessRevoked, BoardScheduleTerminalReason::AccessRevoked),
     ] {
         let state = scheduled().evolve(&terminal).unwrap();
-        assert_eq!(terminal_outcome(&state), Some(outcome));
+        assert_eq!(terminal_reason(&state), Some(reason));
         trogon_decider_testing::TestCase::<ScheduleCommand>::new()
             .given([created(), terminal])
             .when(ScheduleCommand::new("schedule".into(), ScheduleEvent::Started { due_at_ms: 100 }).unwrap())
-            .then_terminal(outcome);
+            .then_terminal(reason);
         assert_eq!(
             state.evolve(&ScheduleEvent::Started { due_at_ms: 100 }),
             Err(ScheduleError::Inactive)
@@ -209,7 +209,7 @@ fn restore_rejects_occurrences_inconsistent_with_the_schedule() {
     );
     view.delivered = 2;
     let finished = ScheduleState::try_from(Some(view.clone())).unwrap();
-    assert_eq!(terminal_outcome(&finished), Some(BoardScheduleOutcome::Finished));
+    assert_eq!(terminal_reason(&finished), Some(BoardScheduleTerminalReason::Finished));
     view.delivered = 3;
     assert_eq!(ScheduleState::try_from(Some(view)), Err(ScheduleError::InvalidTiming));
 }

@@ -6,5 +6,5 @@ error[E0624]: associated function `try_new` is private
   |
  ::: $WORKSPACE/crates/decider/trogon-decider-engine/src/decider_state.rs
   |
-  |     pub(crate) fn try_new(state: &'a S) -> Result<Self, S::Outcome> {
-  |     --------------------------------------------------------------- private associated function defined here
+  |     pub(crate) fn try_new(state: &'a S) -> Result<Self, S::Reason> {
+  |     -------------------------------------------------------------- private associated function defined here

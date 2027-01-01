@@ -28,7 +28,7 @@ pub struct RequestBinding {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RequestBindingOutcome {
+pub enum RequestBindingTerminalReason {
     Bound,
 }
 
@@ -70,10 +70,10 @@ impl Evolve<v1::RequestEvent> for RequestBindingState {
 }
 
 impl Terminal for RequestBindingState {
-    type Outcome = RequestBindingOutcome;
+    type Reason = RequestBindingTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.binding().map(|_| RequestBindingOutcome::Bound)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.binding().map(|_| RequestBindingTerminalReason::Bound)
     }
 }
 

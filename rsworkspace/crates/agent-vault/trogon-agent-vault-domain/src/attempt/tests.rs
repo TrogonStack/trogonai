@@ -532,14 +532,14 @@ fn reject_a_second_outcome() {
     TestCase::<CompleteLoginSignIn>::new()
         .given([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)])
         .when(CompleteLoginSignIn::new(a.clone(), UseOutcome::Failed(UseFailureReason::SiteUnreachable)).unwrap())
-        .then_terminal(VaultUseAttemptOutcome::Succeeded);
+        .then_terminal(VaultUseAttemptTerminalReason::Succeeded);
     TestCase::<CompleteLoginSignIn>::new()
         .given([
             started(&a, &id, UseKind::LoginSignIn),
             sign_in_failed(&a, &id, UseFailureReason::SiteUnreachable),
         ])
         .when(CompleteLoginSignIn::new(a.clone(), UseOutcome::Succeeded(website())).unwrap())
-        .then_terminal(VaultUseAttemptOutcome::Failed);
+        .then_terminal(VaultUseAttemptTerminalReason::Failed);
 }
 
 #[test]
@@ -571,7 +571,7 @@ fn attempt_state_tracks_status() {
     let id = item(1);
     let started_state: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn)]);
     assert_eq!(started_state.status(), Some(AttemptStatus::Started));
-    assert!(trogon_decider_testing::terminal_outcome(&started_state).is_none());
+    assert!(trogon_decider_testing::terminal_reason(&started_state).is_none());
     assert_eq!(started_state.attempt_id(), Some(a.clone()));
     assert_eq!(started_state.item_id(), Some(id.clone()));
     assert_eq!(started_state.agent_id(), Some(agent()));
@@ -581,8 +581,8 @@ fn attempt_state_tracks_status() {
     let done: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)]);
     assert_eq!(done.status(), Some(AttemptStatus::Succeeded));
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&done),
-        Some(VaultUseAttemptOutcome::Succeeded)
+        trogon_decider_testing::terminal_reason(&done),
+        Some(VaultUseAttemptTerminalReason::Succeeded)
     );
     let failed: AttemptState = fold([
         started(&a, &id, UseKind::LoginSignIn),
@@ -590,8 +590,8 @@ fn attempt_state_tracks_status() {
     ]);
     assert_eq!(failed.status(), Some(AttemptStatus::Failed));
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&failed),
-        Some(VaultUseAttemptOutcome::Failed)
+        trogon_decider_testing::terminal_reason(&failed),
+        Some(VaultUseAttemptTerminalReason::Failed)
     );
     assert!(event_attempt_id(&signed_in(&a, &id)).is_some());
     assert!(event_attempt_id(&v1alpha1::VaultUseAttemptEvent::default()).is_none());
@@ -789,7 +789,7 @@ fn reject_claiming_an_attempt_that_has_an_outcome_or_no_stream() {
     TestCase::<ClaimVaultUseAttempt>::new()
         .given([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)])
         .when(claim(&a, "worker-a", 0))
-        .then_terminal(VaultUseAttemptOutcome::Succeeded);
+        .then_terminal(VaultUseAttemptTerminalReason::Succeeded);
     TestCase::<ClaimVaultUseAttempt>::new()
         .given_no_history()
         .when(claim(&a, "worker-a", 0))

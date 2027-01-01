@@ -37,7 +37,7 @@ pub mod mocks;
 pub use commands::{
     CreateSchedule, CreateScheduleDecideError, EvolveError, PauseSchedule, PauseScheduleError,
     RecordScheduleOccurrence, RecordScheduleOccurrenceError, RemoveSchedule, RemoveScheduleError, ResumeSchedule,
-    ResumeScheduleError, ScheduleNextOccurrence, ScheduleNextOccurrenceError, ScheduleOutcome,
+    ResumeScheduleError, ScheduleNextOccurrence, ScheduleNextOccurrenceError, ScheduleTerminalReason,
 };
 pub use config::ScheduleWriteCondition;
 pub use constants::{SCHEDULES_BUCKET, SCHEDULES_CHECKPOINT_KEY};

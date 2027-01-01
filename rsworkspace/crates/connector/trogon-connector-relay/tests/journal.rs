@@ -8,7 +8,7 @@ use trogon_connector_relay::journal::{
 };
 use trogon_connector_relay::{
     AcceptanceAcknowledgement, ClaimInvocation, DeciderJournal, RecordAcceptance, RecordSendIntent, RecordTerminal,
-    RelayCommandError, RelayCompletionDetails, RelayInvocationKey, RelayInvocationOutcome, RelayJournal,
+    RelayCommandError, RelayCompletionDetails, RelayInvocationKey, RelayInvocationTerminalReason, RelayJournal,
     RelayJournalError, RelayPhase, protected_relay_stream_config, provision_jetstream_journal,
 };
 use trogon_decider_runtime::{CommandExecution, DecisionError, InMemoryStore};
@@ -105,16 +105,16 @@ async fn terminal_admission_preserves_the_original_completion_buffer() {
         .execute()
         .await
         .unwrap();
-    assert_eq!(success.terminal_outcome, Some(RelayInvocationOutcome::NotSent));
+    assert_eq!(success.terminal_reason, Some(RelayInvocationTerminalReason::NotSent));
     let RelayCompletionDetails::NotSent { reason } = &success.state.completion().unwrap().details else {
         panic!("expected the recorded reason");
     };
     let original = reason.as_ptr();
 
-    let DecisionError::Terminal { state, outcome } = evaluate_decision(success.state, &command).unwrap_err() else {
+    let DecisionError::Terminal { state, reason } = evaluate_decision(success.state, &command).unwrap_err() else {
         panic!("expected terminal admission");
     };
-    assert_eq!(outcome, RelayInvocationOutcome::NotSent);
+    assert_eq!(reason, RelayInvocationTerminalReason::NotSent);
     let RelayCompletionDetails::NotSent { reason } = &state.completion().unwrap().details else {
         panic!("expected the original completion");
     };

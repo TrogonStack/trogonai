@@ -229,9 +229,9 @@ fn authority_is_subset(candidate: &GrantedAuthority, current: &GrantedAuthority)
 }
 
 impl Terminal for CredentialHistoryState {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         // Provider revocation can still settle after the material is destroyed.
         None
     }

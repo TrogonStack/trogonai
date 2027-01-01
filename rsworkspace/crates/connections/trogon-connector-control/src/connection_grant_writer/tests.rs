@@ -26,7 +26,7 @@ use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
 use super::*;
-use crate::connection_grants::{ConnectionGrantOutcome, ConnectionGrantReader};
+use crate::connection_grants::{ConnectionGrantReader, ConnectionGrantTerminalReason};
 
 const PREFIX: &str = "connections.grants.events.v1alpha1";
 const NOW: i64 = 1_000_000;
@@ -633,7 +633,7 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
     assert!(matches!(
         evaluate_decision(revoked, &expire_command("grant-1")),
         Err(DecisionError::Terminal {
-            outcome: ConnectionGrantOutcome::Revoked,
+            reason: ConnectionGrantTerminalReason::Revoked,
             ..
         })
     ));
@@ -649,7 +649,7 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
             &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::ConnectionRevoked)
         ),
         Err(DecisionError::Terminal {
-            outcome: ConnectionGrantOutcome::Expired,
+            reason: ConnectionGrantTerminalReason::Expired,
             ..
         })
     ));

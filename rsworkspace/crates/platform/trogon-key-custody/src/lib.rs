@@ -76,7 +76,7 @@ pub use repository::{
     RepositoryRegistrationReader, apply_events,
 };
 pub use routing::{DefaultKeyRouter, DefaultKeyRoutingError, OpenBaoKeyManagement};
-pub use state::{BoundKey, EvolveError, KeyBackendOutcome, KeyCustodyState, RegistrationState};
+pub use state::{BoundKey, EvolveError, KeyBackendTerminalReason, KeyCustodyState, RegistrationState};
 pub use subject::{
     EnsureKeyCustodyStreamError, KEY_CUSTODY_EVENT_SUBJECT_PREFIX, KEY_CUSTODY_PROJECTION_BUCKET,
     KEY_CUSTODY_SNAPSHOT_BUCKET, KEY_CUSTODY_STREAM, KeyCustodySubjectError, KeyCustodySubjectResolver,

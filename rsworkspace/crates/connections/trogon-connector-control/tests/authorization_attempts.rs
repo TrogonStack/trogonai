@@ -300,12 +300,12 @@ fn decider_walks_the_consent_lifecycle() {
 
     let (state, _) = trogon_decider_testing::evaluate_decision(state, &capture(&["read", "write"])).expect("capture");
     assert!(state.present().expect("present").captured.is_set());
-    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
+    assert!(trogon_decider_testing::terminal_reason(&state).is_none());
     let (state, _) = trogon_decider_testing::evaluate_decision(state, &complete(1)).expect("complete");
     assert_eq!(state.phase(), Some(attempts_v1::AuthorizationAttemptPhase::Completed));
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&state),
-        Some(authorization_attempts::AuthorizationAttemptOutcome::Completed)
+        trogon_decider_testing::terminal_reason(&state),
+        Some(authorization_attempts::AuthorizationAttemptTerminalReason::Completed)
     );
     let attempt = state.present().expect("present");
     assert_eq!(std::ptr::from_ref(attempt), original);
@@ -400,7 +400,7 @@ fn expiry_distinguishes_an_ended_attempt_from_an_exchange_in_flight() {
     assert!(matches!(
         trogon_decider_testing::evaluate_decision(expired, &expire),
         Err(trogon_decider::DecisionError::Terminal {
-            outcome: authorization_attempts::AuthorizationAttemptOutcome::Expired,
+            reason: authorization_attempts::AuthorizationAttemptTerminalReason::Expired,
             ..
         })
     ));
@@ -429,8 +429,8 @@ fn capture_decides_scope_and_account_failures() {
         trogon_decider_testing::evaluate_decision(state, &capture(&["write"])).expect("capture decides failure");
     assert_eq!(failed.phase(), Some(attempts_v1::AuthorizationAttemptPhase::Failed));
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&failed),
-        Some(authorization_attempts::AuthorizationAttemptOutcome::Failed)
+        trogon_decider_testing::terminal_reason(&failed),
+        Some(authorization_attempts::AuthorizationAttemptTerminalReason::Failed)
     );
     let event = events.first();
     assert_eq!(

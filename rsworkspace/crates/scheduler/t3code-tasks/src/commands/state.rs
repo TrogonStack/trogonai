@@ -26,15 +26,15 @@ impl<'de> serde::Deserialize<'de> for TaskStateView {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaskOutcome {
+pub enum TaskTerminalReason {
     Removed,
 }
 
 impl Terminal for TaskStateView {
-    type Outcome = TaskOutcome;
+    type Reason = TaskTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.is_removed().then_some(TaskOutcome::Removed)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.is_removed().then_some(TaskTerminalReason::Removed)
     }
 }
 

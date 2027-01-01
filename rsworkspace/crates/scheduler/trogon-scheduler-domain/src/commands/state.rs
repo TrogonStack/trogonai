@@ -35,16 +35,16 @@ impl Default for ScheduleState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScheduleOutcome {
+pub enum ScheduleTerminalReason {
     Removed,
 }
 
 impl Terminal for ScheduleState {
-    type Outcome = ScheduleOutcome;
+    type Reason = ScheduleTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         match state.lifecycle() {
-            Lifecycle::Deleted => Some(ScheduleOutcome::Removed),
+            Lifecycle::Deleted => Some(ScheduleTerminalReason::Removed),
             Lifecycle::Missing | Lifecycle::PresentEnabled | Lifecycle::PresentDisabled => None,
         }
     }

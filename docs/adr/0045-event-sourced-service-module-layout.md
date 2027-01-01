@@ -121,11 +121,11 @@ ownership rules permit the replay implementation.
 
 A consuming crate may define a local state wrapper in `commands/state` to own the domain's
 `Default`, `Evolve<Event>`, and `Terminal` implementations. Together these
-satisfy `DeciderState<Event>`. `Terminal::terminal_outcome` receives a
+satisfy `DeciderState<Event>`. `Terminal::terminal_reason` receives a
 read-only `TerminalCheck<Self>` from the engine and returns a compact `Copy`
 reason when no future command can change the instance. Keep payloads in
 state so that reporting the reason never requires cloning them. An open-ended
-lifetime requires an explicit `Infallible` outcome type and `None`.
+lifetime requires an explicit `Infallible` reason type and `None`.
 `Default` means the state before
 any events. A generated protobuf default can be an empty message with
 `state: None` or an unspecified enum value, while the aggregate starts in an

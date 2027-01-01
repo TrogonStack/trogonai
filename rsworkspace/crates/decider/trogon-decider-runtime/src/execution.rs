@@ -39,7 +39,7 @@ use crate::{
 };
 use std::convert::Infallible;
 use trogon_decider::{DecisionError, SnapshotRestoreError, StateSnapshot, Terminal};
-use trogon_decider_engine::{evaluate_decision, terminal_outcome};
+use trogon_decider_engine::{evaluate_decision, terminal_reason};
 use trogon_semconv::{attribute, metric, span};
 use trogon_std::{NowV7, UuidV7Generator};
 
@@ -320,7 +320,7 @@ impl SnapshotTaskScheduler for ImmediateSnapshotTaskScheduler {
 /// use trogon_decider_runtime::{CommandSuccess, Events, StreamPosition, Terminal};
 ///
 /// fn fabricate<S: Terminal>(state: S, stream_position: StreamPosition, events: Events<u64>) -> CommandSuccess<S, u64> {
-///     CommandSuccess { stream_position, events, state, terminal_outcome: None }
+///     CommandSuccess { stream_position, events, state, terminal_reason: None }
 /// }
 /// ```
 #[derive(Debug)]
@@ -333,7 +333,7 @@ pub struct CommandSuccess<State: Terminal, Event> {
     /// The state after applying the acknowledged events.
     pub state: State,
     /// How this command ended the stream, or `None` if it remains open.
-    pub terminal_outcome: Option<State::Outcome>,
+    pub terminal_reason: Option<State::Reason>,
 }
 
 impl<State: Terminal, Event> CommandSuccess<State, Event> {
@@ -356,12 +356,12 @@ impl<State: Terminal, Event> CommandSuccess<State, Event> {
         for event in events.iter() {
             state = state.evolve(event)?;
         }
-        let terminal_outcome = terminal_outcome(&state);
+        let terminal_reason = terminal_reason(&state);
         Ok(Self {
             stream_position,
             events,
             state,
-            terminal_outcome,
+            terminal_reason,
         })
     }
 }
@@ -450,7 +450,7 @@ pub enum CommandError<
 
 impl<D, E, RS, RD, A, ET, EE, DE, S, R> CommandError<D, E, RS, RD, A, ET, EE, DE, S, R>
 where
-    S: Terminal<Outcome = Infallible>,
+    S: Terminal<Reason = Infallible>,
 {
     /// Removes the space reserved for a terminal state from an open-ended
     /// stream's error. Every possible error keeps its stage and typed cause.
@@ -462,7 +462,7 @@ where
             Self::Encode(error) => CommandError::Encode(error),
             Self::Decision(DecisionError::Rejected(error)) => CommandError::Decision(DecisionError::Rejected(error)),
             Self::Decision(DecisionError::Evolve(error)) => CommandError::Decision(DecisionError::Evolve(error)),
-            Self::Decision(DecisionError::Terminal { outcome, .. }) => match outcome {},
+            Self::Decision(DecisionError::Terminal { reason, .. }) => match reason {},
         }
     }
 }
@@ -1662,7 +1662,7 @@ where
         );
 
         let (state, events) = evaluate_decision(state, self.command)?;
-        let terminal_outcome = terminal_outcome(&state);
+        let terminal_reason = terminal_reason(&state);
         let mut encoded_events = Vec::with_capacity(events.len());
         for (index, event) in events.iter().enumerate() {
             let id = event.event_id().unwrap_or_else(|| match self.command_id {
@@ -1691,7 +1691,7 @@ where
             stream_position: append_outcome.stream_position,
             events,
             state,
-            terminal_outcome,
+            terminal_reason,
         })
     }
 }

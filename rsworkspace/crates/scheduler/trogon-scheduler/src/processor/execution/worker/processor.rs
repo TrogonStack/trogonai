@@ -584,7 +584,7 @@ where
             // A later removal in the stream purges the timer.
             Ok(_)
             | Err(CommandError::Decision(DecisionError::Terminal {
-                outcome: crate::ScheduleOutcome::Removed,
+                reason: crate::ScheduleTerminalReason::Removed,
                 ..
             })) => Ok(()),
             Err(CommandError::Decision(DecisionError::Rejected(rejection))) => match rejection {

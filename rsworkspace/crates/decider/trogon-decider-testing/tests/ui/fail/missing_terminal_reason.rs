@@ -13,7 +13,7 @@ impl Evolve<()> for State {
 }
 
 impl Terminal for State {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 }
 
 fn main() {}

@@ -29,7 +29,7 @@ use super::ports::{
     StageMaterialPromotion, StageTarget, StageTerminalAttempt,
 };
 use super::service::{CloseEvidence, StageCustodyService};
-use super::state::{StagedCredentialOutcome, StagedLifecycle};
+use super::state::{StagedCredentialTerminalReason, StagedLifecycle};
 use super::store::StageStore;
 use super::wire::{get_staged, resolve_failure};
 use super::{StageError, live_secret_ref_for_connection, staged_secret_ref_for_attempt};
@@ -749,7 +749,7 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .expect("stage snapshot");
     let staged = snapshot.present().expect("present");
     assert_eq!(staged.lifecycle, StagedLifecycle::Retired);
-    assert!(trogon_decider_testing::terminal_outcome(&snapshot.state).is_none());
+    assert!(trogon_decider_testing::terminal_reason(&snapshot.state).is_none());
     assert!(
         staged
             .cleanup_debt
@@ -768,8 +768,8 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .await
         .expect("stage snapshot");
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&snapshot.state),
-        Some(StagedCredentialOutcome::Destroyed)
+        trogon_decider_testing::terminal_reason(&snapshot.state),
+        Some(StagedCredentialTerminalReason::Destroyed)
     );
     let staged = snapshot.present().expect("promoted stage");
     assert_eq!(staged.lifecycle, StagedLifecycle::Destroyed);

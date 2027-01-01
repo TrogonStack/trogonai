@@ -103,18 +103,18 @@ pub enum EvolveError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyBackendOutcome {
+pub enum KeyBackendTerminalReason {
     Retired,
 }
 
 impl Terminal for KeyCustodyState {
-    type Outcome = KeyBackendOutcome;
+    type Reason = KeyBackendTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         state
             .registration()
             .is_some_and(|registration| registration.lifecycle == pb::KeyBackendLifecycle::Retired)
-            .then_some(KeyBackendOutcome::Retired)
+            .then_some(KeyBackendTerminalReason::Retired)
     }
 }
 

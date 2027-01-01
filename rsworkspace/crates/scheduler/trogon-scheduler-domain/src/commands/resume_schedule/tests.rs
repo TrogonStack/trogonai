@@ -142,7 +142,7 @@ fn given_when_then_rejects_resuming_deleted_jobs() {
         .given([paused("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .given([removed("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_terminal(crate::ScheduleOutcome::Removed);
+        .then_terminal(crate::ScheduleTerminalReason::Removed);
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn deleted_schedule_stays_deleted_across_replayed_creation_pause_and_resume() {
     TestCase::<ResumeSchedule>::new()
         .given([added(id), removed(id), added(id), paused(id), resumed(id)])
         .when(resume_job_command(id))
-        .then_terminal(crate::ScheduleOutcome::Removed);
+        .then_terminal(crate::ScheduleTerminalReason::Removed);
 }
 
 #[test]

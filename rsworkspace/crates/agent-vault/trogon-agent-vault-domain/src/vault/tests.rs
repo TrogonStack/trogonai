@@ -315,7 +315,7 @@ fn evolve_tracks_open_admitted_items_and_close() {
     assert_eq!(state.admitted_count(), 0);
     let state = replay([opened(), closed()]).unwrap();
     assert!(!state.is_open());
-    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
+    assert!(trogon_decider_testing::terminal_reason(&state).is_none());
 }
 
 fn released_after_admit() -> Vec<v1alpha1::AgentVaultEvent> {

@@ -1,10 +1,11 @@
 use buffa::Message as _;
 use trogon_decider::{DecisionError, EventData, EventDecode, Evolve};
-use trogon_decider_testing::{evaluate_decision, terminal_outcome};
+use trogon_decider_testing::{evaluate_decision, terminal_reason};
 use trogonai_board_issues_proto::v1;
 
 use super::{
-    DeletionProcess, DeletionProcessError, DeletionStep, DeletionStepRecorded, IssueDeletionOutcome, RecordDeletionStep,
+    DeletionProcess, DeletionProcessError, DeletionStep, DeletionStepRecorded, IssueDeletionTerminalReason,
+    RecordDeletionStep,
 };
 
 fn command(step: DeletionStep) -> RecordDeletionStep {
@@ -39,7 +40,7 @@ fn steps_record_in_order_exactly_once() {
     ];
     for (index, step) in order.iter().enumerate() {
         let state = reached(&order[..index]);
-        assert_eq!(terminal_outcome(&state), None);
+        assert_eq!(terminal_reason(&state), None);
         assert!(evaluate_decision(state, &command(*step)).is_ok());
         if *step == DeletionStep::Completed {
             continue;
@@ -74,7 +75,7 @@ fn a_completed_process_rejects_every_step() {
         assert!(matches!(
             evaluate_decision(reached(&[DeletionStep::Completed]), &command(step)),
             Err(DecisionError::Terminal {
-                outcome: IssueDeletionOutcome::Completed,
+                reason: IssueDeletionTerminalReason::Completed,
                 ..
             })
         ));
@@ -99,11 +100,11 @@ fn a_completed_marker_decodes_as_a_completed_process() {
     assert_eq!(marker.step, DeletionStep::Completed);
     assert_eq!(marker.record, record);
     let state = DeletionProcess::default().evolve(&marker).unwrap();
-    assert_eq!(terminal_outcome(&state), Some(IssueDeletionOutcome::Completed));
+    assert_eq!(terminal_reason(&state), Some(IssueDeletionTerminalReason::Completed));
     assert!(matches!(
         evaluate_decision(state, &command(DeletionStep::Started)),
         Err(DecisionError::Terminal {
-            outcome: IssueDeletionOutcome::Completed,
+            reason: IssueDeletionTerminalReason::Completed,
             ..
         })
     ));

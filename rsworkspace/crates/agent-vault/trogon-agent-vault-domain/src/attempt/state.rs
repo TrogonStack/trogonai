@@ -218,18 +218,18 @@ pub enum EvolveError {
 
 /// The final disposition of a use attempt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VaultUseAttemptOutcome {
+pub enum VaultUseAttemptTerminalReason {
     Succeeded,
     Failed,
 }
 
 impl Terminal for AttemptState {
-    type Outcome = VaultUseAttemptOutcome;
+    type Reason = VaultUseAttemptTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         match state.status()? {
-            AttemptStatus::Succeeded => Some(VaultUseAttemptOutcome::Succeeded),
-            AttemptStatus::Failed => Some(VaultUseAttemptOutcome::Failed),
+            AttemptStatus::Succeeded => Some(VaultUseAttemptTerminalReason::Succeeded),
+            AttemptStatus::Failed => Some(VaultUseAttemptTerminalReason::Failed),
             AttemptStatus::Started => None,
         }
     }

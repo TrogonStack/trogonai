@@ -5,7 +5,7 @@ use trogon_decider::{DecisionError, Evolve};
 use trogon_decider_testing::evaluate_decision;
 use trogon_secrets_service::broker::codec::CustodyOperationEventEnvelope as CustodyOperationEvent;
 use trogon_secrets_service::broker::custody::{
-    CustodyOperationCommandError, CustodyOperationEvolveError, CustodyOperationOutcome, CustodyOperationState,
+    CustodyOperationCommandError, CustodyOperationEvolveError, CustodyOperationState, CustodyOperationTerminalReason,
     RecordCustodyOutcomeUnknown, RecordCustodySucceeded, ReserveConsumptiveExchange,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
@@ -78,7 +78,7 @@ fn folds_claim_links_reservation_and_success() {
         ))
         .expect("unknown");
     assert_eq!(operation_buffer(&state), original);
-    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
+    assert!(trogon_decider_testing::terminal_reason(&state).is_none());
     let state = state
         .evolve(&CustodyOperationEvent::from_parts(
             operation(),
@@ -90,8 +90,8 @@ fn folds_claim_links_reservation_and_success() {
         .expect("succeeded");
     assert_eq!(operation_buffer(&state), original);
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&state),
-        Some(CustodyOperationOutcome::Succeeded)
+        trogon_decider_testing::terminal_reason(&state),
+        Some(CustodyOperationTerminalReason::Succeeded)
     );
     let receipt = state.receipt().expect("receipt");
     assert!(matches!(
@@ -125,7 +125,7 @@ fn unknown_custody_can_settle_once_but_cannot_reserve_an_exchange() {
     assert!(matches!(
         evaluate_decision(state, &settle),
         Err(DecisionError::Terminal {
-            outcome: CustodyOperationOutcome::Succeeded,
+            reason: CustodyOperationTerminalReason::Succeeded,
             ..
         })
     ));
@@ -162,8 +162,8 @@ fn rejects_events_after_terminal_settlement() {
         .evolve(&failed)
         .expect("failed");
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&state),
-        Some(CustodyOperationOutcome::Failed)
+        trogon_decider_testing::terminal_reason(&state),
+        Some(CustodyOperationTerminalReason::Failed)
     );
     assert_eq!(
         state.evolve(&CustodyOperationEvent::from_parts(

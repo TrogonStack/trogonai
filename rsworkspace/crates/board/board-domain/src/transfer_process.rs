@@ -23,7 +23,7 @@ pub enum ProcessError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IssueTransferOutcome {
+pub enum IssueTransferTerminalReason {
     Accepted,
     Rejected,
 }
@@ -405,19 +405,19 @@ impl Evolve<TransferProcessEvent> for TransferProcess {
 }
 
 impl Terminal for TransferProcess {
-    type Outcome = IssueTransferOutcome;
+    type Reason = IssueTransferTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         if !state.completed {
             return None;
         }
         // A completed transfer may still admit a late reservation manifest or cancellation.
         match state.plan.as_ref()?.decision.decision.as_ref()? {
             TransferDecisionCase::Accepted(_) if state.manifest.is_some() || state.fence.is_none() => {
-                Some(IssueTransferOutcome::Accepted)
+                Some(IssueTransferTerminalReason::Accepted)
             }
             TransferDecisionCase::Rejected(_) if state.reservation_rejection.is_some() => {
-                Some(IssueTransferOutcome::Rejected)
+                Some(IssueTransferTerminalReason::Rejected)
             }
             _ => None,
         }

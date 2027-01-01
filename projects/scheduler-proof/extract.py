@@ -29,16 +29,16 @@ ENCODER = WIRE / "src/gen/trogonai.scheduler.schedules.v1.schedule_resumed.rs"
 # The domain LLBC calls into the generic Decider library through opaque methods.
 # Bind each trusted behavior to its reviewed, whitespace-normalized Rust definition.
 ADMISSION_CONTRACTS = (
-    (ADMISSION, "fn terminal_outcome", "supply the original state to the domain rule inside TerminalCheck",
-     "9466f77ec29f0e81f74dc2752fed63f0c45772f27501e2f01a57882fa88df437"),
+    (ADMISSION, "fn terminal_reason", "supply the original state to the domain rule inside TerminalCheck",
+     "e85b5e07adb0e33700223912774f1d8cbcd31669a656a576d59f6e644761f2c9"),
     (ADMISSION, "impl<S> Deref for TerminalCheck", "borrow the state supplied for classification",
      "8a8fed55001d3322a6888b52491fa49ed22ac7fca6431e8c5cbd3a9e58b4ade6"),
     (ADMISSION, "fn try_new", "restrict construction to the crate and return the terminal reason or a checked borrow",
-     "1e307de02f51729bd1015d15f4d7e6d434596844d429205f9c90fee68cd052c9"),
+     "4032f465ac0a100c20513b8a36bd89e0b5750c0ce854ec7830a50201be25aae9"),
     (ADMISSION, "impl<S> Deref for Active", "borrow the original checked state",
      "e531b5544bba37b93eec67b3c10b1a28ddbe463628b72425060f365baf1f2abc"),
-    (EVALUATE, "fn evaluate_decision", "check admission once and return the original state and outcome on denial",
-     "a2e2b277e0f0ed27272af814df19527f9534b1fd659b349e20ac0e1524b14695"),
+    (EVALUATE, "fn evaluate_decision", "check admission once and return the original state and reason on denial",
+     "77b9cbb5dafdfd7ed2193c3dd9a68127689300144ca04ee804d9800cbcd351bd"),
 )
 
 
@@ -94,7 +94,7 @@ def extract(tools, workspace, crate, output):
 def mutation(path, control):
     text = path.read_text()
     if control in ("admitDeleted", "acceptDeleted") and path.name == EVOLVE.name:
-        old = "Lifecycle::Deleted => Some(ScheduleOutcome::Removed)"
+        old = "Lifecycle::Deleted => Some(ScheduleTerminalReason::Removed)"
         new = "Lifecycle::Deleted => None"
     elif control == "acceptDeleted":
         old = "if state.is_completed() {"

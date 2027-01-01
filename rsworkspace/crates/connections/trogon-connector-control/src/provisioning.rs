@@ -159,15 +159,15 @@ impl EventDecode for ProvisioningRecorded {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ProvisioningIntentOutcome {
+enum ProvisioningIntentTerminalReason {
     Recorded,
 }
 
 impl Terminal for ProvisioningState {
-    type Outcome = ProvisioningIntentOutcome;
+    type Reason = ProvisioningIntentTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.0.as_ref().map(|_| ProvisioningIntentOutcome::Recorded)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.0.as_ref().map(|_| ProvisioningIntentTerminalReason::Recorded)
     }
 }
 

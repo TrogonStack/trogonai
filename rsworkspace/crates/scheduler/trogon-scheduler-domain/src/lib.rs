@@ -11,5 +11,5 @@ pub use commands::CommandWireError;
 pub use commands::domain::{self, LifecycleError};
 pub use commands::{
     CreateSchedule, CreateScheduleDecideError, EvolveError, PauseSchedule, PauseScheduleError, RemoveSchedule,
-    RemoveScheduleError, ResumeSchedule, ResumeScheduleError, ScheduleOutcome, ScheduleState,
+    RemoveScheduleError, ResumeSchedule, ResumeScheduleError, ScheduleState, ScheduleTerminalReason,
 };

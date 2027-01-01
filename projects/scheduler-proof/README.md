@@ -1,7 +1,7 @@
 # Scheduler replay and resume verification
 
 After removal and any finite suffix of later events on the same ordered stream,
-a new resume must return `DecisionError::Terminal { state, outcome: ScheduleOutcome::Removed }`
+a new resume must return `DecisionError::Terminal { state, reason: ScheduleTerminalReason::Removed }`
 with the replayed state before the domain decision runs. A paused, incomplete schedule must still
 emit one `trogonai.scheduler.schedules.v1.ScheduleResumed` event. For a
 40-byte rendered schedule ID (`sch_<uuid>`), its protobuf payload must be
@@ -27,7 +27,7 @@ tests separately to exercise the command runtime and the outgoing message.
 
 [extract.py](extract.py) uses Charon to read compiler output for the original
 [resume Decider](../../rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs),
-[terminal outcome and event fold](../../rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/state.rs)
+[terminal reason and event fold](../../rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/state.rs)
 and [protobuf codec](../../rsworkspace/crates/scheduler/trogonai-scheduler-proto/src/codec.rs).
 Cargo builds disposable copies of the domain crate with its defaults and
 the scheduler protobuf crate with its defaults. Production code has
@@ -35,9 +35,9 @@ no verification hooks.
 
 [llbc.py](llbc.py) interprets the relevant branches in Charon's structured
 intermediate representation. [project.py](project.py) checks the stream ID
-and passes a `TerminalCheck<ScheduleState>` to `ScheduleState::terminal_outcome`.
+and passes a `TerminalCheck<ScheduleState>` to `ScheduleState::terminal_reason`.
 For a removed schedule, admission moves the replayed state into the error
-alongside the `ScheduleOutcome::Removed` tag.
+alongside the `ScheduleTerminalReason::Removed` tag.
 Otherwise the projection passes the active state to
 `ResumeSchedule::decide`, follows the generated event conversion, and reads
 the type name and string field from the Buffa encoder. It specializes the
@@ -67,7 +67,7 @@ translation is trusted. Aeneas supplies the Charon distribution. Its Lean
 backend cannot currently translate the original fold.
 
 The domain extraction treats generic Decider calls as opaque. The evaluator
-models [`terminal_outcome`, `Active::try_new` and both `Deref` implementations](../../rsworkspace/crates/decider/trogon-decider-engine/src/decider_state.rs)
+models [`terminal_reason`, `Active::try_new` and both `Deref` implementations](../../rsworkspace/crates/decider/trogon-decider-engine/src/decider_state.rs)
 and the ordering in [`evaluate_decision`](../../rsworkspace/crates/decider/trogon-decider-engine/src/decision.rs).
 The runner checks the whitespace-normalized Rust definitions against reviewed
 hashes. A changed definition stops the proof for review. This source check
@@ -84,8 +84,8 @@ messages, unknown enum values and the contents of unrelated fields.
 
 The [Rust tests](../../rsworkspace/crates/scheduler/trogon-scheduler/src/mocks/tests.rs)
 capture the actual `CommandExecution` append request. Creation returns
-`terminal_outcome: None`. Removal returns `Some(ScheduleOutcome::Removed)`,
-and the next resume returns the same full state and outcome without reaching
+`terminal_reason: None`. Removal returns `Some(ScheduleTerminalReason::Removed)`,
+and the next resume returns the same full state and reason without reaching
 append. For a successful resume they check the
 stream, position, type and bytes. They pass the captured batches through
 the JetStream marshaller with a mock publisher and inspect the subject,

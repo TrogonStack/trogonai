@@ -117,7 +117,7 @@ impl Schedules {
             | Err(CommandError::Decision(
                 DecisionError::Rejected(RemoveScheduleError::ScheduleNotFound { .. })
                 | DecisionError::Terminal {
-                    outcome: trogon_scheduler::ScheduleOutcome::Removed,
+                    reason: trogon_scheduler::ScheduleTerminalReason::Removed,
                     ..
                 },
             )) => Ok(()),
@@ -216,7 +216,7 @@ impl Schedules {
                 CommandError::Decision(
                     DecisionError::Rejected(CreateScheduleDecideError::AlreadyExists { .. })
                     | DecisionError::Terminal {
-                        outcome: trogon_scheduler::ScheduleOutcome::Removed,
+                        reason: trogon_scheduler::ScheduleTerminalReason::Removed,
                         ..
                     },
                 )

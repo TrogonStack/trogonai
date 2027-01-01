@@ -9,7 +9,7 @@ trogon-decider-testing = { workspace = true }
 ```
 
 Use `TestCase` to replay a stream, run one command and check the emitted events,
-a rejection or an existing terminal outcome.
+a rejection or an existing terminal reason.
 
 ```rust
 use trogon_decider_testing::TestCase;

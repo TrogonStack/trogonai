@@ -62,7 +62,7 @@ The [Scheduler](/product/scheduler) receives `ResumeSchedule` from the phone. Th
   </li>
   <li>
     <strong>Decide</strong>
-    <span>For a removed schedule, the runtime returns <code>DecisionError::Terminal { state, outcome: ScheduleOutcome::Removed }</code> inside <code>CommandError::Decision</code> before calling the decider. For a paused, unfinished schedule the decider proposes <code>ScheduleResumed</code>.</span>
+    <span>For a removed schedule, the runtime returns <code>DecisionError::Terminal { state, reason: ScheduleTerminalReason::Removed }</code> inside <code>CommandError::Decision</code> before calling the decider. For a paused, unfinished schedule the decider proposes <code>ScheduleResumed</code>.</span>
   </li>
   <li>
     <strong>Append</strong>

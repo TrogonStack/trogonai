@@ -35,16 +35,16 @@ impl EvaluationBindingState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EvaluationBindingOutcome {
+pub enum EvaluationBindingTerminalReason {
     Unbound,
 }
 
 impl Terminal for EvaluationBindingState {
-    type Outcome = EvaluationBindingOutcome;
+    type Reason = EvaluationBindingTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         match state.status {
-            BindingStatus::Unbound => Some(EvaluationBindingOutcome::Unbound),
+            BindingStatus::Unbound => Some(EvaluationBindingTerminalReason::Unbound),
             BindingStatus::Missing | BindingStatus::Bound(_) => None,
         }
     }

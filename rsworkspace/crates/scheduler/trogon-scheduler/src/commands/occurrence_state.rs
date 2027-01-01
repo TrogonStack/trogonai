@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{Evolve, StateSnapshot, Terminal, TerminalCheck};
-use trogon_scheduler_domain::{EvolveError, ScheduleOutcome, ScheduleState};
+use trogon_scheduler_domain::{EvolveError, ScheduleState, ScheduleTerminalReason};
 use trogonai_base_proto::convert::{
     StdDurationConversionError, TimestampConversionError, datetime_from_timestamp, std_from_duration,
 };
@@ -136,9 +136,9 @@ impl Evolve<v1::ScheduleEvent> for OccurrenceState {
 }
 
 impl Terminal for OccurrenceState {
-    type Outcome = ScheduleOutcome;
+    type Reason = ScheduleTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.outcome_for(|occurrence| &occurrence.schedule)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.reason_for(|occurrence| &occurrence.schedule)
     }
 }

@@ -175,7 +175,7 @@ fn rejects_missing_and_deleted_schedules() {
     TestCase::<RecordScheduleOccurrence>::new()
         .given([created(id, true, rrule_schedule(2)), removed(id)])
         .when(record(id))
-        .then_terminal(crate::ScheduleOutcome::Removed);
+        .then_terminal(crate::ScheduleTerminalReason::Removed);
 }
 
 #[test]

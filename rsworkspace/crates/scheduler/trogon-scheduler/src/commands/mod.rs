@@ -5,7 +5,7 @@ mod schedule_next_occurrence;
 
 pub use trogon_scheduler_domain::{
     CreateSchedule, CreateScheduleDecideError, EvolveError, PauseSchedule, PauseScheduleError, RemoveSchedule,
-    RemoveScheduleError, ResumeSchedule, ResumeScheduleError, ScheduleOutcome,
+    RemoveScheduleError, ResumeSchedule, ResumeScheduleError, ScheduleTerminalReason,
 };
 
 pub use occurrence_state::{OccurrenceState, OccurrenceStateError};

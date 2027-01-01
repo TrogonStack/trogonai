@@ -59,7 +59,7 @@ def admit_and_decide(domain, proto, terminal, decide, state, command):
         case Value("None", ()):
             pass
         case other:
-            raise ValueError(f"Unexpected terminal outcome {other}")
+            raise ValueError(f"Unexpected terminal reason {other}")
     match domain.evaluate(decide, Value("Active", (state,)), command):
         case Value("Err", (Value(error, (v,)),)) if v is IDENTIFIER:
             return f".reject .{error} id"
@@ -82,8 +82,8 @@ def project(domain_path, proto_path):
     domain.require_variants(COMMANDS + "::domain::generated::StateValue",
                             {"Missing", "PresentEnabled", "PresentDisabled", "Deleted"})
     decide = domain.method(decider + "::decide", command_type)
-    domain.require_variants(COMMANDS + "::state::ScheduleOutcome", {"Removed"})
-    terminal = domain.method(COMMANDS + "::state::terminal_outcome", COMMANDS + "::state::ScheduleState")
+    domain.require_variants(COMMANDS + "::state::ScheduleTerminalReason", {"Removed"})
+    terminal = domain.method(COMMANDS + "::state::terminal_reason", COMMANDS + "::state::ScheduleState")
     restore = domain.method(COMMANDS + "::state::try_from", COMMANDS + "::state::ScheduleState")
     evolve = domain.method(COMMANDS + "::state::evolve", COMMANDS + "::state::ScheduleState")
     command = record(domain, command_type, id=IDENTIFIER)
@@ -131,11 +131,11 @@ inductive Change where
 inductive Rejection where
   | ScheduleNotFound | AlreadyActive | AlreadyCompleted
 
-inductive ScheduleOutcome where
+inductive ScheduleTerminalReason where
   | Removed
 
 inductive Output where
-  | terminal (state : Status × Option Bool) (outcome : ScheduleOutcome)
+  | terminal (state : Status × Option Bool) (reason : ScheduleTerminalReason)
   | reject (reason : Rejection) (id : List UInt8)
   | append (eventType : String) (payload : List UInt8)
 

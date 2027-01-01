@@ -7,7 +7,8 @@ use trogon_scheduler_domain::domain::{
 };
 use trogon_scheduler_domain::{
     CreateSchedule, CreateScheduleDecideError, PauseSchedule, PauseScheduleError, RemoveSchedule,
-    RemoveScheduleError, ResumeSchedule, ResumeScheduleError, ScheduleOutcome, ScheduleState,
+    RemoveScheduleError, ResumeSchedule, ResumeScheduleError, ScheduleState,
+    ScheduleTerminalReason,
 };
 use trogonai_hydro_verification::{Command, Scheduler, client_orders};
 use trogonai_scheduler_proto::{ScheduleEventCase, state_v1, v1};
@@ -73,7 +74,7 @@ impl History {
             }
             Err(DecisionError::Terminal {
                 state,
-                outcome: ScheduleOutcome::Removed,
+                reason: ScheduleTerminalReason::Removed,
             }) => {
                 assert_eq!(state, self.state);
                 assert_eq!(status(&state), state_v1::StateValue::STATE_VALUE_DELETED);

@@ -33,7 +33,7 @@ pub enum PlanError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TaskPlanOutcome {
+pub enum TaskPlanTerminalReason {
     Recorded,
 }
 
@@ -104,10 +104,10 @@ impl Evolve<TaskPlanEvent> for TaskPlanState {
 }
 
 impl Terminal for TaskPlanState {
-    type Outcome = TaskPlanOutcome;
+    type Reason = TaskPlanTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.recorded().map(|_| TaskPlanOutcome::Recorded)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.recorded().map(|_| TaskPlanTerminalReason::Recorded)
     }
 }
 

@@ -26,12 +26,12 @@ class AdmissionTests(unittest.TestCase):
             check_admission(workspace)
             for source, original, changed, item in (
                 (ADMISSION, "pub(crate) fn try_new", "pub fn try_new", "fn try_new"),
-                (ADMISSION, "match terminal_outcome(state)", "match None::<S::Outcome>", "fn try_new"),
-                (ADMISSION, "S::terminal_outcome(TerminalCheck { state })", "None", "fn terminal_outcome"),
+                (ADMISSION, "match terminal_reason(state)", "match None::<S::Reason>", "fn try_new"),
+                (ADMISSION, "S::terminal_reason(TerminalCheck { state })", "None", "fn terminal_reason"),
                 (ADMISSION, "self.state", "unreachable!()", "impl<S> Deref for TerminalCheck"),
                 (ADMISSION, "self.state", "unreachable!()", "impl<S> Deref for Active"),
-                (EVALUATE, "DecisionError::Terminal { state, outcome }",
-                 "DecisionError::Terminal { state: Default::default(), outcome }", "fn evaluate_decision"),
+                (EVALUATE, "DecisionError::Terminal { state, reason }",
+                 "DecisionError::Terminal { state: Default::default(), reason }", "fn evaluate_decision"),
             ):
                 with self.subTest(item=item):
                     path = workspace / source

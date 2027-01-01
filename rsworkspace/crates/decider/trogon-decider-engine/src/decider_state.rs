@@ -5,20 +5,20 @@ use std::ops::Deref;
 ///
 /// An open-ended stream uses [`std::convert::Infallible`] and returns `None`.
 pub trait Terminal: Sized {
-    /// A compact reason the instance ended, such as `VaultUseAttemptOutcome::Succeeded`.
+    /// A compact reason the instance ended, such as `VaultUseAttemptTerminalReason::Succeeded`.
     /// Use unit variants and keep payloads in the state returned to the caller.
     ///
     /// ```compile_fail,E0277
     /// use trogon_decider_engine::{Terminal, TerminalCheck};
     /// struct Binding;
     /// impl Terminal for Binding {
-    ///     type Outcome = String;
-    ///     fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    ///     type Reason = String;
+    ///     fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
     ///         None
     ///     }
     /// }
     /// ```
-    type Outcome: Copy + Eq + std::fmt::Debug + Send + Sync + 'static;
+    type Reason: Copy + Eq + std::fmt::Debug + Send + Sync + 'static;
 
     /// Classifies a decision at admission or after its complete event batch.
     /// Return `None` while the stream can still accept commands.
@@ -26,17 +26,17 @@ pub trait Terminal: Sized {
     /// ```compile_fail,E0308
     /// use trogon_decider_engine::Terminal;
     /// fn bypass<S: Terminal>(state: &S) {
-    ///     S::terminal_outcome(state);
+    ///     S::terminal_reason(state);
     /// }
     /// ```
     ///
     /// ```compile_fail,E0599
     /// use trogon_decider_engine::Terminal;
     /// fn bypass<S: Terminal>(state: &S) {
-    ///     state.terminal_outcome();
+    ///     state.terminal_reason();
     /// }
     /// ```
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome>;
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason>;
 }
 
 /// A read-only borrow supplied by the engine to the terminal rule.
@@ -61,8 +61,8 @@ pub struct TerminalCheck<'a, S> {
 
 impl<'a, S> TerminalCheck<'a, S> {
     /// Delegates this check to a nested state with the same lifetime rule.
-    pub fn outcome_for<T: Terminal>(self, select: impl FnOnce(&S) -> &T) -> Option<T::Outcome> {
-        terminal_outcome(select(self.state))
+    pub fn reason_for<T: Terminal>(self, select: impl FnOnce(&S) -> &T) -> Option<T::Reason> {
+        terminal_reason(select(self.state))
     }
 
     /// Borrows the state for pattern matching.
@@ -80,8 +80,8 @@ impl<S> Deref for TerminalCheck<'_, S> {
 }
 
 /// Runs the domain rule at a decision boundary.
-pub fn terminal_outcome<S: Terminal>(state: &S) -> Option<S::Outcome> {
-    S::terminal_outcome(TerminalCheck { state })
+pub fn terminal_reason<S: Terminal>(state: &S) -> Option<S::Reason> {
+    S::terminal_reason(TerminalCheck { state })
 }
 
 /// The state required by a decider for initialization, replay and command admission.
@@ -118,9 +118,9 @@ pub struct Active<'a, S> {
 }
 
 impl<'a, S: Terminal> Active<'a, S> {
-    pub(crate) fn try_new(state: &'a S) -> Result<Self, S::Outcome> {
-        match terminal_outcome(state) {
-            Some(outcome) => Err(outcome),
+    pub(crate) fn try_new(state: &'a S) -> Result<Self, S::Reason> {
+        match terminal_reason(state) {
+            Some(reason) => Err(reason),
             None => Ok(Self { state }),
         }
     }

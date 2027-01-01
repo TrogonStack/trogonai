@@ -9,8 +9,8 @@ use super::commands::domain::{
     ProviderValidationEvidenceError, Sha256Digest, TrustedProviderValidationReceipt, VerifiedProviderValidation,
 };
 use super::commands::{
-    ActivateProviderConnection, ActivateProviderConnectionError, EvolveError, ProviderConnectionOutcome,
-    ProviderConnectionState, ProviderConnectionValidationError, RegisterProviderConnection,
+    ActivateProviderConnection, ActivateProviderConnectionError, EvolveError, ProviderConnectionState,
+    ProviderConnectionTerminalReason, ProviderConnectionValidationError, RegisterProviderConnection,
     RegisterProviderConnectionError, RevokeProviderConnection,
 };
 
@@ -139,7 +139,7 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         &ProviderConnectionState::try_from(&registration).expect("preview registration"),
         registered.resulting_state()
     );
-    assert!(trogon_decider_testing::terminal_outcome(registered.resulting_state()).is_none());
+    assert!(trogon_decider_testing::terminal_reason(registered.resulting_state()).is_none());
     let pending = present(registered.resulting_state());
     assert_eq!(
         pending.lifecycle.as_known(),
@@ -170,7 +170,7 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         .when(activation_for(&registration))
         .then([activated_event(&registration)]);
 
-    assert!(trogon_decider_testing::terminal_outcome(activated.resulting_state()).is_none());
+    assert!(trogon_decider_testing::terminal_reason(activated.resulting_state()).is_none());
     let active = present(activated.resulting_state());
     assert_eq!(
         active.lifecycle.as_known(),
@@ -188,8 +188,8 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         .then([revoked_event(&registration)]);
 
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(revoked.resulting_state()),
-        Some(ProviderConnectionOutcome::Revoked)
+        trogon_decider_testing::terminal_reason(revoked.resulting_state()),
+        Some(ProviderConnectionTerminalReason::Revoked)
     );
     let revoked = present(revoked.resulting_state());
     assert_eq!(
@@ -454,17 +454,17 @@ fn all_commands_report_the_existing_revocation() {
     TestCase::<RegisterProviderConnection>::new()
         .given(history.clone())
         .when(register_command(&registration))
-        .then_terminal(ProviderConnectionOutcome::Revoked);
+        .then_terminal(ProviderConnectionTerminalReason::Revoked);
 
     TestCase::<ActivateProviderConnection>::new()
         .given(history.clone())
         .when(activation_for(&registration))
-        .then_terminal(ProviderConnectionOutcome::Revoked);
+        .then_terminal(ProviderConnectionTerminalReason::Revoked);
 
     TestCase::<RevokeProviderConnection>::new()
         .given(history)
         .when(RevokeProviderConnection::new(connection_id()))
-        .then_terminal(ProviderConnectionOutcome::Revoked);
+        .then_terminal(ProviderConnectionTerminalReason::Revoked);
 }
 
 #[test]

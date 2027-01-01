@@ -5,7 +5,7 @@ use buffa_types::google::protobuf::Empty;
 use trogon_decider::{DecisionError, Evolve};
 use trogon_decider_testing::evaluate_decision;
 use trogon_secrets_service::broker::acquisition::{
-    AcquisitionCommandError, AcquisitionEvolveError, AcquisitionState, BrokerAcquisitionOutcome,
+    AcquisitionCommandError, AcquisitionEvolveError, AcquisitionState, BrokerAcquisitionTerminalReason,
     RecordReplyOutcomeUnknown, RecordReplyWithheld, ReserveReply, WithholdAwaitingReply,
 };
 use trogon_secrets_service::broker::codec::AcquisitionEvent;
@@ -118,7 +118,7 @@ fn folds_the_full_success_and_publication_path() {
     };
     let original = operation.value.as_ptr();
     let state = state.evolve(&succeeded()).expect("succeeded");
-    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
+    assert!(trogon_decider_testing::terminal_reason(&state).is_none());
     let AcquisitionState::Present(acquisition) = &state else {
         panic!("expected a present acquisition");
     };
@@ -134,7 +134,7 @@ fn folds_the_full_success_and_publication_path() {
             }),
         )))
         .expect("reserved");
-    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
+    assert!(trogon_decider_testing::terminal_reason(&state).is_none());
     let state = state
         .evolve(&AcquisitionEvent::from_event(acquisition_event::Event::ReplyPublished(
             Box::new(AcquisitionReplyPublished {
@@ -143,8 +143,8 @@ fn folds_the_full_success_and_publication_path() {
         )))
         .expect("published");
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&state),
-        Some(BrokerAcquisitionOutcome::ReplyPublished)
+        trogon_decider_testing::terminal_reason(&state),
+        Some(BrokerAcquisitionTerminalReason::ReplyPublished)
     );
     let Some(Phase::Succeeded(success)) = state.present().and_then(|current| current.phase.as_ref()) else {
         panic!("expected a published acquisition");
@@ -182,13 +182,13 @@ fn an_unknown_publication_outcome_ends_the_acquisition() {
     };
     let (state, _) = evaluate_decision(state, &unknown).expect("record unknown publication");
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&state),
-        Some(BrokerAcquisitionOutcome::ReplyOutcomeUnknown)
+        trogon_decider_testing::terminal_reason(&state),
+        Some(BrokerAcquisitionTerminalReason::ReplyOutcomeUnknown)
     );
     assert!(matches!(
         evaluate_decision(state, &reserve),
         Err(DecisionError::Terminal {
-            outcome: BrokerAcquisitionOutcome::ReplyOutcomeUnknown,
+            reason: BrokerAcquisitionTerminalReason::ReplyOutcomeUnknown,
             ..
         })
     ));
@@ -228,7 +228,7 @@ fn only_the_publisher_can_withhold_a_reserved_reply_and_only_once() {
     assert!(matches!(
         evaluate_decision(state, &publish),
         Err(DecisionError::Terminal {
-            outcome: BrokerAcquisitionOutcome::ReplyWithheld,
+            reason: BrokerAcquisitionTerminalReason::ReplyWithheld,
             ..
         })
     ));
@@ -300,8 +300,8 @@ fn failure_before_dispatch_is_terminal() {
         .evolve(&failed)
         .expect("failed");
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&state),
-        Some(BrokerAcquisitionOutcome::Failed)
+        trogon_decider_testing::terminal_reason(&state),
+        Some(BrokerAcquisitionTerminalReason::Failed)
     );
     let status = state.status().expect("status");
     assert!(matches!(
@@ -332,8 +332,8 @@ fn withheld_requires_a_successful_custody_outcome() {
         )))
         .expect("withheld");
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&state),
-        Some(BrokerAcquisitionOutcome::ReplyWithheld)
+        trogon_decider_testing::terminal_reason(&state),
+        Some(BrokerAcquisitionTerminalReason::ReplyWithheld)
     );
     let status = state.status().expect("status");
     let Some(trogonai_credential_broker_proto::v1alpha1::acquisition_status::Custody::Succeeded(completed)) =

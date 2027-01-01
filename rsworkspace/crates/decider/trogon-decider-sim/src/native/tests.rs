@@ -116,9 +116,9 @@ impl trogon_decider::Evolve<CounterEvent> for CounterState {
 }
 
 impl trogon_decider::Terminal for CounterState {
-    type Outcome = std::convert::Infallible;
+    type Reason = std::convert::Infallible;
 
-    fn terminal_outcome(_: trogon_decider::TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: trogon_decider::TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }

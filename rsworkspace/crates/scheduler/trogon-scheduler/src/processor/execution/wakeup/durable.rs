@@ -100,8 +100,8 @@ where
                     return store.recover(&entry, schedule_id).await.map(recorded);
                 }
                 match error {
-                    CommandError::Decision(DecisionError::Terminal { outcome, .. }) => {
-                        Ok(wakeup_outcome_from_terminal(outcome))
+                    CommandError::Decision(DecisionError::Terminal { reason, .. }) => {
+                        Ok(wakeup_outcome_from_terminal(reason))
                     }
                     CommandError::Decision(DecisionError::Rejected(source)) => {
                         wakeup_outcome_from_rejection(source).map_err(DurableWakeupError::Wakeup)

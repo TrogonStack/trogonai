@@ -13,7 +13,7 @@ error preserves the operation and its typed cause. The runtime also owns snapsho
 payloads), and stream position semantics (`StreamPosition`, `ReadFrom`).
 
 After an acknowledged append, `CommandSuccess` exposes the resulting state,
-the complete event batch, the stream position and the optional terminal outcome
+the complete event batch, the stream position and the optional terminal reason
 as public fields.
 
 ```rust
@@ -21,13 +21,13 @@ let success = CommandExecution::new(&events, &command).execute().await?;
 let position = success.stream_position;
 let batch = success.events;
 let state = success.state;
-let outcome = success.terminal_outcome;
+let reason = success.terminal_reason;
 ```
 
 When the stream has already ended, the runtime returns
-`CommandError::Decision(DecisionError::Terminal { state, outcome })`.
-The caller can recover the original data from the replayed state. The outcome
-is a compact reason, so reporting it requires no payload clone.
+`CommandError::Decision(DecisionError::Terminal { state, reason })`.
+The caller can recover the original data from the replayed state. Reporting the
+compact reason requires no payload clone.
 
 The host chooses a snapshot policy once per execution. It can use the same
 cadence across commands and change it between executions.

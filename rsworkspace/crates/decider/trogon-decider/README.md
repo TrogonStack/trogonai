@@ -15,7 +15,7 @@ that rule. Replay checks recorded events independently in `evolve`.
 Applications run `CommandExecution::new(&store, &command).execute().await` through
 [`trogon-decider-runtime`](../trogon-decider-runtime/README.md).
 A command that ends the stream succeeds. A subsequent attempt returns
-`DecisionError::Terminal { state, outcome }` before `decide` runs.
+`DecisionError::Terminal { state, reason }` before `decide` runs.
 Use a `Copy` enum for the reason and keep the payload in state.
 Implement `evolve(self, event: &Event)` and use `let mut state = self;`
 only when the transition needs to update fields.

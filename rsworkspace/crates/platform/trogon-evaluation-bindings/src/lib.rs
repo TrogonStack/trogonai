@@ -29,5 +29,5 @@ pub use error::{
 };
 pub use facts::{FindingEvidence, JudgeScope, RubricVersionStanding, WithheldVocabularyScreen};
 pub use record_evaluation_result::RecordEvaluationResult;
-pub use state::{BindingStatus, EvaluationBindingOutcome, EvaluationBindingState};
+pub use state::{BindingStatus, EvaluationBindingState, EvaluationBindingTerminalReason};
 pub use unbind_rubric::UnbindRubric;

@@ -459,9 +459,9 @@ impl Evolve<GatewayBindingEvent> for GatewayBindingState {
 }
 
 impl Terminal for GatewayBindingState {
-    type Outcome = std::convert::Infallible;
+    type Reason = std::convert::Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }
@@ -867,9 +867,9 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
 }
 
 impl Terminal for GatewayIngressState {
-    type Outcome = std::convert::Infallible;
+    type Reason = std::convert::Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }

@@ -12,7 +12,7 @@ mod registered;
 mod tests;
 mod versions;
 
-pub use board_registry::{BoardSchemaRegistry, BoardSchemaRegistryOutcome, RegisterBoardSchema};
+pub use board_registry::{BoardSchemaRegistry, BoardSchemaRegistryTerminalReason, RegisterBoardSchema};
 pub use constants::MAX_BOARD_SCHEMAS;
 pub use equivalence::equivalent;
 pub use registered::RegisteredBoardSchema;

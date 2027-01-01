@@ -35,7 +35,7 @@
 //! }
 //!
 //! #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-//! enum OrderOutcome {
+//! enum OrderTerminalReason {
 //!     Placed,
 //! }
 //!
@@ -60,12 +60,12 @@
 //! }
 //!
 //! impl Terminal for OrderState {
-//!     type Outcome = OrderOutcome;
+//!     type Reason = OrderTerminalReason;
 //!
-//!     fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+//!     fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
 //!         match state.into_state() {
 //!             Self::New => None,
-//!             Self::Finished { .. } => Some(OrderOutcome::Placed),
+//!             Self::Finished { .. } => Some(OrderTerminalReason::Placed),
 //!         }
 //!     }
 //! }
@@ -98,7 +98,7 @@
 //! ```
 //!
 //! ```compile_fail,E0432
-//! use trogon_decider::terminal_outcome;
+//! use trogon_decider::terminal_reason;
 //! ```
 
 pub mod event;
@@ -107,5 +107,5 @@ pub use event::{EventData, EventDecode, EventEncode, EventPayloadError, EventTyp
 pub use trogon_decider_codec::{SnapshotRestoreError, StateSnapshot};
 pub use trogon_decider_engine::{
     Act, ActBuilder, Active, Decider, DeciderState, Decision, DecisionError, DecisionResult, Events, Evolve,
-    EvolveError, Terminal, TerminalCheck, TerminalOutcome, WritePrecondition,
+    EvolveError, Terminal, TerminalCheck, TerminalReason, WritePrecondition,
 };

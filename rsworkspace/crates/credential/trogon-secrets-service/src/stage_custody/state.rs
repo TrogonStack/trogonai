@@ -242,16 +242,16 @@ fn discard_reason_matches(reason: StageDiscardReason, evidence: &StageDiscardEvi
 
 /// How the staged credential ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StagedCredentialOutcome {
+pub enum StagedCredentialTerminalReason {
     /// The staged credential material was destroyed.
     Destroyed,
 }
 
 impl Terminal for StagedCredentialState {
-    type Outcome = StagedCredentialOutcome;
+    type Reason = StagedCredentialTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        (state.present()?.lifecycle == StagedLifecycle::Destroyed).then_some(StagedCredentialOutcome::Destroyed)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        (state.present()?.lifecycle == StagedLifecycle::Destroyed).then_some(StagedCredentialTerminalReason::Destroyed)
     }
 }
 

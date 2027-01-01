@@ -229,16 +229,16 @@ pub(crate) fn validate_publish(command: &v1::PublishConnectorRelease) -> Result<
 
 /// The final disposition of a connector release.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConnectorReleaseOutcome {
+pub enum ConnectorReleaseTerminalReason {
     Blocked,
 }
 
 impl Terminal for ReleaseState {
-    type Outcome = ConnectorReleaseOutcome;
+    type Reason = ConnectorReleaseTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         (state.present()?.standing.as_known()? == v1::ConnectorReleaseStanding::Blocked)
-            .then_some(ConnectorReleaseOutcome::Blocked)
+            .then_some(ConnectorReleaseTerminalReason::Blocked)
     }
 }
 

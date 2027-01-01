@@ -2,7 +2,7 @@ use std::num::NonZeroU64;
 
 use serde_json::{Value, json};
 use trogon_decider::Evolve;
-use trogon_decider_testing::{TestCase, terminal_outcome};
+use trogon_decider_testing::{TestCase, terminal_reason};
 
 use super::*;
 use crate::board::Principal;
@@ -89,12 +89,12 @@ fn board_schema_versions_are_immutable_and_capped() {
         .collect();
     let mut registry = BoardSchemaRegistry::default();
     for event in &full {
-        assert!(terminal_outcome(&registry).is_none());
+        assert!(terminal_reason(&registry).is_none());
         registry = registry.evolve(event).unwrap();
     }
     assert_eq!(
-        terminal_outcome(&registry),
-        Some(BoardSchemaRegistryOutcome::AtCapacity)
+        terminal_reason(&registry),
+        Some(BoardSchemaRegistryTerminalReason::AtCapacity)
     );
     let existing = board_schema("fixture", 1, json!(true));
     let conflicting = board_schema("fixture", 1, json!(false));
@@ -112,6 +112,6 @@ fn board_schema_versions_are_immutable_and_capped() {
         TestCase::<RegisterBoardSchema>::new()
             .given(full.clone())
             .when(register(schema))
-            .then_terminal(BoardSchemaRegistryOutcome::AtCapacity);
+            .then_terminal(BoardSchemaRegistryTerminalReason::AtCapacity);
     }
 }

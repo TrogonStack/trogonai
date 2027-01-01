@@ -77,9 +77,9 @@ impl Evolve<v1::ReactorEvent> for ReactorState {
 }
 
 impl Terminal for ReactorState {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }

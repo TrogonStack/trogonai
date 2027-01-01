@@ -195,11 +195,11 @@ fn a_task_id_is_used_once() {
     TestCase::<CreateTask>::new()
         .given([created(true), removed()])
         .when(create(true))
-        .then_terminal(state::TaskOutcome::Removed);
+        .then_terminal(state::TaskTerminalReason::Removed);
 }
 
 #[test]
-fn restoring_a_task_preserves_its_timing_and_terminal_outcome() {
+fn restoring_a_task_preserves_its_timing_and_terminal_reason() {
     let present = state::TaskStateView::default().evolve(&created(true)).unwrap();
     let restored = state::TaskStateView::try_from(present.as_ref().clone()).unwrap();
     let renamed = definition("renamed", interval(60));
@@ -215,7 +215,7 @@ fn restoring_a_task_preserves_its_timing_and_terminal_outcome() {
     TestCase::<CreateTask>::new()
         .given_state(state::TaskStateView::try_from(tombstone.as_ref().clone()).unwrap())
         .when(create(true))
-        .then_terminal(state::TaskOutcome::Removed);
+        .then_terminal(state::TaskTerminalReason::Removed);
 }
 
 #[test]
@@ -279,11 +279,11 @@ fn commands_on_a_missing_or_removed_task_are_refused() {
     TestCase::<DisableTask>::new()
         .given([created(true), removed()])
         .when(DisableTask { stream: key() })
-        .then_terminal(state::TaskOutcome::Removed);
+        .then_terminal(state::TaskTerminalReason::Removed);
     TestCase::<RemoveTask>::new()
         .given([created(true), removed()])
         .when(RemoveTask { stream: key() })
-        .then_terminal(state::TaskOutcome::Removed);
+        .then_terminal(state::TaskTerminalReason::Removed);
     TestCase::<BindTaskThread>::new()
         .given_no_history()
         .when(BindTaskThread {
@@ -294,7 +294,7 @@ fn commands_on_a_missing_or_removed_task_are_refused() {
     TestCase::<StartTaskRun>::new()
         .given([created(true), removed()])
         .when(start(RUN_1, RunSource::Manual))
-        .then_terminal(state::TaskOutcome::Removed);
+        .then_terminal(state::TaskTerminalReason::Removed);
     TestCase::<FinishTaskRun>::new()
         .given_no_history()
         .when(finish(RUN_1))

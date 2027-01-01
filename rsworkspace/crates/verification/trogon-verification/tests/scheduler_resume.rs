@@ -11,7 +11,8 @@ use trogon_decider_runtime::{
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_scheduler::constants::DEFAULT_SNAPSHOT_CADENCE;
 use trogon_scheduler::{
-    CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule, ScheduleEventCase, ScheduleOutcome, SchedulerError,
+    CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule, ScheduleEventCase, ScheduleTerminalReason,
+    SchedulerError,
     commands::domain::{
         Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleHeaders, ScheduleId, ScheduleMessage,
     },
@@ -195,7 +196,7 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
     assert!(matches!(
         recovered.result,
         Err(CommandError::Decision(DecisionError::Terminal {
-            outcome: ScheduleOutcome::Removed,
+            reason: ScheduleTerminalReason::Removed,
             ..
         }))
     ));

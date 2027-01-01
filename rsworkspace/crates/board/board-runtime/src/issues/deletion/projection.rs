@@ -11,8 +11,8 @@ use trogon_decider_runtime::{
 use trogonai_board_issues_proto::v1;
 
 use super::constants::STEP_RETRIES;
-use super::fence::{FenceDeletedIssue, IssueDeletionFenceOutcome};
-use super::process::{DeletionProcessError, DeletionStep, IssueDeletionOutcome, RecordDeletionStep};
+use super::fence::{FenceDeletedIssue, IssueDeletionFenceTerminalReason};
+use super::process::{DeletionProcessError, DeletionStep, IssueDeletionTerminalReason, RecordDeletionStep};
 use super::subjects::DeletionSubjects;
 use super::{DeletedIssue, DeletedThread};
 use crate::issues::proto;
@@ -170,7 +170,7 @@ impl DeletionProjection {
             Err(CommandError::Decision(
                 DecisionError::Rejected(DeletionProcessError::AlreadyRecorded)
                 | DecisionError::Terminal {
-                    outcome: IssueDeletionOutcome::Completed,
+                    reason: IssueDeletionTerminalReason::Completed,
                     ..
                 },
             )) => Ok(()),
@@ -194,7 +194,7 @@ impl DeletionProjection {
             Ok(_) => Ok(()),
             // A resumed process finds the fence it wrote before the crash.
             Err(CommandError::Decision(DecisionError::Terminal {
-                outcome: IssueDeletionFenceOutcome::Fenced,
+                reason: IssueDeletionFenceTerminalReason::Fenced,
                 ..
             })) => Ok(()),
             Err(error @ CommandError::Replay(ReplayError::Decode(_))) => {

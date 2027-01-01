@@ -269,9 +269,9 @@ fn replace_role_credential(
 }
 
 impl Terminal for ProviderAppState {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         // Cleanup steps can still be recorded after revocation.
         None
     }

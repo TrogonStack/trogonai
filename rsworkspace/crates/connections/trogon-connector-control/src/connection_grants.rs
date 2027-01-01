@@ -309,12 +309,12 @@ fn validate_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGran
 
 /// Why the grant can no longer be used.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConnectionGrantOutcome {
+pub enum ConnectionGrantTerminalReason {
     Revoked,
     Expired,
 }
 
-impl ConnectionGrantOutcome {
+impl ConnectionGrantTerminalReason {
     pub(super) fn from_lifecycle(lifecycle: Option<v1::ConnectionGrantLifecycle>) -> Option<Self> {
         match lifecycle? {
             v1::ConnectionGrantLifecycle::Revoked => Some(Self::Revoked),
@@ -327,10 +327,10 @@ impl ConnectionGrantOutcome {
 }
 
 impl Terminal for ConnectionGrantState {
-    type Outcome = ConnectionGrantOutcome;
+    type Reason = ConnectionGrantTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        ConnectionGrantOutcome::from_lifecycle(state.present()?.lifecycle.as_known())
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        ConnectionGrantTerminalReason::from_lifecycle(state.present()?.lifecycle.as_known())
     }
 }
 

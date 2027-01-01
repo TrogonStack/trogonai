@@ -589,19 +589,19 @@ fn failure(
 
 /// The final disposition of an authorization attempt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AuthorizationAttemptOutcome {
+pub enum AuthorizationAttemptTerminalReason {
     Completed,
     Failed,
     Expired,
     Cancelled,
 }
 
-fn terminal_phase(phase: v1::AuthorizationAttemptPhase) -> Option<AuthorizationAttemptOutcome> {
+fn terminal_phase(phase: v1::AuthorizationAttemptPhase) -> Option<AuthorizationAttemptTerminalReason> {
     match phase {
-        v1::AuthorizationAttemptPhase::Completed => Some(AuthorizationAttemptOutcome::Completed),
-        v1::AuthorizationAttemptPhase::Failed => Some(AuthorizationAttemptOutcome::Failed),
-        v1::AuthorizationAttemptPhase::Expired => Some(AuthorizationAttemptOutcome::Expired),
-        v1::AuthorizationAttemptPhase::Cancelled => Some(AuthorizationAttemptOutcome::Cancelled),
+        v1::AuthorizationAttemptPhase::Completed => Some(AuthorizationAttemptTerminalReason::Completed),
+        v1::AuthorizationAttemptPhase::Failed => Some(AuthorizationAttemptTerminalReason::Failed),
+        v1::AuthorizationAttemptPhase::Expired => Some(AuthorizationAttemptTerminalReason::Expired),
+        v1::AuthorizationAttemptPhase::Cancelled => Some(AuthorizationAttemptTerminalReason::Cancelled),
         v1::AuthorizationAttemptPhase::Unspecified
         | v1::AuthorizationAttemptPhase::AwaitingConsent
         | v1::AuthorizationAttemptPhase::CallbackClaimed
@@ -611,9 +611,9 @@ fn terminal_phase(phase: v1::AuthorizationAttemptPhase) -> Option<AuthorizationA
 }
 
 impl Terminal for AuthorizationAttemptState {
-    type Outcome = AuthorizationAttemptOutcome;
+    type Reason = AuthorizationAttemptTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         terminal_phase(state.phase()?)
     }
 }

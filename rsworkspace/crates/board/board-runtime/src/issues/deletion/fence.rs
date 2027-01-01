@@ -2,7 +2,7 @@
 //!
 //! A fence moves the subject version, so a writer that resolved the subject
 //! before the deletion fails its optimistic append. A retried step sees
-//! [`IssueDeletionFenceOutcome::Fenced`] and never writes a second fence.
+//! [`IssueDeletionFenceTerminalReason::Fenced`] and never writes a second fence.
 
 use std::convert::Infallible;
 
@@ -32,7 +32,7 @@ pub(super) struct Fence {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum IssueDeletionFenceOutcome {
+pub(super) enum IssueDeletionFenceTerminalReason {
     Fenced,
 }
 
@@ -45,10 +45,10 @@ impl Evolve<DeletionFenced> for Fence {
 }
 
 impl Terminal for Fence {
-    type Outcome = IssueDeletionFenceOutcome;
+    type Reason = IssueDeletionFenceTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.fenced.then_some(IssueDeletionFenceOutcome::Fenced)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.fenced.then_some(IssueDeletionFenceTerminalReason::Fenced)
     }
 }
 

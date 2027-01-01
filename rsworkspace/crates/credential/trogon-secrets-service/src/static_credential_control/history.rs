@@ -217,9 +217,9 @@ struct EmptyStaticStream {
 }
 
 impl Terminal for EmptyStaticStream {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         // This creation check cannot establish when the credential's shared history ends.
         None
     }

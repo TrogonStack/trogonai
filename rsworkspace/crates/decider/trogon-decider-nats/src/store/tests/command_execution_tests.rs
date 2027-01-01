@@ -752,15 +752,15 @@ impl trogon_decider_runtime::Evolve<CreatedEvent> for CreateState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CreationOutcome {
+enum CreationTerminalReason {
     Created,
 }
 
 impl trogon_decider_runtime::Terminal for CreateState {
-    type Outcome = CreationOutcome;
+    type Reason = CreationTerminalReason;
 
-    fn terminal_outcome(state: trogon_decider_runtime::TerminalCheck<Self>) -> Option<Self::Outcome> {
-        matches!(state.into_state(), Self::Created).then_some(CreationOutcome::Created)
+    fn terminal_reason(state: trogon_decider_runtime::TerminalCheck<Self>) -> Option<Self::Reason> {
+        matches!(state.into_state(), Self::Created).then_some(CreationTerminalReason::Created)
     }
 }
 
@@ -776,9 +776,9 @@ impl trogon_decider_runtime::Evolve<AppendedEvent> for AppendState {
 }
 
 impl trogon_decider_runtime::Terminal for AppendState {
-    type Outcome = std::convert::Infallible;
+    type Reason = std::convert::Infallible;
 
-    fn terminal_outcome(_: trogon_decider_runtime::TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: trogon_decider_runtime::TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }

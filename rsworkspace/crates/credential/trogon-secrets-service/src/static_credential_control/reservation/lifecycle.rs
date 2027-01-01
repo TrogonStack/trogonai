@@ -25,7 +25,7 @@ impl ReservationSnapshot {
             ReservationState::InProgress { owner, expires_at } => {
                 is_pending(phase) && !owner.is_empty() && *expires_at > 0
             }
-            ReservationState::Settled => reservation_outcome(phase).is_some(),
+            ReservationState::Settled => reservation_terminal_reason(phase).is_some(),
         };
         if self.candidate.id.is_empty()
             || !valid_state
@@ -75,10 +75,12 @@ fn is_pending(phase: Option<ControlRequestPhase>) -> bool {
     )
 }
 
-fn reservation_outcome(phase: Option<ControlRequestPhase>) -> Option<StaticCredentialReservationOutcome> {
+fn reservation_terminal_reason(
+    phase: Option<ControlRequestPhase>,
+) -> Option<StaticCredentialReservationTerminalReason> {
     match phase? {
-        ControlRequestPhase::Committed => Some(StaticCredentialReservationOutcome::Committed),
-        ControlRequestPhase::Failed => Some(StaticCredentialReservationOutcome::Failed),
+        ControlRequestPhase::Committed => Some(StaticCredentialReservationTerminalReason::Committed),
+        ControlRequestPhase::Failed => Some(StaticCredentialReservationTerminalReason::Failed),
         ControlRequestPhase::Unspecified | ControlRequestPhase::Accepted | ControlRequestPhase::OutcomeUnknown => None,
     }
 }
@@ -107,16 +109,16 @@ impl LifecycleState {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum StaticCredentialReservationOutcome {
+pub(super) enum StaticCredentialReservationTerminalReason {
     Committed,
     Failed,
 }
 
 impl Terminal for LifecycleState {
-    type Outcome = StaticCredentialReservationOutcome;
+    type Reason = StaticCredentialReservationTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        reservation_outcome(state.present()?.receipt.phase.as_known())
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        reservation_terminal_reason(state.present()?.receipt.phase.as_known())
     }
 }
 
@@ -179,7 +181,7 @@ impl ReservationTransition {
                 let phase = receipt.phase.as_known();
                 let valid_phase = match self {
                     Self::Release { .. } => is_pending(phase),
-                    _ => reservation_outcome(phase).is_some(),
+                    _ => reservation_terminal_reason(phase).is_some(),
                 };
                 if owner.is_empty()
                     || !valid_phase

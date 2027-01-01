@@ -44,7 +44,7 @@ fn execution<D, R, A>(error: ExecutionError<D, R, A>) -> ServiceFault {
         ),
         CommandError::Store(StoreError::ReadSnapshot(never))
         | CommandError::Replay(ReplayError::InvalidSnapshot(never))
-        | CommandError::Decision(DecisionError::Terminal { outcome: never, .. }) => match never {},
+        | CommandError::Decision(DecisionError::Terminal { reason: never, .. }) => match never {},
         CommandError::Store(StoreError::Append(_)) => observed_fault(
             FaultOrigin::ExecutionAppend,
             Code::UNAVAILABLE,

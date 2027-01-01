@@ -64,9 +64,9 @@ impl Evolve<v1::SubscriptionEvent> for SubscriptionState {
 }
 
 impl Terminal for SubscriptionState {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }

@@ -749,7 +749,7 @@ fn given_when_then_completes_destroy_for_pending_destroy_request() {
         .given([destroy_requested(1)])
         .when(CompleteCredentialDestroy::new(credential_ref(1)))
         .then([destroyed(1)]);
-    assert!(trogon_decider_testing::terminal_outcome(destroyed.resulting_state()).is_none());
+    assert!(trogon_decider_testing::terminal_reason(destroyed.resulting_state()).is_none());
 }
 
 #[test]

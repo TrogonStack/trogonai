@@ -1,5 +1,5 @@
 use buffa::{EnumValue, Message, MessageField};
-use trogon_decider_testing::terminal_outcome;
+use trogon_decider_testing::terminal_reason;
 use trogonai_scheduler_proto::v1;
 
 use super::*;
@@ -233,7 +233,7 @@ fn removed() -> v1::ScheduleEvent {
 #[test]
 fn schedule_is_terminal_only_after_removal() {
     let mut schedule = ScheduleState::default();
-    assert!(terminal_outcome(&schedule).is_none());
+    assert!(terminal_reason(&schedule).is_none());
     for event in [
         created(v1::ScheduleStatus {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
@@ -244,11 +244,11 @@ fn schedule_is_terminal_only_after_removal() {
         completed(),
     ] {
         schedule = schedule.evolve(&event).unwrap();
-        assert!(terminal_outcome(&schedule).is_none(), "{event:?}");
+        assert!(terminal_reason(&schedule).is_none(), "{event:?}");
     }
 
     let after_removal = schedule.evolve(&removed()).unwrap();
-    assert_eq!(terminal_outcome(&after_removal), Some(ScheduleOutcome::Removed));
+    assert_eq!(terminal_reason(&after_removal), Some(ScheduleTerminalReason::Removed));
 }
 
 #[test]

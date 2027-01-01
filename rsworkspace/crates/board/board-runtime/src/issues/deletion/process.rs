@@ -94,15 +94,15 @@ impl Evolve<DeletionStepRecorded> for DeletionProcess {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum IssueDeletionOutcome {
+pub(super) enum IssueDeletionTerminalReason {
     Completed,
 }
 
 impl Terminal for DeletionProcess {
-    type Outcome = IssueDeletionOutcome;
+    type Reason = IssueDeletionTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        (state.reached == Some(DeletionStep::Completed)).then_some(IssueDeletionOutcome::Completed)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        (state.reached == Some(DeletionStep::Completed)).then_some(IssueDeletionTerminalReason::Completed)
     }
 }
 

@@ -63,7 +63,7 @@ pub enum CommandBridgeError {
     /// A proposed event could not be applied during the decision.
     #[error("failed to evolve state: {0}")]
     Evolve(#[source] Box<dyn std::error::Error>),
-    /// Admission failed. The domain outcome does not cross the guest boundary.
+    /// Admission failed. The terminal reason does not cross the guest boundary.
     #[error("stream already terminal")]
     Terminal,
     /// A business-rule rejection raised by `decide`.

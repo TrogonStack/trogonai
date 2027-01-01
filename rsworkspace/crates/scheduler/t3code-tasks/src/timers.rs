@@ -36,7 +36,7 @@ use uuid::Uuid;
 
 use crate::command_host::{OwnerOnly, conflict_retries};
 use crate::commands::domain::{TaskStreamId, Trigger};
-use crate::commands::state::{TaskOutcome, TaskStateView};
+use crate::commands::state::{TaskStateView, TaskTerminalReason};
 use crate::commands::{RecordTimerStatus, TaskRefusalError, TimerOutcome};
 use crate::constants::{
     CATCHUP_WINDOW, DUE_CONTENT_TYPE, IO_TIMEOUT, SCHEDULER_ERROR_DOMAIN, TIMER_ACK_WAIT, TIMER_CONCURRENCY,
@@ -393,7 +393,7 @@ impl Processor {
             Err(CommandError::Decision(
                 DecisionError::Rejected(TaskRefusalError::Unchanged)
                 | DecisionError::Terminal {
-                    outcome: TaskOutcome::Removed,
+                    reason: TaskTerminalReason::Removed,
                     ..
                 },
             )) => Ok(()),

@@ -651,7 +651,7 @@ fn a_destroyed_item_cannot_move_again() {
     TestCase::<EnableVaultItem>::new()
         .given(history)
         .when(EnableVaultItem { item_id: id.clone() })
-        .then_terminal(VaultItemOutcome::Destroyed);
+        .then_terminal(VaultItemTerminalReason::Destroyed);
 }
 
 #[test]
@@ -665,8 +665,8 @@ fn destruction_clears_the_references() {
         );
     assert_eq!(state.lifecycle(), Some(ItemLifecycle::Destroyed));
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&state),
-        Some(VaultItemOutcome::Destroyed)
+        trogon_decider_testing::terminal_reason(&state),
+        Some(VaultItemTerminalReason::Destroyed)
     );
     assert!(!state.secret_stored());
     assert!(state.secret_ref.is_none());
@@ -1071,7 +1071,7 @@ fn reject_replacing_a_card_that_is_not_active() {
     TestCase::<ReplacePaymentCard>::new()
         .given(removed)
         .when(replace_card(&id, "capture-2"))
-        .then_terminal(VaultItemOutcome::Destroyed);
+        .then_terminal(VaultItemTerminalReason::Destroyed);
     let mut disabled_card = active_card(&id);
     disabled_card.push(disabled(&id));
     TestCase::<ReplacePaymentCard>::new()

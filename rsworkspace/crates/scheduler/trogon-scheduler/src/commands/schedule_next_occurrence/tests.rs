@@ -274,7 +274,7 @@ fn rejects_paused_deleted_and_missing_schedules() {
     TestCase::<ScheduleNextOccurrence>::new()
         .given([created(id, true, rrule_schedule(3)), removed(id)])
         .when(command(id, now))
-        .then_terminal(crate::ScheduleOutcome::Removed);
+        .then_terminal(crate::ScheduleTerminalReason::Removed);
 }
 
 #[test]

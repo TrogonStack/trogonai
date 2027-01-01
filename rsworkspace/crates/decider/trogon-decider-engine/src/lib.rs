@@ -19,7 +19,7 @@ mod write_precondition;
 pub use act::{Act, ActBuilder};
 #[doc(hidden)]
 pub use act::{ActChain, First, Steps, Then};
-pub use decider_state::{Active, DeciderState, Terminal, TerminalCheck, terminal_outcome};
+pub use decider_state::{Active, DeciderState, Terminal, TerminalCheck, terminal_reason};
 pub use decision::{Decision, DecisionError, DecisionResult, evaluate_decision};
 pub use events::Events;
 pub use write_precondition::WritePrecondition;
@@ -38,8 +38,8 @@ pub trait Evolve<Event>: Sized {
 /// Replay error selected by a decider's state type.
 pub type EvolveError<C> = <<C as Decider>::State as Evolve<<C as Decider>::Event>>::Error;
 
-/// Domain outcome selected by a decider's state type.
-pub type TerminalOutcome<C> = <<C as Decider>::State as Terminal>::Outcome;
+/// Terminal reason selected by a decider's state type.
+pub type TerminalReason<C> = <<C as Decider>::State as Terminal>::Reason;
 
 /// Decision-making for a typed command.
 ///

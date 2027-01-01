@@ -951,7 +951,7 @@ fn executes_from_initial_state_without_snapshot_or_history() {
 
     assert_eq!(result.stream_position, position(1));
     assert_eq!(result.state, TestState::Present { enabled: true });
-    assert_eq!(result.terminal_outcome, None);
+    assert_eq!(result.terminal_reason, None);
     assert_eq!(
         result.events,
         Events::one(TestEvent::Registered {
@@ -2196,7 +2196,7 @@ fn cadence_changes_snapshot_writes_without_changing_the_command_result() {
     assert_eq!(due.stream_position, below_threshold.stream_position);
     assert_eq!(due.events, below_threshold.events);
     assert_eq!(due.state, below_threshold.state);
-    assert_eq!(due.terminal_outcome, below_threshold.terminal_outcome);
+    assert_eq!(due.terminal_reason, below_threshold.terminal_reason);
     assert_eq!(
         written,
         [Snapshot::new(position(3), TestState::Present { enabled: false })]
@@ -3435,9 +3435,9 @@ impl crate::Evolve<TestEvent> for TestState {
 }
 
 impl crate::Terminal for TestState {
-    type Outcome = std::convert::Infallible;
+    type Reason = std::convert::Infallible;
 
-    fn terminal_outcome(_: crate::TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: crate::TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }
@@ -3446,15 +3446,15 @@ impl crate::Terminal for TestState {
 struct RemovalState(Option<String>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RemovalOutcome {
+enum RemovalTerminalReason {
     Removed,
 }
 
 impl crate::Terminal for RemovalState {
-    type Outcome = RemovalOutcome;
+    type Reason = RemovalTerminalReason;
 
-    fn terminal_outcome(state: crate::TerminalCheck<Self>) -> Option<Self::Outcome> {
-        state.0.as_ref().map(|_| RemovalOutcome::Removed)
+    fn terminal_reason(state: crate::TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.0.as_ref().map(|_| RemovalTerminalReason::Removed)
     }
 }
 
@@ -3494,11 +3494,11 @@ impl Decider for RemoveOnce {
 }
 
 #[test]
-fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome() {
+fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_terminal_reason() {
     let runtime = ContendedRuntime::losing(0);
     let command = RemoveOnce::default();
     let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
-    assert_eq!(result.terminal_outcome, Some(RemovalOutcome::Removed));
+    assert_eq!(result.terminal_reason, Some(RemovalTerminalReason::Removed));
     assert_eq!(result.state.0.as_deref(), Some("alpha"));
     assert_eq!(result.events.len(), 1);
     let runtime = runtime.starting_at(
@@ -3511,17 +3511,17 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome()
     assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Rejected);
     assert!(!format!("{error:?}").contains("alpha"));
     assert!(matches!(error, CommandError::Decision(DecisionError::Terminal {
-        state, outcome: RemovalOutcome::Removed,
+        state, reason: RemovalTerminalReason::Removed,
     }) if state.0.as_deref() == Some("alpha")));
     let recovered = CommandSuccess::recover(RemovalState::default(), result.events, result.stream_position).unwrap();
-    assert_eq!(recovered.terminal_outcome, Some(RemovalOutcome::Removed));
+    assert_eq!(recovered.terminal_reason, Some(RemovalTerminalReason::Removed));
     assert_eq!(recovered.state.0, result.state.0);
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);
 }
 
 #[test]
-fn execution_and_recovery_report_only_the_final_outcome_of_an_atomic_act() {
+fn execution_and_recovery_report_only_the_final_terminal_reason_of_an_atomic_act() {
     struct RemoveBatch;
 
     impl Decider for RemoveBatch {
@@ -3556,16 +3556,16 @@ fn execution_and_recovery_report_only_the_final_outcome_of_an_atomic_act() {
         ]
     );
     assert_eq!(runtime.attempts(), 1);
-    assert_eq!(success.terminal_outcome, None);
+    assert_eq!(success.terminal_reason, None);
     assert_eq!(success.state.0, None);
 
     let recovered = CommandSuccess::recover(RemovalState::default(), success.events, success.stream_position).unwrap();
-    assert_eq!(recovered.terminal_outcome, success.terminal_outcome);
+    assert_eq!(recovered.terminal_reason, success.terminal_reason);
     assert_eq!(recovered.state.0, success.state.0);
 }
 
 #[test]
-fn a_retry_checks_the_outcome_left_by_the_other_writer_before_deciding_again() {
+fn a_retry_checks_the_terminal_reason_left_by_the_other_writer_before_deciding_again() {
     let runtime = ContendedRuntime::losing(1).writing(TestEvent::Removed { id: "alpha".into() });
     let command = RemoveOnce::default();
     let result = block_on(
@@ -3574,7 +3574,7 @@ fn a_retry_checks_the_outcome_left_by_the_other_writer_before_deciding_again() {
             .execute(),
     );
     assert!(
-        matches!(result, Err(CommandError::Decision(DecisionError::Terminal { state, outcome: RemovalOutcome::Removed })) if state.0.as_deref() == Some("alpha"))
+        matches!(result, Err(CommandError::Decision(DecisionError::Terminal { state, reason: RemovalTerminalReason::Removed })) if state.0.as_deref() == Some("alpha"))
     );
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);

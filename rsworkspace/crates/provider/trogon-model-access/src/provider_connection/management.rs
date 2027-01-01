@@ -18,9 +18,9 @@ use trogonai_model_access_proto::provider_connections::v1alpha1;
 
 use super::commands::domain::{ProviderConnectionId, ProviderValidationId};
 use super::commands::{
-    ActivateProviderConnection, ActivateProviderConnectionError, EvolveError, ProviderConnectionOutcome,
-    ProviderConnectionState, RegisterProviderConnection, RegisterProviderConnectionError, RevokeProviderConnection,
-    RevokeProviderConnectionError,
+    ActivateProviderConnection, ActivateProviderConnectionError, EvolveError, ProviderConnectionState,
+    ProviderConnectionTerminalReason, RegisterProviderConnection, RegisterProviderConnectionError,
+    RevokeProviderConnection, RevokeProviderConnectionError,
 };
 use super::history::{LoadedHistory, ProviderConnectionHistory, ProviderConnectionHistoryError, fold_events};
 
@@ -282,7 +282,7 @@ impl ProviderConnectionManagement {
         {
             Ok(success) => Ok(success.stream_position),
             Err(CommandError::Decision(DecisionError::Terminal {
-                outcome: ProviderConnectionOutcome::Revoked,
+                reason: ProviderConnectionTerminalReason::Revoked,
                 ..
             })) => Err(ProviderConnectionManagementError::Revoked),
             Err(CommandError::Decision(DecisionError::Rejected(source))) => Err(source.into()),

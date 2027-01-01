@@ -64,7 +64,7 @@ enum FixtureState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AccountFundingOutcome {
+enum AccountFundingTerminalReason {
     Funded,
 }
 
@@ -81,11 +81,11 @@ impl Evolve<FixtureEvent> for FixtureState {
 }
 
 impl trogon_decider::Terminal for FixtureState {
-    type Outcome = AccountFundingOutcome;
+    type Reason = AccountFundingTerminalReason;
 
-    fn terminal_outcome(state: trogon_decider::TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: trogon_decider::TerminalCheck<Self>) -> Option<Self::Reason> {
         match state.into_state() {
-            Self::Funded { .. } => Some(AccountFundingOutcome::Funded),
+            Self::Funded { .. } => Some(AccountFundingTerminalReason::Funded),
             _ => None,
         }
     }
@@ -245,7 +245,7 @@ fn act_decision_matches_native_evaluation() {
 }
 
 #[test]
-fn an_existing_outcome_stays_typed_natively_and_is_a_safe_wire_rejection() {
+fn an_existing_terminal_reason_stays_typed_natively_and_is_a_safe_wire_rejection() {
     let state = FixtureState::Funded { amount: 42 };
     let command = OpenAndFund {
         id: "acct-1".to_string(),
@@ -260,7 +260,7 @@ fn an_existing_outcome_stays_typed_natively_and_is_a_safe_wire_rejection() {
         evaluate_decision(state, &command),
         Err(trogon_decider::DecisionError::Terminal {
             state,
-            outcome: AccountFundingOutcome::Funded
+            reason: AccountFundingTerminalReason::Funded
         })
     );
 }

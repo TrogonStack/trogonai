@@ -177,7 +177,7 @@ fn deprecates_then_blocks_a_release() {
     assert!(matches!(
         evaluate_decision(state, &block),
         Err(DecisionError::Terminal {
-            outcome: ConnectorReleaseOutcome::Blocked,
+            reason: ConnectorReleaseTerminalReason::Blocked,
             ..
         })
     ));

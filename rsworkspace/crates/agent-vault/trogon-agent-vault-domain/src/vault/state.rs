@@ -205,9 +205,9 @@ pub enum EvolveError {
 }
 
 impl Terminal for VaultState {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         // A closed vault can reopen on the same stream.
         None
     }

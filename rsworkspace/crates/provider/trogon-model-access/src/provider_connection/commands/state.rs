@@ -33,20 +33,20 @@ impl Default for ProviderConnectionState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProviderConnectionOutcome {
+pub enum ProviderConnectionTerminalReason {
     Revoked,
 }
 
 impl Terminal for ProviderConnectionState {
-    type Outcome = ProviderConnectionOutcome;
+    type Reason = ProviderConnectionTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         state
             .registered()
             .is_some_and(|(_, connection)| {
                 connection.lifecycle.as_known() == Some(v1alpha1::ProviderConnectionLifecycle::Revoked)
             })
-            .then_some(ProviderConnectionOutcome::Revoked)
+            .then_some(ProviderConnectionTerminalReason::Revoked)
     }
 }
 

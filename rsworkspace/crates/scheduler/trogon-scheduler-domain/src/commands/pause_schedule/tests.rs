@@ -108,7 +108,7 @@ fn given_when_then_rejects_pausing_deleted_jobs() {
         .given([paused("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .given([removed("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .when(pause_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_terminal(crate::ScheduleOutcome::Removed);
+        .then_terminal(crate::ScheduleTerminalReason::Removed);
 }
 
 #[test]

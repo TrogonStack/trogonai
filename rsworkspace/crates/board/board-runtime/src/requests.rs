@@ -2,7 +2,7 @@ use crate::{Store, access::Caller, thread_history::ThreadHistory};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
-    request_binding::{BindRequest, RequestBinding, RequestBindingOutcome, RequestBindingState},
+    request_binding::{BindRequest, RequestBinding, RequestBindingState, RequestBindingTerminalReason},
     thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, ThreadWrite, VERCEL_POST_KEY_PREFIX},
 };
 use sha2::{Digest, Sha256};
@@ -96,7 +96,7 @@ impl Store {
             Ok(out) => out.state,
             Err(CommandError::Decision(DecisionError::Terminal {
                 state,
-                outcome: RequestBindingOutcome::Bound,
+                reason: RequestBindingTerminalReason::Bound,
             })) => state,
             Err(error) => return Err(error.into()),
         };

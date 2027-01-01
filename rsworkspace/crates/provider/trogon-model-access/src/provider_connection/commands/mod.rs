@@ -13,5 +13,5 @@ mod wire;
 pub use activate_provider_connection::{ActivateProviderConnection, ActivateProviderConnectionError};
 pub use register_provider_connection::{RegisterProviderConnection, RegisterProviderConnectionError};
 pub use revoke_provider_connection::{RevokeProviderConnection, RevokeProviderConnectionError};
-pub use state::{EvolveError, ProviderConnectionOutcome, ProviderConnectionState};
+pub use state::{EvolveError, ProviderConnectionState, ProviderConnectionTerminalReason};
 pub use validation::ProviderConnectionValidationError;

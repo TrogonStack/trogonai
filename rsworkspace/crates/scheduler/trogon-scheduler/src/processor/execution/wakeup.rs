@@ -130,8 +130,8 @@ where
             Ok(result) => Ok(RRuleWakeupOutcome::Recorded {
                 stream_position: result.stream_position,
             }),
-            Err(CommandError::Decision(DecisionError::Terminal { outcome, .. })) => {
-                Ok(wakeup_outcome_from_terminal(outcome))
+            Err(CommandError::Decision(DecisionError::Terminal { reason, .. })) => {
+                Ok(wakeup_outcome_from_terminal(reason))
             }
             Err(CommandError::Decision(DecisionError::Rejected(source))) => wakeup_outcome_from_rejection(source),
             Err(error) => Err(command_error(error)),
@@ -185,9 +185,9 @@ fn ensure_subject_matches_payload(
     })
 }
 
-fn wakeup_outcome_from_terminal(outcome: crate::ScheduleOutcome) -> RRuleWakeupOutcome {
-    match outcome {
-        crate::ScheduleOutcome::Removed => RRuleWakeupOutcome::Obsolete {
+fn wakeup_outcome_from_terminal(reason: crate::ScheduleTerminalReason) -> RRuleWakeupOutcome {
+    match reason {
+        crate::ScheduleTerminalReason::Removed => RRuleWakeupOutcome::Obsolete {
             reason: RRuleWakeupObsoleteReason::Deleted,
         },
     }

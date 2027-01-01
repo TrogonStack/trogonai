@@ -20,9 +20,9 @@ where
 
 // An open-ended stream can never supply a terminal state in an error.
 impl Terminal for Infallible {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 
-    fn terminal_outcome(state: crate::TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: crate::TerminalCheck<Self>) -> Option<Self::Reason> {
         match *state {}
     }
 }
@@ -36,7 +36,7 @@ pub enum DecisionError<Rejection, EvolveError, State: Terminal> {
         /// The state that refused admission, moved from the replay.
         state: State,
         /// The domain reason this stream ended.
-        outcome: State::Outcome,
+        reason: State::Reason,
     },
     /// The domain rejected the admitted command.
     #[error("command rejected: {0}")]
@@ -50,9 +50,9 @@ pub enum DecisionError<Rejection, EvolveError, State: Terminal> {
 impl<R: std::fmt::Debug, E: std::fmt::Debug, S: Terminal> std::fmt::Debug for DecisionError<R, E, S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Terminal { outcome, .. } => f
+            Self::Terminal { reason, .. } => f
                 .debug_struct("Terminal")
-                .field("outcome", outcome)
+                .field("reason", reason)
                 .finish_non_exhaustive(),
             Self::Rejected(error) => f.debug_tuple("Rejected").field(error).finish(),
             Self::Evolve(error) => f.debug_tuple("Evolve").field(error).finish(),
@@ -68,7 +68,7 @@ pub type DecisionResult<C> = Result<
 
 /// Checks admission once, then applies the whole decision atomically in memory.
 ///
-/// Reaching a terminal outcome during this decision is a success. The next
+/// Ending a stream during this decision is a success. The next
 /// command sees [`DecisionError::Terminal`] before its domain logic runs.
 #[allow(
     clippy::disallowed_methods,
@@ -80,7 +80,7 @@ where
 {
     let active = match Active::try_new(&state) {
         Ok(active) => active,
-        Err(outcome) => return Err(DecisionError::Terminal { state, outcome }),
+        Err(reason) => return Err(DecisionError::Terminal { state, reason }),
     };
     C::decide(active, command)
         .map_err(DecisionError::Rejected)?
@@ -135,8 +135,8 @@ where
     /// #     }
     /// # }
     /// # impl Terminal for OrderState {
-    /// #     type Outcome = std::convert::Infallible;
-    /// #     fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> { None }
+    /// #     type Reason = std::convert::Infallible;
+    /// #     fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> { None }
     /// # }
     /// # impl Decider for PlaceAndDiscount {
     /// #     type StreamId = str;

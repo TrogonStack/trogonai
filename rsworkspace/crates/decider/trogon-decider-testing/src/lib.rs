@@ -5,7 +5,7 @@
 //!
 //! Add `trogon-decider-testing` as a development dependency. Use [`TestCase`]
 //! to supply prior events, decide one command and assert the emitted events,
-//! a rejection or a terminal outcome.
+//! a rejection or a terminal reason.
 //!
 //! [`History`] holds replay input for one stream. It may be empty.
 //! [`Events`] means emitted decision output and is non-empty by construction.
@@ -50,8 +50,8 @@
 //! }
 //!
 //! impl Terminal for AccountState {
-//!     type Outcome = std::convert::Infallible;
-//!     fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> { None }
+//!     type Reason = std::convert::Infallible;
+//!     fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> { None }
 //! }
 //!
 //! impl Decider for OpenAccount {
@@ -116,8 +116,8 @@
 //! #     }
 //! # }
 //! # impl Terminal for AccountState {
-//! #     type Outcome = std::convert::Infallible;
-//! #     fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> { None }
+//! #     type Reason = std::convert::Infallible;
+//! #     fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> { None }
 //! # }
 //! # impl Decider for OpenAccount {
 //! #     type StreamId = str;
@@ -143,8 +143,8 @@
 
 use std::{fmt::Debug, marker::PhantomData};
 
-use trogon_decider::{Decider, DecisionError, DecisionResult, Events, Evolve, EvolveError, TerminalOutcome};
-pub use trogon_decider_engine::{evaluate_decision, terminal_outcome};
+use trogon_decider::{Decider, DecisionError, DecisionResult, Events, Evolve, EvolveError, TerminalReason};
+pub use trogon_decider_engine::{evaluate_decision, terminal_reason};
 
 /// Prior events used to rebuild decider state in tests.
 ///
@@ -339,8 +339,8 @@ where
     /// #     }
     /// # }
     /// # impl Terminal for AccountState {
-    /// #     type Outcome = std::convert::Infallible;
-    /// #     fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> { None }
+    /// #     type Reason = std::convert::Infallible;
+    /// #     fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> { None }
     /// # }
     /// # impl Decider for OpenAccount {
     /// #     type StreamId = str;
@@ -434,7 +434,7 @@ type StateAssertion<State> = Box<dyn FnOnce(&State)>;
 ///
 /// `TestCase` uses typestate so the chain must be completed in the supported order:
 /// choose prior history, provide the command, then assert emitted events, a domain
-/// error, or a pre-existing terminal outcome. Invalid chains fail to compile in the trybuild tests.
+/// error, or a pre-existing terminal reason. Invalid chains fail to compile in the trybuild tests.
 #[must_use = "test cases must be completed with .then(...), .then_error(...), or .then_terminal(...)"]
 pub struct TestCase<C, Stage = Start> {
     marker: PhantomData<fn() -> C>,
@@ -654,8 +654,8 @@ where
         expectation.assert_matches(history, &command, actual)
     }
 
-    /// Asserts that the stream already had this outcome before the command.
-    pub fn then_terminal(self, expected: TerminalOutcome<C>) -> ThenError<C::Event, TerminalOutcome<C>> {
+    /// Asserts that the stream already had this terminal reason before the command.
+    pub fn then_terminal(self, expected: TerminalReason<C>) -> ThenError<C::Event, TerminalReason<C>> {
         let When {
             history,
             state,
@@ -663,16 +663,16 @@ where
             command,
         } = self.complete_into_stage();
         assert_expected_state(expected_state, &state);
-        let outcome = match evaluate_decision(state, &command) {
-            Err(DecisionError::Terminal { outcome, .. }) => outcome,
-            Err(error) => panic!("then_terminal(...) expected an existing outcome, got {error:?}"),
-            Ok((_, events)) => panic!("then_terminal(...) expected an existing outcome, got {events:?}"),
+        let reason = match evaluate_decision(state, &command) {
+            Err(DecisionError::Terminal { reason, .. }) => reason,
+            Err(error) => panic!("then_terminal(...) expected an existing terminal reason, got {error:?}"),
+            Ok((_, events)) => panic!("then_terminal(...) expected an existing terminal reason, got {events:?}"),
         };
-        assert_eq!(outcome, expected, "then_terminal(...) outcome did not match");
+        assert_eq!(reason, expected, "then_terminal(...) terminal reason did not match");
         ThenError {
             stream_id: command.stream_id().to_string(),
             given: history,
-            error: outcome,
+            error: reason,
         }
     }
 
@@ -688,8 +688,8 @@ where
         let actual = evaluate_decision(state, &command);
 
         match actual {
-            Err(DecisionError::Terminal { outcome, .. }) => {
-                panic!("then_error(...) expected a domain error, but the stream already ended with {outcome:?}")
+            Err(DecisionError::Terminal { reason, .. }) => {
+                panic!("then_error(...) expected a domain error, but the stream already ended with {reason:?}")
             }
             Err(DecisionError::Rejected(error)) => assert_eq!(
                 error, expected_error,
@@ -828,8 +828,8 @@ where
                 resulting_state,
             }
         }
-        Err(DecisionError::Terminal { outcome, .. }) => {
-            panic!("then(...) expected events, but the stream already ended with {outcome:?}")
+        Err(DecisionError::Terminal { reason, .. }) => {
+            panic!("then(...) expected events, but the stream already ended with {reason:?}")
         }
         Err(DecisionError::Rejected(error)) => panic!(
             "then(...) expected events, but decide(...) returned an error:\nexpected events = {:?}\nactual error = {:?}",

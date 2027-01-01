@@ -11,7 +11,7 @@ pub use commands::{
     ReplacementTokenization, ReplacementVerification, ReviseVaultItemHint, SecretWrite, StoreVaultItemSecret,
     Tokenization, TokenizePaymentCard, TokenizeReplacementCard, VerifyReplacementCard,
 };
-pub use state::{CardStage, EvolveError, ItemLifecycle, ItemState, VaultItemOutcome, event_item_id, evolve};
+pub use state::{CardStage, EvolveError, ItemLifecycle, ItemState, VaultItemTerminalReason, event_item_id, evolve};
 
 #[cfg(test)]
 mod tests;

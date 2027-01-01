@@ -205,7 +205,7 @@ fn grant_state_tracks_liveness_and_routes_events() {
     let dead = grant_with([granted(&id, UseKind::LoginSignIn), revoked(&id, UseKind::LoginSignIn)]);
     assert!(dead.exists());
     assert!(!dead.is_live());
-    assert!(trogon_decider_testing::terminal_outcome(&dead).is_none());
+    assert!(trogon_decider_testing::terminal_reason(&dead).is_none());
     assert!(event_grant_id(&granted(&id, UseKind::LoginSignIn)).is_some());
     assert!(event_grant_id(&v1alpha1::VaultUseGrantEvent::default()).is_none());
 }

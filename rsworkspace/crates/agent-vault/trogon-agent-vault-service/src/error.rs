@@ -4,11 +4,11 @@ use std::convert::Infallible;
 use std::fmt::Display;
 
 use trogon_agent_vault_domain::attempt::{
-    ClaimVaultUseAttemptError, CompleteUseError, RequestVaultItemUseError, VaultUseAttemptOutcome,
+    ClaimVaultUseAttemptError, CompleteUseError, RequestVaultItemUseError, VaultUseAttemptTerminalReason,
 };
 use trogon_agent_vault_domain::evidence::EvidenceError;
 use trogon_agent_vault_domain::grant::{GrantVaultUseError, RevokeVaultUseGrantError};
-use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError, VaultItemOutcome};
+use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError, VaultItemTerminalReason};
 use trogon_agent_vault_domain::vault::{
     AdmitVaultItemError, CloseAgentVaultError, OpenAgentVaultError, ReleaseVaultItemError,
 };
@@ -102,19 +102,19 @@ impl From<Infallible> for ServiceError {
     }
 }
 
-impl From<VaultUseAttemptOutcome> for ServiceError {
-    fn from(outcome: VaultUseAttemptOutcome) -> Self {
+impl From<VaultUseAttemptTerminalReason> for ServiceError {
+    fn from(reason: VaultUseAttemptTerminalReason) -> Self {
         Self::refused_code(
             "ATTEMPT_ALREADY_COMPLETED",
-            format!("attempt already completed ({outcome:?})"),
+            format!("attempt already completed ({reason:?})"),
         )
     }
 }
 
-impl From<VaultItemOutcome> for ServiceError {
-    fn from(outcome: VaultItemOutcome) -> Self {
-        match outcome {
-            VaultItemOutcome::Destroyed => Self::refused_code("ITEM_WRONG_LIFECYCLE", "item is destroyed"),
+impl From<VaultItemTerminalReason> for ServiceError {
+    fn from(reason: VaultItemTerminalReason) -> Self {
+        match reason {
+            VaultItemTerminalReason::Destroyed => Self::refused_code("ITEM_WRONG_LIFECYCLE", "item is destroyed"),
         }
     }
 }
@@ -126,7 +126,7 @@ pub(crate) fn map_command_error<D, Ev, RS, RR, AP, ET, EE, DE, State, RestoreErr
 where
     D: Refusal,
     State: Terminal,
-    State::Outcome: Into<ServiceError>,
+    State::Reason: Into<ServiceError>,
     Ev: Display,
     RS: Display,
     RR: Display,
@@ -137,7 +137,7 @@ where
     RestoreError: Display,
 {
     match error {
-        CommandError::Decision(DecisionError::Terminal { outcome, .. }) => outcome.into(),
+        CommandError::Decision(DecisionError::Terminal { reason, .. }) => reason.into(),
         CommandError::Decision(DecisionError::Rejected(refusal)) => ServiceError::refused(&refusal),
         CommandError::Admission(AdmissionError::Unauthorized(error)) => ServiceError::Denied(error.to_string()),
         CommandError::Admission(AdmissionError::Overloaded(error)) => ServiceError::Overloaded(error.to_string()),

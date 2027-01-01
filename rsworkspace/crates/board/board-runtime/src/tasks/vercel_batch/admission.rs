@@ -85,7 +85,7 @@ impl EventDecode for AdmissionEvent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TaskBatchAdmissionOutcome {
+pub(super) enum TaskBatchAdmissionTerminalReason {
     Completed,
 }
 
@@ -252,11 +252,11 @@ impl Evolve<AdmissionEvent> for AdmissionState {
 }
 
 impl Terminal for AdmissionState {
-    type Outcome = TaskBatchAdmissionOutcome;
+    type Reason = TaskBatchAdmissionTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         match state.progress.as_ref()? {
-            BatchProgress::Completed(_) => Some(TaskBatchAdmissionOutcome::Completed),
+            BatchProgress::Completed(_) => Some(TaskBatchAdmissionTerminalReason::Completed),
             BatchProgress::Accepted(_) => None,
         }
     }

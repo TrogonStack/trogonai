@@ -26,7 +26,7 @@ pub struct TaskClaimWinner {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TaskClaimOutcome {
+pub enum TaskClaimTerminalReason {
     Won,
 }
 
@@ -66,11 +66,11 @@ impl Evolve<TaskClaimEvent> for TaskClaimState {
 }
 
 impl Terminal for TaskClaimState {
-    type Outcome = TaskClaimOutcome;
+    type Reason = TaskClaimTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         match state.into_state() {
-            Self::Won(_) => Some(TaskClaimOutcome::Won),
+            Self::Won(_) => Some(TaskClaimTerminalReason::Won),
             _ => None,
         }
     }

@@ -829,12 +829,12 @@ async fn deleted_resume_never_reaches_the_append_boundary() {
     let probe = ResumeAppendProbe::default();
     let create = command_base_schedule("0198fa2f6d0a7b1a8cf9f762e73a1c11");
     let created = CommandExecution::new(&probe.store, &create).execute().await.unwrap();
-    assert_eq!(created.terminal_outcome, None);
+    assert_eq!(created.terminal_reason, None);
     let removed = CommandExecution::new(&probe.store, &RemoveSchedule::new(create.id.clone()))
         .execute()
         .await
         .unwrap();
-    assert_eq!(removed.terminal_outcome, Some(crate::ScheduleOutcome::Removed));
+    assert_eq!(removed.terminal_reason, Some(crate::ScheduleTerminalReason::Removed));
 
     let result = CommandExecution::new(&probe, &ResumeSchedule::new(create.id.clone()))
         .execute()
@@ -843,7 +843,7 @@ async fn deleted_resume_never_reaches_the_append_boundary() {
         result,
         Err(CommandError::Decision(DecisionError::Terminal {
             state,
-            outcome: crate::ScheduleOutcome::Removed
+            reason: crate::ScheduleTerminalReason::Removed
         })) if state == removed.state
     ));
     assert!(probe.requests.into_inner().unwrap().is_empty());

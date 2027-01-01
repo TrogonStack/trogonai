@@ -79,9 +79,9 @@ impl Evolve<v1::HandleEvent> for HandleState {
 }
 
 impl Terminal for HandleState {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }

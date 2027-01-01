@@ -138,9 +138,9 @@ impl Evolve<v1::ViewCatalogEvent> for ViewCatalogState {
 }
 
 impl Terminal for ViewCatalogState {
-    type Outcome = Infallible;
+    type Reason = Infallible;
 
-    fn terminal_outcome(_: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
         None
     }
 }

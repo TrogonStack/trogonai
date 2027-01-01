@@ -31,8 +31,8 @@ pub trait Decider: Sized {
 
 Each state implements `Default` for the no-history value, `Evolve<Event>` for event replay,
 and [`Terminal`](../../../../docs/architecture/decider.md#when-state-is-terminal) for its lifetime.
-The guest checks admission once per command. An existing outcome is a WIT
-`rejected` response with code `already-terminal`. The typed outcome stays in the guest.
+The guest checks admission once per command. If the stream has ended, it returns a WIT
+`rejected` response with code `already-terminal`. The typed reason stays in the guest.
 
 For snapshots the state also implements `StateSnapshot` to name its protobuf `Payload` type.
 The standard `TryFrom<Payload>` and `AsRef<Payload>` implementations restore the state and borrow

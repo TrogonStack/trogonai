@@ -14,7 +14,7 @@ use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 use trogonai_policy_proto::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_session_references_proto::sessions::v1alpha1::SessionId;
 
-use super::{ConnectionGrantEvent, ConnectionGrantEvolveError, ConnectionGrantOutcome, ConnectionGrantState};
+use super::{ConnectionGrantEvent, ConnectionGrantEvolveError, ConnectionGrantState, ConnectionGrantTerminalReason};
 
 fn project(value: &str) -> types::ProjectResourceParent {
     types::ProjectResourceParent {
@@ -195,8 +195,8 @@ fn folds_prepare_activate_renew_and_revoke() {
         assert_eq!(std::ptr::from_ref(grant.terms.as_option().expect("terms")), terms);
     }
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&state),
-        Some(ConnectionGrantOutcome::Revoked)
+        trogon_decider_testing::terminal_reason(&state),
+        Some(ConnectionGrantTerminalReason::Revoked)
     );
     let grant = state.present().expect("present grant");
     assert_eq!(grant.lifecycle.as_known(), Some(v1::ConnectionGrantLifecycle::Revoked));
@@ -219,8 +219,8 @@ fn folds_expiry_from_prepared_and_activated() {
     let parent = project("session-project");
     let prepared_expiry = replay(&[prepared(&parent, 100), expired(&parent)]).expect("prepared expiry");
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&prepared_expiry),
-        Some(ConnectionGrantOutcome::Expired)
+        trogon_decider_testing::terminal_reason(&prepared_expiry),
+        Some(ConnectionGrantTerminalReason::Expired)
     );
     assert_eq!(
         prepared_expiry.present().and_then(|grant| grant.lifecycle.as_known()),

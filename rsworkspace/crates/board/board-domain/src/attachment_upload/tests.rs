@@ -1,6 +1,6 @@
 use super::*;
 use trogon_decider_runtime::SnapshotPayloadData;
-use trogon_decider_testing::{TestCase, terminal_outcome};
+use trogon_decider_testing::{TestCase, terminal_reason};
 
 const OBJECT: &str = "brd/direct/att/one";
 
@@ -98,7 +98,7 @@ fn every_command_after_finish_is_terminal() {
         TestCase::<UploadCommand>::new()
             .given([started(&ticket()), selected(OBJECT), finished(OBJECT)])
             .when(next)
-            .then_terminal(AttachmentUploadOutcome::Finished);
+            .then_terminal(AttachmentUploadTerminalReason::Finished);
     }
 }
 
@@ -121,8 +121,8 @@ fn every_stage_survives_a_snapshot() {
         let decoded = <UploadState as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
         assert_eq!(decoded, state);
         assert_eq!(
-            terminal_outcome(&decoded),
-            (applied == history.len()).then_some(AttachmentUploadOutcome::Finished)
+            terminal_reason(&decoded),
+            (applied == history.len()).then_some(AttachmentUploadTerminalReason::Finished)
         );
     }
 }

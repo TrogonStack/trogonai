@@ -1,5 +1,5 @@
 use super::*;
-use trogon_decider_testing::{TestCase, terminal_outcome};
+use trogon_decider_testing::{TestCase, terminal_reason};
 use trogonai_board_threads_proto::threads::v1::TaskBatchItem;
 
 fn attempt(id: &str) -> TaskBatchReservationAttempt {
@@ -90,7 +90,7 @@ fn a_completed_batch_returns_its_winning_manifest() {
     let command = record(AdmissionEvent::Started(attempt("two")));
     let Err(DecisionError::Terminal {
         state,
-        outcome: TaskBatchAdmissionOutcome::Completed,
+        reason: TaskBatchAdmissionTerminalReason::Completed,
     }) = trogon_decider_testing::evaluate_decision(state, &command)
     else {
         panic!("expected the completed batch");
@@ -112,7 +112,7 @@ fn completed_manifest_cannot_omit_an_accepted_item_to_skip_readiness() {
         .unwrap()
         .evolve(&AdmissionEvent::Accepted(manifest))
         .unwrap();
-    assert_eq!(terminal_outcome(&state), None);
+    assert_eq!(terminal_reason(&state), None);
     TestCase::new()
         .given_state(state)
         .when(record(AdmissionEvent::Completed(empty)))

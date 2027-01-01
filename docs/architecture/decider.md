@@ -31,8 +31,8 @@ pub trait Evolve<Event>: Sized {
 }
 
 pub trait Terminal: Sized {
-    type Outcome: Copy + Eq + std::fmt::Debug + Send + Sync + 'static;
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome>;
+    type Reason: Copy + Eq + std::fmt::Debug + Send + Sync + 'static;
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason>;
 }
 
 pub trait DeciderState<Event>: Default + Evolve<Event> + Terminal {}
@@ -88,16 +88,19 @@ A stream is terminal when no further command can change it. Implement
 supplies a read-only `TerminalCheck`. Return a small `Copy` enum with unit
 variants explaining how the stream ended. Keep the details in state.
 An open-ended stream declares
-`type Outcome = std::convert::Infallible` and returns `None`.
+`type Reason = std::convert::Infallible` and returns `None`.
 
-Name the concrete type `<DomainSubject>Outcome`. Use the full subject a
-caller needs to identify the instance outside its module. In
-`Err(DecisionError::Terminal { state, outcome: VaultUseAttemptOutcome::Succeeded })`, the vault
-use attempt succeeded earlier. The current command was rejected. The
-`Terminal` variant already tells the caller that the instance has ended.
+Name the concrete type `<Subject>TerminalReason`. Use the full subject a
+caller needs to identify the instance outside its module. For example,
+`Err(DecisionError::Terminal { state, reason: VaultUseAttemptTerminalReason::Succeeded })`
+means the vault use attempt succeeded earlier and the current command was
+rejected. Generic callers can refer to the reason type for command `C` as
+`TerminalReason<C>`.
 
 Scheduler can resume a paused schedule and remove a completed
-schedule. Only a removed schedule yields `Some(ScheduleOutcome::Removed)`.
+schedule. Only a removed schedule yields `Some(ScheduleTerminalReason::Removed)`.
+An occurrence delegates the check to its nested schedule with
+`state.reason_for(|occurrence| &occurrence.schedule)`.
 Board schedules have a different lifecycle. Finishing, cancellation and
 revoked access each end a Board schedule.
 
@@ -105,24 +108,24 @@ Run a native command through the runtime, even with an in-memory store.
 
 ```rust
 let success = CommandExecution::new(&store, &command).execute().await?;
-let outcome = success.terminal_outcome;
+let reason = success.terminal_reason;
 ```
 
 Only the engine can construct `TerminalCheck<State>` and `Active<State>`.
 After replay, the engine checks admission once per attempt. If the stream
 is open, it calls `Decider::decide` with `Active<State>`. Native execution
 runs the terminal rule again after evolving the entire decision. The caller
-receives the outcome only after the store acknowledges the append.
+receives the reason only after the store acknowledges the append.
 
 On success, `success.state` owns the resulting data. On terminal rejection,
-`DecisionError::Terminal { state, outcome }` carries the state already loaded
+`DecisionError::Terminal { state, reason }` carries the state already loaded
 by the runtime. A retry can recover the original request binding directly
 from that state. Reporting the reason requires no payload clone or second
 stream read. Event application and serialization may still copy data.
 
 Domain tests can add `trogon-decider-testing` to dev-dependencies and use
 `TestCase` or `evaluate_decision` without a store. Tests can also use
-`trogon_decider_testing::terminal_outcome(&state)` to exercise the rule
+`trogon_decider_testing::terminal_reason(&state)` to exercise the rule
 in isolation. The domain and runtime crates expose none of these helpers.
 To exercise replay, write preconditions and the append together, use
 `CommandExecution` with `InMemoryStore`.
@@ -133,10 +136,10 @@ no schedule to remove. Admission already handles `Lifecycle::Deleted`.
 Replay still needs to handle deletion because it rebuilds state without
 running command admission.
 
-- When removal succeeds, `success.terminal_outcome` is
-  `Some(ScheduleOutcome::Removed)`. A successful pause yields `None`.
+- When removal succeeds, `success.terminal_reason` is
+  `Some(ScheduleTerminalReason::Removed)`. A successful pause yields `None`.
 - When a later command encounters that state, domain logic never runs.
-  Native execution returns `CommandError::Decision(DecisionError::Terminal { state, outcome: ScheduleOutcome::Removed })`
+  Native execution returns `CommandError::Decision(DecisionError::Terminal { state, reason: ScheduleTerminalReason::Removed })`
   without appending events or writing a snapshot.
 - When an active stream rejects a particular command, the error is
   `DecisionError::Rejected(domain_error)`. Other commands may still succeed.
@@ -292,14 +295,14 @@ let execution = CommandExecution::new(&event_store, &command)
 
 Native `execute().await` returns a `CommandResult`. Applying `?` propagates a
 `CommandError` or gives the caller a `CommandSuccess` containing the state,
-events, stream position and optional terminal outcome from the same append.
+events, stream position and optional terminal reason from the same append.
 
 ```rust
 let success = execution.execute().await?;
 let position = success.stream_position;
 let events = success.events;
 let state = success.state;
-let outcome = success.terminal_outcome;
+let reason = success.terminal_reason;
 ```
 
 Borrow a field with `&` or move it out directly. Neither operation clones the
@@ -981,7 +984,7 @@ Four layers, from unit-level to conformance-level:
 - **`TestCase`** (`trogon-decider-testing/src/lib.rs`) is a given/when/then typestate builder for
   unit-testing a native `Decider` directly: seed a `History<C::Event>`, issue a command,
   assert the resulting `Decision` via a `Then`-style expectation (exact event equality via
-  `.then(...)`, a domain error via `.then_error(...)`, or an existing outcome via
+  `.then(...)`, a domain error via `.then_error(...)`, or an existing terminal reason via
   `.then_terminal(...)`), and
   optionally assert the post-decision state.
 - **`trogon-decider-sim`** is the native-vs-wasm parity harness. `SimHost`/`SimInstance`

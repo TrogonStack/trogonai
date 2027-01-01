@@ -333,16 +333,16 @@ pub enum EvolveError {
 
 /// How the vault item ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VaultItemOutcome {
+pub enum VaultItemTerminalReason {
     /// The item was permanently destroyed.
     Destroyed,
 }
 
 impl Terminal for ItemState {
-    type Outcome = VaultItemOutcome;
+    type Reason = VaultItemTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
-        (state.lifecycle()? == ItemLifecycle::Destroyed).then_some(VaultItemOutcome::Destroyed)
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        (state.lifecycle()? == ItemLifecycle::Destroyed).then_some(VaultItemTerminalReason::Destroyed)
     }
 }
 

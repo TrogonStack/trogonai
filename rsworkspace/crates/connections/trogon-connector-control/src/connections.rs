@@ -131,16 +131,16 @@ pub(crate) fn verify_configuration(configuration: &v1::CommittedConfiguration) -
 
 /// The final disposition of a connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConnectionOutcome {
+pub enum ConnectionTerminalReason {
     Revoked,
 }
 
 impl Terminal for ConnectionState {
-    type Outcome = ConnectionOutcome;
+    type Reason = ConnectionTerminalReason;
 
-    fn terminal_outcome(state: TerminalCheck<Self>) -> Option<Self::Outcome> {
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
         (state.present()?.lifecycle.as_known()? == v1::ConnectionLifecycle::Revoked)
-            .then_some(ConnectionOutcome::Revoked)
+            .then_some(ConnectionTerminalReason::Revoked)
     }
 }
 

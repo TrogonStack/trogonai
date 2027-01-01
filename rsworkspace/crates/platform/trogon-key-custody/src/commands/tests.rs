@@ -5,7 +5,7 @@ use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
 use super::*;
 use crate::event_codec::{KEY_BACKEND_EVENT_TYPE, KeyBackendEvent};
-use crate::state::{KeyBackendOutcome, KeyCustodyState};
+use crate::state::{KeyBackendTerminalReason, KeyCustodyState};
 use crate::test_support::{
     binding_validation, connected_validation, failed_validation, openbao_locator, platform_configuration,
     tenant_configuration,
@@ -18,7 +18,7 @@ where
     evaluate_decision(state, command)
         .map(|(state, _events)| state)
         .map_err(|error| match error {
-            DecisionError::Terminal { outcome, .. } => panic!("unexpected terminal outcome: {outcome:?}"),
+            DecisionError::Terminal { reason, .. } => panic!("unexpected terminal reason: {reason:?}"),
             DecisionError::Rejected(error) => error,
             DecisionError::Evolve(error) => panic!("unexpected evolve failure: {error}"),
         })
@@ -140,11 +140,11 @@ fn failed_resume_stays_paused() {
 fn retired_is_terminal() {
     let retire = RetireKeyBackendCommand::new("backend-1").expect("valid retire");
     let state = active();
-    assert!(trogon_decider_testing::terminal_outcome(&state).is_none());
+    assert!(trogon_decider_testing::terminal_reason(&state).is_none());
     let retired = decide(state, &retire).expect("retire succeeds");
     assert_eq!(
-        trogon_decider_testing::terminal_outcome(&retired),
-        Some(KeyBackendOutcome::Retired)
+        trogon_decider_testing::terminal_reason(&retired),
+        Some(KeyBackendTerminalReason::Retired)
     );
     assert_eq!(
         retired.registration().expect("registered").lifecycle,
@@ -154,7 +154,7 @@ fn retired_is_terminal() {
     assert!(matches!(
         evaluate_decision(retired, &pause),
         Err(DecisionError::Terminal {
-            outcome: KeyBackendOutcome::Retired,
+            reason: KeyBackendTerminalReason::Retired,
             ..
         })
     ));

@@ -1,5 +1,5 @@
 use super::*;
-use trogon_decider_testing::terminal_outcome;
+use trogon_decider_testing::terminal_reason;
 use trogonai_board_issues_proto::v1::{TransferRejection, TransferReservationsCancelled};
 
 fn event(value: Event) -> TransferProcessEvent {
@@ -69,12 +69,12 @@ fn rejection_replay_requires_every_subject_and_its_original_digest() {
         assert_eq!(state.validate_confirmation(&divergent), Err(ProcessError::Conflict));
     }
     let finished = state.evolve(&completed).unwrap();
-    assert_eq!(terminal_outcome(&finished), None);
+    assert_eq!(terminal_reason(&finished), None);
     let cancellation = TransferReservationsCancelled {
         decision: rejection.into(),
     };
     let finished = finished.evolve(&event(cancellation.into())).unwrap();
-    assert_eq!(terminal_outcome(&finished), Some(IssueTransferOutcome::Rejected));
+    assert_eq!(terminal_reason(&finished), Some(IssueTransferTerminalReason::Rejected));
     let id = TransferId::parse(id).unwrap();
     let command = RecordTransferProgress::new(&id, completed.event.clone().unwrap()).unwrap();
     finished.verify_recorded(&command).unwrap();

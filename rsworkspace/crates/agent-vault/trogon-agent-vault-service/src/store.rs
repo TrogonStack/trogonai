@@ -128,7 +128,7 @@ pub(crate) async fn run<S, C>(
 where
     C: Decider + Sync + crate::authorization::VaultCommand,
     C::State: Send,
-    <C::State as Terminal>::Outcome: Into<ServiceError>,
+    <C::State as Terminal>::Reason: Into<ServiceError>,
     C::DecideError: Refusal,
     C::Event: EventType + EventIdentity + EventEncode + EventDecode,
     C::StreamId: Display + Sync,
