@@ -239,3 +239,39 @@ Run `python3 -B -m unittest` and `node --test test_preflight.mjs` here to
 check accounting and the preflight without a provider. Set `COMPARE_AGENT`
 to a launcher with the embedded guest and `COMPARE_PI_ROOT` to the Pi
 installation to include the binary tests against the local fixture server.
+
+## Live comparison on Linux ARM64
+
+On 1 January 2027, the three launchers returned the exact expected answer
+on all 36 requests to a self-hosted DeepSeek V4.1 Flash endpoint. No
+request timed out or made a second attempt. Each launcher generated 24
+tokens across 12 requests. Streamed usage included cache counts on every
+request.
+
+| Launcher | Exact answers | Cached / input tokens | Cache hit fraction | Median time to first text | p95 time to first text |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native | 12/12 | 10,263 / 18,777 | 54.7% | 301.82 ms | 586.58 ms |
+| Embedded WASM | 12/12 | 9,342 / 18,777 | 49.8% | 323.91 ms | 736.92 ms |
+| Pi | 12/12 | 10,276 / 18,777 | 54.7% | 417.00 ms | 812.28 ms |
+
+Three single-client rounds rotated the first launcher. Each trial used
+a fresh process, one of four matched workloads, a 128-token output limit
+and a 60-second timeout. Node 26.15.1 ran Pi 1.5.2. The worker ran in a
+read-only Linux ARM64 container with external networking disabled.
+A loopback relay forwarded the synthetic prompts through standard streams
+to a host process that contacted the remote inference server over TLS.
+
+The latency includes the relay and network. Cache state was shared and
+other builds ran on the client machine. The sample is too small to rank
+production performance. The comparison incurred no metered API charges.
+Hardware costs and commercial provider prices remain unknown.
+
+This run used the earlier precompiled launcher. It does not validate later
+runtime edits or native x86-64 performance.
+
+| Input | SHA-256 |
+| --- | --- |
+| Launcher | `b3f4ff2b251843919595e59e74c7096ffb5115ceffacb00299897639447e024c` |
+| Driver | `916ac7b72d378baf0971c1db12157202a33c0a2c84afc37a8bacbb4c26ce1bd2` |
+| Pi driver | `4067180bc48c4fae8a2aa8bdfdde4f2a8bef703b5dc0d1a0ab8ff72d3ac6e45c` |
+| Container image | `a88c50361ba6461c9483a2111a016703a7db5a20aee89140c4b271b6b2a7b071` |

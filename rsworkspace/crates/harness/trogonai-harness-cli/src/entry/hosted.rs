@@ -243,3 +243,13 @@ fn the_release_guest_loads_without_compilation() {
     let engine = trogonai_harness_tool_roles::metered_engine().expect("metered engine");
     assert!(guest.load_precompiled(&engine).is_some());
 }
+
+#[test]
+fn policy_excerpts_require_an_explicit_opt_in() {
+    let empty = trogonai_harness_host::MapEnvironment::new();
+    assert_eq!(policy_excerpts(&empty), Ok(false));
+    for (flag, expected) in [("1", true), ("true", true), ("0", false), ("false", false)] {
+        let environment = trogonai_harness_host::MapEnvironment::new().with(HOSTED_POLICY_EXCERPTS_VARIABLE, flag);
+        assert_eq!(policy_excerpts(&environment), Ok(expected));
+    }
+}

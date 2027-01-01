@@ -402,3 +402,189 @@ impl bridge_context::Host for HostedState {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/hosted_acp/policy_fixture.rs"]
+mod policy_fixture;
+
+#[cfg(test)]
+fn offline_host() -> anyhow::Result<HostedState> {
+    let registry = trogonai_harness_config::Registry::parse_json(
+        r#"{"localproxy":{"protocol":"openai-chat-completions","base_url":"http://127.0.0.1:9/v1",
+        "auth":{"type":"bearer","env":"TEST_PROXY_KEY"},"model_metadata":{"m":{"context_window":128000}}}}"#,
+    )?;
+    let model = super::HostedModel::new(
+        &registry.definitions[0],
+        &trogonai_harness_types::Credential::new("unused")?,
+        super::Arc::new(trogonai_harness_host::memory::OfflineTransport),
+    )?;
+    Ok(HostedState {
+        wasi: super::WasiCtxBuilder::new().build(),
+        table: super::ResourceTable::new(),
+        limits: ResourceBudget::default().store_limits(),
+        model: super::Arc::new(model),
+        hook: None,
+        policy: None,
+        admission: super::Arc::default(),
+        deadline: super::HostedLimits::default().deadline()?,
+    })
+}
+
+#[test]
+fn the_history_bridge_preserves_defaults_but_never_expands_the_budget_or_retries_a_trap() -> anyhow::Result<()> {
+    let mut state = offline_host()?;
+    assert_eq!(bridge_legacy::Host::history_budget(&mut state, 512, 4), Some(512));
+    assert!(matches!(
+        bridge_legacy::Host::recover_overflow(&mut state, 413, 4),
+        bridge_legacy::RecoveryAdvice::RetryShorter
+    ));
+    let legacy = policy_fixture::policy("i64.const 128", "local.get 0 i32.const 413 i32.eq");
+    state.policy = Some(super::Arc::new(legacy));
+    assert!(!bridge_config::Host::capabilities(&mut state).structured_context);
+    assert_eq!(bridge_legacy::Host::history_budget(&mut state, 512, 4), Some(128));
+    assert_eq!(bridge_legacy::Host::history_budget(&mut state, 64, 4), None);
+    assert!(matches!(
+        bridge_legacy::Host::recover_overflow(&mut state, 413, 4),
+        bridge_legacy::RecoveryAdvice::RetryShorter
+    ));
+    assert!(matches!(
+        bridge_legacy::Host::recover_overflow(&mut state, 400, 4),
+        bridge_legacy::RecoveryAdvice::Stop
+    ));
+    state.policy = Some(super::Arc::new(policy_fixture::policy("unreachable", "unreachable")));
+    assert_eq!(bridge_legacy::Host::history_budget(&mut state, 512, 4), None);
+    assert!(matches!(
+        bridge_legacy::Host::recover_overflow(&mut state, 413, 4),
+        bridge_legacy::RecoveryAdvice::Stop
+    ));
+    Ok(())
+}
+
+#[test]
+fn the_context_bridge_preserves_plan_ids_and_stops_on_invalid_guest_decisions() -> anyhow::Result<()> {
+    let mut state = offline_host()?;
+    let exchange = bridge_context::ExchangeInfo {
+        id: 4,
+        message_count: 2,
+        estimated_tokens: 40,
+        tool_pairs: 0,
+        has_tool_error: false,
+        has_images: false,
+        tool_names: Vec::new(),
+        user_excerpt: Some("a prompt".into()),
+        assistant_excerpt: None,
+    };
+    let fit = bridge_context::FitInput {
+        available_tokens: 256,
+        max_summary_bytes: 512,
+        max_summary_tokens: 128,
+        exchanges: vec![exchange.clone()],
+        already_omitted_exchanges: 1,
+        already_omitted_messages: 2,
+        has_active_summary: true,
+    };
+    let overflow = bridge_context::OverflowInput {
+        status: 413,
+        max_summary_bytes: 512,
+        max_summary_tokens: 128,
+        exchanges: vec![exchange],
+        already_omitted_exchanges: 1,
+        already_omitted_messages: 2,
+        has_active_summary: true,
+    };
+    let decisions = |host: &mut HostedState| {
+        (
+            bridge_context::Host::plan_fit(host, fit.clone()),
+            bridge_context::Host::plan_overflow(host, overflow.clone()),
+        )
+    };
+    assert!(matches!(
+        decisions(&mut state),
+        (
+            bridge_context::FitDecision::Builtin,
+            bridge_context::OverflowDecision::Builtin
+        )
+    ));
+    // The canonical ABI places the plan payload at byte 8 for fit and byte 4 for overflow.
+    let plan = policy_fixture::context_policy(
+        r#"(data (i32.const 128) "\04\00\00\00") (data (i32.const 160) "prior")"#,
+        "(i32.store8 (i32.const 0) (i32.const 3))
+         (i32.store (i32.const 8) (i32.const 128))
+         (i32.store (i32.const 12) (i32.const 1))
+         (i32.store8 (i32.const 16) (i32.const 2))
+         (i32.store (i32.const 20) (i32.const 160))
+         (i32.store (i32.const 24) (i32.const 5)) i32.const 0",
+        "(i32.store8 (i32.const 0) (i32.const 3))
+         (i32.store8 (i32.const 12) (i32.const 1)) i32.const 0",
+    )
+    .with_excerpts(true);
+    assert!(plan.capabilities().excerpts);
+    assert_eq!(plan.history_budget(512, 4), Some(512));
+    assert_eq!(plan.recover_overflow(413, 4), RecoveryAdvice::RetryShorter);
+    state.policy = Some(super::Arc::new(plan));
+    let caps = bridge_config::Host::capabilities(&mut state);
+    assert!(caps.structured_context && caps.excerpts);
+    let (selected, recovery) = decisions(&mut state);
+    assert!(matches!(selected, bridge_context::FitDecision::Plan(plan)
+        if plan.keep_exchanges == [4] && matches!(&plan.summary, bridge_context::SummaryAction::Replace(text) if text == "prior")));
+    assert!(matches!(recovery, bridge_context::OverflowDecision::RetryPlan(plan)
+        if plan.keep_exchanges.is_empty() && matches!(plan.summary, bridge_context::SummaryAction::KeepExisting)));
+    let budget = policy_fixture::context_policy(
+        "",
+        "(i32.store8 (i32.const 0) (i32.const 2)) (i64.store (i32.const 8) (local.get 0)) i32.const 0",
+        "(i32.store8 (i32.const 0) (i32.const 2)) i32.const 0",
+    );
+    state.policy = Some(super::Arc::new(budget));
+    assert!(matches!(
+        decisions(&mut state),
+        (
+            bridge_context::FitDecision::Budget(256),
+            bridge_context::OverflowDecision::DropAll(bridge_context::SummaryAction::None)
+        )
+    ));
+    for (fit_body, overflow_body) in [
+        ("unreachable", "unreachable"),
+        (
+            "(i32.store8 (i32.const 0) (i32.const 2)) (i64.store (i32.const 8) (i64.const 257)) i32.const 0",
+            "(i32.store8 (i32.const 0) (i32.const 3)) (i32.store (i32.const 8) (i32.const 2)) i32.const 0",
+        ),
+    ] {
+        state.policy = Some(super::Arc::new(policy_fixture::context_policy(
+            "",
+            fit_body,
+            overflow_body,
+        )));
+        assert!(matches!(
+            decisions(&mut state),
+            (
+                bridge_context::FitDecision::Refuse,
+                bridge_context::OverflowDecision::Stop
+            )
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_launcher_rejects_incompatible_imports_before_serving_a_turn() -> anyhow::Result<()> {
+    let file = tempfile::NamedTempFile::new()?;
+    std::fs::write(file.path(), wat::parse_str(r#"(component (import "network" (func)))"#)?)?;
+    assert!(HostedPolicyComponent::load(file.path()).is_err());
+    std::fs::write(file.path(), wat::parse_str("(component)")?)?;
+    assert!(HostedPolicyComponent::load(file.path()).is_err());
+    let guest = super::HostedGuest::from_path(file.path(), None)?;
+    assert!(
+        guest
+            .with_policy(policy_fixture::policy("local.get 0", "i32.const 0"))
+            .is_err()
+    );
+    let source = format!(
+        r#"(component
+        (import "{HOSTED_CONTEXT_POLICY}" (instance (export "plan-fit" (func)) (export "plan-overflow" (func)))))"#
+    );
+    std::fs::write(file.path(), wat::parse_str(source)?)?;
+    let guest = super::HostedGuest::from_path(file.path(), None)?;
+    let policy = policy_fixture::context_policy("", "i32.const 0", "i32.const 0");
+    assert!(matches!(guest.with_policy(policy), Err(error) if error.to_string().contains("policy config")));
+    Ok(())
+}

@@ -530,3 +530,153 @@ pub async fn bound_contract() -> Result<Option<(TaskContract, Arc<dyn trogonai_h
     let contract = contract_in(terms).map_err(|error| error.to_string())?;
     Ok(Some((contract, Arc::new(HostContractChecker))))
 }
+
+#[test]
+fn contracts_keep_their_command_boundaries_and_reject_invalid_host_terms() {
+    let contract = TaskContract::from_json(
+        r#"{
+        "id":"workspace", "goal":"Verify the workspace", "max_attempts":2,
+        "checks":[{"id":"check","run":["check","two words","--strict"],"timeout_secs":7}],
+        "protect":["tests/**"]
+    }"#,
+    )
+    .unwrap();
+    let mut terms = contract_out(&contract);
+    assert_eq!(terms.checks[0].program, "check");
+    assert_eq!(terms.checks[0].args, ["two words", "--strict"]);
+    assert_eq!(terms.checks[0].timeout_millis, 7000);
+    assert_eq!(contract_in(contract_out(&contract)).unwrap(), contract);
+    terms.max_attempts = 0;
+    assert!(matches!(contract_in(terms), Err(CheckerError::Failed(_))));
+    let mut terms = contract_out(&contract);
+    terms.checks[0].program.clear();
+    assert!(matches!(contract_in(terms), Err(CheckerError::Failed(_))));
+}
+
+#[test]
+fn the_guest_refuses_an_invalid_protected_digest_instead_of_dropping_the_file() {
+    let baseline = Baseline::new([("tests/check".to_owned(), ContentHash::of(b"original"))]);
+    let mut wire = baseline_in(baseline.clone());
+    assert_eq!(baseline_out(baseline_in(baseline.clone())).unwrap(), baseline);
+    wire.files[0].sha256.truncate(63);
+    assert!(matches!(baseline_out(wire), Err(CheckerError::Failed(reason)) if reason.contains("tests/check")));
+}
+
+#[test]
+fn a_checker_verdict_preserves_outcomes_and_rejects_invalid_check_ids() {
+    assert!(verdict(contract::Verdict::Met(vec![String::new()])).is_err());
+    assert_eq!(
+        verdict(contract::Verdict::Met(vec!["check".to_owned()])).unwrap(),
+        ContractVerdict::Met {
+            passed: vec![CheckId::new("check").unwrap()]
+        }
+    );
+    let outcomes = [
+        (contract::CheckOutcome::Passed, CheckOutcome::Passed),
+        (
+            contract::CheckOutcome::Failed(contract::FailedCheck {
+                code: Some(7),
+                tail: "failure".into(),
+            }),
+            CheckOutcome::Failed {
+                code: Some(7),
+                tail: "failure".into(),
+            },
+        ),
+        (
+            contract::CheckOutcome::TimedOut("slow".into()),
+            CheckOutcome::TimedOut { tail: "slow".into() },
+        ),
+        (
+            contract::CheckOutcome::Unavailable("missing".into()),
+            CheckOutcome::Unavailable {
+                reason: "missing".into(),
+            },
+        ),
+    ];
+    let mut checks = Vec::new();
+    let mut reports = Vec::new();
+    for (index, (wire, outcome)) in outcomes.into_iter().enumerate() {
+        let id = format!("check-{index}");
+        reports.push(CheckReport::new(CheckId::new(id.clone()).unwrap(), outcome));
+        checks.push(contract::CheckReport { id, outcome: wire });
+    }
+    assert_eq!(
+        verdict(contract::Verdict::Unmet(checks)).unwrap(),
+        ContractVerdict::Unmet { reports }
+    );
+    let paths = [
+        ("a", contract::PathChangeKind::Added, PathChangeKind::Added),
+        ("b", contract::PathChangeKind::Modified, PathChangeKind::Modified),
+        ("c", contract::PathChangeKind::Removed, PathChangeKind::Removed),
+    ];
+    let mut edits = Vec::new();
+    let mut changes = Vec::new();
+    for (path, wire, kind) in paths {
+        edits.push(contract::PathChange {
+            path: path.into(),
+            kind: wire,
+        });
+        changes.push(PathChange::new(path, kind));
+    }
+    assert_eq!(
+        verdict(contract::Verdict::Tampered(edits)).unwrap(),
+        ContractVerdict::Tampered { changes }
+    );
+}
+
+#[test]
+fn host_failures_keep_their_reason_and_cancellation_stays_distinct() {
+    assert!(matches!(
+        checker_error(contract::CheckerError::Cancelled),
+        CheckerError::Cancelled
+    ));
+    assert!(
+        matches!(checker_error(contract::CheckerError::Failed("stopped".into())),
+        CheckerError::Failed(reason) if reason == "stopped")
+    );
+    let file = contract::UnreadableFile {
+        path: "proof.txt".into(),
+        reason: "denied".into(),
+    };
+    assert!(matches!(checker_error(contract::CheckerError::Unreadable(file)),
+        CheckerError::Unreadable {path, reason} if path == "proof.txt" && reason == "denied"));
+    assert!(matches!(
+        handler_error(hook::HandlerError::Cancelled),
+        native_hook::HandlerError::Cancelled
+    ));
+    assert!(matches!(handler_error(hook::HandlerError::Failed("refused".into())),
+        native_hook::HandlerError::Failed {message} if message == "refused"));
+}
+
+#[test]
+fn hook_invocations_keep_their_surface_and_require_a_numbered_child() {
+    let hook = HostHook::new(2, "observer".into()).unwrap();
+    assert_eq!(native_hook::Hook::name(&hook).as_str(), "observer");
+    assert!(HostHook::new(1, String::new()).is_err());
+    let child = native_hook::Scope::subagent("root");
+    assert!(invocation(native_hook::Invocation::new(child.clone())).is_err());
+    let request = native_hook::Invocation::new(child.numbered(7)).in_turn(trogonai_harness_types::TurnId::new(6));
+    let wire = invocation(request).unwrap();
+    assert!(matches!(wire.scope.kind, hook::ScopeKind::Subagent(7)));
+    assert_eq!(wire.scope.workspace_root, "root");
+    assert_eq!(wire.turn, Some(6));
+    let kind = |scope| invocation(native_hook::Invocation::new(scope)).unwrap().scope.kind;
+    assert!(matches!(kind(native_hook::Scope::ask("root")), hook::ScopeKind::Ask));
+    assert!(matches!(kind(native_hook::Scope::acp("root")), hook::ScopeKind::Acp));
+    assert!(matches!(
+        kind(native_hook::Scope::interactive("root")),
+        hook::ScopeKind::Interactive
+    ));
+}
+
+#[test]
+fn a_retried_call_preserves_the_step_and_attempt_on_the_wire() {
+    let index = native_call_index(CallIndex {
+        turn: 17,
+        step: trogonai_harness_types::StepId::new(4),
+        call: 3,
+        attempt: 2,
+    });
+    assert_eq!((index.turn, index.step, index.call, index.attempt), (17, 4, 3, 2));
+}

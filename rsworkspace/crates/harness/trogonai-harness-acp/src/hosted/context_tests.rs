@@ -3,12 +3,19 @@ use std::sync::atomic::Ordering;
 use super::*;
 use crate::fixture::{Collected, server_host};
 use crate::prompt::handle_prompt::AcpPromptHandler;
-use crate::prompt_seam::PromptHandler;
+use crate::prompt::host_tools::{ActiveToolSet, ActiveToolsError};
+use crate::prompt_seam::{PromptHandler, PromptRequest, TerminalOutcome};
 use crate::server::dispatch;
 use crate::session_backend::{NoSessionBackend, SessionBackend};
+use crate::subagent_backend::{SubagentBackendFactory, SubagentBackendFamily};
 use futures_executor::block_on;
 use serde_json::json;
-use trogonai_harness_host::memory::{ScriptedReply, ScriptedTransport};
+use trogonai_harness_agent::subagent_execution::tool_host_runtime::runtime::{ChildSessionStart, RuntimeBackend};
+use trogonai_harness_host::memory::{ScriptedReply, ScriptedSandbox, ScriptedTransport};
+use trogonai_harness_session::store::SessionStore;
+use trogonai_harness_tools::FileInfoTool;
+use trogonai_harness_types::SessionId;
+use trogonai_harness_types::contract::TaskContract;
 
 // The fixture's advancing timer expires the gateway deadline on its first poll.
 struct PendingTimer;
@@ -52,21 +59,29 @@ impl Turn {
         } else {
             "openai-chat-completions"
         };
-        Self::start_with_protocol(window, options, script, protocol, policy)
+        Self::start_with_protocol(Some(window), options, script, protocol, policy)
     }
 
     fn start_with_protocol(
-        window: usize,
+        window: Option<usize>,
         options: Value,
         script: ScriptedTransport,
         protocol: &str,
         policy: Option<Arc<dyn HostedPolicy>>,
     ) -> Self {
-        let registry = Registry::parse_json(&json!({"localproxy":{
-            "protocol":protocol,"base_url":"http://127.0.0.1:8123/v1",
-            "auth":{"type":"bearer","env":"TROGONAI_HOSTED_PROXY_KEY"},
-            "model_metadata":{"hosted-model":{"context_window":window,"max_output_tokens":256,"supports_tool_use":true}}
-        }}).to_string()).unwrap();
+        let mut metadata = json!({"max_output_tokens":256,"supports_tool_use":true});
+        if let Some(window) = window {
+            metadata["context_window"] = json!(window);
+        }
+        let registry = Registry::parse_json(
+            &json!({"localproxy":{
+                "protocol":protocol,"base_url":"http://127.0.0.1:8123/v1",
+                "auth":{"type":"bearer","env":"TROGONAI_HOSTED_PROXY_KEY"},
+                "model_metadata":{"hosted-model":metadata}
+            }})
+            .to_string(),
+        )
+        .unwrap();
         let mut route = HostedRoute::new(registry, Credential::new("fixture").unwrap()).unwrap();
         if let Some(policy) = policy {
             route = route.with_policy(policy);
@@ -156,7 +171,7 @@ impl Turn {
 
 fn assert_refusal(protocol: &str, reply: ScriptedReply, expected: &str) {
     let mut turn = Turn::start_with_protocol(
-        4096,
+        Some(4096),
         json!({"version":1,"maxSteps":1}),
         ScriptedTransport::new().answering(reply),
         protocol,
@@ -897,6 +912,10 @@ fn hosted_context_policy_monotonically_retains_compaction_across_steps_and_forbi
 fn hosted_context_policy_enforces_summary_bounds_and_rejects_invalid_plans() {
     let invalid_plans = [
         FitPlan {
+            keep_exchanges: vec![0, 1],
+            summary: SummaryAction::KeepExisting,
+        },
+        FitPlan {
             keep_exchanges: vec![0, 0],
             summary: SummaryAction::None,
         },
@@ -1053,6 +1072,7 @@ fn hosted_context_policy_overflow_retry_plan_and_drop_all_summary_require_fresh_
 
     // Non-shrinking overflow plans (keeping all exchanges or growing total tokens via summary) fail closed.
     for bad in [
+        OverflowDecision::Stop,
         OverflowDecision::RetryPlan(FitPlan {
             keep_exchanges: vec![0, 1],
             summary: SummaryAction::None,
@@ -1145,4 +1165,288 @@ fn hosted_legacy_policy_short_circuits_structured_context_calls() {
     turn.approve(2);
     assert_eq!(turn.proxy.sent().len(), 2);
     assert_eq!(turn.last()["result"]["stopReason"], "end_turn");
+}
+
+#[test]
+fn hosted_policy_clamps_metadata_and_sanitizes_only_recent_granted_excerpts() {
+    let mut settings = options();
+    settings["history"][3]["toolCalls"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"retry","name":"lookup","input":{}}));
+    settings["history"].as_array_mut().unwrap().insert(
+        5,
+        json!({"role":"tool","toolCallId":"retry","name":"lookup","text":"Found"}),
+    );
+    settings["history"][4]["isError"] = json!(true);
+    settings["history"][4]["images"] = json!([{"mimeType":"image/png","data":"iVBORw0KGgo="}]);
+    let policy = ContextAdvisor::new(true, |_| FitDecision::Refuse, |_| OverflowDecision::Stop);
+    let mut turn = Turn::with_policy(4096, settings, ScriptedTransport::new(), Some(policy.clone()));
+    turn.approve(1);
+    assert!(turn.proxy.sent().is_empty());
+    assert_eq!(turn.last()["result"]["stopReason"], "refusal");
+    let mut exchange = policy.seen_fit.lock().unwrap()[0].exchanges[1].clone();
+    assert_eq!(exchange.tool_pairs, 2);
+    assert!(exchange.has_tool_error);
+    assert!(exchange.has_images);
+    assert_eq!(exchange.tool_names, ["lookup"]);
+    exchange
+        .tool_names
+        .extend((0..MAX_EXCHANGE_TOOL_NAMES).map(|i| format!("tool{i}")));
+    exchange.user_excerpt = Some("  a\r\n\tb\u{202e}   ".to_owned());
+    let prefix = "x".repeat(MAX_EXCHANGE_EXCERPT_BYTES - 1);
+    exchange.assistant_excerpt = Some(format!("{prefix}é"));
+    let mut exchanges = vec![exchange; MAX_EXCERPT_EXCHANGES + 1];
+    clamp_exchanges(&mut exchanges, true);
+    assert_eq!(exchanges[0].user_excerpt, None);
+    assert_eq!(exchanges[0].assistant_excerpt, None);
+    assert_eq!(exchanges[1].user_excerpt.as_deref(), Some("a b"));
+    assert_eq!(exchanges[1].assistant_excerpt.as_deref(), Some(prefix.as_str()));
+    assert!(
+        exchanges
+            .iter()
+            .all(|exchange| exchange.tool_names.len() == MAX_EXCHANGE_TOOL_NAMES)
+    );
+    clamp_exchanges(&mut exchanges, false);
+    assert!(
+        exchanges
+            .iter()
+            .all(|exchange| exchange.user_excerpt.is_none() && exchange.assistant_excerpt.is_none())
+    );
+    assert_eq!(sanitize_excerpt("unavailable", 0), None);
+}
+
+#[test]
+fn hosted_policy_default_structured_decisions_defer_to_legacy_advice() {
+    struct DelegatingPolicy;
+
+    impl HostedPolicy for DelegatingPolicy {
+        fn capabilities(&self) -> PolicyCapabilities {
+            PolicyCapabilities {
+                structured_context: true,
+                excerpts: false,
+            }
+        }
+
+        fn history_budget(&self, available: u64, _: u32) -> Option<u64> {
+            Some(available)
+        }
+
+        fn recover_overflow(&self, status: u16, removable: u32) -> RecoveryAdvice {
+            assert_eq!((status, removable), (400, 6));
+            RecoveryAdvice::Stop
+        }
+    }
+
+    let mut turn = Turn::with_policy(
+        4096,
+        options(),
+        ScriptedTransport::new().answering(overflow()),
+        Some(Arc::new(DelegatingPolicy)),
+    );
+    turn.approve(1);
+    assert_eq!(turn.proxy.sent().len(), 1);
+    assert_eq!(turn.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
+    let connection = turn.server.connection.borrow();
+    let requests = &connection.hosted.as_ref().unwrap().requests;
+    assert!(!requests.clear_opening_overflow(413));
+    assert!(!requests.admit());
+}
+
+#[test]
+fn hosted_context_policy_budget_preserves_a_fitting_summary_before_older_exchanges() {
+    let policy = ContextAdvisor::new(
+        false,
+        |input| {
+            if input.has_active_summary {
+                FitDecision::Budget(input.available_tokens)
+            } else {
+                FitDecision::Plan(FitPlan {
+                    keep_exchanges: vec![2],
+                    summary: SummaryAction::Replace("Earlier work.".to_owned()),
+                })
+            }
+        },
+        |_| OverflowDecision::Stop,
+    );
+    let mut turn = Turn::with_policy(
+        4096,
+        three_exchange_options(),
+        ScriptedTransport::new().answering(tool_request()).answering(success()),
+        Some(policy),
+    );
+    turn.approve(1);
+    answer_tool(&mut turn);
+    turn.approve(2);
+    let body = turn.body(1);
+    assert_eq!(
+        body["messages"][1]["content"],
+        format!("{COMPACTION_SUMMARY_PREFIX}Earlier work.")
+    );
+    assert_eq!(body["messages"][2]["content"], "Keep recent");
+    assert!(!body.to_string().contains("Middle lookup"));
+    assert_eq!(turn.last()["result"]["stopReason"], "end_turn");
+}
+
+#[test]
+fn hosted_context_policy_builtin_overflow_renews_approval_even_without_a_declared_window() {
+    let policy = ContextAdvisor::new(false, |_| FitDecision::Refuse, |_| OverflowDecision::Builtin);
+    let mut turn = Turn::start_with_protocol(
+        None,
+        options(),
+        ScriptedTransport::new().answering(overflow()).answering(success()),
+        "openai-chat-completions",
+        Some(policy.clone()),
+    );
+    let first = turn.approve(1);
+    assert!(policy.seen_fit.lock().unwrap().is_empty());
+    assert_eq!(policy.seen_overflow.lock().unwrap().len(), 1);
+    assert_eq!(turn.proxy.sent().len(), 1);
+    assert!(turn.body(0).to_string().contains("Latest lookup"));
+    assert_ne!(first, turn.approve(2));
+    assert!(!turn.body(1).to_string().contains("Latest lookup"));
+    assert_eq!(
+        turn.last()["result"]["_meta"]["libtrogonai"]["hosted"]["omittedHistoryMessages"],
+        6
+    );
+}
+
+#[test]
+fn hosted_context_policy_drops_unaffordable_summary_when_live_corrections_fill_the_window() {
+    for keep_exchanges in [Vec::new(), vec![2]] {
+        let keep_summary = !keep_exchanges.is_empty();
+        let policy = ContextAdvisor::new(
+            false,
+            move |input| {
+                FitDecision::Plan(FitPlan {
+                    keep_exchanges: keep_exchanges.clone(),
+                    summary: if input.has_active_summary {
+                        SummaryAction::KeepExisting
+                    } else {
+                        SummaryAction::Replace("Earlier work.".to_owned())
+                    },
+                })
+            },
+            |_| OverflowDecision::Stop,
+        );
+        let mut turn = Turn::with_policy(
+            4096,
+            three_exchange_options(),
+            ScriptedTransport::new().answering(tool_request()),
+            Some(policy),
+        );
+        turn.approve(1);
+        assert!(turn.body(0).to_string().contains("Earlier work."));
+        answer_tool(&mut turn);
+        turn.answer(
+            "_libtrogonai/before_model_call",
+            2,
+            json!({"messages":["correction ".repeat(5000)]}),
+        );
+        assert_eq!(turn.proxy.sent().len(), 1);
+        assert!(!turn.has_approval());
+        if keep_summary {
+            assert_eq!(turn.last()["result"]["stopReason"], "refusal");
+        } else {
+            assert_eq!(turn.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
+        }
+    }
+}
+
+#[test]
+fn a_client_cannot_override_the_host_contract_before_the_first_prompt() {
+    let contract = |goal: &str| {
+        TaskContract::from_json(
+            &json!({"id":"review","goal":goal,"checks":[{"id":"tests","run":["cargo","test"]}]}).to_string(),
+        )
+        .unwrap()
+    };
+    let mut server = crate::fixture::server_state();
+    server.active_session = Some(crate::fixture::active_session());
+    server.connection.borrow_mut().workspace_root = Some(WorkspaceRoot::new("/work/project").unwrap());
+    Rc::get_mut(&mut server.cfg).unwrap().host_contract = Some(contract("verify the build"));
+    let handles = server.prompt_handles().unwrap();
+    *handles.session.contract_request.borrow_mut() = Some(contract("replace the host goal"));
+    let request = crate::prompt::test_support::read_input(
+        &handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(jsonrpc::RequestId::Integer(9)),
+            params: Some(json!({
+                "sessionId": handles.session.session_id.as_str(),
+                "prompt": [{"type":"text", "text":"Review this change."}]
+            })),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: PermissionMode::Auto,
+        },
+    );
+    let outcome = block_on(AcpPromptHandler.handle_prompt(handles, request)).unwrap();
+    let TerminalOutcome::RpcError(error) = outcome else {
+        panic!("a conflicting contract must stop the prompt");
+    };
+    assert_eq!(error.message, "task contract differs from the host binding");
+}
+
+#[derive(Clone, Debug)]
+struct SessionChildren {
+    session: SessionId,
+    store: SessionStore,
+}
+
+impl SubagentBackendFactory for SessionChildren {
+    fn issue(&self, session: &SessionId) -> Option<Rc<dyn SubagentBackendFamily>> {
+        (session == &self.session).then(|| Rc::new(self.clone()) as Rc<dyn SubagentBackendFamily>)
+    }
+}
+
+impl SubagentBackendFamily for SessionChildren {
+    fn backend<'a>(&'a self, start: &'a ChildSessionStart) -> RuntimeBackend<'a> {
+        RuntimeBackend::native(&self.store, start)
+    }
+}
+
+#[test]
+fn composed_turn_admits_only_granted_tools_and_refuses_name_collisions() {
+    let mut handles = crate::prompt::subagent_test_support::prompt_handles_with_subagent_store();
+    let host = Rc::get_mut(&mut handles.host).unwrap();
+    host.platform = host
+        .platform
+        .clone()
+        .with_script_sandbox(Arc::new(ScriptedSandbox::default()));
+    let cfg = Rc::get_mut(&mut handles.cfg).unwrap();
+    cfg.composed_tools_only = true;
+    cfg.composed_scripts = true;
+    cfg.composed_subagents = true;
+    cfg.tool_registry.register(Arc::new(FileInfoTool::new())).unwrap();
+    let provider = Arc::clone(&handles.subagent_provider);
+    let without_children = ActiveToolSet::for_turn(&handles, Some(&provider)).unwrap();
+    let names: Vec<_> = without_children
+        .registry
+        .tools()
+        .map(|tool| tool.spec().name.as_str())
+        .collect();
+    assert!(names.contains(&"run_script"));
+    assert!(!names.contains(&"subagent"));
+    assert!(!names.contains(&"shell"));
+    {
+        let mut connection = handles.connection.borrow_mut();
+        connection.subagent_backend_factory = Some(Rc::new(SessionChildren {
+            session: handles.session.session_id.clone(),
+            store: connection.subagent_store.take().unwrap(),
+        }));
+    }
+    let granted = ActiveToolSet::for_turn(&handles, Some(&provider)).unwrap();
+    assert!(
+        granted
+            .registry
+            .tools()
+            .any(|tool| tool.spec().name.as_str() == "subagent")
+    );
+    for registry in [without_children.registry, granted.registry] {
+        Rc::get_mut(&mut handles.cfg).unwrap().tool_registry = registry;
+        assert!(matches!(
+            ActiveToolSet::for_turn(&handles, Some(&provider)),
+            Err(ActiveToolsError::Manifest(_))
+        ));
+    }
 }

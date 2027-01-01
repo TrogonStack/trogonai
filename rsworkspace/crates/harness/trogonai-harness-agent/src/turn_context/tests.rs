@@ -287,19 +287,3 @@ fn the_date_comes_from_the_clock_rather_than_from_anywhere_else() {
     clock.advance(Duration::from_secs(86_400 * 20_000));
     assert_eq!(today_utc(&clock).to_string(), "2024-10-04");
 }
-
-#[test]
-fn omitting_git_metadata_keeps_workspace_identity_without_branch_or_remote() {
-    let text = block_on(turn_context_fragment_for_host_with_git(
-        &host(a_clone()),
-        &environment(),
-        None,
-        Path::new(REPO),
-        None,
-        false,
-    ));
-    assert!(text.contains("workspace_root: /repo"));
-    assert!(text.contains("git_available: false"));
-    assert!(!text.contains("git_branch:"));
-    assert!(!text.contains("github_repo:"));
-}

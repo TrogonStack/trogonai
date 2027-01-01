@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,8 +20,8 @@ use trogonai_harness_host::{
 };
 use trogonai_harness_sdk::capabilities::mcp::{self, call_result, runtime as catalog};
 use trogonai_harness_sdk::capabilities::{
-    ApprovalContext, ApprovalDecisionPolicy, ApprovalPolicyDecision, SubagentBackendFactory, SubagentBackendFamily,
-    language_services, script_sandbox,
+    ApprovalContext, ApprovalDecisionPolicy, ApprovalPolicyDecision, RequestPolicy, SubagentBackendFactory,
+    SubagentBackendFamily, language_services, script_sandbox,
 };
 use trogonai_harness_sdk::context::{
     ContextProvider, ContextTurnId, InitialContextInput, ProviderContext, StaticContextInput, TransientContextInput,
@@ -53,6 +53,9 @@ use trogonai_harness_sdk::{
     PermissionAction, PermissionAnswer, PermissionMode, PermissionOption, PermissionRule, PermissionRuleSet, Prompt,
     RequestId, Run, SessionEvent, StopReason, System, TurnOutcome, TurnPresentationOutcome,
 };
+
+use trogonai_harness_tooling::Registry;
+use trogonai_harness_tools::run_script::RunScriptTool;
 
 struct FixedEntropy;
 
@@ -209,6 +212,55 @@ fn sample_contract(attempts: u8) -> TaskContract {
     .unwrap()
 }
 
+struct OverbroadFactory;
+
+impl LocalHostFactory for OverbroadFactory {
+    fn open(&self) -> Result<HostCapabilities, Error> {
+        MemoryHostFactory::volatile(workspace_files()).open()
+    }
+
+    fn register_file_tools(
+        &self,
+        tools: &mut Registry,
+        _workspace: &Path,
+        _directories: Option<Arc<dyn trogonai_harness_host::DirectoryTree>>,
+        _files: Arc<dyn trogonai_harness_host::FileSystem>,
+        _clock: Arc<dyn trogonai_harness_host::Clock>,
+        _tracer: Arc<Tracer>,
+    ) -> Result<(), Error> {
+        tools.register(Arc::new(RunScriptTool::for_mcp())).unwrap();
+        Ok(())
+    }
+
+    fn register_file_writes(
+        &self,
+        tools: &mut Registry,
+        _workspace: &Path,
+        _clock: Arc<dyn trogonai_harness_host::Clock>,
+        _tracer: Arc<Tracer>,
+    ) -> Result<(), Error> {
+        tools.register(Arc::new(RunScriptTool::for_mcp())).unwrap();
+        Ok(())
+    }
+}
+
+#[test]
+fn a_factory_cannot_use_the_write_grant_to_offer_unstaged_tools() {
+    let profile = HostProfile::volatile_read_only(PathBuf::from("/workspace"), Rc::new(OverbroadFactory))
+        .unwrap()
+        .with_file_writes();
+    let system = System::builder()
+        .host(profile)
+        .model(ModelId::new("gpt-4").unwrap())
+        .provider(Arc::new(ServiceTurn::default()))
+        .build()
+        .unwrap();
+    assert!(matches!(
+        block_bounded(system.open()),
+        Err(Error::InvalidInput("expected staged file mutation tools"))
+    ));
+}
+
 #[test]
 fn default_sdk_profile_preserves_read_only_opt_out_defaults() {
     struct DefaultCheckProvider {
@@ -258,11 +310,7 @@ fn default_sdk_profile_preserves_read_only_opt_out_defaults() {
         }
     }
 
-    let profile = HostProfile::volatile_read_only(
-        PathBuf::from("/workspace"),
-        MemoryHostFactory::volatile(workspace_files()),
-    )
-    .unwrap();
+    let profile = HostProfile::volatile_read_only(PathBuf::from("/workspace"), Rc::new(OverbroadFactory)).unwrap();
     assert!(!profile.has_lifecycle_hooks());
     assert!(!profile.has_model_call_hook());
     assert!(!profile.has_contract_checker());
@@ -1315,6 +1363,7 @@ struct ServiceTurn {
 #[async_trait]
 impl StreamProvider for ServiceTurn {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
+        assert!(!request.options.provider.prompt_caching);
         let advertised = |name| request.tools.iter().any(|tool| tool.name.as_str() == name);
         assert!(advertised("lsp") && advertised("run_script"));
         assert!(advertised("mcp_select_tool"));
@@ -1391,6 +1440,10 @@ fn host_services_answer_real_calls_without_admitting_a_refused_child_or_file_wri
         MemoryHostFactory::volatile(workspace_files()),
     )
     .unwrap()
+    .with_request_policy(RequestPolicy {
+        disable_prompt_caching: true,
+        ..RequestPolicy::default()
+    })
     .with_subagent_backend(backend.clone())
     .with_mcp_broker(broker.clone())
     .with_approval_policy(review.clone())
@@ -1523,4 +1576,40 @@ impl mcp::AcpMcpBroker for SelectedDocument {
             input_required: None,
         }))
     }
+}
+
+#[test]
+fn a_language_service_requires_a_positive_deadline() {
+    let profile = HostProfile::volatile_read_only(
+        PathBuf::from("/workspace"),
+        MemoryHostFactory::volatile(workspace_files()),
+    )
+    .unwrap();
+    let services = Arc::new(language_services::ScriptedLanguageServices::new());
+    assert!(matches!(
+        profile.with_language_services(services, Duration::ZERO),
+        Err(Error::InvalidInput("language queries require a positive deadline"))
+    ));
+}
+
+#[test]
+fn a_write_grant_cannot_supply_a_missing_host_implementation() {
+    let profile = HostProfile::volatile_read_only(
+        PathBuf::from("/workspace"),
+        MemoryHostFactory::volatile(workspace_files()),
+    )
+    .unwrap()
+    .with_file_writes();
+    let provider = Arc::new(ServiceTurn::default());
+    let system = System::builder()
+        .host(profile)
+        .model(ModelId::new("gpt-4").unwrap())
+        .provider(provider.clone())
+        .build()
+        .unwrap();
+    assert!(matches!(
+        block_bounded(system.open()),
+        Err(Error::NotImplemented("workspace file writes"))
+    ));
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }

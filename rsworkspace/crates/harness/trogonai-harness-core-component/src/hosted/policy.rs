@@ -110,3 +110,82 @@ impl HostedPolicy for LauncherPolicy {
         }
     }
 }
+
+#[test]
+fn exchange_metadata_preserves_the_excerpt_grant_and_tool_pairs() {
+    let mut exchange = ExchangeInfo {
+        id: 7,
+        message_count: 4,
+        estimated_tokens: 123,
+        tool_pairs: 1,
+        has_tool_error: true,
+        has_images: false,
+        tool_names: vec!["read_file".into()],
+        user_excerpt: None,
+        assistant_excerpt: None,
+    };
+    let private = to_wit_exchange(&exchange);
+    assert_eq!(private.id, 7);
+    assert_eq!((private.message_count, private.estimated_tokens), (4, 123));
+    assert_eq!(private.tool_pairs, 1);
+    assert!(private.has_tool_error && !private.has_images);
+    assert_eq!(private.tool_names, ["read_file"]);
+    assert_eq!((private.user_excerpt, private.assistant_excerpt), (None, None));
+    exchange.user_excerpt = Some("request".into());
+    exchange.assistant_excerpt = Some("response".into());
+    let granted = to_wit_exchange(&exchange);
+    assert_eq!(granted.user_excerpt, exchange.user_excerpt);
+    assert_eq!(granted.assistant_excerpt, exchange.assistant_excerpt);
+}
+
+#[test]
+fn host_plans_keep_exchange_order_and_distinguish_summary_actions() {
+    for (wire, summary) in [
+        (ctx_wit::SummaryAction::None, SummaryAction::None),
+        (ctx_wit::SummaryAction::KeepExisting, SummaryAction::KeepExisting),
+        (
+            ctx_wit::SummaryAction::Replace("new".into()),
+            SummaryAction::Replace("new".into()),
+        ),
+    ] {
+        let plan = from_wit_plan(ctx_wit::FitPlan {
+            keep_exchanges: vec![2, 7],
+            summary: wire,
+        });
+        assert_eq!(
+            plan,
+            FitPlan {
+                keep_exchanges: vec![2, 7],
+                summary
+            }
+        );
+    }
+}
+
+#[test]
+fn a_legacy_launcher_never_calls_structured_policy_imports() {
+    let policy = LauncherPolicy {
+        capabilities: PolicyCapabilities::default(),
+    };
+    assert!(!policy.capabilities().structured_context);
+    let fit = FitInput {
+        available_tokens: 1024,
+        max_summary_bytes: 128,
+        max_summary_tokens: 32,
+        exchanges: Vec::new(),
+        already_omitted_exchanges: 0,
+        already_omitted_messages: 0,
+        has_active_summary: false,
+    };
+    assert_eq!(policy.plan_fit(&fit), None);
+    let overflow = OverflowInput {
+        status: 413,
+        max_summary_bytes: fit.max_summary_bytes,
+        max_summary_tokens: fit.max_summary_tokens,
+        exchanges: fit.exchanges,
+        already_omitted_exchanges: 0,
+        already_omitted_messages: 0,
+        has_active_summary: false,
+    };
+    assert_eq!(policy.plan_overflow(&overflow), None);
+}
