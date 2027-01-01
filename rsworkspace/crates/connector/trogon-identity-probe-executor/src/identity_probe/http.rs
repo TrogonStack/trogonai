@@ -1,10 +1,10 @@
-//! The single bounded HTTPS transport for the reviewed GraphQL identity query.
+//! The single bounded HTTPS transport for the reviewed provider identity query.
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderValue};
 use serde::Serialize;
 
 use super::ports::{IdentityProviderTransport, ProviderIdentityResponse};
-use super::profile::{self, IdentityQuery};
+use super::profile::{self, IdentityGet, IdentityQuery, ReviewedRequest};
 use super::response::MAX_IDENTITY_PROVIDER_RESPONSE_BYTES;
 use trogon_connector_control::authorization_attempts::IdentityError;
 
@@ -33,7 +33,7 @@ impl ReqwestIdentityTransport {
             .connect_timeout(IDENTITY_CONNECT_TIMEOUT)
             .timeout(IDENTITY_TOTAL_TIMEOUT)
             .build()
-            .map_err(|_| probe_failed("could not build the GraphQL identity transport"))?;
+            .map_err(|_| probe_failed("could not build the provider identity transport"))?;
         Ok(Self { client })
     }
 }
@@ -44,26 +44,56 @@ impl IdentityProviderTransport for ReqwestIdentityTransport {
         query: &'static IdentityQuery,
         bearer: &[u8],
     ) -> Result<ProviderIdentityResponse, IdentityError> {
-        if !profile::profiles()?.iter().any(|profile| profile.query == *query) {
-            return Err(probe_failed("refused a non-reviewed GraphQL identity query"));
+        self.send_reviewed(ReviewedRequest::Graphql(*query), bearer).await
+    }
+
+    async fn get_identity(
+        &self,
+        destination: &'static IdentityGet,
+        bearer: &[u8],
+    ) -> Result<ProviderIdentityResponse, IdentityError> {
+        self.send_reviewed(ReviewedRequest::HttpGet(*destination), bearer).await
+    }
+}
+
+impl ReqwestIdentityTransport {
+    pub(super) fn build_request(&self, request: ReviewedRequest) -> Result<reqwest::RequestBuilder, IdentityError> {
+        let url = request.url()?;
+        match request {
+            ReviewedRequest::Graphql(query) => {
+                let body = serde_json::to_vec(&GraphqlRequest { query: query.document })
+                    .map_err(|_| probe_failed("identity query could not be encoded"))?;
+                Ok(self
+                    .client
+                    .post(url)
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(body))
+            }
+            ReviewedRequest::HttpGet(_) => Ok(self.client.get(url)),
         }
-        let mut authorization = Vec::with_capacity(bearer.len().saturating_add(7));
-        authorization.extend_from_slice(b"Bearer ");
-        authorization.extend_from_slice(bearer);
-        let authorization = HeaderValue::from_bytes(&authorization)
+    }
+
+    async fn send_reviewed(
+        &self,
+        request: ReviewedRequest,
+        bearer: &[u8],
+    ) -> Result<ProviderIdentityResponse, IdentityError> {
+        if !profile::profiles()?.iter().any(|profile| profile.request == request) {
+            return Err(probe_failed("refused an unreviewed identity request"));
+        }
+        let builder = self.build_request(request)?;
+        let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(bearer.len().saturating_add(7)));
+        bytes.extend_from_slice(b"Bearer ");
+        bytes.extend_from_slice(bearer);
+        let mut authorization = HeaderValue::from_bytes(&bytes)
             .map_err(|_| probe_failed("staged access could not form an Authorization header"))?;
-        let body = serde_json::to_vec(&GraphqlRequest { query: query.document })
-            .map_err(|_| probe_failed("GraphQL identity query could not be encoded"))?;
-        let response = self
-            .client
-            .post(query.url()?)
+        authorization.set_sensitive(true);
+        let response = builder
             .header(AUTHORIZATION, authorization)
-            .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json")
-            .body(body)
             .send()
             .await
-            .map_err(|_| probe_failed("GraphQL identity transport failed before a response"))?;
+            .map_err(|_| probe_failed("provider identity transport failed before a response"))?;
         let status = response.status().as_u16();
         let content_type = response
             .headers()
@@ -79,22 +109,22 @@ impl IdentityProviderTransport for ReqwestIdentityTransport {
             .content_length()
             .is_some_and(|length| length > MAX_IDENTITY_PROVIDER_RESPONSE_BYTES as u64)
         {
-            return Err(probe_failed("GraphQL identity response exceeded its bound"));
+            return Err(probe_failed("provider identity response exceeded its bound"));
         }
         let mut body = Vec::new();
         let mut response = response;
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| probe_failed("GraphQL identity response was incomplete"))?
+            .map_err(|_| probe_failed("provider identity response was incomplete"))?
         {
             if body.len().saturating_add(chunk.len()) > MAX_IDENTITY_PROVIDER_RESPONSE_BYTES {
-                return Err(probe_failed("GraphQL identity response exceeded its bound"));
+                return Err(probe_failed("provider identity response exceeded its bound"));
             }
             body.extend_from_slice(&chunk);
         }
         if body.is_empty() && status == 200 {
-            return Err(probe_failed("GraphQL identity response had no body"));
+            return Err(probe_failed("provider identity response had no body"));
         }
         Ok(ProviderIdentityResponse {
             status,
