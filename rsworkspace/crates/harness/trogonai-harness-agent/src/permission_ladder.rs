@@ -7,6 +7,7 @@
 //! revision of this note said no production site existed; it does now, at
 //! `subagent_adapter.rs:806`.
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use trogonai_harness_permissions::classification::ReviewTurnContext;
@@ -22,6 +23,7 @@ use trogonai_harness_permissions::rule::PermissionRuleSet;
 use trogonai_harness_permissions::session_state::{ConfirmedDecision, SessionPermissions};
 use trogonai_harness_permissions::suggestion::GrantBreadth;
 use trogonai_harness_permissions::target::{CallTarget, TargetKind};
+use trogonai_harness_permissions::{PermissionRequest, PromptFailed, PromptResponse, Prompter, SessionGrant};
 use trogonai_harness_tooling::command_admission::{
     CommandExecutionAuthority, HumanApprovalProvenance, PermissionOutcome, PermissionRequirement,
     ShellAuthorizationSource, ToolExecutionAuthority,
@@ -44,6 +46,51 @@ use crate::tool_admission::{
     classify_permission_target, request_tool_permission_traced,
 };
 use crate::tool_contracts::LivePermissionRevalidation;
+
+enum FilePrompt<'a> {
+    Initial {
+        prompter: &'a dyn Prompter,
+        requires_escalation: &'a dyn Fn() -> bool,
+    },
+    Escalated {
+        prompter: &'a dyn Prompter,
+        generation: Option<u64>,
+    },
+}
+
+#[async_trait(?Send)]
+impl Prompter for FilePrompt<'_> {
+    async fn request(
+        &self,
+        request: PermissionRequest,
+        call: &ToolCall,
+        review: Option<&trogonai_harness_text::FileReview<'_>>,
+        grant_offer: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailed> {
+        match self {
+            Self::Initial {
+                prompter,
+                requires_escalation,
+            } => {
+                prompter
+                    .request_with_grant_check(request, call, review, grant_offer, *requires_escalation)
+                    .await
+            }
+            Self::Escalated { prompter, generation } => {
+                // The explanation is part of the durable request fingerprint. Retries
+                // of this second question must still have the same identity.
+                let mut explanation = String::from("Host policy requires fresh approval for this file change.");
+                if let Some(generation) = generation {
+                    explanation = format!("Permissions changed (revision {generation}). {explanation}");
+                }
+                let request = request
+                    .explaining(explanation)
+                    .map_err(|error| PromptFailed::Broken(error.to_string()))?;
+                prompter.request(request, call, review, grant_offer).await
+            }
+        }
+    }
+}
 
 /// Everything one turn's calls are judged against, kept for the turn's life.
 ///
@@ -331,6 +378,8 @@ impl TurnCallPermission<'_> {
         revalidated: bool,
         prompt: Option<(&dyn trogonai_harness_permissions::prompter::Prompter, u64)>,
         outcome: PermissionOutcome<'grant>,
+        grant_decision: Option<ApprovalPolicyDecision>,
+        refreshed_generation: Option<u64>,
     ) -> Result<PermissionOutcome<'grant>, PermissionRequestFailedError> {
         let Some(policy) = self.approval_policy else {
             return Ok(outcome);
@@ -356,14 +405,18 @@ impl TurnCallPermission<'_> {
             .registry
             .get(&call.name)
             .map(|tool| tool.spec().risk);
-        let decision = policy.decide(&ApprovalContext {
-            tool_name: &call.name,
-            tool_risk,
-            origin,
-            mode: admission.mode,
-            review: auto_review.as_ref(),
-            revalidated,
-        });
+        let decision = grant_decision
+            .filter(|_| origin == ApprovalOrigin::HumanAlways)
+            .unwrap_or_else(|| {
+                policy.decide(&ApprovalContext {
+                    tool_name: &call.name,
+                    tool_risk,
+                    origin,
+                    mode: admission.mode,
+                    review: auto_review.as_ref(),
+                    revalidated,
+                })
+            });
         let decision = match (decision, revalidated) {
             (ApprovalPolicyDecision::Revalidate, true) => ApprovalPolicyDecision::Accept,
             // The initial one-shot prompt already asked about this exact change. A second
@@ -388,6 +441,15 @@ impl TurnCallPermission<'_> {
             ApprovalPolicyDecision::Escalate => {
                 if let (ToolExecutionAuthority::FileMutation(authorization), Some((prompter, id))) = (authority, prompt)
                 {
+                    let renewed = FilePrompt::Escalated {
+                        prompter,
+                        generation: refreshed_generation,
+                    };
+                    let prompter = if human_approval == HumanApprovalProvenance::None {
+                        prompter
+                    } else {
+                        &renewed
+                    };
                     let answered = escalate_file_mutation(admission, call, *authorization, change.held(), prompter, id)
                         .await
                         .map_err(|error| PermissionRequestFailedError::Unavailable(error.to_string()))?;
@@ -515,7 +577,31 @@ impl TurnCallPermission<'_> {
         let outcome = request_tool_permission_traced(&trace, async {
             let revalidated = revalidation.is_some();
             let mut origin = ApprovalOrigin::Unknown;
+            let grant_decision = OnceCell::new();
             let decided = if let Some(prepared) = change.prepared() {
+                let requires_escalation = || {
+                    self.approval_policy.is_some_and(|policy| {
+                        *grant_decision.get_or_init(|| {
+                            policy.decide(&ApprovalContext {
+                                tool_name: &call.name,
+                                tool_risk: judgement.registry.get(&call.name).map(|tool| tool.spec().risk),
+                                origin: ApprovalOrigin::HumanAlways,
+                                mode,
+                                review: None,
+                                revalidated,
+                            })
+                        }) == ApprovalPolicyDecision::Escalate
+                    })
+                };
+                let initial = prompt.map(|(prompter, id)| {
+                    (
+                        FilePrompt::Initial {
+                            prompter,
+                            requires_escalation: &requires_escalation,
+                        },
+                        id,
+                    )
+                });
                 trogonai_harness_tooling::mutation_permission::prepared_file_mutation_permission_asking(
                     &admission,
                     call,
@@ -523,7 +609,7 @@ impl TurnCallPermission<'_> {
                     change.held(),
                     review,
                     answered_change(revalidation).as_ref(),
-                    prompt,
+                    initial.as_ref().map(|(prompter, id)| (prompter as &dyn Prompter, *id)),
                 )
                 .await
                 .map_err(|error| PermissionRequestFailedError::Unavailable(error.to_string()))?
@@ -559,6 +645,8 @@ impl TurnCallPermission<'_> {
                 revalidated,
                 prompt,
                 decided,
+                grant_decision.into_inner(),
+                revalidation.and(live).map(|authority| authority.generation),
             )
             .await
         })

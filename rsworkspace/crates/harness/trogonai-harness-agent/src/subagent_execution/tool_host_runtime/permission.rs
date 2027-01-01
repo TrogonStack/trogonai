@@ -5,7 +5,9 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use trogonai_harness_host::CancelToken;
-use trogonai_harness_permissions::{PermissionRequest, PromptFailed, PromptResponse, Prompter, SessionGrant};
+use trogonai_harness_permissions::{
+    PermissionRequest, PromptAnswer, PromptFailed, PromptResponse, Prompter, SessionGrant,
+};
 use trogonai_harness_subagent::approval_registry::{
     ApprovalCommit, ApprovalWaiter, PersistenceError, ResolveResult, ResponseSubmission, ToolRegistration,
 };
@@ -120,6 +122,18 @@ impl Prompter for ForwardingPrompter<'_, '_> {
         review: Option<&FileReview<'_>>,
         grant_offer: &[SessionGrant],
     ) -> Result<PromptResponse, PromptFailed> {
+        self.request_with_grant_check(request, call, review, grant_offer, &|| false)
+            .await
+    }
+
+    async fn request_with_grant_check(
+        &self,
+        request: PermissionRequest,
+        call: &ToolCall,
+        review: Option<&FileReview<'_>>,
+        grant_offer: &[SessionGrant],
+        requires_escalation: &dyn Fn() -> bool,
+    ) -> Result<PromptResponse, PromptFailed> {
         if self.cancel.is_cancelled() {
             return Err(PromptFailed::Unavailable);
         }
@@ -212,7 +226,7 @@ impl Prompter for ForwardingPrompter<'_, '_> {
             )
             .await
             .map_err(Self::broken)?;
-        let mut parent_unavailable = false;
+        let mut withdraw = false;
         let forwarded = async {
             {
                 let mut transaction = self
@@ -237,7 +251,7 @@ impl Prompter for ForwardingPrompter<'_, '_> {
             let response = match futures_util::future::select(asking, cancelled).await {
                 futures_util::future::Either::Left((Ok(response), _)) => response,
                 futures_util::future::Either::Left((Err(PromptFailed::Unavailable), _)) => {
-                    parent_unavailable = true;
+                    withdraw = true;
                     return Err(PromptFailed::Unavailable);
                 }
                 other => {
@@ -255,6 +269,11 @@ impl Prompter for ForwardingPrompter<'_, '_> {
                     };
                 }
             };
+            // Resolving Always would publish the root grant before the fresh answer.
+            if response.answer() == PromptAnswer::Always && requires_escalation() {
+                withdraw = true;
+                return Ok(response);
+            }
             let resolved = registry
                 .resolve(
                     self.runtime.host.tracer,
@@ -273,13 +292,13 @@ impl Prompter for ForwardingPrompter<'_, '_> {
             answer.ok_or(PromptFailed::Unavailable)
         }
         .await;
-        if parent_unavailable && !self.cancel.is_cancelled() {
+        if withdraw && !self.cancel.is_cancelled() {
             waiter.cancelled.set(true);
             registry
                 .withdraw_tool_request(self.runtime.host.tracer, &stable_id, &self.child, self.now()?)
                 .await
                 .map_err(Self::broken)?;
-        } else if forwarded.is_err() {
+        } else if withdraw || forwarded.is_err() {
             let _ = registry
                 .invalidate_child(
                     self.runtime.host.tracer,
@@ -288,6 +307,9 @@ impl Prompter for ForwardingPrompter<'_, '_> {
                     self.now()?,
                 )
                 .await;
+        }
+        if self.cancel.is_cancelled() && forwarded.is_ok() {
+            return Err(PromptFailed::Unavailable);
         }
         forwarded
     }

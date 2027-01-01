@@ -1110,6 +1110,8 @@ fn a_broken_write_prompt_fails_closed_on_initial_admission_and_policy_revalidati
             false,
             prompt,
             previous,
+            None,
+            None,
         ));
         for result in [initial, refreshed] {
             let Err(PermissionRequestFailedError::Unavailable(reason)) = result else {

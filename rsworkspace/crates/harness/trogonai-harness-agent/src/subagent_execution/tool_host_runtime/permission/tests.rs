@@ -11,7 +11,7 @@ use crate::tool_preparation::NoClassification;
 use crate::tool_preparation::tests::{call, configured, workspace};
 use std::future::Future as _;
 use std::task::{Context, Poll, Waker};
-use trogonai_harness_contracts::PermissionMode;
+use trogonai_harness_contracts::{DenialReason, PermissionMode};
 use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_permissions::PromptAnswer;
 use trogonai_harness_permissions::approval_policy::{ApprovalContext, ApprovalDecisionPolicy, ApprovalPolicyDecision};
@@ -87,7 +87,7 @@ struct Parent<'a> {
     precommit: Option<&'a trogonai_harness_session::writable::SessionHost<'a>>,
     expected_call: &'a str,
     calls: Cell<usize>,
-    answer: Option<PromptAnswer>,
+    answers: &'a [PromptAnswer],
     cancel: &'a CancelToken,
 }
 #[async_trait(?Send)]
@@ -99,7 +99,8 @@ impl Prompter for Parent<'_> {
         _: Option<&FileReview<'_>>,
         _: &[SessionGrant],
     ) -> Result<PromptResponse, PromptFailed> {
-        self.calls.set(self.calls.get() + 1);
+        let index = self.calls.get();
+        self.calls.set(index + 1);
         assert_eq!(call.id.as_str(), self.expected_call);
         let record = self.scheduler.read_control(&session("child")).await.unwrap().unwrap();
         assert_eq!(
@@ -107,12 +108,12 @@ impl Prompter for Parent<'_> {
             trogonai_harness_subagent::lifecycle::State::AwaitingApproval
         );
         let ledger = self.scheduler.read_ledger(&session("child")).await.unwrap();
-        assert_eq!(ledger.approvals().len(), 1);
-        assert_eq!(ledger.approvals()[0].status(), ApprovalStatus::Pending);
-        match self.answer {
+        assert_eq!(ledger.approvals().len(), index + 1);
+        let approval = &ledger.approvals()[index];
+        assert_eq!(approval.status(), ApprovalStatus::Pending);
+        match self.answers.get(index).copied() {
             Some(answer) => {
                 if let Some(host) = self.precommit {
-                    let approval = &ledger.approvals()[0];
                     trogonai_harness_subagent::approval_persistence::DurableRegistry::new(self.scheduler, host)
                         .commit_response(
                             &trogonai_harness_subagent::communication::ApprovalResponse {
@@ -144,6 +145,46 @@ fn forwarding_child_approvals_commit_before_allow_deny_and_cancel_without_reaski
 #[test]
 fn host_precommitted_child_answers_continue_once_without_reasking() {
     forwarding_answers(true);
+}
+
+#[test]
+fn cancellation_during_grant_review_leaves_no_pending_child_approval() {
+    let harness = Harness::new();
+    let sessions = store_holding(&["root"], &harness);
+    futures_executor::block_on(async {
+        let host = harness.host();
+        let start = harness.child_session_start();
+        let scheduler = running_child(&sessions, &host, &start).await;
+        let mut backend = RuntimeBackend::native(&sessions, &start);
+        backend.scheduler = &scheduler;
+        let runtime = Runtime::with_backend(backend, &host, session("root"), &Authority);
+        let cancel = CancelToken::new();
+        let parent = Parent {
+            scheduler: &scheduler,
+            precommit: None,
+            expected_call: "write",
+            calls: Cell::new(0),
+            answers: &[PromptAnswer::Always],
+            cancel: &cancel,
+        };
+        let prompter = runtime.permission_prompter(&parent, session("child"), WorkId::new("work").unwrap(), &cancel);
+        let call = ToolCall::local(
+            trogonai_harness_types::ToolCallId::new("write").unwrap(),
+            ToolName::new("write_file").unwrap(),
+            "{}".into(),
+        );
+        let request = PermissionRequest::new(7, "write file").unwrap();
+        let response = prompter
+            .request_with_grant_check(request, &call, None, &[], &|| {
+                cancel.cancel();
+                true
+            })
+            .await;
+        assert!(matches!(response, Err(PromptFailed::Unavailable)));
+        let ledger = scheduler.read_ledger(&session("child")).await.unwrap();
+        assert_eq!(ledger.approvals()[0].status(), ApprovalStatus::Cancelled);
+        assert!(runtime.approvals.pending_routes(0, 8).routes.is_empty());
+    });
 }
 
 async fn running_child<'a>(
@@ -199,6 +240,22 @@ impl ApprovalDecisionPolicy for Escalate {
 
 #[test]
 fn escalated_ask_child_write_commits_once_with_one_durable_approval() {
+    escalated_child_write(&[PromptAnswer::Once]);
+}
+
+#[test]
+fn escalated_child_always_requires_a_distinct_answer_before_writing() {
+    escalated_child_write(&[PromptAnswer::Always, PromptAnswer::Once]);
+    escalated_child_write(&[PromptAnswer::Always, PromptAnswer::Deny]);
+    escalated_child_write(&[PromptAnswer::Always, PromptAnswer::Always]);
+}
+
+#[test]
+fn a_changed_live_generation_can_recheck_the_escalated_child_write() {
+    escalated_child_write(&[PromptAnswer::Always, PromptAnswer::Always, PromptAnswer::Always]);
+}
+
+fn escalated_child_write(answers: &[PromptAnswer]) {
     let harness = Harness::new();
     let sessions = store_holding(&["root"], &harness);
     let host = harness.host();
@@ -211,6 +268,14 @@ fn escalated_ask_child_write_commits_once_with_one_durable_approval() {
         futures_executor::block_on(async {
             let start = harness.child_session_start();
             let scheduler = running_child(&sessions, &host, &start).await;
+            scheduler
+                .lock(&host, &session("root"))
+                .await
+                .unwrap()
+                .ledger()
+                .save(&Ledger::new(session("root")))
+                .await
+                .unwrap();
             let mut backend = RuntimeBackend::native(&sessions, &start);
             backend.scheduler = &scheduler;
             let runtime = Runtime::with_backend(backend, &host, session("root"), &Authority);
@@ -219,7 +284,7 @@ fn escalated_ask_child_write_commits_once_with_one_durable_approval() {
                 precommit: None,
                 expected_call: write.id.as_str(),
                 calls: Cell::new(0),
-                answer: Some(PromptAnswer::Once),
+                answers,
                 cancel: host.cancel,
             };
             let prompter =
@@ -257,19 +322,81 @@ fn escalated_ask_child_write_commits_once_with_one_durable_approval() {
                 next_request: Cell::new(1),
             };
             let outcome = permission.decide(&write, &change, None, None, None).await.unwrap();
-            assert_eq!(outcome.human_approval(), HumanApprovalProvenance::Once);
-            let Some(ToolExecutionAuthority::FileMutation(authorization)) = outcome.execution_authority() else {
-                panic!("the child's approved write must retain its exact authority");
+            let outcome = if answers.len() == 3 {
+                let trogonai_harness_tooling::command_admission::PermissionOutcome::Admitted {
+                    authority,
+                    human_approval,
+                    ..
+                } = outcome
+                else {
+                    panic!("fresh Always must authorize the change");
+                };
+                let previous = crate::tool_contracts::LivePermissionRevalidation::Action {
+                    authority,
+                    human_approval,
+                };
+                let root = scheduler.read_ledger(&session("root")).await.unwrap();
+                assert_eq!(root.authority_generation(), 1);
+                let mut authority = crate::tool_contracts::LiveToolAuthority::new(
+                    root.authority_generation(),
+                    "root",
+                    PermissionMode::Ask,
+                );
+                authority.grants = root.authority_grants().clone();
+                authority.tools.push("write_file".into());
+                let live = crate::runtime_deps::ResolvedLiveToolAuthority {
+                    authority,
+                    decision: crate::runtime_deps::LiveToolAuthorityDecision::Allow,
+                };
+                permission
+                    .decide(&write, &change, Some(&live), Some(&previous), None)
+                    .await
+                    .unwrap()
+            } else {
+                outcome
             };
+            assert_eq!(parent.calls.get(), answers.len(), "escalation must reach the parent");
             let replay = permission.decide(&write, &change, None, None, None).await.unwrap();
             assert!(
                 replay.execution_authority().is_none(),
-                "a duplicate request must not reuse Once"
+                "a duplicate request must not reuse consent"
             );
-            assert_eq!(parent.calls.get(), 1);
+            assert_eq!(parent.calls.get(), answers.len());
             let ledger = scheduler.read_ledger(&session("child")).await.unwrap();
-            assert_eq!(ledger.approvals().len(), 1);
-            assert_eq!(ledger.approvals()[0].status(), ApprovalStatus::AllowedOnce);
+            let approvals = ledger.approvals();
+            assert_eq!(approvals.len(), answers.len());
+            if let [initial, fresh, ..] = approvals {
+                assert_ne!(initial.id, fresh.id);
+                assert_eq!(initial.status(), ApprovalStatus::Cancelled);
+                assert_eq!(initial.subject.file(), fresh.subject.file());
+                assert!(fresh.explanation.is_some());
+                if let [_, _, rechecked] = approvals {
+                    assert_ne!(fresh.id, rechecked.id);
+                    assert_eq!(fresh.subject.file(), rechecked.subject.file());
+                }
+            }
+            let root = scheduler.read_ledger(&session("root")).await.unwrap();
+            let remembered = answers.last() == Some(&PromptAnswer::Always);
+            assert_eq!(!inner.kept_grants().grants().is_empty(), remembered);
+            assert_eq!(root.authority_grants().grants(), inner.kept_grants().grants());
+            let final_status = approvals.last().unwrap().status();
+            if answers.last() == Some(&PromptAnswer::Deny) {
+                assert_eq!(final_status, ApprovalStatus::Denied);
+                assert_eq!(outcome.denial_reason(), Some(DenialReason::UserDenied));
+                assert!(outcome.execution_authority().is_none());
+                assert_eq!(files.snapshot("/w/note.txt").as_deref(), Some("before"));
+                return;
+            }
+            if remembered {
+                assert_eq!(final_status, ApprovalStatus::AllowedAlways);
+                assert_eq!(outcome.human_approval(), HumanApprovalProvenance::Always);
+            } else {
+                assert_eq!(final_status, ApprovalStatus::AllowedOnce);
+                assert_eq!(outcome.human_approval(), HumanApprovalProvenance::Once);
+            }
+            let Some(ToolExecutionAuthority::FileMutation(authorization)) = outcome.execution_authority() else {
+                panic!("the child's approved write must retain its exact authority");
+            };
             let environment = ApplyEnvironment {
                 directories: &files,
                 entropy: host.entropy,
@@ -308,7 +435,7 @@ fn forwarding_answers(precommit: bool) {
                 precommit: precommit.then_some(&host),
                 expected_call: "sensitive-read",
                 calls: Cell::new(0),
-                answer,
+                answers: answer.as_slice(),
                 cancel: &cancel,
             };
             let prompter =
