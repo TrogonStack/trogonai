@@ -8,11 +8,11 @@ use trogon_agent_vault_domain::domain::{AttemptId, GrantId, ItemId, VaultId};
 use trogon_agent_vault_domain::grant::GrantState;
 use trogon_agent_vault_domain::item::ItemState;
 use trogon_agent_vault_domain::vault::VaultState;
-use trogon_decider::{Decider, EvolveError};
+use trogon_decider::{Decider, EvolveError, Terminal};
 use trogon_decider_runtime::EventIdentity;
 use trogon_decider_runtime::{
-    AppendFailure, CommandAuthorizer, CommandExecution, CommandId, CommandPrincipal, EventDecode, EventDecodeOutcome,
-    EventEncode, EventType, Evolve, ExecutionResult, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
+    AppendFailure, CommandAuthorizer, CommandExecution, CommandId, CommandPrincipal, CommandSuccess, EventDecode,
+    EventEncode, EventType, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
 };
 
 use crate::constants::CONFLICT_RETRIES;
@@ -103,16 +103,13 @@ where
         .map_err(|error| ServiceError::Storage(error.to_string()))?;
     let mut state = K::State::default();
     for stored in &response.events {
-        match stored
+        if let Some(event) = stored
             .decode::<K::Event>()
-            .map_err(|error| ServiceError::Internal(error.to_string()))?
+            .map_err(|error| ServiceError::Storage(error.to_string()))?
         {
-            EventDecodeOutcome::Decoded(event) => {
-                state = state
-                    .evolve(&event)
-                    .map_err(|error| ServiceError::Internal(error.to_string()))?;
-            }
-            EventDecodeOutcome::Skipped => {}
+            state = state
+                .evolve(&event)
+                .map_err(|error| ServiceError::Storage(error.to_string()))?;
         }
     }
     Ok(state)
@@ -127,12 +124,13 @@ pub(crate) async fn run<S, C>(
     command: &C,
     principal: &CommandPrincipal,
     command_id: Option<CommandId>,
-) -> Result<ExecutionResult<C::State, C::Event>, ServiceError>
+) -> Result<CommandSuccess<C::State, C::Event>, ServiceError>
 where
     C: Decider + Sync + crate::authorization::VaultCommand,
     C::State: Send,
+    <C::State as Terminal>::Reason: Into<ServiceError>,
     C::DecideError: Refusal,
-    C::Event: Clone + EventType + EventIdentity + EventEncode + EventDecode,
+    C::Event: EventType + EventIdentity + EventEncode + EventDecode,
     C::StreamId: Display + Sync,
     S: StreamRead<C::StreamId> + StreamAppend<C::StreamId>,
     crate::authorization::VaultAuthorizer: CommandAuthorizer<C>,

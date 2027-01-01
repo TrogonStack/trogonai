@@ -14,8 +14,8 @@ use futures::TryStreamExt as _;
 use trogon_decider::Evolve as _;
 use trogon_decider_nats::{read_stream_range, read_subject_stream_bounded, record_stream_message};
 use trogon_decider_runtime::{
-    CommandPrincipal, EventData, EventDecode, EventDecodeOutcome, ReadSnapshotRequest, ReadSnapshotResponse, Snapshot,
-    SnapshotRead, SnapshotWrite, StreamEvent, StreamPosition, WriteSnapshotRequest, WriteSnapshotResponse,
+    CommandPrincipal, EventData, EventDecode, ReadSnapshotRequest, ReadSnapshotResponse, Snapshot, SnapshotRead,
+    SnapshotWrite, StreamEvent, StreamPosition, WriteSnapshotRequest, WriteSnapshotResponse,
 };
 use trogonai_t3code_tasks_proto::projections_v1alpha1::{TaskProjection, task_projection::AcceptedCommand};
 use trogonai_t3code_tasks_proto::{TaskEventCase, state_v1alpha1, v1alpha1};
@@ -63,8 +63,8 @@ pub(crate) fn event_task_id(event: &v1alpha1::TaskEvent) -> Option<&str> {
 }
 
 /// The state a row holds. A row without one is a task with no history.
-pub(crate) fn row_state(row: &TaskProjection) -> TaskStateView {
-    TaskStateView::from(row.state.as_option().cloned().unwrap_or_default())
+pub(crate) fn row_state(row: TaskProjection) -> Result<TaskStateView, ProjectionError> {
+    TaskStateView::try_from(row.state.into_option().unwrap_or_default()).map_err(history)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -85,9 +85,7 @@ pub(crate) fn decode_recorded(
     event_type: &str,
     payload: &[u8],
 ) -> Result<(TaskStreamId, v1alpha1::TaskEvent), EventKeyError> {
-    let EventDecodeOutcome::Decoded(event) =
-        <v1alpha1::TaskEvent as EventDecode>::decode(EventData::new(event_type, payload))?
-    else {
+    let Some(event) = <v1alpha1::TaskEvent as EventDecode>::decode(EventData::new(event_type, payload))? else {
         return Err(EventKeyError::Foreign);
     };
     let task = TaskId::parse(event_task_id(&event).ok_or(EventKeyError::Foreign)?)?;
@@ -131,9 +129,11 @@ impl Tasks {
                 read_subject_stream_bounded(&self.events, &subject, &subject, row.revision + 1, tail, REPLAY_BATCH)
                     .await
                     .map_err(storage)?;
+            let mut state = TaskStateView::try_from(row.state.take().unwrap_or_default()).map_err(history)?;
             for event in events {
-                fold(&mut row, &event)?;
+                state = fold(&mut row, state, &event)?;
             }
+            row.state = MessageField::some(state.into());
             let bytes = row.encode_to_vec().into();
             let written = match stored {
                 Some(revision) => self
@@ -155,7 +155,10 @@ impl Tasks {
 
     /// Every present task of one owner. An unreadable row is skipped so it
     /// cannot hide the others.
-    pub async fn list(&self, owner: &CommandPrincipal) -> Result<Vec<(TaskStreamId, TaskProjection)>, ProjectionError> {
+    pub async fn list(
+        &self,
+        owner: &CommandPrincipal,
+    ) -> Result<Vec<(TaskStreamId, TaskStateView, u64)>, ProjectionError> {
         let prefix = owner_row_prefix(owner);
         let mut keys: Vec<String> = self
             .rows
@@ -179,12 +182,19 @@ impl Tasks {
                     continue;
                 }
             };
-            let state = row_state(&row);
+            let revision = row.revision;
+            let state = match row_state(row) {
+                Ok(state) => state,
+                Err(error) => {
+                    tracing::warn!(%error, row = %row_key, "skipping invalid task state during list");
+                    continue;
+                }
+            };
             if !state.is_present() {
                 continue;
             }
             match TaskId::parse(&state.identity.id) {
-                Ok(task) => rows.push((TaskStreamId::new(owner.clone(), task), row)),
+                Ok(task) => rows.push((TaskStreamId::new(owner.clone(), task), state, revision)),
                 Err(error) => tracing::warn!(%error, row = %row_key, "skipping task row with an invalid id"),
             }
         }
@@ -255,10 +265,9 @@ impl Tasks {
     }
 }
 
-fn fold(row: &mut TaskProjection, event: &StreamEvent) -> Result<(), ProjectionError> {
+fn fold(row: &mut TaskProjection, state: TaskStateView, event: &StreamEvent) -> Result<TaskStateView, ProjectionError> {
     let (_, decoded) = decode_recorded(&event.stream_id, &event.event.r#type, &event.event.content).map_err(history)?;
-    let state = row_state(row).evolve(&decoded).map_err(history)?;
-    row.state = MessageField::some(state_v1alpha1::TaskState::from(state));
+    let state = state.evolve(&decoded).map_err(history)?;
     row.revision = event.stream_position.as_u64();
     if let Some(fingerprint) = event.event.headers.get_str(FINGERPRINT_HEADER) {
         row.accepted.push(AcceptedCommand {
@@ -269,7 +278,7 @@ fn fold(row: &mut TaskProjection, event: &StreamEvent) -> Result<(), ProjectionE
         let excess = row.accepted.len().saturating_sub(ACCEPTED_COMMANDS);
         row.accepted.drain(..excess);
     }
-    Ok(())
+    Ok(state)
 }
 
 impl SnapshotRead<state_v1alpha1::TaskState, TaskStreamId> for Tasks {

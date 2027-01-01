@@ -6,7 +6,7 @@ use board_domain::{
     },
     workflow_step::{WorkflowBaseStatus, WorkflowStepId},
 };
-use trogon_decider::{Decider, Decision, Events, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 
 use super::ledger::runtime_event;
 use crate::issues::{Book, LedgerEvent, STREAM, TransferEvent, metadata};
@@ -136,7 +136,8 @@ impl Decider for AcceptArrival<'_> {
     fn stream_id(&self) -> &str {
         STREAM
     }
-    fn decide(destination: &Book, command: &Self) -> Result<Decision<Self>, ArrivalError> {
+    fn decide(destination: Active<Book>, command: &Self) -> Result<Decision<Self>, ArrivalError> {
+        let destination = destination.into_state();
         command.events(destination).map(Decision::events)
     }
 }

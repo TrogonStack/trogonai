@@ -3,7 +3,7 @@ use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
     task::TaskCommand,
     task_reactor::{React, StaleReactionError, TaskReactor},
-    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent},
+    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadWrite},
 };
 use sha2::{Digest, Sha256};
 use trogon_decider::{EventData, EventDecode};
@@ -64,9 +64,7 @@ impl TaskQueue<'_> {
             if owner != board || crate::issues::deletion::is_issue_fence(kind) {
                 continue;
             }
-            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
-                .into_decoded()
-                .context("invalid thread event")?;
+            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?.context("invalid thread event")?;
             ensure!(event.thread_id == id, "wrong task event id");
             let after = resume_after.filter(|_| cursor == start + 1);
             let targets = self.reaction_targets(board, &event, after).await?;
@@ -115,7 +113,7 @@ impl TaskQueue<'_> {
     async fn reaction_transition(&self, board: &str, position: u64, event: impl Into<Event>) -> Result<()> {
         let adapter = self.store.aggregate(board, Family::TaskReactor)?;
         let snapshots = self.store.family_snapshot(board, Family::TaskReactor);
-        let command = React(event.into());
+        let command = React::new(event.into())?;
         let expected = if position == 0 {
             None
         } else {
@@ -147,7 +145,7 @@ impl TaskQueue<'_> {
                     .await?;
                 continue;
             }
-            if let Some(plan) = state.0.pending.as_option() {
+            if let Some(plan) = state.as_ref().pending.as_option() {
                 for target in &plan.targets {
                     Box::pin(self.run_target(board, position, plan, target)).await?;
                 }
@@ -165,7 +163,12 @@ impl TaskQueue<'_> {
                 )
                 .await?;
             } else if let Some(plan) = self
-                .next_reaction(board, state.0.settled, high, state.0.resume_after.as_option())
+                .next_reaction(
+                    board,
+                    state.as_ref().settled,
+                    high,
+                    state.as_ref().resume_after.as_option(),
+                )
                 .await?
             {
                 #[cfg(feature = "test-support")]
@@ -210,9 +213,8 @@ impl TaskQueue<'_> {
                     .get(TROGON_EVENT_TYPE)
                     .context("missing event type")?
                     .as_str();
-                let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
-                    .into_decoded()
-                    .context("missing reaction source")?;
+                let event =
+                    ThreadEvent::decode(EventData::new(kind, &raw.payload))?.context("missing reaction source")?;
                 if target.kind == "outputs" {
                     self.store.materialize_output_records(board, &event).await?;
                 } else if target.kind == "output_work" {
@@ -287,10 +289,11 @@ impl TaskQueue<'_> {
         {
             return Ok(());
         }
+        let write = ThreadWrite::new(&command, self.store.live_run_details)?;
         let adapter = self.store.aggregate(board, Family::Thread)?;
         let snapshots = self.store.snapshot(board);
         if let Err(error) = snapshots
-            .command(&adapter, &command)
+            .command(&adapter, &write)
             .with_expected_revision(head)
             .with_command_id(command_id)
             .with_headers(Headers::from_entries([("board", board)])?)
@@ -298,7 +301,7 @@ impl TaskQueue<'_> {
             .await
         {
             let error = anyhow::Error::from(error);
-            match self.store.thread_state(board, &target.thread).await?.decide(&command) {
+            match self.store.thread_state(board, &target.thread).await?.decide(&write) {
                 Ok(events) if events.is_empty() => (),
                 Err(
                     ThreadError::AlreadyApplied { .. }

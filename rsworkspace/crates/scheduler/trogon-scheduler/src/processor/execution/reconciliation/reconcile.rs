@@ -339,11 +339,8 @@ fn reconcile_resumed(
             schedule_id: schedule_id.clone(),
         });
     }
-    // The decider rejects Resume on a deleted schedule (`ScheduleDeleted` in
-    // `commands/resume_schedule.rs`), so a Resumed event can never follow a
-    // Removed one in the stream. Reaching this arm means the checkpoint
-    // itself is wrong (e.g. a corrupt-recovery tombstone), not a benign
-    // command race — the durable failure is intentional.
+    // Removal ends the stream, so Resume cannot produce another event.
+    // A removed checkpoint here requires recovery.
     if current.status == ScheduleStatus::Removed || is_corrupt_checkpoint_placeholder(current) {
         return Err(ReconcileError::UnrecoverableCheckpoint {
             schedule_id: schedule_id.clone(),

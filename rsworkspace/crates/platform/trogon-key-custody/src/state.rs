@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use buffa::MessageField;
-use trogon_decider::Evolve;
+use trogon_decider::{Evolve, Terminal, TerminalCheck};
 
 use crate::event_codec::KeyBackendEvent;
 use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
@@ -102,24 +102,41 @@ pub enum EvolveError {
     MissingCapabilities,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyBackendTerminalReason {
+    Retired,
+}
+
+impl Terminal for KeyCustodyState {
+    type Reason = KeyBackendTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state
+            .registration()
+            .is_some_and(|registration| registration.lifecycle == pb::KeyBackendLifecycle::Retired)
+            .then_some(KeyBackendTerminalReason::Retired)
+    }
+}
+
 impl Evolve<KeyBackendEvent> for KeyCustodyState {
     type Error = EvolveError;
 
-    fn evolve(mut self, event: &KeyBackendEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &KeyBackendEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.0.event.as_ref().ok_or(EvolveError::MissingEvent)? {
-            pb::key_backend_event::Event::Registered(inner) => self.apply_registered(inner)?,
-            pb::key_backend_event::Event::Validated(inner) => self.apply_validated(inner)?,
+            pb::key_backend_event::Event::Registered(inner) => state.apply_registered(inner)?,
+            pb::key_backend_event::Event::Validated(inner) => state.apply_validated(inner)?,
             pb::key_backend_event::Event::ValidationFailed(inner) => {
-                self.apply_validation_failed(inner)?;
+                state.apply_validation_failed(inner)?;
             }
-            pb::key_backend_event::Event::Paused(inner) => self.apply_paused(inner)?,
-            pb::key_backend_event::Event::Resumed(inner) => self.apply_resumed(inner)?,
-            pb::key_backend_event::Event::Retired(inner) => self.apply_retired(inner)?,
+            pb::key_backend_event::Event::Paused(inner) => state.apply_paused(inner)?,
+            pb::key_backend_event::Event::Resumed(inner) => state.apply_resumed(inner)?,
+            pb::key_backend_event::Event::Retired(inner) => state.apply_retired(inner)?,
             pb::key_backend_event::Event::ExternalKeyBound(inner) => {
-                self.apply_external_key_bound(inner)?;
+                state.apply_external_key_bound(inner)?;
             }
         }
-        Ok(self)
+        Ok(state)
     }
 }
 

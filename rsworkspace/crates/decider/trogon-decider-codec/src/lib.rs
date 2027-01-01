@@ -21,7 +21,7 @@ mod snapshot_payload_encode;
 mod snapshot_type;
 mod state_snapshot;
 
-pub use event_decode::{EventData, EventDecode, EventDecodeOutcome};
+pub use event_decode::{EventData, EventDecode};
 pub use event_encode::EventEncode;
 #[cfg(feature = "persistence")]
 pub use event_id::EventId;
@@ -33,4 +33,4 @@ pub use snapshot_payload_decode::{SnapshotPayloadData, SnapshotPayloadDecode};
 pub use snapshot_payload_encode::SnapshotPayloadEncode;
 #[cfg(feature = "persistence")]
 pub use snapshot_type::{InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
-pub use state_snapshot::StateSnapshot;
+pub use state_snapshot::{SnapshotRestoreError, StateSnapshot};

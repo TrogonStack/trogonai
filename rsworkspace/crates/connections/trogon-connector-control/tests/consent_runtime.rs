@@ -270,11 +270,15 @@ async fn provisioning_repairs_existing_connection_statuses_in_its_project() {
     let js = server.jetstream().await;
     let connections = connector_runtime(&js).await;
     let revision = connections
-        .reserve_connection(&ReserveConnection(reserve_connection("project", "existing")))
+        .reserve_connection(
+            &ReserveConnection::try_from(reserve_connection("project", "existing")).expect("valid command"),
+        )
         .await
         .expect("reserve existing connection");
     connections
-        .reserve_connection(&ReserveConnection(reserve_connection("neighbor", "existing")))
+        .reserve_connection(
+            &ReserveConnection::try_from(reserve_connection("neighbor", "existing")).expect("valid command"),
+        )
         .await
         .expect("reserve neighbor connection");
     let projections = js
@@ -556,7 +560,7 @@ async fn connection_commands_thread_stable_ids_and_recover_exact_lost_acks() {
     let (runtime, _) = provision(&js, connections).await;
     let connections = runtime.connections();
     let project = parent("project");
-    let reserve = ReserveConnection(reserve_connection("project", "connection"));
+    let reserve = ReserveConnection::try_from(reserve_connection("project", "connection")).expect("valid command");
     let reserve_id = CommandId::from_str("00000000-0000-4000-8000-000000000030").expect("command id");
 
     let reserved = connections
@@ -570,8 +574,8 @@ async fn connection_commands_thread_stable_ids_and_recover_exact_lost_acks() {
             .expect("recovered reserve"),
         reserved
     );
-    let mut different = reserve.clone();
-    different.0.provider_app_ref = types::ProviderAppRef {
+    let mut different = reserve_connection("project", "connection");
+    different.provider_app_ref = types::ProviderAppRef {
         provider_app_id: types::ProviderAppId {
             value: "different-app".to_owned(),
         }
@@ -579,6 +583,7 @@ async fn connection_commands_thread_stable_ids_and_recover_exact_lost_acks() {
         ..app()
     }
     .into();
+    let different = ReserveConnection::try_from(different).expect("different command");
     assert!(matches!(
         connections
             .reserve_connection_with_command_id(&different, reserve_id)
@@ -612,7 +617,7 @@ async fn connection_commands_thread_stable_ids_and_recover_exact_lost_acks() {
         None
     );
 
-    let abort = UpdateConnection::Abort(abort_connection("project", "connection"));
+    let abort = UpdateConnection::try_from(abort_connection("project", "connection")).expect("valid command");
     let abort_id = CommandId::from_str("00000000-0000-4000-8000-000000000032").expect("command id");
     let aborted = connections
         .update_connection_with_command_id(&abort, reserved, abort_id)
@@ -630,7 +635,11 @@ async fn connection_commands_thread_stable_ids_and_recover_exact_lost_acks() {
     different_abort.reason = connections_v1::AbortReason::Offboarded.into();
     assert!(matches!(
         connections
-            .update_connection_with_command_id(&UpdateConnection::Abort(different_abort), reserved, abort_id)
+            .update_connection_with_command_id(
+                &UpdateConnection::try_from(different_abort).expect("valid command"),
+                reserved,
+                abort_id
+            )
             .await,
         Err(RuntimeError::CommandConflict)
     ));
@@ -902,20 +911,14 @@ async fn exact_lost_ack_recovery_precedes_receipts() {
     let other_connection = types::ConnectionId {
         value: stable_id(&other_key, b"connector.connection.v1"),
     };
-    let mut different_begin =
-        StartConnectPrerequisites::new(&other_request, resolved(), other_connection, other_attempt, expires_at)
+    let mut different = resolved();
+    different.browser.state_nonce_id.value = "different-nonce".to_owned();
+    let different_begin =
+        StartConnectPrerequisites::new(&other_request, different, other_connection, other_attempt, expires_at)
             .expect("prerequisites")
             .with_capsule(capsule_ref())
             .expect("capsule")
             .begin;
-    different_begin.0.callback = attempts_v1::CallbackBinding {
-        state_nonce_id: attempts_v1::StateNonceId {
-            value: "different-nonce".to_owned(),
-        }
-        .into(),
-        ..callback()
-    }
-    .into();
     runtime
         .begin_attempt(other_command_id, different_begin)
         .await

@@ -1,8 +1,7 @@
 use buffa::Message as _;
 use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
-    SnapshotTypeName, StateSnapshot,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, InvalidSnapshotTypeNameError,
+    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{RequestEventCase, state_v1, v1};
@@ -41,12 +40,12 @@ impl EventEncode for v1::RequestEvent {
 impl EventDecode for v1::RequestEvent {
     type Error = RequestEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let Some(event) = decode_event_case::<v1::RequestBound, RequestEventCase>(&event) else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         event
-            .map(|event| EventDecodeOutcome::Decoded(v1::RequestEvent { event: Some(event) }))
+            .map(|event| Some(v1::RequestEvent { event: Some(event) }))
             .map_err(RequestEventPayloadError::Decode)
     }
 }

@@ -14,8 +14,8 @@ use super::domain::{
     ProviderLocationError, RecordableFailureReason, RequesterRef, TenantAccount, TextFieldError,
 };
 use super::{
-    AbandonFileImportAttempt, ImportFile, RecordFileFetchFailure, RecordFileStored, RetryFileImport,
-    StartFileImportAttempt,
+    AbandonFileImportAttempt, ForeignStorageRefError, ImportFile, RecordFileFetchFailure, RecordFileStored,
+    RetryFileImport, StartFileImportAttempt,
 };
 
 /// Why a wire command could not become a validated command.
@@ -46,6 +46,8 @@ pub enum CommandWireError {
     Attempt(#[from] AttemptNumberError),
     #[error(transparent)]
     ClaimCheck(#[from] ClaimCheckError),
+    #[error(transparent)]
+    ForeignStorageRef(#[from] ForeignStorageRefError),
     #[error(transparent)]
     FailureReason(#[from] FetchFailureReasonError),
     #[error(transparent)]
@@ -133,14 +135,14 @@ impl TryFrom<&v1alpha1::RecordFileStored> for RecordFileStored {
     type Error = CommandWireError;
 
     fn try_from(value: &v1alpha1::RecordFileStored) -> Result<Self, Self::Error> {
-        Ok(Self {
-            file_import_id: file_import_id(&value.file_import_id)?,
-            attempt: AttemptNumber::new(value.attempt)?,
-            claim_check: ClaimCheck::try_from(required(&value.claim_check, "claim_check")?)?,
-            size: value.size,
-            media_type: value.media_type.clone(),
-            stored_at: timestamp(&value.stored_at, "stored_at")?,
-        })
+        Ok(Self::new(
+            file_import_id(&value.file_import_id)?,
+            AttemptNumber::new(value.attempt)?,
+            ClaimCheck::try_from(required(&value.claim_check, "claim_check")?)?,
+            value.size,
+            value.media_type.clone(),
+            timestamp(&value.stored_at, "stored_at")?,
+        )?)
     }
 }
 

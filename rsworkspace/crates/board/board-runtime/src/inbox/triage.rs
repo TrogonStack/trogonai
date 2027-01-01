@@ -17,7 +17,7 @@ fn triage_review_source_id(entry_id: &str) -> String {
 
 fn active_reviews(state: InboxState) -> BTreeMap<(String, String), u64> {
     let mut reviews = BTreeMap::new();
-    for (issue_id, item) in state.items {
+    for (issue_id, item) in state.into_items() {
         for reason in item.reasons.into_values() {
             if reason.kind == InboxReasonKind::ReviewRequest
                 && reason.source_id.starts_with(TRIAGE_REVIEW_SOURCE_PREFIX)

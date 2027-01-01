@@ -962,9 +962,7 @@ impl Visibility {
         if !self.transfer_history_visible(issue_id, transfer_id).await? {
             return Ok(None);
         }
-        let ledger = LedgerEvent::decode(input)?
-            .into_decoded()
-            .context("unrecognized transfer feed event")?;
+        let ledger = LedgerEvent::decode(input)?.context("unrecognized transfer feed event")?;
         if let Some(event) = crate::issues::proto::decode_issue(&ledger)? {
             ensure!(event.issue.id == issue_id, "transfer feed issue mismatch");
             if let Some(entry) = self.duplicate_relationship(&event, &self.board, caller, remote).await? {
@@ -1116,9 +1114,8 @@ impl Visibility {
                 payload
             }
             "artifacts" => {
-                let event = board_domain::artifact::ArtifactEvent::decode(input)?
-                    .into_decoded()
-                    .context("unrecognized artifact event")?;
+                let event =
+                    board_domain::artifact::ArtifactEvent::decode(input)?.context("unrecognized artifact event")?;
                 ensure!(
                     id.strip_prefix("artifacts-") == Some(&event.issue_id),
                     "artifact journal subject mismatch"
@@ -1149,9 +1146,7 @@ impl Visibility {
             }
             "board" => {
                 ensure!(id == self.board, "board event aggregate id mismatch");
-                let mut event = BoardEvent::decode(input)?
-                    .into_decoded()
-                    .context("unrecognized Board event")?;
+                let mut event = BoardEvent::decode(input)?.context("unrecognized Board event")?;
                 let board = self.store.board_state(&self.board).await?;
                 let visible = match event.event.as_ref() {
                     Some(BoardEventCase::TransferPermitAcquired(_) | BoardEventCase::TransferPermitReleased(_)) => {
@@ -1225,9 +1220,7 @@ impl Visibility {
             }
             "thread" => {
                 thread_id(id)?;
-                let event = ThreadEvent::decode(input)?
-                    .into_decoded()
-                    .context("unrecognized thread event")?;
+                let event = ThreadEvent::decode(input)?.context("unrecognized thread event")?;
                 ensure!(event.thread_id == id, "thread event aggregate id mismatch");
                 let channel = event.channel.parse()?;
                 if !self
@@ -1258,9 +1251,7 @@ impl Visibility {
             }
             "issue_relationships" => {
                 ensure!(id == GRAPH_ID, "issue relationship journal subject mismatch");
-                let change = RelationshipEvent::decode(input)?
-                    .into_decoded()
-                    .context("unrecognized issue relationship event")?;
+                let change = RelationshipEvent::decode(input)?.context("unrecognized issue relationship event")?;
                 let Some(entry) = self
                     .relationship(change, origin, actor.as_deref().unwrap_or_default(), caller, remote)
                     .await?
@@ -1273,9 +1264,7 @@ impl Visibility {
                 if origin != self.board {
                     return Ok(None);
                 }
-                let event = LedgerEvent::decode(input)?
-                    .into_decoded()
-                    .context("unrecognized issue transfer event")?;
+                let event = LedgerEvent::decode(input)?.context("unrecognized issue transfer event")?;
                 let t = crate::issues::proto::decode_transfer(&event)
                     .context("unrecognized issue transfer event")?
                     .context("unrecognized issue transfer event")?;
@@ -1394,9 +1383,7 @@ impl Visibility {
                 {
                     return Ok(None);
                 }
-                let event = LedgerEvent::decode(input)?
-                    .into_decoded()
-                    .context("unrecognized issue metadata event")?;
+                let event = LedgerEvent::decode(input)?.context("unrecognized issue metadata event")?;
                 let catalog = crate::issues::proto::decode_catalog(&event)
                     .context("unrecognized issue metadata event")?
                     .context("unrecognized issue metadata event")?;
@@ -1410,9 +1397,7 @@ impl Visibility {
                 if matches!(event_type, "issue.workflow_changed" | "issue.triage_changed") {
                     return Ok(None);
                 }
-                let event = LedgerEvent::decode(input)?
-                    .into_decoded()
-                    .context("unrecognized issue event")?;
+                let event = LedgerEvent::decode(input)?.context("unrecognized issue event")?;
                 let event = crate::issues::proto::decode_issue(&event)
                     .context("unrecognized issue event")?
                     .context("unrecognized issue event")?;
@@ -1466,9 +1451,8 @@ impl Visibility {
                 }
             }
             "schedule" => {
-                let event = board_domain::schedule::ScheduleEvent::decode(input)?
-                    .into_decoded()
-                    .context("unrecognized schedule event")?;
+                let event =
+                    board_domain::schedule::ScheduleEvent::decode(input)?.context("unrecognized schedule event")?;
                 let view = crate::schedules::Schedules::load(&self.store, &self.board, id).await?;
                 if !self
                     .store

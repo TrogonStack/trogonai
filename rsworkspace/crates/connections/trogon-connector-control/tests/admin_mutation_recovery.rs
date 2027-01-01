@@ -37,7 +37,7 @@ fn publish_release() -> PublishRelease {
         ..Default::default()
     };
     let bytes = definition.encode_to_vec();
-    PublishRelease(catalog_v1::PublishConnectorRelease {
+    PublishRelease::try_from(catalog_v1::PublishConnectorRelease {
         release_id: types::ConnectorReleaseId { value: "v1".to_owned() }.into(),
         definition: definition.into(),
         definition_digest: types::Digest {
@@ -54,6 +54,7 @@ fn publish_release() -> PublishRelease {
         }
         .into(),
     })
+    .expect("valid command")
 }
 
 fn claim() -> AdminMutationClaim {

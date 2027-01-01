@@ -1,13 +1,13 @@
 use crate::attachments::AttachmentClaims;
 use anyhow::{Context, Result};
 use board_domain::board::{
-    AccessContext, Board, BoardAction, BoardError, BoardEvent, BoardEventCase, ChannelPattern, Grant, GrantBundle,
-    GrantChange, GrantScope, GrantWriteError, Grantee, Permission, Permissions, Principal,
+    AccessContext, Board, BoardAction, BoardCommand, BoardError, BoardEvent, BoardEventCase, ChannelPattern, Grant,
+    GrantBundle, GrantChange, GrantScope, GrantWriteError, Grantee, Permission, Permissions, Principal,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Decider, Decision, Events, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, Evolve, WritePrecondition};
 use trogon_decider_nats::JetStreamStoreError;
-use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult};
+use trogon_decider_runtime::{CommandSuccess, ConflictRetryLimit};
 
 use crate::{Family, Store};
 
@@ -35,9 +35,12 @@ impl Decider for BoardMutation {
         &self.board
     }
 
-    fn decide(state: &Board, cmd: &Self) -> Result<Decision<Self>, AccessError> {
+    fn decide(state: Active<Board>, cmd: &Self) -> Result<Decision<Self>, AccessError> {
+        let state = state.into_state();
         let caller = &cmd.caller;
         let access = &caller.access;
+        // Resolve permissions on the current stream before exposing input errors.
+        let command = || BoardCommand::new(&cmd.board, &cmd.action);
         match &cmd.action {
             BoardAction::Create { .. } => {
                 if !caller.can_create_board
@@ -48,10 +51,7 @@ impl Decider for BoardMutation {
                 {
                     return Err(AccessError::Denied);
                 }
-                let created = state.decide(&cmd.action)?;
-                let mut next = state.clone();
-                next.apply(&created).map_err(|_| BoardError::InvalidState)?;
-                let mut events = Events::one(created);
+                let created = state.decide(command()?)?;
                 // The grant belongs to the stable principal even when a delegated profile created the board.
                 let grant = Grant {
                     id: "creator".into(),
@@ -65,8 +65,14 @@ impl Decider for BoardMutation {
                         Permission::React,
                     ]),
                 };
-                events.extend(Events::one(next.decide(&BoardAction::Grant(grant))?));
-                Ok(Decision::events(events))
+                Decision::<Self>::act()
+                    .execute(move |_, _| Decision::event(created))
+                    .execute(move |next, cmd| {
+                        let grant = BoardAction::Grant(grant);
+                        let command = BoardCommand::new(&cmd.board, &grant)?;
+                        Ok(Decision::event(next.decide(command)?))
+                    })
+                    .into()
             }
             BoardAction::CreateChannel { path } => {
                 let rights = state.resolve(access, path).permissions;
@@ -75,22 +81,22 @@ impl Decider for BoardMutation {
                 {
                     return Err(AccessError::Denied);
                 }
-                Ok(Decision::event(state.decide(&cmd.action)?))
+                Ok(Decision::event(state.decide(command()?)?))
             }
             BoardAction::SetConnectorSync(change) => {
                 if !caller.manages_connector_sync(state, &change.channel) {
                     return Err(AccessError::Denied);
                 }
-                Ok(Decision::event(state.decide(&cmd.action)?))
+                Ok(Decision::event(state.decide(command()?)?))
             }
             BoardAction::SetConnectorSource(change) => {
                 if !caller.manages_connector_sync(state, change.binding().channel()) {
                     return Err(AccessError::Denied);
                 }
-                Ok(Decision::event(state.decide(&cmd.action)?))
+                Ok(Decision::event(state.decide(command()?)?))
             }
             BoardAction::Grant(_) | BoardAction::Revoke { .. } => {
-                let projected = state.after_pending_changes()?;
+                let projected = state.after_pending_changes();
                 if !projected
                     .resolve_board(access)
                     .permissions
@@ -98,17 +104,17 @@ impl Decider for BoardMutation {
                 {
                     return Err(AccessError::Denied);
                 }
-                let proposed = projected.decide(&cmd.action)?;
+                let proposed = projected.decide(command()?)?;
                 let events = state.stage_authorization_change(vec![proposed])?;
                 Ok(Decision::events(
-                    Events::from_vec(events).ok_or(BoardError::InvalidState)?,
+                    Events::from_vec(events).ok_or(BoardError::InvalidAuthorizationChange)?,
                 ))
             }
             BoardAction::RegisterWatcher(_) | BoardAction::RevokeWatcher { .. } => {
                 if !state.resolve_board(access).permissions.contains(&Permission::Manage) {
                     return Err(AccessError::Denied);
                 }
-                Ok(Decision::event(state.decide(&cmd.action)?))
+                Ok(Decision::event(state.decide(command()?)?))
             }
         }
     }
@@ -134,7 +140,7 @@ impl Decider for GrantMutation {
         &self.board
     }
 
-    fn decide(state: &Board, command: &Self) -> Result<Decision<Self>, GrantWriteError> {
+    fn decide(state: Active<Board>, command: &Self) -> Result<Decision<Self>, GrantWriteError> {
         let events = state.decide_grant_change(
             &command.access,
             command.scope.as_ref(),
@@ -163,7 +169,7 @@ impl Store {
         change: GrantChange,
         scope: Option<GrantScope>,
         allow_lockout: bool,
-    ) -> Result<Option<ExecutionResult<Board, BoardEvent>>> {
+    ) -> Result<Option<CommandSuccess<Board, BoardEvent>>> {
         let adapter = self.aggregate(board, Family::Board)?;
         let headers = caller.actor_headers()?;
         let command = GrantMutation {
@@ -213,7 +219,7 @@ impl Store {
             .await?;
         let mut created = None;
         for record in history.events {
-            let EventDecodeOutcome::Decoded(event) = record.decode::<BoardEvent>()? else {
+            let Some(event) = record.decode::<BoardEvent>()? else {
                 continue;
             };
             let position = record.stream_position.as_u64();
@@ -280,7 +286,7 @@ impl Store {
                 }
                 _ => {}
             }
-            state.apply(&event)?;
+            state = state.evolve(&event)?;
         }
         Ok((state, grants))
     }
@@ -290,7 +296,7 @@ impl Store {
         board: &str,
         caller: &Caller,
         action: BoardAction,
-    ) -> Result<ExecutionResult<Board, BoardEvent>> {
+    ) -> Result<CommandSuccess<Board, BoardEvent>> {
         let mut action = action;
         if let BoardAction::RegisterWatcher(watcher) = &mut action {
             if let Some(thread) = &mut watcher.filter.thread {
@@ -333,7 +339,7 @@ impl Store {
         }
     }
 
-    async fn execute_board_mutation(&self, cmd: BoardMutation) -> Result<ExecutionResult<Board, BoardEvent>> {
+    async fn execute_board_mutation(&self, cmd: BoardMutation) -> Result<CommandSuccess<Board, BoardEvent>> {
         let adapter = self.aggregate(&cmd.board, Family::Board)?;
         let headers = cmd.caller.actor_headers()?;
         let snapshots = self.snapshot(&cmd.board);
@@ -354,9 +360,10 @@ use board_domain::task::{
     valid_vercel_assignee,
 };
 use board_domain::thread::{
-    ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, VERCEL_POST_KEY_PREFIX, VercelTaskRoot,
+    ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, ThreadWrite, VERCEL_POST_KEY_PREFIX,
+    VercelTaskRoot,
 };
-use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 
 /// The permission request that a person can still answer at `now_ms`, if the task's live claim has one.
 pub fn pending_permission(task: &Task, now_ms: u64) -> Option<&TaskPermission> {
@@ -1107,7 +1114,9 @@ impl Store {
                 });
                 if !already_applied
                     && !matches!(
-                        self.thread_state(board, thread).await?.decide(&command),
+                        self.thread_state(board, thread)
+                            .await?
+                            .decide(&ThreadWrite::new(&command, self.live_run_details)?),
                         Err(ThreadError::AlreadyApplied { .. })
                     )
                 {
@@ -1145,7 +1154,7 @@ impl Store {
             })
             .await?;
         for record in history.events {
-            if let EventDecodeOutcome::Decoded(event) = record.decode::<ThreadEvent>()?
+            if let Some(event) = record.decode::<ThreadEvent>()?
                 && event.actor == actor
                 && event.receipt().is_some_and(|r| r.key == key)
             {
@@ -1156,7 +1165,7 @@ impl Store {
     }
 }
 
-fn ensure_change_completed(result: &ExecutionResult<Board, BoardEvent>) -> Result<(), BoardError> {
+fn ensure_change_completed(result: &CommandSuccess<Board, BoardEvent>) -> Result<(), BoardError> {
     for event in result.events.iter() {
         if let Some(BoardEventCase::AuthorizationChangePending(change)) = &event.event {
             return Err(BoardError::AuthorizationChangePending(change.change_id));

@@ -11,7 +11,7 @@ fn disposed_replay_binds_present_sender_to_immutable_intake() {
         let before = run(enrolled("recipient", 0), &intake(0, 1));
         let disposed = run(
             before.clone(),
-            &DisposeMessage::new(evidence(0, 1), disposition, time(3601)),
+            &DisposeMessage::new(evidence(0, 1), disposition, time(3601)).unwrap(),
         );
         let original = disposed.dispositions[0].clone();
         assert_eq!(
@@ -56,7 +56,7 @@ fn terminal_receipt_replay_without_intake_preserves_legacy_absence_and_rejects_m
     let before = enrolled("recipient", 0);
     let disposed = run(
         before.clone(),
-        &DisposeMessage::new(evidence(0, 1), TerminalDisposition::Unavailable, time(3)),
+        &DisposeMessage::new(evidence(0, 1), TerminalDisposition::Unavailable, time(3)).unwrap(),
     );
     for sender in [None, Some("malformed".into())] {
         let mut receipt = disposed.dispositions[0].clone();

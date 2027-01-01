@@ -1,6 +1,6 @@
-use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, ReadStreamResponse, TestCase, memory::InMemoryStore,
-};
+use buffa::Inline;
+use trogon_decider_runtime::{AppendStreamRequest, AppendStreamResponse, InMemoryStore, ReadStreamResponse};
+use trogon_decider_testing::TestCase;
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::{
     EgressDestination as WireDestination, EgressHost,
@@ -179,7 +179,7 @@ fn accepts_the_concrete_event_wire_contract_and_rejects_unknown_events() {
         let bytes = event.encode().expect("event bytes");
         assert!(matches!(
             EgressPermissionEvent::decode(EventData::new(name, &bytes)).expect("decode stored event"),
-            EventDecodeOutcome::Decoded(decoded) if decoded == event
+            Some(decoded) if decoded == event
         ));
     }
     assert!(matches!(

@@ -5,4 +5,10 @@ workspace_crate(
         # export_decider! expands to wit_bindgen over the WIT contract.
         "descriptor": {"compile_data": ["//rsworkspace/crates/decider/trogon-decider-wit:wit"]},
     },
+    library_visibility = [
+        "//rsworkspace/crates/decider/trogon-decider-guest-macros:__pkg__",
+        "//rsworkspace/crates/decider/trogon-decider-sim:__pkg__",
+        "//rsworkspace/wasm-components/trogon-act-chain-decider:__pkg__",
+        "//rsworkspace/wasm-components/trogon-schedules-decider:__pkg__",
+    ],
 )

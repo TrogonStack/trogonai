@@ -60,11 +60,14 @@
       "projects/scheduler-proof/verify.py",
       "projects/scheduler-proof/Properties.lean",
       "projects/scheduler-proof/SETUP.md",
+      "rsworkspace/crates/decider/trogon-decider-engine/src/decider_state.rs",
+      "rsworkspace/crates/decider/trogon-decider-engine/src/decision.rs",
+      "rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/state.rs",
       "rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs"
     ],
     "guide": "projects/scheduler-proof/README.md",
     "requires": "Pinned Rust, Charon and Lean from the scheduler proof setup.",
-    "controls": "Reviving a removed schedule, rejecting every resume and changing the protobuf field must each break the corresponding obligation.",
+    "controls": "Bypassing terminal admission, accepting a deleted schedule, reviving it on replay, rejecting every resume and changing the protobuf field must each break the corresponding obligation.",
     "limits": "Selected Rust replay, resume and encoding paths. Storage, transport and concurrent writes require separate evidence. --check only checks freshness."
   },
   {

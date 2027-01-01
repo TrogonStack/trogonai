@@ -14,7 +14,13 @@ from local import ROOT, digest, encode, require, run, save
 RESUME = "rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs"
 CRATE = "trogon-schedules-decider"
 TARGET = "wasm32-unknown-unknown"
-RECIPE = ["cargo", "component", "build", "--frozen", "-p", CRATE, "--target", TARGET, "--release"]
+CORE = f"target/{TARGET}/release/trogon_schedules_decider.wasm"
+COMPONENT = "target/schedules.wasm"
+RECIPE = [
+    ["cargo", "build", "--frozen", "-p", CRATE, "--target", TARGET, "--release"],
+    ["wasm-tools", "component", "new", CORE, "-o", COMPONENT],
+    ["wasm-tools", "validate", COMPONENT],
+]
 INPUTS = ("Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".cargo/config.toml",
           "wasm-components/trogon-schedules-decider/Cargo.toml")
 
@@ -87,11 +93,12 @@ def compile_guest(root, expected):
 
     check()
     tools = {tool: run(cmd, cwd=workspace, env=env).decode().strip()
-             for tool, cmd in (("cargo", ["cargo", "-V"]), ("component", ["cargo", "component", "--version"]),
+             for tool, cmd in (("cargo", ["cargo", "-V"]), ("component", ["wasm-tools", "--version"]),
                                ("rustc", ["rustc", "-Vv"]))}
-    run(RECIPE, cwd=workspace, env=env, timeout=2400)
+    for command in RECIPE:
+        run(command, cwd=workspace, env=env, timeout=2400)
     check()
-    binary = file_bytes(workspace / "target" / TARGET / "release/trogon_schedules_decider.wasm", 64 << 20)
+    binary = file_bytes(workspace / COMPONENT, 64 << 20)
     require(binary.startswith(b"\0asm\r\0\1\0"), "build did not produce a WebAssembly component")
     return binary, tools
 

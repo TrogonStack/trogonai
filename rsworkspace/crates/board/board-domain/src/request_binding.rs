@@ -3,7 +3,7 @@
 //! The first request to bind a key fixes the thread and reply it lands on. The stream's expected
 //! version serializes racing requests, so every retry of a key resolves to the same destination.
 use std::convert::Infallible;
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, TerminalCheck, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -12,7 +12,7 @@ use trogonai_board_coordination_proto::requests::{RequestEventCase, RequestState
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RequestBindingError {
-    /// The key is already bound. Callers resolve the request against the existing binding.
+    /// The stream contains a second binding for the same key.
     #[error("request key is already bound")]
     AlreadyBound,
     #[error("invalid {0}")]
@@ -27,6 +27,11 @@ pub struct RequestBinding {
     pub fingerprint: [u8; 32],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestBindingTerminalReason {
+    Bound,
+}
+
 /// Current binding rebuilt from one request key's event stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RequestBindingState {
@@ -37,25 +42,38 @@ impl RequestBindingState {
     pub fn binding(&self) -> Option<&RequestBinding> {
         self.binding.as_ref()
     }
+
+    pub fn into_binding(self) -> Option<RequestBinding> {
+        self.binding
+    }
 }
 
 impl Evolve<v1::RequestEvent> for RequestBindingState {
     type Error = RequestBindingError;
 
-    fn evolve(mut self, event: &v1::RequestEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::RequestEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event
             .event
             .as_ref()
             .ok_or(RequestBindingError::Invalid("request event"))?
         {
             RequestEventCase::Bound(bound) => {
-                if self.binding.is_some() {
+                if state.binding.is_some() {
                     return Err(RequestBindingError::AlreadyBound);
                 }
-                self.binding = Some(binding_from_proto(bound)?);
+                state.binding = Some(binding_from_proto(bound)?);
             }
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for RequestBindingState {
+    type Reason = RequestBindingTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        state.binding().map(|_| RequestBindingTerminalReason::Bound)
     }
 }
 
@@ -70,17 +88,14 @@ impl Decider for BindRequest {
     type StreamId = str;
     type State = RequestBindingState;
     type Event = v1::RequestEvent;
-    type DecideError = RequestBindingError;
+    type DecideError = Infallible;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
         &self.key
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if state.binding.is_some() {
-            return Err(RequestBindingError::AlreadyBound);
-        }
+    fn decide(_: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(v1::RequestEvent {
             event: Some(RequestEventCase::Bound(Box::new(binding_to_proto(&command.binding)))),
         }))
@@ -130,7 +145,7 @@ impl SnapshotPayloadEncode for RequestBindingState {
 
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         <state_v1::RequestStateSnapshot as SnapshotPayloadEncode>::encode(&state_v1::RequestStateSnapshot {
-            binding: self.binding.as_ref().map(binding_to_proto).into(),
+            binding: self.binding().map(binding_to_proto).into(),
         })
     }
 }

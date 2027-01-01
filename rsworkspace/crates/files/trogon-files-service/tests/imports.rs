@@ -16,11 +16,12 @@ use futures::StreamExt as _;
 use tokio_util::sync::CancellationToken;
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_nats_server::{CommandEndpoint, PrincipalPrefix, SubjectPrefix, TenantPosition, find_detail};
-use trogon_decider_runtime::CommandId;
+use trogon_decider_runtime::{CommandId, SnapshotCadence};
 use trogon_files_domain::domain::RecordableFailureReason;
 use trogon_files_domain::domain::{
-    AbandonmentCause, AttemptNumber, ConnectionResourceName, DeclaredFile, DeliveryBudget, FetchFailureReason,
-    FileImportId, ProviderFileRef, RequesterRef, SlackFileRef, TenantAccount,
+    AbandonmentCause, AttemptNumber, ClaimCheck, ConnectionResourceName, DeclaredFile, DeliveryBudget, DeliveryNonce,
+    FetchFailureReason, FileImportId, ProviderFileRef, RequesterRef, Sha256Digest, SlackFileRef, StorageLocator,
+    TenantAccount,
 };
 use trogon_files_domain::{FileImportAuthorizer, FilesPrincipals};
 use trogon_files_service::client::{CommandOutcome, FilesClient, ImportLookup};
@@ -109,6 +110,7 @@ impl Harness {
                 sweeper: principal(SWEEPER),
             }),
             TenantAccount::new(TENANT).unwrap(),
+            SnapshotCadence::every_events(32),
         );
         let token = shutdown.clone();
         let serving = nats.clone();
@@ -844,6 +846,33 @@ async fn an_expiring_last_delivery_bucket_is_refused_until_provisioning_keeps_it
 }
 
 #[tokio::test]
+async fn only_the_worker_receives_the_foreign_storage_ref_refusal() {
+    let harness = Harness::start().await;
+    let import = harness.import("F0010", Some(4)).await;
+    let other = StorageLocator::for_delivery(
+        &file_import_id("F0011"),
+        AttemptNumber::FIRST,
+        DeliveryNonce::generate(),
+    );
+    let command = wire::record_stored(
+        &import,
+        AttemptNumber::FIRST,
+        &ClaimCheck::new(other, Sha256Digest::new([7; 32])),
+        4,
+        None,
+        Utc::now(),
+    );
+    assert!(matches!(harness.client(BOARD).send(&command).await.unwrap(),
+        CommandOutcome::Fault(status) if status.code == Code::PERMISSION_DENIED as i32));
+    assert!(matches!(harness.client(WORKER).send(&command).await.unwrap(),
+        CommandOutcome::Refused { code, .. } if code == "FOREIGN_STORAGE_REF"));
+    assert!(matches!(
+        status(&harness.lookup(&import).await),
+        FileImportStatusKind::Pending(_)
+    ));
+}
+
+#[tokio::test]
 async fn a_worker_command_from_the_board_is_denied() {
     let harness = Harness::start().await;
     let file_import_id = harness.import("F0010", Some(4)).await;
@@ -1541,7 +1570,7 @@ async fn a_delivery_whose_import_fields_this_version_cannot_read_is_naked() {
 }
 
 /// Opens `file_import_id` with a copy of the opening of `source` whose
-/// declared file has no name, which folds but no fetch request can carry.
+/// declared file has no name, so replay rejects the opening event.
 async fn publish_unreadable_request(harness: &Harness, source: &FileImportId, file_import_id: &FileImportId) {
     let opening = harness.opening(source).await;
     let mut requested = v1alpha1::FileImportRequested::decode_from_slice(&opening.payload).unwrap();

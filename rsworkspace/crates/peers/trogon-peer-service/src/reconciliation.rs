@@ -9,7 +9,7 @@ use crate::{
     scoped_peer_store::ScopedPeerStore,
     work_limit::WorkLimit,
 };
-use trogon_decider_runtime::{CommandAuthorizer, CommandError, StreamAppend, StreamRead};
+use trogon_decider_runtime::{CommandAuthorizer, CommandError, DecisionError, StreamAppend, StreamRead};
 use trogon_peer::{
     AcceptedMessage, AuthoritativeReceipt, DisposeMessage, IntakeMessage, MessageError, MessageId, PeerId,
     SettleMessage, TerminalDisposition, TrustedContent, TrustedPeerOwner,
@@ -91,24 +91,27 @@ where
                 };
                 if let Some(disposition) = disposition {
                     match self
-                        .execute_message(owner, &DisposeMessage::new(evidence, disposition, observed_at))
+                        .execute_message(owner, &DisposeMessage::new(evidence, disposition, observed_at)?)
                         .await
                     {
                         Ok(_)
-                        | Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadyDisposed(_)))) => {
-                        }
+                        | Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
+                            MessageError::AlreadyDisposed(_),
+                        )))) => {}
                         Err(error) => return Err(error),
                     }
                 } else {
                     match self
-                        .execute_message(owner, &IntakeMessage::new(evidence, observed_at))
+                        .execute_message(owner, &IntakeMessage::new(evidence, observed_at)?)
                         .await
                     {
                         Ok(_)
-                        | Err(PeerApplicationError::Message(CommandError::Decide(
+                        | Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
                             MessageError::AlreadyIntaken(_) | MessageError::AlreadyDisposed(_),
-                        ))) => {}
-                        Err(PeerApplicationError::Message(CommandError::Decide(MessageError::DeferIntake))) => continue,
+                        )))) => {}
+                        Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
+                            MessageError::DeferIntake,
+                        )))) => continue,
                         Err(error) => return Err(error),
                     }
                 }
@@ -120,12 +123,11 @@ where
                 .any(|r| r.message_id.as_deref() == Some(id.as_str()))
             {
                 let receipt = AuthoritativeReceipt::from_recipient_history(&winner, id)?;
-                match self
-                    .execute_message(owner, &SettleMessage::new(sender.clone(), receipt))
-                    .await
-                {
+                match self.execute_message(owner, &SettleMessage::new(sender, receipt)?).await {
                     Ok(_)
-                    | Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadySettled(_)))) => {}
+                    | Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
+                        MessageError::AlreadySettled(_),
+                    )))) => {}
                     Err(error) => return Err(error),
                 }
             }

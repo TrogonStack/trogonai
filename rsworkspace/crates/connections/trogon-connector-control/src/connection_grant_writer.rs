@@ -20,13 +20,14 @@ use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{Decider, Decision, Evolve as _, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve as _, WritePrecondition};
 use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, ProtectedHistoryError, SubjectScope, require_protected_history,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventDecodeOutcome, EventEncode as _, EventId, EventIdentity, EventPayloadError,
-    EventType as _, ReadFrom, ReadStreamRequest, ReplayLimit, StreamEvent, StreamPosition, StreamRead as _,
+    AdmissionError, CommandError, CommandExecution, CommandId, DecisionError, EventId, EventIdentity,
+    EventPayloadError, ReadFrom, ReadStreamRequest, ReplayLimit, StoreError, StreamEvent, StreamPosition,
+    StreamRead as _, VerificationError, verify_recorded_event,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{self as types, ConnectionUseMode};
 use trogonai_connections_proto::admission::v1alpha1::ResolvedConnectionUse;
@@ -44,7 +45,7 @@ use crate::connection_grants::workload::{
 };
 use crate::connection_grants::{
     ConnectionGrantEvent, ConnectionGrantEvolveError, ConnectionGrantState, ConnectionGrantSubjectError,
-    ConnectionGrantSubjects,
+    ConnectionGrantSubjects, ConnectionGrantTerminalReason,
 };
 
 pub mod model;
@@ -580,7 +581,11 @@ impl ConnectionGrantWriter {
         command: &PrepareConnectionGrant,
     ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
         self.require_command_scope(scope, command.0.resource_parent.as_option(), command.grant_id())?;
-        self.validate_terms_for_command(&command.0)?;
+        if session_attempt_holder(&command.0.terms).is_none() {
+            return Err(
+                ConnectionGrantCommandError::Invalid("workload grants are not issued by Session admission").into(),
+            );
+        }
         let grant_id = command.grant_id();
         let history = self.read_history(scope, grant_id).await?;
         if let Some(write) = self
@@ -677,11 +682,11 @@ impl ConnectionGrantWriter {
             {
                 return Err(ConnectionGrantWriteError::CommandIdConflict);
             }
-            let command = PrepareConnectionGrant(v1::PrepareConnectionGrant {
+            let command = PrepareConnectionGrant::try_from(v1::PrepareConnectionGrant {
                 grant_id: request.grant_id.clone().into(),
                 terms: MessageField::some(terms),
                 resource_parent: MessageField::some(scope.resource_parent().clone()),
-            });
+            })?;
             if let Some(write) = self
                 .recover_from_history(scope, &history, command_id, &command, None)
                 .await?
@@ -698,12 +703,14 @@ impl ConnectionGrantWriter {
         self.require_workload_facts_scope(scope, &facts)?;
         let now = self.clock.now();
         let terms = workload::decide_workload_grant(&facts, caller, request, &now)?;
-        let command = PrepareConnectionGrant(v1::PrepareConnectionGrant {
+        let command = PrepareConnectionGrant::try_from(v1::PrepareConnectionGrant {
             grant_id: MessageField::some(request.grant_id.clone()),
             terms: MessageField::some(terms),
             resource_parent: MessageField::some(scope.resource_parent().clone()),
-        });
-        self.validate_workload_terms_for_command(&command.0)?;
+        })?;
+        if workload::workload_holder(&command.0.terms).is_none() {
+            return Err(ConnectionGrantCommandError::Invalid("grant is not workload-held").into());
+        }
         match self.execute(scope, command_id, &command, None).await {
             Err(ConnectionGrantWriteError::RevisionConflict)
                 if self.read_history(scope, grant_id).await?.state.present().is_some() =>
@@ -733,10 +740,10 @@ impl ConnectionGrantWriter {
                 .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
             workload::require_same_caller(terms, caller)?;
         }
-        let command = ActivateConnectionGrant(v1::ActivateConnectionGrant {
+        let command = ActivateConnectionGrant::try_from(v1::ActivateConnectionGrant {
             grant_id: MessageField::some(request.grant_id.clone()),
             resource_parent: MessageField::some(scope.resource_parent().clone()),
-        });
+        })?;
         if let Some(write) = self
             .recover_from_history(scope, &history, command_id, &command, Some(expected_revision))
             .await?
@@ -792,11 +799,11 @@ impl ConnectionGrantWriter {
                 .ok_or(ConnectionGrantWriteError::StreamIdentityMismatch)?;
             workload::require_same_caller(terms, caller)?;
         }
-        let command = RenewConnectionGrant(v1::RenewConnectionGrant {
+        let command = RenewConnectionGrant::try_from(v1::RenewConnectionGrant {
             grant_id: MessageField::some(request.grant_id.clone()),
             expires_at: MessageField::some(request.expires_at.clone()),
             resource_parent: MessageField::some(scope.resource_parent().clone()),
-        });
+        })?;
         if let Some(write) = self
             .recover_from_history(scope, &history, command_id, &command, Some(expected_revision))
             .await?
@@ -925,11 +932,11 @@ impl ConnectionGrantWriter {
         self.require_command_scope(scope, Some(scope.resource_parent()), request.grant_id.value.as_str())?;
         let grant_id = request.grant_id.value.as_str();
         let history = self.read_history(scope, grant_id).await?;
-        let command = RevokeConnectionGrant(v1::RevokeConnectionGrant {
+        let command = RevokeConnectionGrant::try_from(v1::RevokeConnectionGrant {
             grant_id: MessageField::some(request.grant_id.clone()),
             reason: reason.into(),
             resource_parent: MessageField::some(scope.resource_parent().clone()),
-        });
+        })?;
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
         workload::workload_holder(
             grant
@@ -953,7 +960,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if is_terminal(grant) {
+        if ConnectionGrantTerminalReason::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         self.execute(scope, command_id, &command, Some(expected_revision)).await
@@ -970,10 +977,10 @@ impl ConnectionGrantWriter {
         self.require_command_scope(scope, Some(scope.resource_parent()), request.grant_id.value.as_str())?;
         let grant_id = request.grant_id.value.as_str();
         let history = self.read_history(scope, grant_id).await?;
-        let command = ExpireConnectionGrant(v1::ExpireConnectionGrant {
+        let command = ExpireConnectionGrant::try_from(v1::ExpireConnectionGrant {
             grant_id: MessageField::some(request.grant_id.clone()),
             resource_parent: MessageField::some(scope.resource_parent().clone()),
-        });
+        })?;
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
         workload::workload_holder(
             grant
@@ -995,7 +1002,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if is_terminal(grant) {
+        if ConnectionGrantTerminalReason::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if timestamp_gt(grant_expiry(grant)?, &self.clock.now()) {
@@ -1015,10 +1022,10 @@ impl ConnectionGrantWriter {
         self.require_command_scope(scope, Some(scope.resource_parent()), request.grant_id.value.as_str())?;
         let grant_id = request.grant_id.value.as_str();
         let history = self.read_history(scope, grant_id).await?;
-        let command = RevokeOrphanedConnectionGrant(v1::RevokeOrphanedConnectionGrant {
+        let command = RevokeOrphanedConnectionGrant::try_from(v1::RevokeOrphanedConnectionGrant {
             grant_id: MessageField::some(request.grant_id.clone()),
             resource_parent: MessageField::some(scope.resource_parent().clone()),
-        });
+        })?;
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
         workload::workload_holder(
             grant
@@ -1040,7 +1047,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if is_terminal(grant) {
+        if ConnectionGrantTerminalReason::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Prepared) {
@@ -1088,12 +1095,7 @@ impl ConnectionGrantWriter {
         let now = self.clock.now();
         let (_, attempt_ends_at) = require_ready_attempt(grant, &authority, &now)?;
         let current_expiry = grant_expiry(grant)?;
-        let new_expiry = command
-            .0
-            .expires_at
-            .as_option()
-            .ok_or(ConnectionGrantCommandError::Invalid("expires_at is missing"))?;
-        require_timestamp(new_expiry, "renewed expiry").map_err(|_| ConnectionGrantCommandError::RenewalOutOfBounds)?;
+        let new_expiry = &command.0.expires_at;
         let latest = add_seconds(&now, 300).ok_or(ConnectionGrantCommandError::RenewalOutOfBounds)?;
         if !timestamp_gt(new_expiry, current_expiry)
             || timestamp_gt(new_expiry, &latest)
@@ -1111,9 +1113,9 @@ impl ConnectionGrantWriter {
         command: &RevokeConnectionGrant,
         expected_revision: u64,
     ) -> Result<ConnectionGrantWrite, ConnectionGrantWriteError> {
-        let revocation_reason = validate_revoke_reason(command)?;
+        let revocation_reason = command.reason;
         self.require_expected_revision(expected_revision)?;
-        self.require_command_scope(scope, command.0.resource_parent.as_option(), command.grant_id())?;
+        self.require_command_scope(scope, Some(&command.parent), command.grant_id())?;
         let grant_id = command.grant_id();
         let history = self.read_history(scope, grant_id).await?;
         if let Some(write) = self
@@ -1123,7 +1125,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if is_terminal(grant) {
+        if ConnectionGrantTerminalReason::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         let authority = self
@@ -1157,7 +1159,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if is_terminal(grant) {
+        if ConnectionGrantTerminalReason::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if timestamp_gt(grant_expiry(grant)?, &self.clock.now()) {
@@ -1193,7 +1195,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if is_terminal(grant) {
+        if ConnectionGrantTerminalReason::from_lifecycle(grant.lifecycle.as_known()).is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Prepared) {
@@ -1273,7 +1275,7 @@ impl ConnectionGrantWriter {
             key.extend_from_slice(part);
         }
         let command_id = CommandId::derive(&command_id.as_uuid(), &key);
-        let command = RevokeConnectionGrant(v1::RevokeConnectionGrant {
+        let command = RevokeConnectionGrant::try_from(v1::RevokeConnectionGrant {
             grant_id: MessageField::some(types::ConnectionGrantId {
                 value: grant.grant_id.clone(),
             }),
@@ -1284,7 +1286,7 @@ impl ConnectionGrantWriter {
                 }
             },
             resource_parent: MessageField::some(scope.resource_parent.clone()),
-        });
+        })?;
         self.revoke(scope, command_id, &command, grant.expected_revision).await
     }
 
@@ -1308,36 +1310,6 @@ impl ConnectionGrantWriter {
             return Err(ConnectionGrantWriteError::InvalidExpectedRevision);
         }
         Ok(())
-    }
-
-    fn validate_terms_for_command(
-        &self,
-        command: &v1::PrepareConnectionGrant,
-    ) -> Result<(), ConnectionGrantWriteError> {
-        let parent = command
-            .resource_parent
-            .as_option()
-            .ok_or(ConnectionGrantCommandError::Invalid("resource_parent is missing"))?;
-        let terms = command
-            .terms
-            .as_option()
-            .ok_or(ConnectionGrantCommandError::Invalid("terms are missing"))?;
-        validate_session_terms(terms, parent).map_err(ConnectionGrantWriteError::Command)
-    }
-
-    fn validate_workload_terms_for_command(
-        &self,
-        command: &v1::PrepareConnectionGrant,
-    ) -> Result<(), ConnectionGrantWriteError> {
-        let parent = command
-            .resource_parent
-            .as_option()
-            .ok_or(ConnectionGrantCommandError::Invalid("resource_parent is missing"))?;
-        let terms = command
-            .terms
-            .as_option()
-            .ok_or(ConnectionGrantCommandError::Invalid("terms are missing"))?;
-        validate_workload_terms(terms, parent).map_err(ConnectionGrantWriteError::Command)
     }
 
     fn validate_prepare(
@@ -1550,11 +1522,12 @@ impl ConnectionGrantWriter {
                     return Ok(write);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::Decide(error) => ConnectionGrantWriteError::Command(error),
-                    trogon_decider_runtime::CommandError::Append(
-                        JetStreamStoreError::OptimisticConcurrencyConflict(_),
-                    )
-                    | trogon_decider_runtime::CommandError::PreconditionConflict(_) => {
+                    CommandError::Decision(DecisionError::Terminal { .. }) => {
+                        ConnectionGrantWriteError::Command(ConnectionGrantCommandError::LifecycleConflict)
+                    }
+                    CommandError::Decision(DecisionError::Rejected(error)) => ConnectionGrantWriteError::Command(error),
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_)))
+                    | CommandError::Admission(AdmissionError::PreconditionConflict(_)) => {
                         ConnectionGrantWriteError::RevisionConflict
                     }
                     other => ConnectionGrantWriteError::Execute(Box::new(other)),
@@ -1622,12 +1595,14 @@ impl ConnectionGrantWriter {
             return Err(ConnectionGrantWriteError::CommandIdConflict);
         }
         let before = replay(&history.events[..*index])?;
-        let expected = decided_event(&before, command)?;
-        let event_type = expected.event_type()?;
-        let content = expected.encode()?;
-        if recorded.event.r#type != event_type || recorded.event.content != content {
-            return Err(ConnectionGrantWriteError::CommandIdConflict);
-        }
+        verify_recorded_event(before, command, &recorded.event).map_err(|error| match error {
+            VerificationError::Decision(_) | VerificationError::Mismatch => {
+                ConnectionGrantWriteError::CommandIdConflict
+            }
+            VerificationError::EventType(error) | VerificationError::Payload(error) => {
+                ConnectionGrantWriteError::Decode(error)
+            }
+        })?;
         Ok(Some(ConnectionGrantWrite {
             stream_revision: recorded.stream_position.as_u64(),
             event_id: Some(event_id),
@@ -1646,81 +1621,158 @@ impl ConnectionGrantWriter {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct PrepareConnectionGrant(pub v1::PrepareConnectionGrant);
+fn require_grant_target(
+    id: &types::ConnectionGrantId,
+    parent: &types::ProjectResourceParent,
+) -> Result<(), ConnectionGrantCommandError> {
+    if id.value.is_empty() {
+        return Err(ConnectionGrantCommandError::Invalid("grant id is missing"));
+    }
+    if parent.project_id.value.is_empty() {
+        return Err(ConnectionGrantCommandError::Invalid("resource parent is missing"));
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ActivateConnectionGrant(pub v1::ActivateConnectionGrant);
+pub struct PrepareConnectionGrant(v1::PrepareConnectionGrant);
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct RenewConnectionGrant(pub v1::RenewConnectionGrant);
+impl TryFrom<v1::PrepareConnectionGrant> for PrepareConnectionGrant {
+    type Error = ConnectionGrantCommandError;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct RevokeConnectionGrant(pub v1::RevokeConnectionGrant);
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ExpireConnectionGrant(pub v1::ExpireConnectionGrant);
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RevokeOrphanedConnectionGrant(pub v1::RevokeOrphanedConnectionGrant);
+    fn try_from(command: v1::PrepareConnectionGrant) -> Result<Self, Self::Error> {
+        require_grant_target(&command.grant_id, &command.resource_parent)?;
+        let terms = command
+            .terms
+            .as_option()
+            .ok_or(ConnectionGrantCommandError::Invalid("terms are missing"))?;
+        validate_terms(terms, &command.resource_parent)?;
+        Ok(Self(command))
+    }
+}
 
 impl PrepareConnectionGrant {
     pub fn grant_id(&self) -> &str {
-        self.0
-            .grant_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+        &self.0.grant_id.value
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivateConnectionGrant(v1::ActivateConnectionGrant);
+
+impl TryFrom<v1::ActivateConnectionGrant> for ActivateConnectionGrant {
+    type Error = ConnectionGrantCommandError;
+
+    fn try_from(command: v1::ActivateConnectionGrant) -> Result<Self, Self::Error> {
+        require_grant_target(&command.grant_id, &command.resource_parent)?;
+        Ok(Self(command))
     }
 }
 
 impl ActivateConnectionGrant {
     pub fn grant_id(&self) -> &str {
-        self.0
-            .grant_id
+        &self.0.grant_id.value
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenewConnectionGrant(v1::RenewConnectionGrant);
+
+impl TryFrom<v1::RenewConnectionGrant> for RenewConnectionGrant {
+    type Error = ConnectionGrantCommandError;
+
+    fn try_from(command: v1::RenewConnectionGrant) -> Result<Self, Self::Error> {
+        require_grant_target(&command.grant_id, &command.resource_parent)?;
+        let expires_at = command
+            .expires_at
             .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+            .ok_or(ConnectionGrantCommandError::Invalid("expires_at is missing"))?;
+        require_timestamp(expires_at, "renewed expiry").map_err(|_| ConnectionGrantCommandError::RenewalOutOfBounds)?;
+        Ok(Self(command))
     }
 }
 
 impl RenewConnectionGrant {
     pub fn grant_id(&self) -> &str {
-        self.0
-            .grant_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+        &self.0.grant_id.value
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RevokeConnectionGrant {
+    grant_id: types::ConnectionGrantId,
+    parent: types::ProjectResourceParent,
+    reason: v1::ConnectionGrantRevocationReason,
+}
+
+impl TryFrom<v1::RevokeConnectionGrant> for RevokeConnectionGrant {
+    type Error = ConnectionGrantCommandError;
+
+    fn try_from(command: v1::RevokeConnectionGrant) -> Result<Self, Self::Error> {
+        require_grant_target(&command.grant_id, &command.resource_parent)?;
+        let reason = command
+            .reason
+            .as_known()
+            .filter(|reason| {
+                !matches!(
+                    *reason,
+                    v1::ConnectionGrantRevocationReason::Unspecified | v1::ConnectionGrantRevocationReason::Orphaned
+                )
+            })
+            .ok_or(ConnectionGrantCommandError::Invalid("revocation reason is invalid"))?;
+        Ok(Self {
+            grant_id: command
+                .grant_id
+                .into_option()
+                .ok_or(ConnectionGrantCommandError::Invalid("grant id is missing"))?,
+            parent: command
+                .resource_parent
+                .into_option()
+                .ok_or(ConnectionGrantCommandError::Invalid("resource parent is missing"))?,
+            reason,
+        })
     }
 }
 
 impl RevokeConnectionGrant {
     pub fn grant_id(&self) -> &str {
-        self.0
-            .grant_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+        &self.grant_id.value
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExpireConnectionGrant(v1::ExpireConnectionGrant);
+
+impl TryFrom<v1::ExpireConnectionGrant> for ExpireConnectionGrant {
+    type Error = ConnectionGrantCommandError;
+
+    fn try_from(command: v1::ExpireConnectionGrant) -> Result<Self, Self::Error> {
+        require_grant_target(&command.grant_id, &command.resource_parent)?;
+        Ok(Self(command))
     }
 }
 
 impl ExpireConnectionGrant {
     pub fn grant_id(&self) -> &str {
-        self.0
-            .grant_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+        &self.0.grant_id.value
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RevokeOrphanedConnectionGrant(v1::RevokeOrphanedConnectionGrant);
+
+impl TryFrom<v1::RevokeOrphanedConnectionGrant> for RevokeOrphanedConnectionGrant {
+    type Error = ConnectionGrantCommandError;
+
+    fn try_from(command: v1::RevokeOrphanedConnectionGrant) -> Result<Self, Self::Error> {
+        require_grant_target(&command.grant_id, &command.resource_parent)?;
+        Ok(Self(command))
     }
 }
 
 impl RevokeOrphanedConnectionGrant {
     pub fn grant_id(&self) -> &str {
-        self.0
-            .grant_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+        &self.0.grant_id.value
     }
 }
 
@@ -1738,8 +1790,8 @@ macro_rules! transition_decider {
                 self.grant_id()
             }
 
-            fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-                $decide(state, command)
+            fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+                $decide(state.into_state(), command)
             }
         }
     };
@@ -1757,39 +1809,16 @@ impl Decider for PrepareConnectionGrant {
         self.grant_id()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ConnectionGrantCommandError::AlreadyExists);
         }
-        let grant_id = command
-            .0
-            .grant_id
-            .as_option()
-            .filter(|id| !id.value.is_empty())
-            .ok_or(ConnectionGrantCommandError::Invalid("grant id is missing"))?;
-        let parent = command
-            .0
-            .resource_parent
-            .as_option()
-            .filter(|parent| {
-                parent
-                    .project_id
-                    .as_option()
-                    .is_some_and(|project| !project.value.is_empty())
-            })
-            .ok_or(ConnectionGrantCommandError::Invalid("resource parent is missing"))?;
-        let terms = command
-            .0
-            .terms
-            .as_option()
-            .ok_or(ConnectionGrantCommandError::Invalid("terms are missing"))?;
-        validate_terms(terms, parent)?;
         Ok(Decision::event(ConnectionGrantEvent(v1::ConnectionGrantEvent {
             event: Some(v1::connection_grant_event::Event::Prepared(Box::new(
                 v1::ConnectionGrantPrepared {
-                    grant_id: MessageField::some(grant_id.clone()),
-                    terms: MessageField::some(terms.clone()),
-                    resource_parent: MessageField::some(parent.clone()),
+                    grant_id: command.0.grant_id.clone(),
+                    terms: command.0.terms.clone(),
+                    resource_parent: command.0.resource_parent.clone(),
                 },
             ))),
         })))
@@ -1848,12 +1877,7 @@ fn decide_renew(
         .as_option()
         .ok_or(ConnectionGrantCommandError::LifecycleConflict)?;
     validate_mcp_binding_mode(terms)?;
-    let expires_at = command
-        .0
-        .expires_at
-        .as_option()
-        .ok_or(ConnectionGrantCommandError::Invalid("expires_at is missing"))?;
-    require_timestamp(expires_at, "renewed expiry").map_err(|_| ConnectionGrantCommandError::RenewalOutOfBounds)?;
+    let expires_at = &command.0.expires_at;
     let current_expiry = grant_expiry(grant).map_err(|_| ConnectionGrantCommandError::LifecycleConflict)?;
     if !timestamp_gt(expires_at, current_expiry) {
         return Err(ConnectionGrantCommandError::RenewalOutOfBounds);
@@ -1862,7 +1886,7 @@ fn decide_renew(
         event: Some(v1::connection_grant_event::Event::Renewed(Box::new(
             v1::ConnectionGrantRenewed {
                 grant_id: command.0.grant_id.clone(),
-                expires_at: MessageField::some(expires_at.clone()),
+                expires_at: command.0.expires_at.clone(),
                 resource_parent: command.0.resource_parent.clone(),
             },
         ))),
@@ -1873,52 +1897,23 @@ fn decide_revoke(
     state: &ConnectionGrantState,
     command: &RevokeConnectionGrant,
 ) -> Result<Decision<RevokeConnectionGrant>, ConnectionGrantCommandError> {
-    let grant = current_grant(state, command.grant_id(), command.0.resource_parent.as_option())?;
-    if !matches!(
-        grant.lifecycle.as_known(),
-        Some(v1::ConnectionGrantLifecycle::Prepared | v1::ConnectionGrantLifecycle::Activated)
-    ) {
-        return Err(ConnectionGrantCommandError::LifecycleConflict);
-    }
-    let reason = validate_revoke_reason(command)?;
+    current_grant(state, command.grant_id(), Some(&command.parent))?;
     Ok(Decision::event(ConnectionGrantEvent(v1::ConnectionGrantEvent {
         event: Some(v1::connection_grant_event::Event::Revoked(Box::new(
             v1::ConnectionGrantRevoked {
-                grant_id: command.0.grant_id.clone(),
-                reason: reason.into(),
-                resource_parent: command.0.resource_parent.clone(),
+                grant_id: command.grant_id.clone().into(),
+                reason: command.reason.into(),
+                resource_parent: command.parent.clone().into(),
             },
         ))),
     })))
-}
-
-fn validate_revoke_reason(
-    command: &RevokeConnectionGrant,
-) -> Result<v1::ConnectionGrantRevocationReason, ConnectionGrantCommandError> {
-    command
-        .0
-        .reason
-        .as_known()
-        .filter(|reason| {
-            !matches!(
-                *reason,
-                v1::ConnectionGrantRevocationReason::Unspecified | v1::ConnectionGrantRevocationReason::Orphaned
-            )
-        })
-        .ok_or(ConnectionGrantCommandError::Invalid("revocation reason is invalid"))
 }
 
 fn decide_expire(
     state: &ConnectionGrantState,
     command: &ExpireConnectionGrant,
 ) -> Result<Decision<ExpireConnectionGrant>, ConnectionGrantCommandError> {
-    let grant = current_grant(state, command.grant_id(), command.0.resource_parent.as_option())?;
-    if !matches!(
-        grant.lifecycle.as_known(),
-        Some(v1::ConnectionGrantLifecycle::Prepared | v1::ConnectionGrantLifecycle::Activated)
-    ) {
-        return Err(ConnectionGrantCommandError::LifecycleConflict);
-    }
+    current_grant(state, command.grant_id(), command.0.resource_parent.as_option())?;
     Ok(Decision::event(ConnectionGrantEvent(v1::ConnectionGrantEvent {
         event: Some(v1::connection_grant_event::Event::Expired(Box::new(
             v1::ConnectionGrantExpired {
@@ -1981,20 +1976,6 @@ fn validate_terms(
     validate_common_terms(terms)
 }
 
-fn validate_session_terms(
-    terms: &v1::ConnectionGrantTerms,
-    parent: &types::ProjectResourceParent,
-) -> Result<(), ConnectionGrantCommandError> {
-    if terms.resource_parent.as_option() != Some(parent) {
-        return Err(ConnectionGrantCommandError::IdentityMismatch);
-    }
-    let holder = session_attempt_holder(terms).ok_or(ConnectionGrantCommandError::Invalid(
-        "workload grants are not issued by Session admission",
-    ))?;
-    validate_session_holder(holder)?;
-    validate_common_terms(terms)
-}
-
 fn validate_session_holder(holder: &v1::SessionAttemptHolder) -> Result<(), ConnectionGrantCommandError> {
     if holder
         .session_id
@@ -2016,19 +1997,6 @@ fn validate_session_holder(holder: &v1::SessionAttemptHolder) -> Result<(), Conn
     require_digest(plan_digest, "plan digest")
         .map_err(|_| ConnectionGrantCommandError::Invalid("plan digest is invalid"))?;
     Ok(())
-}
-
-fn validate_workload_terms(
-    terms: &v1::ConnectionGrantTerms,
-    parent: &types::ProjectResourceParent,
-) -> Result<(), ConnectionGrantCommandError> {
-    if terms.resource_parent.as_option() != Some(parent) {
-        return Err(ConnectionGrantCommandError::IdentityMismatch);
-    }
-    let holder =
-        workload::workload_holder(terms).ok_or(ConnectionGrantCommandError::Invalid("grant is not workload-held"))?;
-    validate_workload_holder(terms, holder)?;
-    validate_common_terms(terms)
 }
 
 fn validate_workload_holder(
@@ -2363,7 +2331,7 @@ fn recorded_prepared_terms(
     history: &ConnectionGrantHistory,
 ) -> Result<Option<v1::ConnectionGrantTerms>, ConnectionGrantWriteError> {
     for event in &history.events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<ConnectionGrantEvent>()? else {
+        let Some(event) = event.decode::<ConnectionGrantEvent>()? else {
             continue;
         };
         if let Some(v1::connection_grant_event::Event::Prepared(prepared)) = event.0.event {
@@ -2376,33 +2344,12 @@ fn recorded_prepared_terms(
 fn replay(events: &[StreamEvent]) -> Result<ConnectionGrantState, ConnectionGrantWriteError> {
     let mut state = ConnectionGrantState::default();
     for event in events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<ConnectionGrantEvent>()? else {
+        let Some(event) = event.decode::<ConnectionGrantEvent>()? else {
             return Err(ConnectionGrantWriteError::UnknownEvent);
         };
         state = state.evolve(&event)?;
     }
     Ok(state)
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "stable-id recovery must re-decide the recorded prefix"
-)]
-fn decided_event<C>(
-    state: &ConnectionGrantState,
-    command: &C,
-) -> Result<ConnectionGrantEvent, ConnectionGrantWriteError>
-where
-    C: Decider<State = ConnectionGrantState, Event = ConnectionGrantEvent, DecideError = ConnectionGrantCommandError>,
-{
-    match C::decide(state, command) {
-        Ok(Decision::Events(events)) if events.len() == 1 => Ok(events
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| unreachable!("one event was present"))),
-        Ok(_) => Err(ConnectionGrantWriteError::CommandIdConflict),
-        Err(_) => Err(ConnectionGrantWriteError::CommandIdConflict),
-    }
 }
 
 fn derive_scoped_id(command_id: CommandId, tenant: &[u8], project: &[u8], grant_id: &[u8]) -> CommandId {
@@ -2429,13 +2376,6 @@ fn unchanged(stream_revision: u64) -> ConnectionGrantWrite {
         event_id: None,
         outcome: ConnectionGrantWriteOutcome::Unchanged,
     }
-}
-
-fn is_terminal(grant: &state_v1::ConnectionGrant) -> bool {
-    matches!(
-        grant.lifecycle.as_known(),
-        Some(v1::ConnectionGrantLifecycle::Revoked | v1::ConnectionGrantLifecycle::Expired)
-    )
 }
 
 fn grant_expiry(grant: &state_v1::ConnectionGrant) -> Result<&Timestamp, ConnectionGrantWriteError> {

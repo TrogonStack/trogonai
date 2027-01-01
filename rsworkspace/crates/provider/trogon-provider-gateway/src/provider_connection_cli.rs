@@ -269,10 +269,9 @@ async fn execute(
                 _ => return Err(ProviderConnectionCliError::ValidationDenied),
             }
             let expires_at = validation.expires_at();
-            let command = ActivateProviderConnection::from_trusted_validation(
-                route.connection_id.clone(),
-                validation.into_validation(),
-            );
+            let command =
+                ActivateProviderConnection::from_trusted_validation(&route.connection_id, validation.into_validation())
+                    .map_err(|_| ProviderConnectionCliError::ValidationDenied)?;
             let revision = management
                 .activate(&route.tenant, command_id, expected_revision, expires_at, command)
                 .await?;

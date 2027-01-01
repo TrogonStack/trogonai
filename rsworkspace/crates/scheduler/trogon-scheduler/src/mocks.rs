@@ -370,7 +370,7 @@ impl StreamAppend<CommandScheduleId> for MockSchedulerStore {
             )?;
             raw_position += 1;
             stored_events.push(event_data);
-            let Some(event) = event.into_decoded() else {
+            let Some(event) = event else {
                 continue;
             };
             match &event.event {

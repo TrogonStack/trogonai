@@ -1,21 +1,32 @@
 use buffa::{Message as _, MessageField, MessageName as _};
 use buffa_types::google::protobuf::Duration;
-use trogon_decider::Decider;
 
 use super::*;
-use __trogon_decider_bindings::{CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy, WritePrecondition};
+use __trogon_decider_bindings::{
+    CommandEnvelope, DecideError, Guest, GuestSession, SnapshotRestoreError, WritePrecondition,
+};
 
 #[test]
-fn descriptor_exports_the_native_commands_and_snapshot_policies() {
+fn session_refuses_a_decodable_snapshot_without_a_lifecycle() {
+    let wire = trogonai_scheduler_proto::state_v1::State::default();
+    let snapshot = trogon_decider_guest_sdk::encode_snapshot(&wire, SCHEDULES_STATE_SCHEMA_VERSION);
+    assert!(matches!(
+        Session::new(Some(snapshot)),
+        Err(SnapshotRestoreError::InvalidState(error)) if !error.details.is_empty()
+    ));
+}
+
+#[test]
+fn descriptor_exports_the_native_commands_and_write_preconditions() {
     let descriptor = Component::descriptor();
     assert_eq!(descriptor.name, "scheduler.schedules");
-    assert_eq!(descriptor.commands.len(), 4);
     let expected = [
-        (CREATE_SCHEDULE_TYPE_URL, CreateSchedule::SNAPSHOT_CADENCE),
-        (PAUSE_SCHEDULE_TYPE_URL, PauseSchedule::SNAPSHOT_CADENCE),
-        (REMOVE_SCHEDULE_TYPE_URL, RemoveSchedule::SNAPSHOT_CADENCE),
-        (RESUME_SCHEDULE_TYPE_URL, ResumeSchedule::SNAPSHOT_CADENCE),
+        CREATE_SCHEDULE_TYPE_URL,
+        PAUSE_SCHEDULE_TYPE_URL,
+        REMOVE_SCHEDULE_TYPE_URL,
+        RESUME_SCHEDULE_TYPE_URL,
     ];
+    assert_eq!(descriptor.commands.len(), expected.len());
     assert!(matches!(
         descriptor.commands[0].write_precondition,
         WritePrecondition::NoStream
@@ -23,13 +34,8 @@ fn descriptor_exports_the_native_commands_and_snapshot_policies() {
     for command in &descriptor.commands[1..] {
         assert!(matches!(command.write_precondition, WritePrecondition::StreamUnchanged));
     }
-    for (command, (type_url, cadence)) in descriptor.commands.iter().zip(expected) {
+    for (command, type_url) in descriptor.commands.iter().zip(expected) {
         assert_eq!(command.command_type, type_url);
-        let frequency = match command.snapshot_policy {
-            SnapshotPolicy::NoSnapshot => None,
-            SnapshotPolicy::Frequency(frequency) => Some(frequency),
-        };
-        assert_eq!(frequency, cadence.frequency().map(std::num::NonZeroU64::get));
     }
 }
 
@@ -76,25 +82,22 @@ fn create_envelope(id: &str) -> CommandEnvelope {
 }
 
 #[test]
-fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Result<(), DecideError> {
+fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Result<(), Box<dyn std::error::Error>> {
     let id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
     let stream_id = "0198fa2f6d0a7b1a8cf9f762e73a1c45";
-    assert_eq!(
-        Component::stream_id(create_envelope(id)).map_err(DecideError::Faulted)?,
-        stream_id
-    );
+    assert_eq!(Component::stream_id(create_envelope(id))?, stream_id);
     assert!(
         Component::stream_id(create_envelope(stream_id)).is_err(),
         "a stream id is not a schedule id"
     );
-    let session = Session::new(None);
-    let initial = session.snapshot();
+    let session = Session::new(None)?;
+    let replay = Session::new(None)?;
     let created = session.decide(create_envelope(id))?;
     assert_eq!(created.len(), 1);
     assert_eq!(created[0].type_, v1::ScheduleCreated::FULL_NAME);
-    assert_eq!(session.snapshot(), initial);
-    session.evolve(created).map_err(DecideError::Faulted)?;
-    let session = Session::new(session.snapshot());
+    replay.evolve(created)?;
+    assert_eq!(session.snapshot(), replay.snapshot());
+    let session = Session::new(session.snapshot())?;
     for (type_url, payload, event_type) in [
         (
             PAUSE_SCHEDULE_TYPE_URL,
@@ -125,8 +128,7 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
             Component::stream_id(CommandEnvelope {
                 type_: type_url.to_string(),
                 payload: payload.clone(),
-            })
-            .map_err(DecideError::Faulted)?,
+            })?,
             stream_id
         );
         let events = session.decide(CommandEnvelope {
@@ -135,19 +137,21 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
         })?;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].type_, event_type);
-        session.evolve(events).map_err(DecideError::Faulted)?;
+        replay.evolve(events)?;
+        assert_eq!(session.snapshot(), replay.snapshot());
     }
-    let removed = Session::new(session.snapshot());
+    let removed = Session::new(session.snapshot())?;
     assert!(matches!(
         removed.decide(create_envelope(id)),
-        Err(DecideError::Rejected(_))
+        Err(DecideError::Rejected(error)) if error.code == "already-terminal"
     ));
+    assert_eq!(removed.snapshot(), None);
     Ok(())
 }
 
 #[test]
-fn exported_admission_failures_leave_the_session_unchanged() {
-    let session = Session::new(None);
+fn exported_admission_failures_leave_the_session_unchanged() -> Result<(), SnapshotRestoreError> {
+    let session = Session::new(None)?;
     let initial = session.snapshot();
     for (type_url, payload) in [
         ("future.scheduler.Command", Vec::new()),
@@ -176,4 +180,5 @@ fn exported_admission_failures_leave_the_session_unchanged() {
         ));
     }
     assert_eq!(session.snapshot(), initial);
+    Ok(())
 }

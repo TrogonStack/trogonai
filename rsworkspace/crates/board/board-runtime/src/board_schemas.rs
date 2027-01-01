@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::OnceCell;
 use trogon_decider_nats::{StreamSubject, ensure_stream};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{
+    AdmissionError, CommandError, CommandExecution, ConflictRetryLimit, DecisionError, StoreError,
+};
 
 use crate::subject_journal::{Journal, JournalError};
 
@@ -169,8 +171,7 @@ impl BoardSchemas {
         }
         self.registry(&subject)
             .await?
-            .find(name, version)
-            .cloned()
+            .into_schema(name, version)
             .map(DataSchema::from)
             .ok_or_else(|| BoardSchemaError::NotFound.into())
     }
@@ -243,26 +244,41 @@ impl BoardSchemas {
         };
         let execution = CommandExecution::new(self.journal().await?, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?);
-        match Box::pin(execution.execute()).await {
-            Ok(_) => Ok(SchemaRegistration {
-                schema: command.schema.into(),
-                created: true,
-            }),
-            Err(CommandError::Decide(BoardSchemaDecideError::AlreadyRegistered(existing))) => Ok(SchemaRegistration {
+        let rejection = match Box::pin(execution.execute()).await {
+            Ok(_) => {
+                return Ok(SchemaRegistration {
+                    schema: command.schema.into(),
+                    created: true,
+                });
+            }
+            Err(CommandError::Decision(DecisionError::Terminal { state, .. })) => {
+                match state.into_registration(&command.schema) {
+                    Ok(Some(existing)) => {
+                        return Ok(SchemaRegistration {
+                            schema: existing.into(),
+                            created: false,
+                        });
+                    }
+                    Ok(None) => return Err(BoardSchemaError::TooMany.into()),
+                    Err(error) => error,
+                }
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => error,
+            Err(
+                CommandError::Store(StoreError::Append(JournalError::Conflict))
+                | CommandError::Admission(AdmissionError::PreconditionConflict(_)),
+            ) => {
+                return Err(BoardSchemaError::Contended.into());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        match rejection {
+            BoardSchemaDecideError::AlreadyRegistered(existing) => Ok(SchemaRegistration {
                 schema: (*existing).into(),
                 created: false,
             }),
-            Err(CommandError::Decide(BoardSchemaDecideError::ImmutableDefinition)) => {
-                Err(BoardSchemaError::ImmutableDefinition.into())
-            }
-            Err(CommandError::Decide(BoardSchemaDecideError::ImmutableDescription)) => {
-                Err(BoardSchemaError::ImmutableDescription.into())
-            }
-            Err(CommandError::Decide(BoardSchemaDecideError::TooMany)) => Err(BoardSchemaError::TooMany.into()),
-            Err(CommandError::Append(JournalError::Conflict) | CommandError::PreconditionConflict(_)) => {
-                Err(BoardSchemaError::Contended.into())
-            }
-            Err(error) => Err(error.into()),
+            BoardSchemaDecideError::ImmutableDefinition => Err(BoardSchemaError::ImmutableDefinition.into()),
+            BoardSchemaDecideError::ImmutableDescription => Err(BoardSchemaError::ImmutableDescription.into()),
         }
     }
 }

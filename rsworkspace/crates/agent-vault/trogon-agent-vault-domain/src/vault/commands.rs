@@ -3,11 +3,10 @@
 //! two concurrent adds of one name cannot both succeed and an add cannot race a
 //! close (ADR#0119, section 4).
 
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_agent_vault_proto::v1alpha1;
 
 use super::state::VaultState;
-use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{ItemId, ItemKind, PrincipalId, ProjectId, VariableName, VaultId};
 
 fn vault_event(payload: impl Into<trogonai_agent_vault_proto::AgentVaultEventCase>) -> v1alpha1::AgentVaultEvent {
@@ -61,13 +60,12 @@ impl Decider for OpenAgentVault {
     type Event = v1alpha1::AgentVaultEvent;
     type DecideError = OpenAgentVaultError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.vault_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.is_open() {
             return Err(OpenAgentVaultError::AlreadyOpen {
                 vault_id: command.vault_id.clone(),
@@ -146,13 +144,12 @@ impl Decider for AdmitVaultItem {
     type Event = v1alpha1::AgentVaultEvent;
     type DecideError = AdmitVaultItemError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.vault_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let vault_id = command.vault_id.clone();
         if !state.is_open() {
             return Err(AdmitVaultItemError::VaultNotOpen { vault_id });
@@ -219,13 +216,12 @@ impl Decider for ReleaseVaultItem {
     type Event = v1alpha1::AgentVaultEvent;
     type DecideError = ReleaseVaultItemError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.vault_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !state.admits(&command.item_id) {
             return Err(ReleaseVaultItemError::ItemNotAdmitted {
                 vault_id: command.vault_id.clone(),
@@ -280,13 +276,12 @@ impl Decider for CloseAgentVault {
     type Event = v1alpha1::AgentVaultEvent;
     type DecideError = CloseAgentVaultError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.vault_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let vault_id = command.vault_id.clone();
         if !state.is_open() {
             return Err(CloseAgentVaultError::VaultNotOpen { vault_id });

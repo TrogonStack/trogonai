@@ -8,10 +8,11 @@ use chrono::{DateTime, TimeDelta, Utc};
 use tracing::instrument::WithSubscriber;
 use trogon_decider_runtime::{
     CommandExecution, CommandPrincipal, PrincipalId, PrincipalKind, ReadFrom, ReadSnapshotRequest,
-    ReadSnapshotResponse, ReadStreamRequest, Snapshot, SnapshotRead, SnapshotWrite, StreamRead,
+    ReadSnapshotResponse, ReadStreamRequest, Snapshot, SnapshotRead, SnapshotWrite, Snapshots, StreamRead,
     TokioSnapshotTaskScheduler, WriteSnapshotRequest,
 };
 use trogon_scheduler::commands::domain::Schedule;
+use trogon_scheduler::constants::DEFAULT_SNAPSHOT_CADENCE;
 use trogon_scheduler::{
     CreateSchedule, GetScheduleCommand, ListSchedulesCommand, PauseSchedule, RecordScheduleOccurrence, RemoveSchedule,
     ResumeSchedule, ScheduleEventCase, ScheduleEventSchedule, ScheduleEventStatus, ScheduleId, ScheduleNextOccurrence,
@@ -411,7 +412,7 @@ async fn event_store_rebuilds_current_state_for_new_client() {
 
     CommandExecution::new(&store.event_store, &job).execute().await.unwrap();
     CommandExecution::new(&store.event_store, &PauseSchedule::new(command_schedule_id("eventful")))
-        .with_snapshot(&store.event_store)
+        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -441,7 +442,7 @@ async fn removed_schedule_reads_back_as_absent() {
         .await
         .unwrap();
     CommandExecution::new(&store.event_store, &RemoveSchedule::new(id))
-        .with_snapshot(&store.event_store)
+        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -509,7 +510,7 @@ async fn catch_up_rebuilds_read_model_after_a_multi_event_append() {
         .unwrap()
         .events
         .iter()
-        .filter_map(|event| event.decode::<v1::ScheduleEvent>().unwrap().into_decoded())
+        .filter_map(|event| event.decode::<v1::ScheduleEvent>().unwrap())
         .find_map(|event| match event.event {
             Some(ScheduleEventCase::ScheduleOccurrenceScheduled(scheduled)) => Some(
                 trogonai_base_proto::convert::datetime_from_timestamp(scheduled.occurrence_at.as_option().unwrap())
@@ -658,7 +659,7 @@ async fn completed_recurring_schedule_is_marked_completed_in_read_model() {
         .unwrap()
         .events
         .iter()
-        .filter_map(|event| event.decode::<v1::ScheduleEvent>().unwrap().into_decoded())
+        .filter_map(|event| event.decode::<v1::ScheduleEvent>().unwrap())
         .any(|event| matches!(event.event, Some(ScheduleEventCase::ScheduleCompleted(_))));
     assert!(
         completed_event,
@@ -795,7 +796,7 @@ async fn commands_execute_full_lifecycle_against_event_store() {
     );
 
     let paused = CommandExecution::new(&store.event_store, &PauseSchedule::new(command_id.clone()))
-        .with_snapshot(&store.event_store)
+        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -807,7 +808,7 @@ async fn commands_execute_full_lifecycle_against_event_store() {
     );
 
     let resumed = CommandExecution::new(&store.event_store, &ResumeSchedule::new(command_id.clone()))
-        .with_snapshot(&store.event_store)
+        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -819,7 +820,7 @@ async fn commands_execute_full_lifecycle_against_event_store() {
     );
 
     let removed = CommandExecution::new(&store.event_store, &RemoveSchedule::new(command_id.clone()))
-        .with_snapshot(&store.event_store)
+        .with_snapshot(Snapshots::new(&store.event_store, DEFAULT_SNAPSHOT_CADENCE))
         .with_task_runtime(TokioSnapshotTaskScheduler)
         .execute()
         .await
@@ -845,7 +846,7 @@ async fn commands_execute_full_lifecycle_against_event_store() {
     let events = stream
         .events
         .iter()
-        .map(|event| event.decode::<v1::ScheduleEvent>().unwrap().into_decoded().unwrap())
+        .map(|event| event.decode::<v1::ScheduleEvent>().unwrap().unwrap())
         .collect::<Vec<_>>();
     assert!(matches!(&events[0].event, Some(ScheduleEventCase::ScheduleCreated(_))));
     assert!(matches!(&events[1].event, Some(ScheduleEventCase::SchedulePaused(_))));

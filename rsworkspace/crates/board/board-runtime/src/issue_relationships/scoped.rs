@@ -9,7 +9,6 @@ use board_domain::{
         RelationshipEvent, RelationshipEventCase as E, v1,
     },
 };
-use trogon_decider::Evolve;
 
 use crate::relationship_graph::Guarded;
 use crate::{InvalidRequest, Store, access::AccessError};
@@ -205,8 +204,7 @@ impl Store {
             let (cursor, graph) = self.tenant_graph_at(head).await?;
             let source_key = IssueRef { board, id: &source.id }.qualified();
             let event = Box::pin(self.scoped_change_event(board, callers, &source_key, &graph, action.clone())).await?;
-            graph.evolve(&event)?;
-            let command = RelationshipCommand { event };
+            let command = RelationshipCommand::try_from(event)?;
             match self
                 .commit_relationship_at(board, &caller.actor(), &command, cursor)
                 .await?

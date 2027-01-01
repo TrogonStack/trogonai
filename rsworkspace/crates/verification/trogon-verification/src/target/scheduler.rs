@@ -7,7 +7,7 @@ use trogon_decider_test::{
 };
 
 pub(super) fn suite_digest() -> String {
-    digest(&[b"verification.scheduler.resume-after-remove.v1", SUITE.as_bytes()])
+    digest(&[b"verification.scheduler.resume-after-remove.v2", SUITE.as_bytes()])
 }
 
 pub(super) fn qualify(component: &[u8]) -> Result<()> {
@@ -50,7 +50,10 @@ pub(super) fn qualify(component: &[u8]) -> Result<()> {
             Step {
                 when: resume.clone(),
                 then: Then::Error {
-                    error: ErrorExpectation::Plain(format!("schedule '{id}' was deleted")),
+                    error: ErrorExpectation::Structured {
+                        code: Some("already-terminal".into()),
+                        message: None,
+                    },
                 },
             },
         ]),

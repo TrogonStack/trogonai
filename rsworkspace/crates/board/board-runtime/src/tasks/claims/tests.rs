@@ -13,10 +13,7 @@ async fn receiver_fence_races_delayed_grant_at_the_same_thread_position() {
     let board = "brd_01jd0000000000000000000000";
     let id = "thr_01jd0000000000000000000001";
     store
-        .board(&BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::Create { name: "fence".into() },
-        })
+        .board(&BoardCommand::new(board, &BoardAction::Create { name: "fence".into() }).unwrap())
         .await
         .unwrap();
     let create = ThreadCommand {
@@ -77,10 +74,7 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
     let board = "brd_01jd0000000000000000000000";
     let thread = "thr_01jd0000000000000000000001";
     store
-        .board(&BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::Create { name: "race".into() },
-        })
+        .board(&BoardCommand::new(board, &BoardAction::Create { name: "race".into() }).unwrap())
         .await
         .unwrap();
     let create = ThreadCommand {
@@ -145,7 +139,7 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
     let (state, _) = queue.claim_state(board, &id).await.unwrap();
     assert!(matches!(
         (state, after.task().unwrap().attempts()),
-        (TaskClaimState::Won { .. }, 1) | (TaskClaimState::Idle { last_attempt: 1, .. }, 0)
+        (TaskClaimState::Won(_), 1) | (TaskClaimState::Idle { last_attempt: 1, .. }, 0)
     ));
 }
 
@@ -156,10 +150,7 @@ async fn overflowing_lease_rejects_new_claims() {
     let board = "brd_01jd0000000000000000000000";
     let thread = "thr_01jd0000000000000000000001";
     store
-        .board(&BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::Create { name: "leases".into() },
-        })
+        .board(&BoardCommand::new(board, &BoardAction::Create { name: "leases".into() }).unwrap())
         .await
         .unwrap();
     store
@@ -208,12 +199,15 @@ const LONG_RETENTION: Duration = Duration::from_secs(3600);
 
 async fn board_with_tasks(store: &Store, tasks: &[&str]) -> Vec<u64> {
     store
-        .board(&BoardCommand {
-            board_id: RETENTION_BOARD.into(),
-            action: BoardAction::Create {
-                name: "retention".into(),
-            },
-        })
+        .board(
+            &BoardCommand::new(
+                RETENTION_BOARD,
+                &BoardAction::Create {
+                    name: "retention".into(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     let mut revisions = Vec::new();
@@ -289,7 +283,7 @@ async fn retention_purges_won_claims_only_after_the_window() {
     assert_eq!(recent, ClaimRetention { purged: 0, retained: 1 });
     assert!(matches!(
         queue.claim_state(RETENTION_BOARD, &id).await.unwrap().0,
-        TaskClaimState::Won { .. }
+        TaskClaimState::Won(_)
     ));
 
     let settled = queue
@@ -366,9 +360,9 @@ async fn retention_lets_a_purged_key_open_a_fresh_claim() {
     let second = queue.claim_next(RETENTION_BOARD, &req).await.unwrap().unwrap().0;
     assert_ne!(first, second);
     let (state, _) = queue.claim_state(RETENTION_BOARD, &id).await.unwrap();
-    let TaskClaimState::Won { request, pin } = state else {
+    let TaskClaimState::Won(winner) = state else {
         panic!("expected a won claim, got {state:?}");
     };
-    assert_eq!(request, opening(&req));
-    assert_eq!((pin.attempt, pin.thread.as_str()), (1, second.as_str()));
+    assert_eq!(winner.request, opening(&req));
+    assert_eq!((winner.pin.attempt, winner.pin.thread.as_str()), (1, second.as_str()));
 }

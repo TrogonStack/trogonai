@@ -186,7 +186,7 @@ fn callback_request() -> CallbackRequest {
 }
 
 fn claim_transition() -> AttemptTransition {
-    AttemptTransition::ClaimCallback(attempts_v1::ClaimOAuthCallback {
+    AttemptTransition::try_from(attempts_v1::ClaimOAuthCallback {
         attempt_id: types::AuthorizationAttemptId {
             value: ATTEMPT_ID.to_owned(),
         }
@@ -198,6 +198,7 @@ fn claim_transition() -> AttemptTransition {
         initiator_binding: callback_binding().initiator_binding,
         resource_parent: parent().into(),
     })
+    .expect("valid command")
 }
 
 async fn fixture() -> (JetStreamTestServer, AuthorizationAttemptStore) {
@@ -231,7 +232,7 @@ async fn begin(store: &AuthorizationAttemptStore) -> u64 {
     store
         .begin(
             CommandId::from_str("00000000-0000-4000-8000-000000000001").expect("command id"),
-            &BeginAuthorization(begin_command()),
+            &BeginAuthorization::try_from(begin_command()).expect("valid command"),
         )
         .await
         .expect("begin")
@@ -284,6 +285,7 @@ impl CallbackBindings for TestBindings {
 
 #[derive(Clone)]
 struct TestRoutes {
+    requests: Arc<Mutex<usize>>,
     origin: Option<attempts_v1::ExchangeOrigin>,
 }
 
@@ -295,6 +297,7 @@ impl CallbackExchangeRoutes for TestRoutes {
         _attempt: &trogonai_connections_proto::authorization_attempts::state::v1alpha1::AuthorizationAttempt,
         response_client_id: Option<&str>,
     ) -> Result<Option<attempts_v1::ExchangeOrigin>, Self::Error> {
+        *self.requests.lock().expect("route requests") += 1;
         Ok(self.origin.clone().filter(|_| response_client_id.is_none()))
     }
 }
@@ -322,6 +325,7 @@ impl trogon_connector_control::authorization_attempts::CallbackSealer for TestSe
 
 #[derive(Clone)]
 struct RecordingExchanger {
+    route_requests: Arc<Mutex<usize>>,
     store: AuthorizationAttemptStore,
     calls: Arc<Mutex<Vec<exchange_v1::ExchangeAuthorizationCodeRequest>>>,
     phases: Arc<Mutex<Vec<Option<attempts_v1::AuthorizationAttemptPhase>>>>,
@@ -334,6 +338,7 @@ impl RecordingExchanger {
         response: impl Fn() -> Result<exchange_v1::ExchangeAuthorizationCodeResponse, TestError> + Send + Sync + 'static,
     ) -> Self {
         Self {
+            route_requests: Arc::default(),
             store,
             calls: Arc::new(Mutex::new(Vec::new())),
             phases: Arc::new(Mutex::new(Vec::new())),
@@ -398,7 +403,10 @@ fn test_service(
             key_versions: key_versions.clone(),
             browser_barrier: None,
         },
-        TestRoutes { origin },
+        TestRoutes {
+            origin,
+            requests: exchanger.route_requests.clone(),
+        },
         TestSealer {
             fail: sealer_fail,
             calls: sealer_calls.clone(),
@@ -484,6 +492,7 @@ async fn concurrent_replays_of_the_same_delivery_send_one_exchange() {
             browser_barrier: Some(Arc::new(tokio::sync::Barrier::new(2))),
         },
         TestRoutes {
+            requests: exchanger.route_requests.clone(),
             origin: exchange_origin(),
         },
         TestSealer {
@@ -706,6 +715,7 @@ async fn wrong_browser_cookie_session_and_issuer_are_neutral() {
         state.phase(),
         Some(attempts_v1::AuthorizationAttemptPhase::AwaitingConsent)
     );
+    assert_eq!(*exchanger.route_requests.lock().expect("route requests"), 0);
     assert_eq!(exchanger.call_count(), 0);
 }
 

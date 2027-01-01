@@ -5,10 +5,8 @@
 
 use buffa::{Message as _, MessageName as _};
 use sha2::{Digest as _, Sha256};
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
-use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use trogonai_connections_proto::catalog::state::v1alpha1::{self as state_v1, ConnectorRelease};
 use trogonai_connections_proto::catalog::v1alpha1 as v1;
@@ -37,8 +35,6 @@ pub enum ConnectorReleaseDecideError {
     NotFound,
     #[error("release is not published")]
     NotPublished,
-    #[error("release is already blocked")]
-    AlreadyBlocked,
     #[error("release id is required")]
     MissingReleaseId,
     #[error("connector id is required")]
@@ -59,7 +55,7 @@ pub enum ConnectorReleaseDecideError {
 
 /// Folded state of one ConnectorRelease stream.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ReleaseState(pub state_v1::State);
+pub struct ReleaseState(state_v1::State);
 
 impl ReleaseState {
     pub fn present(&self) -> Option<&ConnectorRelease> {
@@ -82,15 +78,15 @@ impl ReleaseEvent {
 
 /// Publish command for a new ConnectorRelease stream.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PublishRelease(pub v1::PublishConnectorRelease);
+pub struct PublishRelease(v1::PublishConnectorRelease);
 
 /// Deprecation command for a published ConnectorRelease.
 #[derive(Clone, Debug, PartialEq)]
-pub struct DeprecateRelease(pub v1::DeprecateConnectorRelease);
+pub struct DeprecateRelease(v1::DeprecateConnectorRelease);
 
 /// Block command for a published or deprecated ConnectorRelease.
 #[derive(Clone, Debug, PartialEq)]
-pub struct BlockRelease(pub v1::BlockConnectorRelease);
+pub struct BlockRelease(v1::BlockConnectorRelease);
 
 fn release_id(value: &types::ConnectorReleaseId) -> Result<&str, ConnectorReleaseDecideError> {
     let value = value.value.as_str();
@@ -231,6 +227,21 @@ pub(crate) fn validate_publish(command: &v1::PublishConnectorRelease) -> Result<
     validate_definition(supplied)
 }
 
+/// The final disposition of a connector release.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectorReleaseTerminalReason {
+    Blocked,
+}
+
+impl Terminal for ReleaseState {
+    type Reason = ConnectorReleaseTerminalReason;
+
+    fn terminal_reason(state: TerminalCheck<Self>) -> Option<Self::Reason> {
+        (state.present()?.standing.as_known()? == v1::ConnectorReleaseStanding::Blocked)
+            .then_some(ConnectorReleaseTerminalReason::Blocked)
+    }
+}
+
 impl Evolve<ReleaseEvent> for ReleaseState {
     type Error = ConnectorReleaseEvolveError;
 
@@ -240,9 +251,14 @@ impl Evolve<ReleaseEvent> for ReleaseState {
             .event
             .as_ref()
             .ok_or(ConnectorReleaseEvolveError::MissingEvent)?;
+        let mut state = self;
+        let existing = match state.0.state.as_mut() {
+            Some(state_v1::state::State::Present(release)) => Some(release.as_mut()),
+            _ => None,
+        };
         match event {
             v1::connector_release_event::Event::Published(published) => {
-                if self.present().is_some() {
+                if existing.is_some() {
                     return Err(ConnectorReleaseEvolveError::AlreadyPublished);
                 }
                 let release = ConnectorRelease {
@@ -255,15 +271,10 @@ impl Evolve<ReleaseEvent> for ReleaseState {
                     block_reason: None,
                     resource_parent: published.resource_parent.clone(),
                 };
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(release))),
-                }))
+                state.0.state = Some(state_v1::state::State::Present(Box::new(release)));
             }
             v1::connector_release_event::Event::Deprecated(deprecated) => {
-                let mut release = self
-                    .present()
-                    .cloned()
-                    .ok_or(ConnectorReleaseEvolveError::MissingGenesis)?;
+                let release = existing.ok_or(ConnectorReleaseEvolveError::MissingGenesis)?;
                 if release.release_id != deprecated.release_id || release.resource_parent != deprecated.resource_parent
                 {
                     return Err(ConnectorReleaseEvolveError::IdentityMismatch);
@@ -277,15 +288,9 @@ impl Evolve<ReleaseEvent> for ReleaseState {
                 }
                 release.standing = v1::ConnectorReleaseStanding::Deprecated.into();
                 release.deprecation = deprecated.notice.clone();
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(release))),
-                }))
             }
             v1::connector_release_event::Event::Blocked(blocked) => {
-                let mut release = self
-                    .present()
-                    .cloned()
-                    .ok_or(ConnectorReleaseEvolveError::MissingGenesis)?;
+                let release = existing.ok_or(ConnectorReleaseEvolveError::MissingGenesis)?;
                 if release.release_id != blocked.release_id || release.resource_parent != blocked.resource_parent {
                     return Err(ConnectorReleaseEvolveError::IdentityMismatch);
                 }
@@ -294,11 +299,24 @@ impl Evolve<ReleaseEvent> for ReleaseState {
                 }
                 release.standing = v1::ConnectorReleaseStanding::Blocked.into();
                 release.block_reason = Some(blocked.reason);
-                Ok(Self(state_v1::State {
-                    state: Some(state_v1::state::State::Present(Box::new(release))),
-                }))
             }
         }
+        Ok(state)
+    }
+}
+
+impl AsRef<v1::PublishConnectorRelease> for PublishRelease {
+    fn as_ref(&self) -> &v1::PublishConnectorRelease {
+        &self.0
+    }
+}
+
+impl TryFrom<v1::PublishConnectorRelease> for PublishRelease {
+    type Error = ConnectorReleaseDecideError;
+
+    fn try_from(command: v1::PublishConnectorRelease) -> Result<Self, Self::Error> {
+        validate_publish(&command)?;
+        Ok(Self(command))
     }
 }
 
@@ -311,18 +329,13 @@ impl Decider for PublishRelease {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
     fn stream_id(&self) -> &Self::StreamId {
-        self.0
-            .release_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+        &self.0.release_id.value
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ConnectorReleaseDecideError::AlreadyExists);
         }
-        validate_publish(&command.0)?;
         Ok(Decision::event(ReleaseEvent(v1::ConnectorReleaseEvent {
             event: Some(v1::connector_release_event::Event::Published(Box::new(
                 v1::ConnectorReleasePublished {
@@ -337,6 +350,43 @@ impl Decider for PublishRelease {
     }
 }
 
+impl AsRef<v1::DeprecateConnectorRelease> for DeprecateRelease {
+    fn as_ref(&self) -> &v1::DeprecateConnectorRelease {
+        &self.0
+    }
+}
+
+impl TryFrom<v1::DeprecateConnectorRelease> for DeprecateRelease {
+    type Error = ConnectorReleaseDecideError;
+
+    fn try_from(command: v1::DeprecateConnectorRelease) -> Result<Self, Self::Error> {
+        release_id(
+            command
+                .release_id
+                .as_option()
+                .ok_or(ConnectorReleaseDecideError::MissingReleaseId)?,
+        )?;
+        connector_id(
+            command
+                .resource_parent
+                .as_option()
+                .ok_or(ConnectorReleaseDecideError::MissingConnectorId)?,
+        )?;
+        if let Some(successor) = command
+            .notice
+            .as_option()
+            .and_then(|notice| notice.successor.as_option())
+        {
+            let same_parent = successor.resource_parent == command.resource_parent;
+            let different_release = successor.release_id != command.release_id;
+            if !same_parent || !different_release {
+                return Err(ConnectorReleaseDecideError::InvalidSuccessor);
+            }
+        }
+        Ok(Self(command))
+    }
+}
+
 impl Decider for DeprecateRelease {
     type StreamId = str;
     type State = ReleaseState;
@@ -346,36 +396,16 @@ impl Decider for DeprecateRelease {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        self.0
-            .release_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+        &self.0.release_id.value
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let release = state.present().ok_or(ConnectorReleaseDecideError::NotFound)?;
         if release.release_id != command.0.release_id || release.resource_parent != command.0.resource_parent {
             return Err(ConnectorReleaseDecideError::IdentityMismatch);
         }
-        match release.standing.to_i32() {
-            x if x == v1::ConnectorReleaseStanding::Published as i32 => {}
-            x if x == v1::ConnectorReleaseStanding::Deprecated as i32 => {
-                return Err(ConnectorReleaseDecideError::NotPublished);
-            }
-            _ => return Err(ConnectorReleaseDecideError::AlreadyBlocked),
-        }
-        if let Some(successor) = command
-            .0
-            .notice
-            .as_option()
-            .and_then(|notice| notice.successor.as_option())
-        {
-            let same_parent = successor.resource_parent == command.0.resource_parent;
-            let different_release = successor.release_id != command.0.release_id;
-            if !same_parent || !different_release {
-                return Err(ConnectorReleaseDecideError::InvalidSuccessor);
-            }
+        if release.standing.as_known() != Some(v1::ConnectorReleaseStanding::Published) {
+            return Err(ConnectorReleaseDecideError::NotPublished);
         }
         Ok(Decision::event(ReleaseEvent(v1::ConnectorReleaseEvent {
             event: Some(v1::connector_release_event::Event::Deprecated(Box::new(
@@ -389,6 +419,37 @@ impl Decider for DeprecateRelease {
     }
 }
 
+impl AsRef<v1::BlockConnectorRelease> for BlockRelease {
+    fn as_ref(&self) -> &v1::BlockConnectorRelease {
+        &self.0
+    }
+}
+
+impl TryFrom<v1::BlockConnectorRelease> for BlockRelease {
+    type Error = ConnectorReleaseDecideError;
+
+    fn try_from(command: v1::BlockConnectorRelease) -> Result<Self, Self::Error> {
+        release_id(
+            command
+                .release_id
+                .as_option()
+                .ok_or(ConnectorReleaseDecideError::MissingReleaseId)?,
+        )?;
+        connector_id(
+            command
+                .resource_parent
+                .as_option()
+                .ok_or(ConnectorReleaseDecideError::MissingConnectorId)?,
+        )?;
+        if command.reason.to_i32() == v1::ConnectorReleaseBlockReason::Unspecified as i32 {
+            return Err(ConnectorReleaseDecideError::InvalidDefinition(
+                "block reason is required".to_owned(),
+            ));
+        }
+        Ok(Self(command))
+    }
+}
+
 impl Decider for BlockRelease {
     type StreamId = str;
     type State = ReleaseState;
@@ -398,25 +459,13 @@ impl Decider for BlockRelease {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
-        self.0
-            .release_id
-            .as_option()
-            .map(|id| id.value.as_str())
-            .unwrap_or_default()
+        &self.0.release_id.value
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let release = state.present().ok_or(ConnectorReleaseDecideError::NotFound)?;
         if release.release_id != command.0.release_id || release.resource_parent != command.0.resource_parent {
             return Err(ConnectorReleaseDecideError::IdentityMismatch);
-        }
-        if release.standing.to_i32() == v1::ConnectorReleaseStanding::Blocked as i32 {
-            return Err(ConnectorReleaseDecideError::AlreadyBlocked);
-        }
-        if command.0.reason.to_i32() == v1::ConnectorReleaseBlockReason::Unspecified as i32 {
-            return Err(ConnectorReleaseDecideError::InvalidDefinition(
-                "block reason is required".to_owned(),
-            ));
         }
         Ok(Decision::event(ReleaseEvent(v1::ConnectorReleaseEvent {
             event: Some(v1::connector_release_event::Event::Blocked(Box::new(
@@ -459,7 +508,7 @@ impl EventEncode for ReleaseEvent {
 impl EventDecode for ReleaseEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == v1::ConnectorReleasePublished::FULL_NAME {
             v1::ConnectorReleasePublished::decode_from_slice(event.payload)
                 .map(|event| v1::connector_release_event::Event::Published(Box::new(event)))
@@ -470,12 +519,10 @@ impl EventDecode for ReleaseEvent {
             v1::ConnectorReleaseBlocked::decode_from_slice(event.payload)
                 .map(|event| v1::connector_release_event::Event::Blocked(Box::new(event)))
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         match decoded {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(ReleaseEvent(v1::ConnectorReleaseEvent {
-                event: Some(event),
-            }))),
+            Ok(event) => Ok(Some(ReleaseEvent(v1::ConnectorReleaseEvent { event: Some(event) }))),
             Err(error) => Err(EventPayloadError::Decode(error)),
         }
     }
@@ -484,5 +531,4 @@ impl EventDecode for ReleaseEvent {
 impl EventIdentity for ReleaseEvent {}
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods)]
 mod tests;

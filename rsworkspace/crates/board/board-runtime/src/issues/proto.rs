@@ -9,7 +9,7 @@ use board_domain::{
 };
 use board_v1::__buffa::oneof::principal::Kind as PrincipalKind;
 use buffa::Message;
-use trogon_decider::{EventEncode, Evolve, StateSnapshot};
+use trogon_decider::{EventEncode, Evolve, StateSnapshot, Terminal, TerminalCheck};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -1744,14 +1744,6 @@ impl AsRef<Book> for Book {
     }
 }
 
-impl From<state_v1::IssueBookState> for Book {
-    fn from(state: state_v1::IssueBookState) -> Self {
-        let mut book = Self::from_state(state.clone()).unwrap_or_default();
-        book.state = state;
-        book
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum BookSnapshotDecodeError {
     #[error("issue book snapshot payload is not valid protobuf: {0}")]
@@ -1836,48 +1828,49 @@ fn apply_issue(book: &mut Book, mutation: &v1::IssueMutation, kind: Kind) -> Res
 impl Evolve<LedgerEvent> for Book {
     type Error = IssueError;
 
-    fn evolve(mut self, record: &LedgerEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, record: &LedgerEvent) -> Result<Self, Self::Error> {
+        let mut next = self;
         match record.event.as_ref() {
             Some(IssueBookEventCase::Deleted(event)) => {
                 let tombstone = deleted_issue_from_proto(required(event.deleted.as_option(), "deleted event")?)?;
-                if let Some(lock) = self.transfers.saga.lock_for_issue(&tombstone.id) {
+                if let Some(lock) = next.transfers.saga.lock_for_issue(&tombstone.id) {
                     return Err(IssueError::TransferLocked {
                         transfer_id: lock.id.to_string(),
                     });
                 }
-                self.issues.remove(&tombstone.id);
-                self.suggestions.remove(&tombstone.id);
-                for links in self.work.values_mut() {
+                next.issues.remove(&tombstone.id);
+                next.suggestions.remove(&tombstone.id);
+                for links in next.work.values_mut() {
                     links.remove(&tombstone.id);
                 }
-                self.deleted.insert(tombstone.id.clone(), tombstone);
+                next.deleted.insert(tombstone.id.clone(), tombstone);
             }
             Some(IssueBookEventCase::SuggestionChanged(event)) => {
                 let event = suggestion_event_from_proto(required(event.event.as_option(), "suggestion event")?)?;
-                if let Some(lock) = self.transfers.saga.lock_for_issue(&event.suggestion.issue_id) {
+                if let Some(lock) = next.transfers.saga.lock_for_issue(&event.suggestion.issue_id) {
                     return Err(IssueError::TransferLocked {
                         transfer_id: lock.id.to_string(),
                     });
                 }
-                self.suggestions.apply(&event);
+                next.suggestions.apply(&event);
             }
             Some(IssueBookEventCase::TriageChanged(event)) => {
                 let entry = triage::entry_from_proto(required(event.entry.as_option(), "triage event")?)?;
-                triage::apply_entry(&mut self, entry)?;
+                triage::apply_entry(&mut next, entry)?;
             }
             Some(IssueBookEventCase::SuggestionTransferred(event)) => {
                 let suggestion =
                     transferred_suggestion_from_proto(required(event.suggestion.as_option(), "suggestion transfer")?)?;
-                if let Some(lock) = self.transfers.saga.lock_for_issue(&suggestion.item.issue_id) {
+                if let Some(lock) = next.transfers.saga.lock_for_issue(&suggestion.item.issue_id) {
                     return Err(IssueError::TransferLocked {
                         transfer_id: lock.id.to_string(),
                     });
                 }
-                suggestion.apply(&mut self.suggestions);
+                suggestion.apply(&mut next.suggestions);
             }
             Some(IssueBookEventCase::TransferredOut(event)) => {
                 let transfer = transfer_from_proto(required(event.transfer.as_option(), "transfer out")?)?;
-                TransferEvent::Departed(transfer).apply(&mut self)?;
+                TransferEvent::Departed(transfer).apply(&mut next)?;
             }
             Some(IssueBookEventCase::TransferredIn(event)) => {
                 let transfer = transfer_from_proto(required(event.transfer.as_option(), "transfer in")?)?;
@@ -1886,28 +1879,28 @@ impl Evolve<LedgerEvent> for Book {
                     transfer,
                     issue: Box::new(issue),
                 }
-                .apply(&mut self)?;
+                .apply(&mut next)?;
             }
             Some(IssueBookEventCase::TransferLocked(event)) => {
                 TransferEvent::Locked(transfer_lock_from_proto(required(
                     event.lock.as_option(),
                     "transfer lock",
                 )?)?)
-                .apply(&mut self)?;
+                .apply(&mut next)?;
             }
             Some(IssueBookEventCase::TransferRejected(event)) => {
                 TransferEvent::Rejected(transfer_rejection_from_proto(required(
                     event.rejection.as_option(),
                     "transfer rejection",
                 )?)?)
-                .apply(&mut self)?;
+                .apply(&mut next)?;
             }
             Some(IssueBookEventCase::TransferUnlocked(event)) => {
                 TransferEvent::Unlocked(transfer_rejection_from_proto(required(
                     event.rejection.as_option(),
                     "transfer unlock",
                 )?)?)
-                .apply(&mut self)?;
+                .apply(&mut next)?;
             }
             Some(IssueBookEventCase::MetadataChanged(event)) => {
                 let event = required(event.event.as_option(), "catalog event")?;
@@ -1918,14 +1911,14 @@ impl Evolve<LedgerEvent> for Book {
                     entry: event.entry.as_option().map(catalog_entry_from_proto).transpose()?,
                     at_ms: event.at_ms,
                 }
-                .apply(&mut self)?;
+                .apply(&mut next)?;
             }
             Some(IssueBookEventCase::RootAttemptStarted(event)) => {
                 let attempt = required(event.attempt.as_option(), "issue root attempt")?;
-                if self.root_attempts.contains_key(&attempt.attempt_id) {
+                if next.root_attempts.contains_key(&attempt.attempt_id) {
                     return Err(IssueError::Invalid("duplicate issue root admission"));
                 }
-                self.root_attempts.insert(
+                next.root_attempts.insert(
                     attempt.attempt_id.clone(),
                     state_v1::IssueRootAttemptEntry {
                         attempt: attempt.clone().into(),
@@ -1934,17 +1927,17 @@ impl Evolve<LedgerEvent> for Book {
                 );
             }
             Some(IssueBookEventCase::RootAttemptCancelled(event)) => {
-                self.apply_root_phase(&event.attempt, &[Phase::Started], Phase::Cancelled)?;
+                next.apply_root_phase(&event.attempt, &[Phase::Started], Phase::Cancelled)?;
             }
             Some(IssueBookEventCase::RootAttemptFinished(event)) => {
-                self.apply_root_phase(&event.attempt, &[Phase::Created, Phase::Cancelled], Phase::Finished)?;
+                next.apply_root_phase(&event.attempt, &[Phase::Created, Phase::Cancelled], Phase::Finished)?;
             }
             Some(IssueBookEventCase::WorkflowChanged(event)) => {
-                self.apply_workflow_changed(event)?;
+                next.apply_workflow_changed(event)?;
             }
             Some(IssueBookEventCase::Created(event)) => {
                 if let Some(id) = &event.root_attempt_id {
-                    let entry = self
+                    let entry = next
                         .root_attempts
                         .get_mut(id)
                         .ok_or(IssueError::Invalid("issue root attempt missing"))?;
@@ -1957,35 +1950,43 @@ impl Evolve<LedgerEvent> for Book {
                     entry.phase = Phase::Created.into();
                 }
                 apply_issue(
-                    &mut self,
+                    &mut next,
                     required(event.event.as_option(), "created event")?,
                     Kind::Created,
                 )?;
             }
             Some(IssueBookEventCase::Updated(event)) => apply_issue(
-                &mut self,
+                &mut next,
                 required(event.event.as_option(), "updated event")?,
                 Kind::Updated,
             )?,
             Some(IssueBookEventCase::Closed(event)) => apply_issue(
-                &mut self,
+                &mut next,
                 required(event.event.as_option(), "closed event")?,
                 Kind::Closed,
             )?,
             Some(IssueBookEventCase::Reopened(event)) => apply_issue(
-                &mut self,
+                &mut next,
                 required(event.event.as_option(), "reopened event")?,
                 Kind::Reopened,
             )?,
             Some(IssueBookEventCase::StatusChanged(event)) => apply_issue(
-                &mut self,
+                &mut next,
                 required(event.event.as_option(), "status event")?,
                 Kind::StatusChanged,
             )?,
             None => {}
         }
-        self.state = self.to_state();
-        Ok(self)
+        next.state = next.to_state();
+        Ok(next)
+    }
+}
+
+impl Terminal for Book {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 

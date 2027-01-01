@@ -3,9 +3,7 @@
 //! streams cannot drift apart.
 
 use buffa::Message as _;
-use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, StateSnapshot,
-};
+use trogon_decider_codec::{EventData, EventDecode, EventEncode, EventPayloadError, EventType, StateSnapshot};
 use trogon_decider_codec::{
     EventIdentity, InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
     SnapshotType, SnapshotTypeName,
@@ -39,7 +37,7 @@ macro_rules! event_codec {
         impl EventDecode for v1alpha1::$envelope {
             type Error = AgentVaultEventPayloadError;
 
-            fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+            fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
                 let mut decoded: Option<Result<$case, buffa::DecodeError>> = None;
                 $(
                     if decoded.is_none() {
@@ -47,10 +45,10 @@ macro_rules! event_codec {
                     }
                 )+
                 let Some(decoded) = decoded else {
-                    return Ok(EventDecodeOutcome::Skipped);
+                    return Ok(None);
                 };
                 let case = decoded.map_err(AgentVaultEventPayloadError::Decode)?;
-                Ok(EventDecodeOutcome::Decoded(v1alpha1::$envelope { event: Some(case) }))
+                Ok(Some(v1alpha1::$envelope { event: Some(case) }))
             }
         }
 

@@ -1,5 +1,6 @@
 use buffa::EnumValue;
-use trogon_decider::{Evolve, TestCase};
+use trogon_decider::Evolve;
+use trogon_decider_testing::TestCase;
 use trogonai_agent_vault_proto::{AgentVaultEventCase, types_v1alpha1, v1alpha1};
 
 use super::*;
@@ -314,6 +315,7 @@ fn evolve_tracks_open_admitted_items_and_close() {
     assert_eq!(state.admitted_count(), 0);
     let state = replay([opened(), closed()]).unwrap();
     assert!(!state.is_open());
+    assert!(trogon_decider_testing::terminal_reason(&state).is_none());
 }
 
 fn released_after_admit() -> Vec<v1alpha1::AgentVaultEvent> {
@@ -387,6 +389,52 @@ fn evolve_reports_a_missing_field() {
 }
 
 #[test]
+fn an_environment_secret_requires_its_name_at_admission_and_restore() {
+    let id = item(1);
+    assert_eq!(
+        replay([opened(), admitted(&id, ItemKind::EnvironmentSecret, None)]),
+        Err(EvolveError::InvalidState(crate::StateInvariantError("variable_name")))
+    );
+    let valid = vault_with([opened(), admitted(&id, ItemKind::EnvironmentSecret, Some("NAME"))]);
+    let mut snapshot = valid.as_ref().clone();
+    assert_eq!(VaultState::try_from(snapshot.clone()), Ok(valid));
+    snapshot.items[0].variable_name = None;
+    assert_eq!(
+        VaultState::try_from(snapshot),
+        Err(crate::StateInvariantError("variable_name"))
+    );
+}
+
+#[test]
+fn replay_rejects_duplicate_live_variable_names() {
+    assert_eq!(
+        replay([
+            opened(),
+            admitted(&item(1), ItemKind::EnvironmentSecret, Some("NAME")),
+            admitted(&item(2), ItemKind::EnvironmentSecret, Some("NAME")),
+        ]),
+        Err(EvolveError::InvalidState(crate::StateInvariantError("variable_name")))
+    );
+}
+
+#[test]
+fn replay_and_restore_keep_the_recorded_vault_id() {
+    let recorded = VaultId::parse("vlt_811204f1-c169-5a92-9c7b-e6706fb4d644").unwrap();
+    let mut event = opened();
+    let Some(AgentVaultEventCase::AgentVaultOpened(value)) = &mut event.event else {
+        panic!("expected AgentVaultOpened");
+    };
+    value.project_id = ProjectId::parse("project-1").unwrap().to_proto().into();
+    value.owner_principal_id = PrincipalId::parse("alice").unwrap().to_proto().into();
+    value.vault_id = recorded.to_proto().into();
+    let vault = replay([event]).unwrap();
+    assert_eq!(vault.vault_id(), Some(recorded));
+    let mut snapshot = vault.as_ref().clone();
+    snapshot.identity_version = None;
+    assert_eq!(VaultState::try_from(snapshot), Ok(vault));
+}
+
+#[test]
 fn a_vault_opened_without_an_identity_version_is_v1_and_unknown_versions_are_refused() {
     let opened_under = |identity_version| {
         let mut event = opened();
@@ -404,6 +452,12 @@ fn a_vault_opened_without_an_identity_version_is_v1_and_unknown_versions_are_ref
         assert_eq!(
             opened_under(Some(unknown)).unwrap_err(),
             EvolveError::UnknownIdentityVersion
+        );
+        let mut snapshot = vault_with([opened()]).as_ref().clone();
+        snapshot.identity_version = Some(unknown);
+        assert_eq!(
+            VaultState::try_from(snapshot),
+            Err(crate::StateInvariantError("identity_version"))
         );
     }
 }

@@ -64,7 +64,7 @@ uuid = { workspace = true, features = ["v5"] }
 # The crate's own tests need `test-support`, so `cargo test -p board-runtime` works on its own.
 board-runtime = { path = ".", features = ["test-support"] }
 tempfile = { workspace = true }
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }
 trogon-decider-nats-server = { workspace = true }
 trogon-files-service = { workspace = true }
 trogon-identity-types = { workspace = true }

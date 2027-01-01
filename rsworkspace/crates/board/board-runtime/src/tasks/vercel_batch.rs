@@ -5,7 +5,7 @@ use board_domain::{
     board::{ChannelPath, Permission, Principal},
     reservation::ClaimAction,
     task::{TaskError, VercelTaskStart},
-    thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadState, VercelTaskRoot},
+    thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadWrite, VercelTaskRoot},
 };
 
 use buffa::Message;
@@ -365,7 +365,7 @@ impl Store {
                 completed: satisfied.into_iter().collect(),
                 assignee: task.assignee.clone(),
             };
-            ThreadState::default().decide(&item_command(&item, &manifest.channel, None))?;
+            ThreadWrite::new(&item_command(&item, &manifest.channel, None), self.live_run_details)?;
             batch.push(item);
         }
         Ok(batch)

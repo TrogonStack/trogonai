@@ -1,7 +1,7 @@
 use crate::{
     Store,
     access::{AccessError, Caller},
-    snapshot::PAGE,
+    snapshot::SNAPSHOT_CADENCE,
 };
 use anyhow::{Result, ensure};
 use async_nats::jetstream::stream::RawMessageErrorKind;
@@ -19,7 +19,7 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, read_snapshot, record_stream_message, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, FrequencySnapshot, Headers,
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure, Headers,
     Snapshots, TokioSnapshotTaskScheduler,
 };
 use trogonai_board_coordination_proto::tenants::{TenantDefinitionsEventCase, v1};
@@ -112,7 +112,7 @@ impl Store {
         let result = Box::pin(
             CommandExecution::new(&store, &command)
                 .with_headers(Headers::from_entries([("actor", actor)])?)
-                .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
@@ -121,8 +121,10 @@ impl Store {
         .await;
         match result {
             Ok(_) => Ok(()),
-            Err(CommandError::Decide(IssueError::Invalid(STARTER_ALREADY_INITIALIZED))) => Ok(()),
-            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(IssueError::Invalid(STARTER_ALREADY_INITIALIZED)))) => {
+                Ok(())
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
@@ -156,7 +158,6 @@ impl Store {
             let record = record_stream_message(record, TENANT_DEFINITIONS_STREAM_ID)?;
             let event =
                 v1::TenantDefinitionsEvent::decode(EventData::new(&record.event.r#type, &record.event.content))?
-                    .into_decoded()
                     .ok_or(IssueError::Invalid("tenant definition event"))?;
             state = state.evolve(&event)?;
         }
@@ -164,7 +165,7 @@ impl Store {
     }
 
     pub(crate) async fn tenant_definitions_at(&self, head: u64) -> Result<Catalog> {
-        Ok(self.tenant_state_at(head).await?.catalog()?)
+        Ok(self.tenant_state_at(head).await?.into_catalog())
     }
 
     pub(crate) async fn tenant_definitions(&self) -> Result<Catalog> {
@@ -220,7 +221,7 @@ impl Store {
         let result = Box::pin(
             CommandExecution::new(&store, &command)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                .with_snapshot(Snapshots::new(&store, SNAPSHOT_CADENCE))
                 .with_task_runtime(TokioSnapshotTaskScheduler)
                 .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
@@ -234,7 +235,7 @@ impl Store {
                 };
                 Ok(DefinitionEvent::try_from(change.as_ref())?)
             }
-            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

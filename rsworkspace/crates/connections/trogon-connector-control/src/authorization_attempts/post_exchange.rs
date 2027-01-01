@@ -401,7 +401,11 @@ impl PostExchangeStore for JetStreamPostExchangeStore {
         command: claims_v1::HoldProviderAccount,
     ) -> Result<u64, PostExchangeStoreError> {
         self.claims
-            .hold(command_id, &HoldProviderAccount(command))
+            .hold(
+                command_id,
+                &HoldProviderAccount::try_from(command)
+                    .map_err(|error| PostExchangeStoreError::Rejected(error.to_string()))?,
+            )
             .await
             .map_err(map_claim_store_error)
     }
@@ -413,7 +417,12 @@ impl PostExchangeStore for JetStreamPostExchangeStore {
         expected_revision: u64,
     ) -> Result<u64, PostExchangeStoreError> {
         self.claims
-            .rehold(command_id, &ReholdProviderAccount(command), expected_revision)
+            .rehold(
+                command_id,
+                &ReholdProviderAccount::try_from(command)
+                    .map_err(|error| PostExchangeStoreError::Rejected(error.to_string()))?,
+                expected_revision,
+            )
             .await
             .map_err(map_claim_store_error)
     }
@@ -425,7 +434,12 @@ impl PostExchangeStore for JetStreamPostExchangeStore {
         expected_revision: u64,
     ) -> Result<u64, PostExchangeStoreError> {
         self.claims
-            .bind(command_id, &BindProviderAccount(command), expected_revision)
+            .bind(
+                command_id,
+                &BindProviderAccount::try_from(command)
+                    .map_err(|error| PostExchangeStoreError::Rejected(error.to_string()))?,
+                expected_revision,
+            )
             .await
             .map_err(map_claim_store_error)
     }
@@ -1374,7 +1388,12 @@ where
                     let command_id = command_id("recover-exchange-unknown", attempt_id)?;
                     match self
                         .store
-                        .transition_attempt(command_id, AttemptTransition::RecordExchangeUnknown(record), revision)
+                        .transition_attempt(
+                            command_id,
+                            AttemptTransition::try_from(record)
+                                .map_err(|error| PostExchangeError::Internal(error.to_string()))?,
+                            revision,
+                        )
                         .await
                     {
                         Ok(revision) => revision,
@@ -1573,7 +1592,11 @@ where
         let command_id = command_id("capture-authority", &request.attempt_id.value)?;
         let capture_revision = match self
             .store
-            .transition_attempt(command_id, AttemptTransition::CaptureAuthority(command), revision)
+            .transition_attempt(
+                command_id,
+                AttemptTransition::try_from(command).map_err(|error| PostExchangeError::Internal(error.to_string()))?,
+                revision,
+            )
             .await
         {
             Ok(revision) => revision,
@@ -2214,12 +2237,13 @@ where
                 }
                 None => connection_state.mcp_protected_resource.clone(),
             };
-            UpdateConnection::CompleteReconnect(connections_v1::CompleteReconnect {
+            UpdateConnection::try_from(connections_v1::CompleteReconnect {
                 connection_id: connection_state.id.as_option().cloned().unwrap_or_default().into(),
                 authorization: authorization.into(),
                 mcp_protected_resource,
                 resource_parent: self.parent.clone().into(),
             })
+            .map_err(|error| PostExchangeError::Internal(error.to_string()))?
         } else {
             let configuration = build_configuration(reviewed, target, authorization_request)?;
             let (mcp_protected_resource, egress_acknowledgement) = if authorization_request.resource.is_set() {
@@ -2241,7 +2265,7 @@ where
                 }
                 (Default::default(), Default::default())
             };
-            UpdateConnection::Activate(connections_v1::ActivateConnection {
+            UpdateConnection::try_from(connections_v1::ActivateConnection {
                 connection_id: connection_state.id.as_option().cloned().unwrap_or_default().into(),
                 configuration: configuration.into(),
                 authorization: authorization.into(),
@@ -2249,6 +2273,7 @@ where
                 egress_acknowledgement,
                 resource_parent: self.parent.clone().into(),
             })
+            .map_err(|error| PostExchangeError::Internal(error.to_string()))?
         };
         let command_id = command_id(
             "activate-connection",
@@ -2407,7 +2432,12 @@ where
         let command_id = command_id("complete-attempt", &attempt_id.value)?;
         match self
             .store
-            .transition_attempt(command_id, AttemptTransition::Complete(complete), revision)
+            .transition_attempt(
+                command_id,
+                AttemptTransition::try_from(complete)
+                    .map_err(|error| PostExchangeError::Internal(error.to_string()))?,
+                revision,
+            )
             .await
         {
             Ok(stream_revision) => Ok(PostExchangeOutcome::Completed {
@@ -2460,7 +2490,11 @@ where
         let command_id = command_id(&format!("fail-attempt-{}", reason.to_i32()), &attempt_id.value)?;
         let revision = match self
             .store
-            .transition_attempt(command_id, AttemptTransition::Fail(fail), revision)
+            .transition_attempt(
+                command_id,
+                AttemptTransition::try_from(fail).map_err(|error| PostExchangeError::Internal(error.to_string()))?,
+                revision,
+            )
             .await
         {
             Ok(revision) => revision,
@@ -2549,11 +2583,10 @@ where
             reason: connections_v1::AbortReason::AuthorizationUncompleted.into(),
             resource_parent: self.parent.clone().into(),
         };
-        if let Ok(command_id) = command_id("abort-connection", &attempt_id.value) {
-            let _ = self
-                .store
-                .update_connection(command_id, UpdateConnection::Abort(abort), revision)
-                .await;
+        if let Ok(command_id) = command_id("abort-connection", &attempt_id.value)
+            && let Ok(command) = UpdateConnection::try_from(abort)
+        {
+            let _ = self.store.update_connection(command_id, command, revision).await;
         }
     }
 

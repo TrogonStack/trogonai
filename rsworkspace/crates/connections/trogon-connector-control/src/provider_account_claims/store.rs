@@ -5,8 +5,8 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventDecodeOutcome, EventEncode as _, EventType as _, ReadFrom, ReadStreamRequest,
-    ReadStreamResponse, StreamEvent, StreamPosition, StreamRead,
+    CommandError, CommandExecution, CommandId, DecisionError, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    StoreError, StreamEvent, StreamPosition, StreamRead, VerificationError, verify_recorded_event,
 };
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use trogonai_connections_proto::account_claims::v1alpha1 as v1;
@@ -186,7 +186,7 @@ impl ProviderAccountClaimStore {
         command_id: CommandId,
         command: &HoldProviderAccount,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        self.require_project(command.0.resource_parent.as_option())?;
+        self.require_project(Some(command.parent()))?;
         let claim_id = command.stream_id();
         let scoped_command_id = self.scoped_command_id(command_id, claim_id);
         if let Some(revision) = self.recover_command(claim_id, command_id, command, None).await? {
@@ -203,15 +203,15 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::Decide(ProviderAccountClaimCommandError::AlreadyHeld) => {
+                    CommandError::Decision(DecisionError::Rejected(ProviderAccountClaimCommandError::AlreadyHeld)) => {
                         ProviderAccountClaimStoreError::AlreadyHeld
                     }
-                    trogon_decider_runtime::CommandError::Decide(error) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
-                    trogon_decider_runtime::CommandError::Append(
-                        JetStreamStoreError::OptimisticConcurrencyConflict(_),
-                    ) => ProviderAccountClaimStoreError::AlreadyHeld,
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
+                        ProviderAccountClaimStoreError::AlreadyHeld
+                    }
                     other => ProviderAccountClaimStoreError::Append(other.to_string()),
                 })
             }
@@ -223,16 +223,7 @@ impl ProviderAccountClaimStore {
         command_id: CommandId,
         command: &HoldProvisionedAccount,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        let parent = command
-            .0
-            .provisioning
-            .as_option()
-            .and_then(|provisioning| provisioning.connection.as_option())
-            .and_then(|connection| connection.resource_parent.as_option())
-            .ok_or_else(|| {
-                ProviderAccountClaimStoreError::InvalidStreamId("missing provisioning resource parent".to_owned())
-            })?;
-        self.require_project(Some(parent))?;
+        self.require_project(Some(command.parent()))?;
         let claim_id = command.stream_id();
         let scoped_command_id = self.scoped_command_id(command_id, claim_id);
         if let Some(revision) = self.recover_command(claim_id, command_id, command, None).await? {
@@ -249,15 +240,15 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::Decide(ProviderAccountClaimCommandError::AlreadyHeld) => {
+                    CommandError::Decision(DecisionError::Rejected(ProviderAccountClaimCommandError::AlreadyHeld)) => {
                         ProviderAccountClaimStoreError::AlreadyHeld
                     }
-                    trogon_decider_runtime::CommandError::Decide(error) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
-                    trogon_decider_runtime::CommandError::Append(
-                        JetStreamStoreError::OptimisticConcurrencyConflict(_),
-                    ) => ProviderAccountClaimStoreError::AlreadyHeld,
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
+                        ProviderAccountClaimStoreError::AlreadyHeld
+                    }
                     other => ProviderAccountClaimStoreError::Append(other.to_string()),
                 })
             }
@@ -270,7 +261,7 @@ impl ProviderAccountClaimStore {
         command: &ReholdProviderAccount,
         expected_revision: u64,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        self.require_project(command.0.resource_parent.as_option())?;
+        self.require_project(Some(command.parent()))?;
         let claim_id = command.stream_id();
         let expected = StreamPosition::try_new(expected_revision)
             .map_err(|error| ProviderAccountClaimStoreError::Append(error.to_string()))?;
@@ -296,27 +287,28 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::Decide(ProviderAccountClaimCommandError::AlreadyHeld) => {
+                    CommandError::Decision(DecisionError::Rejected(ProviderAccountClaimCommandError::AlreadyHeld)) => {
                         ProviderAccountClaimStoreError::AlreadyHeld
                     }
-                    trogon_decider_runtime::CommandError::Decide(error) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
-                    trogon_decider_runtime::CommandError::Append(
-                        JetStreamStoreError::OptimisticConcurrencyConflict(_),
-                    ) => match self.load(claim_id).await {
-                        Ok((state, _))
-                            if matches!(
-                                state.lifecycle(),
-                                Some(
-                                    v1::ProviderAccountClaimLifecycle::Held | v1::ProviderAccountClaimLifecycle::Bound
-                                )
-                            ) =>
-                        {
-                            ProviderAccountClaimStoreError::AlreadyHeld
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
+                        match self.load(claim_id).await {
+                            Ok((state, _))
+                                if matches!(
+                                    state.lifecycle(),
+                                    Some(
+                                        v1::ProviderAccountClaimLifecycle::Held
+                                            | v1::ProviderAccountClaimLifecycle::Bound
+                                    )
+                                ) =>
+                            {
+                                ProviderAccountClaimStoreError::AlreadyHeld
+                            }
+                            _ => ProviderAccountClaimStoreError::Conflict,
                         }
-                        _ => ProviderAccountClaimStoreError::Conflict,
-                    },
+                    }
                     other => ProviderAccountClaimStoreError::Append(other.to_string()),
                 })
             }
@@ -329,7 +321,24 @@ impl ProviderAccountClaimStore {
         command: &ClaimTransition,
         expected_revision: u64,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        self.require_project(command.parent())?;
+        self.require_project(Some(command.parent()))?;
+        self.advance(command_id, command, expected_revision).await
+    }
+
+    async fn advance<C>(
+        &self,
+        command_id: CommandId,
+        command: &C,
+        expected_revision: u64,
+    ) -> Result<u64, ProviderAccountClaimStoreError>
+    where
+        C: Decider<
+                StreamId = str,
+                State = ProviderAccountClaimState,
+                Event = ProviderAccountClaimEvent,
+                DecideError = ProviderAccountClaimCommandError,
+            > + Sync,
+    {
         let claim_id = command.stream_id();
         let expected = StreamPosition::try_new(expected_revision)
             .map_err(|error| ProviderAccountClaimStoreError::Append(error.to_string()))?;
@@ -355,12 +364,12 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::Decide(error) => {
+                    CommandError::Decision(DecisionError::Rejected(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
-                    trogon_decider_runtime::CommandError::Append(
-                        JetStreamStoreError::OptimisticConcurrencyConflict(_),
-                    ) => ProviderAccountClaimStoreError::Conflict,
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
+                        ProviderAccountClaimStoreError::Conflict
+                    }
                     other => ProviderAccountClaimStoreError::Append(other.to_string()),
                 })
             }
@@ -373,8 +382,8 @@ impl ProviderAccountClaimStore {
         command: &BindProviderAccount,
         expected_revision: u64,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        self.transition(command_id, &ClaimTransition::Bind(command.0.clone()), expected_revision)
-            .await
+        self.require_project(Some(command.parent()))?;
+        self.advance(command_id, command, expected_revision).await
     }
 
     pub async fn release(
@@ -383,12 +392,8 @@ impl ProviderAccountClaimStore {
         command: &ReleaseProviderAccount,
         expected_revision: u64,
     ) -> Result<u64, ProviderAccountClaimStoreError> {
-        self.transition(
-            command_id,
-            &ClaimTransition::Release(command.0.clone()),
-            expected_revision,
-        )
-        .await
+        self.require_project(Some(command.parent()))?;
+        self.advance(command_id, command, expected_revision).await
     }
 
     pub async fn recover(
@@ -434,16 +439,12 @@ impl ProviderAccountClaimStore {
             return Err(ProviderAccountClaimStoreError::Conflict);
         }
         let before = replay(preceding)?;
-        let expected = decided_event(&before, command).map_err(|_| ProviderAccountClaimStoreError::Conflict)?;
-        let event_type = expected
-            .event_type()
-            .map_err(|error| ProviderAccountClaimStoreError::Decode(error.to_string()))?;
-        let content = expected
-            .encode()
-            .map_err(|error| ProviderAccountClaimStoreError::Decode(error.to_string()))?;
-        if event.event.r#type != event_type || event.event.content != content {
-            return Err(ProviderAccountClaimStoreError::Conflict);
-        }
+        verify_recorded_event(before, command, &event.event).map_err(|error| match error {
+            VerificationError::Decision(_) | VerificationError::Mismatch => ProviderAccountClaimStoreError::Conflict,
+            VerificationError::EventType(error) | VerificationError::Payload(error) => {
+                ProviderAccountClaimStoreError::Decode(error.to_string())
+            }
+        })?;
         Ok(Some(event.stream_position.as_u64()))
     }
 
@@ -461,42 +462,13 @@ impl ProviderAccountClaimStore {
 fn replay(events: &[StreamEvent]) -> Result<ProviderAccountClaimState, ProviderAccountClaimStoreError> {
     let mut state = ProviderAccountClaimState::default();
     for event in events {
-        match event
+        let event = event
             .decode::<ProviderAccountClaimEvent>()
             .map_err(|error| ProviderAccountClaimStoreError::Decode(error.to_string()))?
-        {
-            EventDecodeOutcome::Decoded(event) => {
-                state = state
-                    .evolve(&event)
-                    .map_err(|error| ProviderAccountClaimStoreError::Evolve(error.to_string()))?;
-            }
-            EventDecodeOutcome::Skipped => return Err(ProviderAccountClaimStoreError::UnknownEvent),
-        }
+            .ok_or(ProviderAccountClaimStoreError::UnknownEvent)?;
+        state = state
+            .evolve(&event)
+            .map_err(|error| ProviderAccountClaimStoreError::Evolve(error.to_string()))?;
     }
     Ok(state)
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "recovery must re-decide the recorded prefix to prove the same command produced the event"
-)]
-fn decided_event<C>(
-    state: &ProviderAccountClaimState,
-    command: &C,
-) -> Result<ProviderAccountClaimEvent, ProviderAccountClaimStoreError>
-where
-    C: Decider<
-            State = ProviderAccountClaimState,
-            Event = ProviderAccountClaimEvent,
-            DecideError = ProviderAccountClaimCommandError,
-        >,
-{
-    match C::decide(state, command)? {
-        trogon_decider::Decision::Events(events) => events
-            .into_vec()
-            .into_iter()
-            .next()
-            .ok_or(ProviderAccountClaimStoreError::Conflict),
-        _ => Err(ProviderAccountClaimStoreError::Conflict),
-    }
 }

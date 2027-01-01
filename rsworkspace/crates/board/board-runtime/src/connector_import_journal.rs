@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use board_domain::{
     board::ChannelPath,
-    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
+    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, ThreadWrite},
 };
-use trogon_decider_runtime::{ExecutionResult, StreamPosition};
+use trogon_decider_runtime::{CommandSuccess, StreamPosition};
 
 use crate::{
     Store,
@@ -29,7 +29,7 @@ impl Store {
         caller: &Caller,
         command: &ThreadCommand,
         expected: Option<StreamPosition>,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         self.append_connector_import_with_ids(board, caller, command, expected, ConnectorWriteIds::default())
             .await
     }
@@ -41,7 +41,7 @@ impl Store {
         command: &ThreadCommand,
         expected: Option<StreamPosition>,
         ids: ConnectorWriteIds,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         Box::pin(self.append_connector_import_scoped(board, caller, command, expected, None, ids)).await
     }
 
@@ -53,7 +53,7 @@ impl Store {
         expected: Option<StreamPosition>,
         intake: Option<&ConnectorIntake>,
         ids: ConnectorWriteIds,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         ensure!(
             command.actor_is_workload && caller.authored_message(&command.actor),
             AccessError::Denied
@@ -83,7 +83,8 @@ impl Store {
         expected: Option<StreamPosition>,
         intake: Option<&ConnectorIntake>,
         attempt: &mut ImportAttempt,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
+        let write = ThreadWrite::new(command, self.live_run_details)?;
         for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let seen = self.observe_thread(board, &command.thread_id).await?;
             ensure!(
@@ -116,7 +117,7 @@ impl Store {
                 .await?;
             // The Thread stream is the authority for a duplicate message id: the decider rejects an
             // id its own history already holds, and the append below is pinned to this revision.
-            let events = state.decide(command)?;
+            let events = state.decide(&write)?;
             self.authorize_connector(board, caller, &channel, key.as_str()).await?;
             if let Some(intake) = intake {
                 self.verify_connector_intake_command(board, caller, intake, command)

@@ -50,22 +50,19 @@ async fn retries_only_the_link_on_its_custody_subject_and_resumes_the_same_durab
     for stream_id in ["other".to_owned(), exact_stream.clone()] {
         CommandExecution::new(
             &stores.custody,
-            &ClaimCustodyOperation {
-                stream_id: stream_id.clone(),
-                operation: operation.clone(),
-                correlation_id: AuditCorrelationId { value: "audit".into() },
-            },
+            &ClaimCustodyOperation::new(
+                stream_id.clone(),
+                operation.clone(),
+                AuditCorrelationId { value: "audit".into() },
+            )
+            .expect("valid command"),
         )
         .execute()
         .await
         .unwrap();
         CommandExecution::new(
             &stores.custody,
-            &LinkCustodyRefresh {
-                stream_id,
-                operation: operation.clone(),
-                refresh: refresh.clone(),
-            },
+            &LinkCustodyRefresh::new(stream_id, operation.clone(), refresh.clone()).expect("valid command"),
         )
         .execute()
         .await
@@ -117,11 +114,7 @@ async fn retries_only_the_link_on_its_custody_subject_and_resumes_the_same_durab
     };
     CommandExecution::new(
         &stores.custody,
-        &LinkCustodyRefresh {
-            stream_id: exact_stream,
-            operation: operation.clone(),
-            refresh: next_refresh.clone(),
-        },
+        &LinkCustodyRefresh::new(exact_stream, operation.clone(), next_refresh.clone()).expect("valid command"),
     )
     .execute()
     .await

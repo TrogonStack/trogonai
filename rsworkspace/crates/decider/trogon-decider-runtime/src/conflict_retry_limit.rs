@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 /// would land on, and the only thing that can be done about it is to read the
 /// stream again and decide again. Without a limit configured, that round is
 /// the caller's to run: the conflict surfaces as
-/// [`CommandError::Append`](crate::CommandError::Append) and the command is
+/// [`CommandError::Store(StoreError::Append(_))`](crate::StoreError::Append) and the command is
 /// over. With one, the execution runs it in place, up to this many extra
 /// attempts, and the caller only sees a conflict that outlived all of them.
 ///

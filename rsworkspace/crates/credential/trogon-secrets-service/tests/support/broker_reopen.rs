@@ -1,12 +1,11 @@
 use super::*;
 use async_nats::jetstream::{self, Context};
 use trogon_decider_nats::{ensure_bucket, ensure_stream};
-use trogon_decider_runtime::EventDecodeOutcome;
 use trogon_secrets_service::broker::executor_authority::history::ExecutorRegistrationEvent;
 use trogonai_secrets_credentials_proto::v1alpha1::credential_subject::Subject;
 use zeroize::Zeroizing;
 
-use openbao_fixture::scoped_token_with_admin;
+use openbao_fixture::{TransitRequest, scoped_token_with_admin};
 
 pub(super) struct BrokerTransport {
     pub broker: Client,
@@ -148,7 +147,7 @@ pub(super) async fn executor_history(
         let [event] = tail.as_slice() else {
             return Err(());
         };
-        let EventDecodeOutcome::Decoded(event) = event.decode::<ExecutorRegistrationEvent>().map_err(|_| ())? else {
+        let Some(event) = event.decode::<ExecutorRegistrationEvent>().map_err(|_| ())? else {
             return Err(());
         };
         Some(event)
@@ -247,14 +246,14 @@ async fn require_key(http: &reqwest::Client, bao: &OpenBaoFixture, name: &str, r
     let config = get("token-set-test/config/keys").send().await.map_err(|_| ())?;
     if config.status() == reqwest::StatusCode::NOT_FOUND && !reopen {
         post("sys/mounts/token-set-test")
-            .json(&serde_json::json!({"type":"transit"}))
+            .json(&TransitRequest::Type { r#type: "transit" })
             .send()
             .await
             .map_err(|_| ())?
             .error_for_status()
             .map_err(|_| ())?;
         post("token-set-test/config/keys")
-            .json(&serde_json::json!({"disable_upsert":true}))
+            .json(&TransitRequest::Configure { disable_upsert: true })
             .send()
             .await
             .map_err(|_| ())?
@@ -287,7 +286,7 @@ async fn require_key(http: &reqwest::Client, bao: &OpenBaoFixture, name: &str, r
         }
     } else {
         post(&path)
-            .json(&serde_json::json!({"type":"aes256-gcm96"}))
+            .json(&TransitRequest::Type { r#type: "aes256-gcm96" })
             .send()
             .await
             .map_err(|_| ())?

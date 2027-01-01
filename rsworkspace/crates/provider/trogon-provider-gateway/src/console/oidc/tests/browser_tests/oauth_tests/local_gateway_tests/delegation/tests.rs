@@ -74,7 +74,7 @@ async fn protected_gateway_grants_recheck_identity_owner_expiry_and_revocation()
     let reader = Box::pin(open(&js, &tenant, &route, runtime.clone(), terms, false))
         .await
         .unwrap();
-    assert!(reader.load(&subject()).await.unwrap().state.is_missing());
+    assert!(reader.load(&subject()).await.unwrap().initialized().is_none());
     let reader = Box::pin(open(&js, &tenant, &route, runtime.clone(), terms, true))
         .await
         .unwrap();

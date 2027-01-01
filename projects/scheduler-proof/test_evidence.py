@@ -4,13 +4,70 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import verify
-from extract import CRATES, DECIDE, EVOLVE, ENCODER, WIRE, WORKSPACE, mutation, prepare
-from llbc import Crate
-from project import STATE, STATES
+from extract import (
+    ADMISSION, CRATES, DECIDE, EVALUATE, EVOLVE, ENCODER, WIRE, WORKSPACE,
+    check_admission, mutation, prepare,
+)
+from llbc import Crate, IDENTIFIER, NONE, Value, some
+from project import COMMANDS, STATE, STATES, admit_and_decide
 from verify import OUTPUT, PROPERTIES, REPO, check, inputs, validate
+
+
+class AdmissionTests(unittest.TestCase):
+    def test_a_changed_admission_guard_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            for source in (ADMISSION, EVALUATE):
+                (workspace / source).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(WORKSPACE / source, workspace / source)
+            check_admission(workspace)
+            for source, original, changed, item in (
+                (ADMISSION, "pub(crate) fn try_new", "pub fn try_new", "fn try_new"),
+                (ADMISSION, "match terminal_reason(state)", "match None::<S::Reason>", "fn try_new"),
+                (ADMISSION, "S::terminal_reason(TerminalCheck { state })", "None", "fn terminal_reason"),
+                (ADMISSION, "self.state", "unreachable!()", "impl<S> Deref for TerminalCheck"),
+                (ADMISSION, "self.state", "unreachable!()", "impl<S> Deref for Active"),
+                (EVALUATE, "DecisionError::Terminal { state, reason }",
+                 "DecisionError::Terminal { state: Default::default(), reason }", "fn evaluate_decision"),
+            ):
+                with self.subTest(item=item):
+                    path = workspace / source
+                    text = path.read_text()
+                    start = text.index(item) if item.startswith("impl") else 0
+                    path.write_text(text[:start] + text[start:].replace(original, changed, 1))
+                    with self.assertRaisesRegex(ValueError, f"Review changed {item}"):
+                        check_admission(workspace)
+                    path.write_text(text)
+
+    def test_removed_short_circuits_but_an_active_state_reaches_decide(self):
+        domain = Mock()
+        wrapped, command = object(), object()
+        check = Value("TerminalCheck", (wrapped,))
+        domain.evaluate.return_value = some(Value("Removed"))
+        result = admit_and_decide(domain, None, "terminal", "decide", wrapped, command)
+        self.assertEqual(result, ".terminal (status, completed) .Removed")
+        domain.evaluate.assert_called_once_with("terminal", check)
+        domain.reset_mock()
+        domain.evaluate.side_effect = [NONE, Value("Err", (Value("AlreadyActive", (IDENTIFIER,)),))]
+        result = admit_and_decide(domain, None, "terminal", "decide", wrapped, command)
+        self.assertEqual(result, ".reject .AlreadyActive id")
+        self.assertEqual(domain.evaluate.call_args_list, [
+            call("terminal", check), call("decide", Value("Active", (wrapped,)), command),
+        ])
+
+    def test_admission_bypass_and_acceptance_are_distinct_controls(self):
+        self.assertEqual(verify.CONTROLS["admitDeleted"][0], (EVOLVE,))
+        self.assertEqual(verify.CONTROLS["acceptDeleted"][0], (EVOLVE, DECIDE))
+        bypass = mutation(WORKSPACE / EVOLVE, "admitDeleted")
+        self.assertIn("Lifecycle::Deleted => None", bypass)
+        self.assertEqual(bypass, mutation(WORKSPACE / EVOLVE, "acceptDeleted"))
+        decision = mutation(WORKSPACE / DECIDE, "acceptDeleted")
+        self.assertIn("state.is_completed() && state.lifecycle() == Lifecycle::PresentDisabled", decision)
+        self.assertIn(".Deleted (some true) = .reject .AlreadyCompleted", verify.CONTROLS["admitDeleted"][2])
+        self.assertIn(".Deleted (some true) = .append", verify.CONTROLS["acceptDeleted"][2])
 
 
 class InputTests(unittest.TestCase):
@@ -113,7 +170,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_unsupported_statement(self):
         domain = Crate(OUTPUT / "domain.llbc")
-        function = domain.method("trogon_scheduler_domain::commands::state::evolve")
+        function = domain.method(COMMANDS + "::state::evolve", COMMANDS + "::state::ScheduleState")
         function["body"]["Structured"]["body"]["statements"][0]["kind"] = "Unknown"
         with self.assertRaisesRegex(ValueError, "Unsupported statement"):
             domain.evaluate(function, object(), object())
@@ -123,7 +180,8 @@ class EvidenceTests(unittest.TestCase):
             validate({**self.identity, "revision": "another revision"}, self.directory)
 
     def test_changed_source_or_specification(self):
-        for path in (WORKSPACE / EVOLVE, WORKSPACE / DECIDE, WORKSPACE / ENCODER, PROPERTIES):
+        for path in (WORKSPACE / EVOLVE, WORKSPACE / DECIDE, WORKSPACE / ENCODER,
+                     WORKSPACE / ADMISSION, WORKSPACE / EVALUATE, PROPERTIES):
             with self.subTest(path=path):
                 files = self.identity["files_sha256"].copy()
                 key = str(path.relative_to(REPO))

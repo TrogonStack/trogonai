@@ -6,10 +6,13 @@ production, so a decider's guest behavior can be exercised in-process without a 
 deployment. `SimHost`/`SimInstance` load a component and run every guest call against the same
 production resource budget (`WasmEngineConfig`) `trogon-decider-wasm-runtime` enforces, so a
 guest that would trap or exceed its deadline in production does the same in a test rather than
-running unbounded. `SimScenario` is a fluent given/when/then builder for driving one guest
-session through an ordered sequence of commands. `ScenarioIr`/`WireEnvelope` (`ir.rs`) express a
-decider-agnostic scenario in wire form so the same scenario can run against both a wasm
-component and, with the `test-support` feature, a native `Decider` implementation
+running unbounded. `SimScenario` is a fluent given/when/then builder for an ordered sequence of
+commands. Each successful decision advances the guest session. To continue after a rejection
+or fault, the runner replays the accepted history in a fresh session.
+
+`ScenarioIr`/`WireEnvelope` (`ir.rs`) express a decider-agnostic scenario in wire form so the
+same scenario can run against both a wasm component and, with the `test-support` feature,
+a native `Decider` implementation
 (`native.rs`), letting `assert_parity` (`parity.rs`) fail a test on the first divergence
 between the two.
 

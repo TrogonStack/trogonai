@@ -1,9 +1,12 @@
 use buffa::{EnumValue, Message, MessageField};
-use trogon_decider::TestCase;
+use trogon_decider_testing::terminal_reason;
 use trogonai_scheduler_proto::v1;
 
 use super::*;
-use crate::{PauseSchedule, PauseScheduleError, domain::ScheduleId};
+
+fn evolve(state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state_v1::State, EvolveError> {
+    ScheduleState::try_from(state)?.evolve(event).map(Into::into)
+}
 
 fn state(value: state_v1::StateValue) -> state_v1::State {
     state_v1::State {
@@ -126,21 +129,20 @@ fn occurrence_at() -> chrono::DateTime<chrono::Utc> {
 }
 
 #[test]
-fn an_unknown_snapshot_lifecycle_preserves_its_number_in_decisions_and_replay() {
-    let snapshot = state_v1::State {
-        state: Some(EnumValue::from(-7)),
-        ..Default::default()
-    };
-    let restored = state_v1::State::decode_from_slice(&snapshot.encode_to_vec()).unwrap();
-    let id = ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap();
-    TestCase::<PauseSchedule>::new()
-        .given_state(restored.clone())
-        .when(PauseSchedule::new(id))
-        .then_error(PauseScheduleError::Lifecycle(LifecycleError::Unknown(-7)));
-    assert_eq!(
-        evolve(restored, &paused()),
-        Err(EvolveError::Lifecycle(LifecycleError::Unknown(-7)))
-    );
+fn invalid_lifecycles_fail_during_restore_and_raw_replay() {
+    for (value, expected) in [
+        (None, LifecycleError::Missing),
+        (Some(0), LifecycleError::Unknown(0)),
+        (Some(-7), LifecycleError::Unknown(-7)),
+    ] {
+        let snapshot = state_v1::State {
+            state: value.map(EnumValue::from),
+            ..Default::default()
+        };
+        let restored = state_v1::State::decode_from_slice(&snapshot.encode_to_vec()).unwrap();
+        assert_eq!(ScheduleState::try_from(restored.clone()), Err(expected));
+        assert_eq!(evolve(restored, &paused()), Err(EvolveError::Lifecycle(expected)));
+    }
 }
 
 #[test]
@@ -217,18 +219,42 @@ fn evolve_lifecycle_events_track_enabled_and_disabled_status() {
     );
 }
 
-#[test]
-fn evolve_removed_and_deleted_state_are_terminal() {
-    let removed = v1::ScheduleEvent {
+fn removed() -> v1::ScheduleEvent {
+    v1::ScheduleEvent {
         event: Some(
             v1::ScheduleRemoved {
                 schedule_id: "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45".to_string(),
             }
             .into(),
         ),
-    };
+    }
+}
+
+#[test]
+fn schedule_is_terminal_only_after_removal() {
+    let mut schedule = ScheduleState::default();
+    assert!(terminal_reason(&schedule).is_none());
+    for event in [
+        created(v1::ScheduleStatus {
+            kind: Some(v1::schedule_status::Scheduled {}.into()),
+        }),
+        paused(),
+        resumed(),
+        occurrence_recorded(),
+        completed(),
+    ] {
+        schedule = schedule.evolve(&event).unwrap();
+        assert!(terminal_reason(&schedule).is_none(), "{event:?}");
+    }
+
+    let after_removal = schedule.evolve(&removed()).unwrap();
+    assert_eq!(terminal_reason(&after_removal), Some(ScheduleTerminalReason::Removed));
+}
+
+#[test]
+fn evolve_removed_and_deleted_state_are_terminal() {
     let deleted = state_v1::StateValue::STATE_VALUE_DELETED;
-    let after_removal = evolve(state(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED), &removed).unwrap();
+    let after_removal = evolve(state(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED), &removed()).unwrap();
     assert_eq!(after_removal.state.unwrap().as_known(), Some(deleted));
 
     for event in [
@@ -238,7 +264,7 @@ fn evolve_removed_and_deleted_state_are_terminal() {
         created(v1::ScheduleStatus {
             kind: Some(v1::schedule_status::Paused {}.into()),
         }),
-        removed,
+        removed(),
         paused(),
         resumed(),
         occurrence_recorded(),

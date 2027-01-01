@@ -118,14 +118,14 @@ async fn catch_up_applies_all_events_from_zero() {
     let checkpoint_store = FakeCheckpointStore::new(CheckpointSequence::NONE);
     let projector = Projector::new(stream, "projection", checkpoint_store);
 
-    let outcome = projector
+    let success = projector
         .catch_up(RecordingApply::default())
         .await
         .expect("catch up should succeed");
 
-    assert_eq!(outcome.events_applied, 4);
-    assert_eq!(outcome.checkpoint, CheckpointSequence::new(4));
-    assert!(outcome.reached_target);
+    assert_eq!(success.events_applied, 4);
+    assert_eq!(success.checkpoint, CheckpointSequence::new(4));
+    assert!(success.reached_target);
     assert_eq!(projector.checkpoint_store().current().await, CheckpointSequence::new(4));
 }
 
@@ -147,16 +147,16 @@ async fn catch_up_resumes_from_existing_checkpoint() {
     let projector = Projector::new(stream, "projection", checkpoint_store);
 
     let apply = RecordingApply::default();
-    let outcome = projector
+    let success = projector
         .catch_up(apply.clone())
         .await
         .expect("catch up should succeed");
     let applied = apply.applied().await;
 
-    assert_eq!(outcome.events_applied, 3);
+    assert_eq!(success.events_applied, 3);
     assert_eq!(applied.len(), 3);
     assert_eq!(applied[0].stream_position, positions[2]);
-    assert_eq!(outcome.checkpoint, CheckpointSequence::from(*positions.last().unwrap()));
+    assert_eq!(success.checkpoint, CheckpointSequence::from(*positions.last().unwrap()));
 }
 
 #[tokio::test]
@@ -181,13 +181,13 @@ async fn catch_up_filters_by_subject() {
     let projector = Projector::new(stream, "alpha-projection", checkpoint_store).with_filter_subject(alpha.to_string());
 
     let apply = RecordingApply::default();
-    let outcome = projector
+    let success = projector
         .catch_up(apply.clone())
         .await
         .expect("catch up should succeed");
     let applied = apply.applied().await;
 
-    assert_eq!(outcome.events_applied, 2);
+    assert_eq!(success.events_applied, 2);
     assert!(applied.iter().all(|event| event.stream_id == "alpha-projection"));
 }
 
@@ -210,14 +210,14 @@ async fn catch_up_filter_stops_at_last_matching_event_when_foreign_subject_owns_
     let projector = Projector::new(stream, "alpha-projection", checkpoint_store).with_filter_subject(alpha.to_string());
     let apply = RecordingApply::default();
 
-    let outcome = tokio::time::timeout(Duration::from_secs(2), projector.catch_up(apply.clone()))
+    let success = tokio::time::timeout(Duration::from_secs(2), projector.catch_up(apply.clone()))
         .await
         .expect("catch up should not wait for another matching publish")
         .expect("catch up should succeed");
     let applied = apply.applied().await;
 
-    assert_eq!(outcome.events_applied, 1);
-    assert_eq!(outcome.checkpoint, CheckpointSequence::from(alpha_position));
+    assert_eq!(success.events_applied, 1);
+    assert_eq!(success.checkpoint, CheckpointSequence::from(alpha_position));
     assert_eq!(applied.len(), 1);
     assert_eq!(applied[0].stream_position, alpha_position);
 }
@@ -242,14 +242,14 @@ async fn catch_up_wildcard_filter_stops_at_last_matching_event() {
         .with_filter_subject("projector.wildcard_tail.alpha.>");
     let apply = RecordingApply::default();
 
-    let outcome = tokio::time::timeout(Duration::from_secs(2), projector.catch_up(apply.clone()))
+    let success = tokio::time::timeout(Duration::from_secs(2), projector.catch_up(apply.clone()))
         .await
         .expect("catch up should stop at the wildcard filter tail")
         .expect("catch up should succeed");
     let applied = apply.applied().await;
 
-    assert_eq!(outcome.events_applied, 1);
-    assert_eq!(outcome.checkpoint, CheckpointSequence::from(alpha_position));
+    assert_eq!(success.events_applied, 1);
+    assert_eq!(success.checkpoint, CheckpointSequence::from(alpha_position));
     assert_eq!(applied.len(), 1);
     assert_eq!(applied[0].stream_position, alpha_position);
 }
@@ -269,14 +269,14 @@ async fn catch_up_filter_with_no_matching_events_completes_without_replay() {
     let projector =
         Projector::new(stream, "alpha-projection", checkpoint_store).with_filter_subject("projector.no_match.alpha");
 
-    let outcome = tokio::time::timeout(Duration::from_secs(2), projector.catch_up(RecordingApply::default()))
+    let success = tokio::time::timeout(Duration::from_secs(2), projector.catch_up(RecordingApply::default()))
         .await
         .expect("catch up should not wait for a first matching publish")
         .expect("catch up should succeed");
 
-    assert_eq!(outcome.events_applied, 0);
-    assert_eq!(outcome.checkpoint, CheckpointSequence::NONE);
-    assert!(outcome.reached_target);
+    assert_eq!(success.events_applied, 0);
+    assert_eq!(success.checkpoint, CheckpointSequence::NONE);
+    assert!(success.reached_target);
 }
 
 #[tokio::test]
@@ -316,12 +316,12 @@ async fn catch_up_reports_no_new_events_when_checkpoint_is_at_tail() {
     let checkpoint_store = FakeCheckpointStore::new(CheckpointSequence::from(position));
     let projector = Projector::new(stream, "projection", checkpoint_store);
 
-    let outcome = projector
+    let success = projector
         .catch_up(RecordingApply::default())
         .await
         .expect("catch up should succeed");
 
-    assert_eq!(outcome.events_applied, 0);
-    assert_eq!(outcome.checkpoint, CheckpointSequence::from(position));
-    assert!(outcome.reached_target);
+    assert_eq!(success.events_applied, 0);
+    assert_eq!(success.checkpoint, CheckpointSequence::from(position));
+    assert!(success.reached_target);
 }

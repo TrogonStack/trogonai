@@ -477,6 +477,10 @@ async fn the_scheduler_timer_follows_the_task() {
     send(&client, "alice", &remove, None, None).await.unwrap();
     timer_becomes(&client, "alice", &second, None).await;
     assert_eq!(
+        send(&client, "alice", &enable, None, None).await.unwrap_err(),
+        refused(Code::FAILED_PRECONDITION, "TASK_REMOVED")
+    );
+    assert_eq!(
         get(&client, "alice", TASK).await.unwrap_err(),
         refused(Code::NOT_FOUND, "TASK_NOT_FOUND")
     );

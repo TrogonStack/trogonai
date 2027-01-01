@@ -1,8 +1,8 @@
-use trogon_decider::{evaluate_decision, testing::TestCase};
 use trogon_decider_runtime::{
     EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
     SnapshotType,
 };
+use trogon_decider_testing::{TestCase, evaluate_decision};
 
 use super::*;
 
@@ -14,16 +14,19 @@ fn content(kind: ArtifactKind, name: &str, body: &str) -> NewArtifact {
     }
 }
 
-fn command(request: ArtifactRequest) -> ArtifactCommand {
-    ArtifactCommand {
-        stream_id: "artifacts-iss_00000000000000000000000001".to_owned(),
-        issue_id: "iss_00000000000000000000000001".to_owned(),
-        new_id: "art_00000000000000000000000001".to_owned(),
+fn make_command(id: &str, request: ArtifactRequest, key: Option<&str>) -> Result<ArtifactCommand, ArtifactError> {
+    ArtifactCommand::new(
+        "iss_00000000000000000000000001".to_owned(),
+        id.to_owned(),
         request,
-        actor: "actor".to_owned(),
-        now_ms: 100,
-        receipt: None,
-    }
+        "actor".to_owned(),
+        100,
+        key,
+    )
+}
+
+fn command(request: ArtifactRequest) -> ArtifactCommand {
+    make_command("art_00000000000000000000000001", request, None).unwrap()
 }
 
 fn create(name: &str) -> ArtifactRequest {
@@ -52,18 +55,39 @@ fn artifact_ids_require_a_canonical_prefixed_ulid() {
         "art_0000000000000000000000000i",
         "iss_00000000000000000000000001",
     ] {
-        let mut request = command(create("Plan"));
-        request.new_id = id.into();
-        TestCase::<ArtifactCommand>::new()
-            .given_no_history()
-            .when(request)
-            .then_error(ArtifactError::Invalid("artifact id"));
+        assert!(matches!(
+            make_command(id, create("Plan"), None),
+            Err(ArtifactError::Invalid("artifact id"))
+        ));
     }
 }
 
 #[test]
+fn task_output_commands_require_nonempty_valid_artifacts() {
+    let save = |outputs| {
+        task_outputs::SaveTaskOutputs::new(
+            "iss_00000000000000000000000001".to_owned(),
+            "task".to_owned(),
+            1,
+            "actor".to_owned(),
+            10,
+            outputs,
+        )
+    };
+    assert!(matches!(
+        save(Vec::new()),
+        Err(ArtifactError::Invalid("empty task outputs"))
+    ));
+    let invalid = content(ArtifactKind::Generic, "Plan", "");
+    assert!(matches!(
+        save(vec![("art_00000000000000000000000001".to_owned(), invalid)]),
+        Err(ArtifactError::Invalid("body"))
+    ));
+}
+
+#[test]
 fn artifact_ids_are_checked_on_replay_and_snapshot_reads() {
-    let (mut state, mut event) = apply(Artifacts::default(), &command(create("Plan")));
+    let (state, mut event) = apply(Artifacts::default(), &command(create("Plan")));
     let Some(ArtifactOutcomeCase::Saved(artifact)) = event.outcome.get_or_insert_default().outcome.as_mut() else {
         panic!("expected saved artifact");
     };
@@ -72,9 +96,13 @@ fn artifact_ids_are_checked_on_replay_and_snapshot_reads() {
         Artifacts::default().evolve(&event),
         Err(ArtifactError::Invalid("artifact id"))
     );
-    state.0.active[0].id = "art_".into();
-    assert_eq!(state.get(1), Err(ArtifactError::Invalid("artifact id")));
-    assert_eq!(state.list(), Err(ArtifactError::Invalid("artifact id")));
+    let mut snapshot = state_v1::ArtifactsStateSnapshot::from(state);
+    snapshot.active[0].id = "art_".into();
+    assert!(serde_json::from_value::<Artifacts>(serde_json::to_value(&snapshot).unwrap()).is_err());
+    assert_eq!(
+        Artifacts::try_from(snapshot),
+        Err(ArtifactError::Invalid("artifact id"))
+    );
 }
 
 #[test]
@@ -94,8 +122,7 @@ fn create_assigns_issue_numbers_and_preserves_content() {
 #[test]
 fn create_keeps_implicit_order_until_an_artifact_is_moved() {
     let (state, _) = apply(Artifacts::default(), &command(create("One")));
-    let mut second = command(create("Two"));
-    second.new_id = "art_00000000000000000000000002".to_owned();
+    let second = make_command("art_00000000000000000000000002", create("Two"), None).unwrap();
     let (state, _) = apply(state, &second);
 
     assert!(state.order.is_unset());
@@ -132,7 +159,7 @@ fn update_rejects_stale_revisions_and_empty_patches() {
     let (_, created) = apply(Artifacts::default(), &command(create("Plan")));
 
     TestCase::<ArtifactCommand>::new()
-        .given([created.clone()])
+        .given([created])
         .when(command(ArtifactRequest::Update {
             number: 1,
             expected: Some(2),
@@ -143,21 +170,21 @@ fn update_rejects_stale_revisions_and_empty_patches() {
         }))
         .then_error(ArtifactError::RevisionConflict);
 
-    TestCase::<ArtifactCommand>::new()
-        .given([created])
-        .when(command(ArtifactRequest::Update {
-            number: 1,
-            expected: Some(1),
-            patch: ArtifactPatch::default(),
-        }))
-        .then_error(ArtifactError::Invalid("empty patch"));
+    let empty = ArtifactRequest::Update {
+        number: 1,
+        expected: Some(1),
+        patch: ArtifactPatch::default(),
+    };
+    assert!(matches!(
+        make_command("art_00000000000000000000000001", empty, None),
+        Err(ArtifactError::Invalid("empty patch"))
+    ));
 }
 
 #[test]
 fn delete_removes_the_artifact_and_its_order_entry() {
     let (state, _) = apply(Artifacts::default(), &command(create("One")));
-    let mut second = command(create("Two"));
-    second.new_id = "art_00000000000000000000000002".to_owned();
+    let second = make_command("art_00000000000000000000000002", create("Two"), None).unwrap();
     let (state, _) = apply(state, &second);
     let token = Artifacts::order_token("iss_00000000000000000000000001", &state.order());
     let (state, _) = apply(
@@ -186,8 +213,7 @@ fn delete_removes_the_artifact_and_its_order_entry() {
 #[test]
 fn move_requires_the_current_order_token() {
     let (state, one) = apply(Artifacts::default(), &command(create("One")));
-    let mut second = command(create("Two"));
-    second.new_id = "art_00000000000000000000000002".to_owned();
+    let second = make_command("art_00000000000000000000000002", create("Two"), None).unwrap();
     let (state, two) = apply(state, &second);
     let token = Artifacts::order_token("iss_00000000000000000000000001", &state.order());
 
@@ -214,23 +240,20 @@ fn move_requires_the_current_order_token() {
 
 #[test]
 fn idempotency_receipts_replay_and_reject_key_reuse() {
-    let mut create = command(create("Plan"));
-    create.receipt = Some(ArtifactReceipt {
-        key: "create-key".to_owned(),
-        fingerprint: [1; 32],
-    });
+    let create = make_command("art_00000000000000000000000001", create("Plan"), Some("create-key")).unwrap();
     let (_, created) = apply(Artifacts::default(), &create);
 
     TestCase::<ArtifactCommand>::new()
         .given([created.clone()])
-        .when(create.clone())
+        .when(create)
         .then_error(ArtifactError::Applied { number: 1, revision: 1 });
 
-    let mut conflicting = create.clone();
-    conflicting.receipt = Some(ArtifactReceipt {
-        key: "create-key".to_owned(),
-        fingerprint: [2; 32],
-    });
+    let conflicting = make_command(
+        "art_00000000000000000000000001",
+        ArtifactRequest::Create(content(ArtifactKind::Generic, "Different", "Body")),
+        Some("create-key"),
+    )
+    .unwrap();
     TestCase::<ArtifactCommand>::new()
         .given([created])
         .when(conflicting)
@@ -246,9 +269,7 @@ fn media_attaches_to_the_saved_artifact_and_event() {
             content: vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3],
         }]),
     };
-    let mut command = command(request);
-
-    let (state, event) = apply(Artifacts::default(), &command);
+    let (state, event) = apply(Artifacts::default(), &command(request));
     let artifact = saved(&event);
 
     assert_eq!(event.uploads.len(), 1);
@@ -260,15 +281,15 @@ fn media_attaches_to_the_saved_artifact_and_event() {
         format!("![diagram.png](board-media:{})", artifact.media[0].id)
     );
 
-    command.request = ArtifactRequest::Update {
+    let update = command(ArtifactRequest::Update {
         number: 1,
         expected: Some(1),
         patch: ArtifactPatch {
             name: None,
             body: Some("Body".to_owned()),
         },
-    };
-    let (_, event) = apply(state, &command);
+    });
+    let (_, event) = apply(state, &update);
     assert_eq!(saved(&event).media.len(), 1);
 }
 
@@ -280,7 +301,6 @@ fn event_codec_uses_the_generated_type_and_public_kind() {
     let encoded = EventEncode::encode(&event).unwrap();
     let decoded = ArtifactEvent::decode(trogon_decider::EventData::new(event.event_type().unwrap(), &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap();
 
     assert_eq!(decoded, event);
@@ -301,5 +321,5 @@ fn state_snapshot_payload_round_trips_the_decider_state() {
         <state_v1::ArtifactsStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded))
             .unwrap();
 
-    assert_eq!(Artifacts::from(decoded), state);
+    assert_eq!(Artifacts::try_from(decoded).unwrap(), state);
 }

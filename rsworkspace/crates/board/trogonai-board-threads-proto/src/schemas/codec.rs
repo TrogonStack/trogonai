@@ -1,7 +1,5 @@
 use buffa::Message as _;
-use trogon_decider_codec::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_codec::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 
 use super::{BoardSchemaEventCase, SchemaEventCase, v1};
 use trogon_decider_codec::protobuf::{decode_event_case, event_type};
@@ -22,12 +20,12 @@ impl EventEncode for v1::SchemaEvent {
 impl EventDecode for v1::SchemaEvent {
     type Error = SchemaEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         match decode_event_case::<v1::SchemaVersionRegistered, SchemaEventCase>(&event) {
-            Some(event) => Ok(EventDecodeOutcome::Decoded(v1::SchemaEvent {
+            Some(event) => Ok(Some(v1::SchemaEvent {
                 event: Some(event.map_err(SchemaEventPayloadError::Decode)?),
             })),
-            None => Ok(EventDecodeOutcome::Skipped),
+            None => Ok(None),
         }
     }
 }
@@ -59,12 +57,12 @@ impl EventEncode for v1::BoardSchemaEvent {
 impl EventDecode for v1::BoardSchemaEvent {
     type Error = SchemaEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         match decode_event_case::<v1::BoardSchemaRegistered, BoardSchemaEventCase>(&event) {
-            Some(event) => Ok(EventDecodeOutcome::Decoded(v1::BoardSchemaEvent {
+            Some(event) => Ok(Some(v1::BoardSchemaEvent {
                 event: Some(event.map_err(SchemaEventPayloadError::Decode)?),
             })),
-            None => Ok(EventDecodeOutcome::Skipped),
+            None => Ok(None),
         }
     }
 }

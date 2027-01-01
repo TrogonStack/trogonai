@@ -24,11 +24,11 @@ pub const DEFAULT_MAX_TABLE_ELEMENTS: usize = 8_192;
 /// guest session's store may create.
 ///
 /// Every component this crate loads implements the fixed
-/// `trogon:decider@0.3.0` world, which declares exactly one resource type
+/// `trogon:decider@0.8.0` world, which declares exactly one resource type
 /// (`session`). Inspecting the compiled schedules decider component with
 /// `wasm-tools print` shows that shape always instantiates 3 real core
 /// modules: the guest's own module plus a pair of tiny resource-destructor
-/// shim modules `cargo component` emits to break a circular dependency
+/// shim modules `wasm-tools` emits to break a circular dependency
 /// between the guest module and its destructor. That structure is invariant
 /// across every decider this crate loads. This ceiling leaves headroom above
 /// the measured minimum of 3 without reopening wasmtime's own default of

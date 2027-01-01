@@ -1,9 +1,9 @@
-use trogon_credential_aggregate::proto::{decode_destroyed_state, decode_write_failed_state, write_requested_to_proto};
+use trogon_credential_aggregate::proto::write_requested_to_proto;
 use trogon_credential_domain::{CredentialIdentity, CredentialKey};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, v1};
+use trogon_decider_runtime::{Active, Decider, Decision, WritePrecondition};
+use trogonai_gateway_proto::credentials::v1;
 
-use super::state::{CredentialDecideError, ensure_recorded_identity};
+use super::state::{CredentialDecideError, CredentialPhase, ensure_recorded_identity};
 
 /// Opens a credential's stream, or reopens it after a failed write or a destroy.
 ///
@@ -44,18 +44,18 @@ impl Decider for RequestCredentialWrite {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let current = state.phase();
 
         match current {
-            CredentialStateSnapshotCase::Missing(_) => {}
-            CredentialStateSnapshotCase::WriteFailed(failed) => {
-                ensure_recorded_identity(&decode_write_failed_state(failed)?.0, &command.identity)?;
+            CredentialPhase::Missing => {}
+            CredentialPhase::WriteFailed(failed) => {
+                ensure_recorded_identity(failed, &command.identity)?;
             }
-            CredentialStateSnapshotCase::Destroyed(destroyed) => {
-                ensure_recorded_identity(decode_destroyed_state(destroyed)?.identity(), &command.identity)?;
+            CredentialPhase::Destroyed(destroyed) => {
+                ensure_recorded_identity(destroyed.identity(), &command.identity)?;
             }
-            CredentialStateSnapshotCase::Revoked(_) => {
+            CredentialPhase::Revoked(_) => {
                 return Err(CredentialDecideError::Revoked {
                     credential_id: command.identity.id().clone(),
                 });
@@ -71,10 +71,4 @@ impl Decider for RequestCredentialWrite {
             event: Some(write_requested_to_proto(&command.identity).into()),
         }))
     }
-}
-
-impl CommandSnapshotPolicy for RequestCredentialWrite {
-    type SnapshotPolicy = FrequencySnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 }

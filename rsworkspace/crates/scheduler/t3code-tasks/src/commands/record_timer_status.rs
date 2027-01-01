@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_t3code_tasks_proto::TimerStatusKind;
 use trogonai_t3code_tasks_proto::v1alpha1;
 
@@ -33,7 +33,7 @@ impl Decider for RecordTimerStatus {
         &self.stream
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_present()?;
         let status = v1alpha1::TimerStatus {
             kind: Some(match &command.outcome {

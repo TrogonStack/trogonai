@@ -46,7 +46,7 @@ impl RecoveryScope {
         let mut issue_ids: BTreeSet<String> = state.links_for_pull(&pull).map(|link| link.issue_id.clone()).collect();
         issue_ids.extend(
             state
-                .operations
+                .operations()
                 .values()
                 .filter(|operation| {
                     operation.actor == actor
@@ -57,7 +57,7 @@ impl RecoveryScope {
         );
         issue_ids.extend(
             state
-                .notifications
+                .notifications()
                 .values()
                 .filter(|notification| {
                     notification.repository_id == repository_id && notification.pull_number == number
@@ -149,7 +149,7 @@ pub(super) fn decide(operation: &TransitionOperation, context: RecoveryContext<'
 
     let Some(facts) = context
         .state
-        .pull_requests
+        .pull_requests()
         .get(&pull_key(operation.repository_id, operation.pull_number))
     else {
         return RecoveryDecision::Skip(AutomationReason::PendingVerification);
@@ -190,7 +190,7 @@ pub(super) fn decide(operation: &TransitionOperation, context: RecoveryContext<'
             return RecoveryDecision::Skip(AutomationReason::NoConfirmedLink);
         }
         for closing_link in closing {
-            let Some(facts) = context.state.pull_requests.get(&closing_link.pull_key()) else {
+            let Some(facts) = context.state.pull_requests().get(&closing_link.pull_key()) else {
                 return RecoveryDecision::Skip(AutomationReason::PendingVerification);
             };
             if facts.base_branch != rule.allowed_base_branch {

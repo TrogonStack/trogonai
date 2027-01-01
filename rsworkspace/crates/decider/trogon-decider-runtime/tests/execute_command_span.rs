@@ -9,8 +9,8 @@ use opentelemetry::trace::TracerProvider;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
 use tracing_subscriber::layer::SubscriberExt;
 use trogon_decider_runtime::{
-    CommandExecution, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity,
-    EventType, Evolve, InMemoryStore, WritePrecondition,
+    CommandExecution, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType, Evolve,
+    InMemoryStore, WritePrecondition,
 };
 use trogon_semconv::{attribute, span};
 
@@ -33,6 +33,14 @@ impl Evolve<RecordEvent> for RecordState {
     }
 }
 
+impl trogon_decider_runtime::Terminal for RecordState {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: trogon_decider_runtime::TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
+    }
+}
+
 impl Decider for RecordCommand {
     type StreamId = str;
     type State = RecordState;
@@ -52,7 +60,10 @@ impl Decider for RecordCommand {
         &self.id
     }
 
-    fn decide(_state: &Self::State, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider_runtime::Active<Self::State>,
+        _command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(RecordEvent))
     }
 }
@@ -78,8 +89,8 @@ impl EventEncode for RecordEvent {
 impl EventDecode for RecordEvent {
     type Error = Infallible;
 
-    fn decode(_event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        Ok(EventDecodeOutcome::Decoded(RecordEvent))
+    fn decode(_event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(Some(RecordEvent))
     }
 }
 

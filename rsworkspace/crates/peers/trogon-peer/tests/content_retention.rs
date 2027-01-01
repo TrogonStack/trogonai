@@ -2,7 +2,8 @@
 
 mod support;
 use support::*;
-use trogon_decider::{Decider, evaluate_decision};
+use trogon_decider::Decider;
+use trogon_decider_testing::evaluate_decision;
 use trogon_peer::PeerState;
 use trogon_peer::*;
 use trogonai_peers_proto::v1alpha1 as proto;
@@ -29,7 +30,8 @@ fn admitted_content_retains_both_wire_purposes_and_drives_exact_retry_after_sett
         CollaborationRef::new("collaboration").unwrap(),
         PeerDisplayName::new("Peer").unwrap(),
         time(0),
-    );
+    )
+    .unwrap();
     let history = execute(execute(PeerHistory::initial(), &enroll), &send(0, 1, 7));
     let key = IdempotencyKey::new("key_0").unwrap();
     let before = history.accepted(&key).unwrap().content().clone();

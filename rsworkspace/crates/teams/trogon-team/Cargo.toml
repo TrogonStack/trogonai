@@ -15,6 +15,6 @@ trogon-decider = { workspace = true }
 trogonai-teams-proto = { workspace = true }
 
 [dev-dependencies]
-trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }

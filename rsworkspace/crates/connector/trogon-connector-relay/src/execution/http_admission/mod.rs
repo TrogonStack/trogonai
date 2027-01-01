@@ -350,6 +350,7 @@ where
             .grant_expires_at()
             .ok_or(HttpAdmissionFailure::InvalidInvocation)?;
         let claim = ClaimInvocation::new(key.clone(), binding.binding_id().value.as_str(), owner_fence)
+            .map_err(|_| HttpAdmissionFailure::InvalidInvocation)?
             .with_max_acknowledged_expiry(grant_expires_at)
             .with_workload(binding.is_workload());
         match self.journal.claim(claim).await {

@@ -28,6 +28,12 @@ pub mod item;
 pub mod read_models;
 pub mod vault;
 
+/// A decoded snapshot or event would introduce an invalid field into a stream.
+/// Only the field name is reported to avoid exposing the stored value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("missing or invalid agent vault state field {0}")]
+pub struct StateInvariantError(pub(crate) &'static str);
+
 #[cfg(test)]
 mod test_support;
 

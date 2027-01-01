@@ -332,5 +332,5 @@ async fn permission_reads_resolve_subject_and_revision() {
 #[test]
 fn unknown_event_decoder_input_is_not_an_owned_permission() {
     let decoded = ConnectionPermissionEvent::decode(EventData::new("example.Unknown", &[])).expect("unknown decodes");
-    assert_eq!(decoded, trogon_decider::EventDecodeOutcome::Skipped);
+    assert_eq!(decoded, None);
 }

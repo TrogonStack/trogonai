@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use buffa::Message;
-use trogon_decider::{EventEncode, EventType, TestCase};
+use trogon_decider::{EventEncode, EventType};
+use trogon_decider_testing::TestCase;
 use trogonai_scheduler_proto::v1;
 
 use super::domain::{

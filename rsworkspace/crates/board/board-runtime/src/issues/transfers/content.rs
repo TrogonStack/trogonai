@@ -10,14 +10,14 @@ mod lifecycle;
 use crate::Family;
 use board_domain::artifact::{ArtifactError, fence::ChangeTransferFence};
 use std::collections::BTreeSet;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::stream::{LastRawMessageErrorKind, RawMessageErrorKind};
 use board_domain::{issue_form::Upload, thread::ThreadEvent};
-use trogon_decider::{EventData, EventDecode};
+use trogon_decider::EventDecode;
 use trogon_decider_nats::record_stream_message;
-use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
+use trogon_decider_runtime::StreamEvent;
 use trogonai_board_issues_proto::v1;
 
 use crate::{Store, constants::ORIGINAL_RECORDED_AT, issues::deletion::is_issue_fence};
@@ -148,12 +148,8 @@ fn validate_transfer_id(transfer_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn decode_record<T: EventDecode>(event: &StreamEvent) -> Result<Option<T>> {
-    Ok(T::decode(EventData::new(&event.event.r#type, &event.event.content))?.into_decoded())
-}
-
 fn decode_required<T: EventDecode>(event: &StreamEvent) -> Result<T> {
-    decode_record(event)?.context("unexpected transfer content record")
+    event.decode::<T>()?.context("unexpected transfer content record")
 }
 
 pub(crate) async fn content_state(
@@ -345,9 +341,7 @@ async fn read_source_uploads(source: &Store, source_board: &str, issue: &str) ->
     }
     let subject = format!("trogonai.board.v1.events.{source_board}.issue.issues");
     for event in read_subject(source, &subject).await? {
-        let EventDecodeOutcome::Decoded(ledger) =
-            crate::issues::LedgerEvent::decode(EventData::new(&event.event.r#type, &event.event.content))?
-        else {
+        let Some(ledger) = event.decode::<crate::issues::LedgerEvent>()? else {
             continue;
         };
         let Some(issue_event) = crate::issues::proto::decode_issue(&ledger)? else {
@@ -371,7 +365,7 @@ fn is_provider_file(attachment: &trogonai_board_threads_proto::threads::v1::Atta
 fn referenced_attachments(events: &[StreamEvent]) -> Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
     for event in events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<ThreadEvent>()? else {
+        let Some(event) = event.decode::<ThreadEvent>()? else {
             continue;
         };
         if let Some(content) = event.message().and_then(|message| message.content.as_option()) {
@@ -396,21 +390,14 @@ impl Store {
         release: bool,
     ) -> Result<()> {
         let aggregate = self.aggregate(board, Family::TransferArtifacts)?;
-        let stream = format!("artifacts-{issue}");
-        let command = ChangeTransferFence {
-            stream: &stream,
-            issue,
-            transfer,
-            actor: "transfer",
-            release,
-        };
+        let command = ChangeTransferFence::new(issue, transfer, "transfer", release);
         match CommandExecution::new(&aggregate, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decide(ArtifactError::AlreadyFenced)) => Ok(()),
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(ArtifactError::AlreadyFenced))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

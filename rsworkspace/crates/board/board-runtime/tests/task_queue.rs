@@ -15,7 +15,7 @@ use futures_util::TryStreamExt;
 use board_domain::{
     board::{BoardAction, BoardCommand},
     task::TaskCommand,
-    thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadEvent},
+    thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadEvent, ThreadWrite},
 };
 #[cfg(feature = "test-support")]
 use board_runtime::tasks::TaskInterruption::{AfterPin, AfterThreadAppend};
@@ -35,10 +35,7 @@ async fn dependencies_wake_a_review_and_claim_redelivery_does_not_consume_it() {
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "Test".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "Test".into() }).unwrap())
         .await
         .unwrap();
     for (thread, needs) in [(WORK, BTreeSet::new()), (REVIEW, BTreeSet::from([WORK.into()]))] {
@@ -122,10 +119,7 @@ async fn large_labels_and_long_channel_names_span_ready_pages_without_an_oversiz
     .unwrap();
     let store = Store::open(js.clone()).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "Pages".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "Pages".into() }).unwrap())
         .await
         .unwrap();
     let channel = "engineering".repeat(500);
@@ -242,7 +236,7 @@ async fn forward_plan_references_resume_in_original_input_order_and_preflight_in
         },
     };
     assert!(matches!(
-        review_state.decide(&duplicate),
+        review_state.decide(&ThreadWrite::new(&duplicate, true).unwrap()),
         Err(board_domain::thread::ThreadError::AlreadyApplied { .. })
     ));
     assert!(
@@ -339,10 +333,7 @@ async fn concurrent_dependency_commands_cannot_create_a_cycle() {
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "Graph".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "Graph".into() }).unwrap())
         .await
         .unwrap();
     store.thread(BOARD, &create(WORK)).await.unwrap();
@@ -371,10 +362,7 @@ async fn expired_lease_becomes_claimable_without_a_message_from_the_old_worker()
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "Leases".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "Leases".into() }).unwrap())
         .await
         .unwrap();
     store
@@ -433,10 +421,7 @@ async fn race_claim_requests(same_key: bool) {
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "claims".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "claims".into() }).unwrap())
         .await
         .unwrap();
     store.thread(BOARD, &create(WORK)).await.unwrap();
@@ -497,10 +482,7 @@ async fn retry_recovers_a_claim_interrupted_after_pin_or_after_grant() {
         let server = common::Server::start().await;
         let store = Store::open(server.jetstream().await).await.unwrap();
         store
-            .board(&BoardCommand {
-                board_id: BOARD.into(),
-                action: BoardAction::Create { name: "recover".into() },
-            })
+            .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "recover".into() }).unwrap())
             .await
             .unwrap();
         store.thread(BOARD, &create(WORK)).await.unwrap();
@@ -545,10 +527,7 @@ async fn tick_finishes_graph_proposals_interrupted_before_or_after_the_thread_ef
         let server = common::Server::start().await;
         let store = Store::open(server.jetstream().await).await.unwrap();
         store
-            .board(&BoardCommand {
-                board_id: BOARD.into(),
-                action: BoardAction::Create { name: "recover".into() },
-            })
+            .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "recover".into() }).unwrap())
             .await
             .unwrap();
         store.thread(BOARD, &create(WORK)).await.unwrap();
@@ -589,10 +568,7 @@ async fn two_reactors_resume_a_plan_after_the_target_append() {
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "reactor".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "reactor".into() }).unwrap())
         .await
         .unwrap();
     store.thread(BOARD, &create(WORK)).await.unwrap();
@@ -701,10 +677,7 @@ async fn renewal_racing_expiry_never_expires_the_extended_lease() {
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "lease".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "lease".into() }).unwrap())
         .await
         .unwrap();
     store.thread(BOARD, &create(WORK)).await.unwrap();
@@ -761,10 +734,7 @@ async fn historical_replay_preserves_completed_dependent_and_its_proof() {
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "replay".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "replay".into() }).unwrap())
         .await
         .unwrap();
     store.thread(BOARD, &create(WORK)).await.unwrap();
@@ -837,12 +807,15 @@ async fn equal_observation_fences_an_older_opposite_dependency_value() {
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create {
-                name: "observations".into(),
-            },
-        })
+        .board(
+            &BoardCommand::new(
+                BOARD,
+                &BoardAction::Create {
+                    name: "observations".into(),
+                },
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     let older = store
@@ -889,10 +862,7 @@ async fn resumed_pin_starts_lease_at_dispatch() {
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "resume".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "resume".into() }).unwrap())
         .await
         .unwrap();
     store.thread(BOARD, &create(WORK)).await.unwrap();
@@ -942,10 +912,7 @@ async fn reactor_starts_from_the_beginning_and_checkpoints_empty_ranges() {
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "cursor".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "cursor".into() }).unwrap())
         .await
         .unwrap();
     store.thread(BOARD, &create(WORK)).await.unwrap();
@@ -1010,10 +977,7 @@ async fn claim_poll_leaves_an_empty_queue_without_claim_subjects() -> anyhow::Re
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await?;
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "idle".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "idle".into() }).unwrap())
         .await?;
     let queue = TaskQueue::open(&store).await?;
     let mut req = ClaimNext {
@@ -1044,10 +1008,7 @@ async fn fanout_plans_settle_every_dependent_across_pages() -> anyhow::Result<()
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await?;
     store
-        .board(&BoardCommand {
-            board_id: BOARD.into(),
-            action: BoardAction::Create { name: "fanout".into() },
-        })
+        .board(&BoardCommand::new(BOARD, &BoardAction::Create { name: "fanout".into() }).unwrap())
         .await?;
     store.thread(BOARD, &create(WORK)).await?;
     let mut dependents = BTreeSet::new();
@@ -1160,7 +1121,6 @@ async fn claim_profiles(js: &async_nats::jetstream::Context) -> anyhow::Result<V
             continue;
         }
         let event = <ThreadEvent as EventDecode>::decode(EventData::new(kind.as_str(), &message.payload))?
-            .into_decoded()
             .context("thread event")?;
         if event.kind() == "task.claimed" {
             profiles.push(event.actor_profile().map(|profile| profile.name.clone()));

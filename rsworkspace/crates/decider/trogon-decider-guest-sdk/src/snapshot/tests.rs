@@ -25,28 +25,31 @@ fn snapshot_round_trip_preserves_presence_and_multibyte_schema_length() {
 
 #[test]
 fn absent_snapshot_uses_state_default_and_present_snapshot_restores_state() {
-    let initial = load_or_initial::<State>(None, "v1");
+    let initial = load_or_initial::<State>(None, "v1").unwrap();
     assert_eq!(initial, State::default());
 
     let saved = State::default().with_last_occurrence_sequence(150).with_completed(true);
-    let restored = load_or_initial::<State>(Some(encode_current(&saved, "v1")), "v1");
+    let restored = load_or_initial::<State>(Some(&encode_current(&saved, "v1")), "v1").unwrap();
     assert_eq!(restored, saved);
 }
 
 #[test]
 fn present_empty_state_restores_the_empty_protobuf_payload() {
-    let restored = load_or_initial::<State>(Some(b"\x0a\x02v1\x12\x00".to_vec()), "v1");
+    let restored = load_or_initial::<State>(Some(b"\x0a\x02v1\x12\x00"), "v1").unwrap();
     assert_eq!(restored, State::default());
 }
 
 #[test]
-fn corrupt_or_incompatible_snapshot_traps_instead_of_resetting_state() {
+fn corrupt_or_incompatible_snapshot_returns_a_decode_error() {
     for frame in [
         vec![],
         b"\x0a\x02v2\x12\x00".to_vec(),
         b"\x0a\x02v1\x12\x01\x18".to_vec(),
     ] {
-        assert!(std::panic::catch_unwind(|| load_or_initial::<State>(Some(frame), "v1")).is_err());
+        assert!(matches!(
+            load_or_initial::<State>(Some(&frame), "v1"),
+            Err(SnapshotRestoreError::DecodeFailed(_))
+        ));
     }
 }
 

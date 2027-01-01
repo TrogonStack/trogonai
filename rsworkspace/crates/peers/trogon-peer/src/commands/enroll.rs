@@ -1,19 +1,16 @@
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, Events, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 use trogonai_base_proto::convert::timestamp_from_datetime;
 use trogonai_peers_proto::v1alpha1::{self as proto, PeerEvent};
 
-use super::constants::ATTACHMENT_LEASE;
 use super::domain::{CollaborationRef, ConnectorId, EnrollmentIdentity, PeerDisplayName, PeerId};
-use super::state::{self, PeerState};
+use super::state::PeerState;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EnrollError {
     #[error("peer communication identity is already enrolled")]
     AlreadyEnrolled,
-    #[error("attachment lease deadline is outside the supported timestamp range")]
-    LeaseDeadlineOverflow,
 }
 
 #[derive(Debug, Clone)]
@@ -23,6 +20,7 @@ pub struct Enroll {
     collaboration: CollaborationRef,
     display_name: PeerDisplayName,
     now: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
 }
 
 impl Enroll {
@@ -32,14 +30,15 @@ impl Enroll {
         collaboration: CollaborationRef,
         display_name: PeerDisplayName,
         now: DateTime<Utc>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, super::PeerTimeError> {
+        Ok(Self {
             identity,
             connector_id,
             collaboration,
             display_name,
             now,
-        }
+            expires_at: super::command_time::lease_deadline(now)?,
+        })
     }
 
     pub fn identity(&self) -> &EnrollmentIdentity {
@@ -75,19 +74,9 @@ impl Decider for Enroll {
         self.identity.peer_id()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.enrollment.is_set() {
             return Err(EnrollError::AlreadyEnrolled);
-        }
-        let expires_at = command
-            .now
-            .checked_add_signed(ATTACHMENT_LEASE)
-            .filter(|at| state::timestamp_seconds_supported(at.timestamp()))
-            .ok_or(EnrollError::LeaseDeadlineOverflow)?;
-        if !state::timestamp_seconds_supported(command.now.timestamp())
-            || command.now.timestamp_subsec_nanos() >= 1_000_000_000
-        {
-            return Err(EnrollError::LeaseDeadlineOverflow);
         }
         let identity = &command.identity;
         let enrollment = proto::PeerEnrollment {
@@ -109,7 +98,7 @@ impl Decider for Enroll {
             }),
             status: Some(proto::AttachmentStatus::ATTACHMENT_STATUS_ATTACHED.into()),
             observed_at: MessageField::some(timestamp_from_datetime(&command.now)),
-            expires_at: MessageField::some(timestamp_from_datetime(&expires_at)),
+            expires_at: MessageField::some(timestamp_from_datetime(&command.expires_at)),
         };
         Ok(Decision::events(Events::from_first(
             PeerEvent {

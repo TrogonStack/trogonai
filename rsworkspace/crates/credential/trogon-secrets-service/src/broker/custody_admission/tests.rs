@@ -345,11 +345,7 @@ async fn only_the_exact_dispatched_operation_is_admitted() {
     let stream_id = acquisition_stream_id(&reference()).expect("stream id");
     append(
         &store,
-        &AcceptAcquisition {
-            stream_id: stream_id.clone(),
-            acquisition_ref: reference(),
-            acceptance: acceptance(),
-        },
+        &AcceptAcquisition::new(stream_id.clone(), reference(), acceptance()).expect("valid command"),
     )
     .await;
     append(
@@ -434,11 +430,8 @@ async fn check_live_custody(mut fixture: admission_fixture::FakeState) {
     };
     append(
         &store,
-        &AcceptAcquisition {
-            stream_id: stream_id.clone(),
-            acquisition_ref: acquisition_ref.clone(),
-            acceptance: admitted.acceptance.clone(),
-        },
+        &AcceptAcquisition::new(stream_id.clone(), acquisition_ref.clone(), admitted.acceptance.clone())
+            .expect("valid command"),
     )
     .await;
     append(

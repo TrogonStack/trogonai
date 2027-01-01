@@ -5,7 +5,6 @@ use trogon_credential_aggregate::proto::event_key;
 use trogon_credential_aggregate::{credential_event_subject, invalidation_reason};
 use trogon_credential_domain::CredentialKey;
 use trogon_decider_nats::record_stream_message;
-use trogon_decider_runtime::EventDecodeOutcome;
 use trogonai_gateway_proto::credentials::{CredentialEventPayloadError, v1};
 
 use super::{InvalidationNotice, InvalidationSourceError, OwnerTenants};
@@ -49,16 +48,13 @@ impl InvalidationOutcome {
     ) -> Result<Self, InvalidationSourceError> {
         let subject = message.subject.to_string();
         let event = record_stream_message(message, subject.as_str()).map_err(InvalidationSourceError::Unrecorded)?;
-        let decoded = match event
+        let Some(decoded) = event
             .decode::<v1::CredentialEvent>()
             .map_err(InvalidationSourceError::Undecodable)?
-        {
-            EventDecodeOutcome::Decoded(decoded) => decoded,
-            EventDecodeOutcome::Skipped => {
-                return Err(InvalidationSourceError::UnknownEventType {
-                    event_type: event.event.r#type,
-                });
-            }
+        else {
+            return Err(InvalidationSourceError::UnknownEventType {
+                event_type: event.event.r#type,
+            });
         };
         let case = decoded.event.ok_or(InvalidationSourceError::Undecodable(
             CredentialEventPayloadError::MissingEvent,

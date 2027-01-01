@@ -1,3 +1,5 @@
+#[cfg(feature = "connector-authority")]
+use super::ConnectorAttemptReader;
 use super::OAuthExchangeStateBinder;
 use super::RegisteredExchangeCallers;
 #[cfg(feature = "connector-authority")]
@@ -14,16 +16,8 @@ use crate::stage_custody::{AuthorizationCodeStageDispatcher, StageCallerIdentity
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-#[cfg(feature = "connector-authority")]
-use trogon_connector_control::authorization_attempts::{
-    AttemptStore, AttemptTransition, AuthorizationAttemptState, BeginAuthorization,
-};
 use trogon_credential_domain::RuntimeServiceId;
-#[cfg(feature = "connector-authority")]
-use trogon_decider_runtime::CommandId;
 use trogon_key_management::TenantId;
-#[cfg(feature = "connector-authority")]
-use trogonai_connections_proto::authorization_attempts::state::v1alpha1::{State, state};
 use trogonai_connections_proto::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
 use zeroize::Zeroizing;
 
@@ -358,46 +352,15 @@ async fn native_startup_bridge_composes_authoritative_attempt_and_state() {
     #[derive(Clone)]
     struct FakeAttemptStore(AuthorizationAttempt);
 
-    impl AttemptStore for FakeAttemptStore {
+    impl ConnectorAttemptReader for FakeAttemptStore {
         type Error = FakeAttemptStoreError;
 
-        async fn load_attempt(
+        async fn read_attempt(
             &self,
             _parent: &ProjectResourceParent,
             _attempt_id: &str,
-        ) -> Result<(AuthorizationAttemptState, Option<u64>), Self::Error> {
-            Ok((
-                AuthorizationAttemptState(State {
-                    state: Some(state::State::Present(Box::new(self.0.clone()))),
-                }),
-                Some(1),
-            ))
-        }
-
-        async fn begin_attempt(
-            &self,
-            _command_id: CommandId,
-            _command: BeginAuthorization,
-        ) -> Result<u64, Self::Error> {
-            Err(FakeAttemptStoreError)
-        }
-
-        async fn transition_attempt(
-            &self,
-            _command_id: CommandId,
-            _command: AttemptTransition,
-            _expected_revision: u64,
-        ) -> Result<u64, Self::Error> {
-            Err(FakeAttemptStoreError)
-        }
-
-        async fn recover_attempt_command(
-            &self,
-            _parent: &ProjectResourceParent,
-            _attempt_id: &str,
-            _command_id: CommandId,
-        ) -> Result<Option<u64>, Self::Error> {
-            Err(FakeAttemptStoreError)
+        ) -> Result<(Option<AuthorizationAttempt>, Option<u64>), Self::Error> {
+            Ok((Some(self.0.clone()), Some(1)))
         }
     }
 

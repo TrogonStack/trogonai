@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use trogon_decider::Evolve;
+use trogon_decider::{Evolve, Terminal, TerminalCheck};
 use trogonai_board_coordination_proto::watchers::{DeadLetterEventCase, v1};
 
 use super::{DeadLetterEvolveError, proto::dead_letter_from_proto};
@@ -20,13 +20,22 @@ impl DeadLetters {
 impl Evolve<v1::DeadLetterEvent> for DeadLetters {
     type Error = DeadLetterEvolveError;
 
-    fn evolve(mut self, event: &v1::DeadLetterEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &v1::DeadLetterEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event.event.as_ref() {
             Some(DeadLetterEventCase::DeliveryDeadLettered(event)) => {
-                self.deliveries.insert(dead_letter_from_proto(event).delivery_id);
+                state.deliveries.insert(dead_letter_from_proto(event).delivery_id);
             }
             None => return Err(DeadLetterEvolveError::Invalid("dead letter event")),
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for DeadLetters {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }

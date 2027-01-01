@@ -143,21 +143,17 @@ pub enum CatchUpError<CheckpointError, ApplyError> {
     SaveCheckpoint(#[source] CheckpointError),
 }
 
-/// Result of one [`Projector::catch_up`] call.
+/// Progress recorded when [`Projector::catch_up`] reaches its target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CatchUpOutcome {
+pub struct CatchUpSuccess {
     /// Number of events applied during this call.
     pub events_applied: usize,
     /// Checkpoint recorded after the call completed.
     pub checkpoint: CheckpointSequence,
     /// Whether the replay reached the catch-up target observed at the start of the call.
     ///
-    /// This is `true` on every successful return: a replay ending before the
-    /// observed target is a transient condition retried internally, and only
-    /// gives up (returning [`CatchUpError::Replay`]) after exhausting
-    /// retries. The field stays meaningful as a caller-facing signal for
-    /// "did this call make full progress", separate from how that guarantee
-    /// is implemented.
+    /// Always `true` on success. If replay stops early, the projector retries
+    /// and returns [`CatchUpError::Replay`] if it exhausts its retries.
     pub reached_target: bool,
 }
 
@@ -202,7 +198,7 @@ where
     pub async fn catch_up<Apply>(
         &self,
         mut apply: Apply,
-    ) -> Result<CatchUpOutcome, CatchUpError<Checkpoint::Error, Apply::Error>>
+    ) -> Result<CatchUpSuccess, CatchUpError<Checkpoint::Error, Apply::Error>>
     where
         Apply: ProjectionApply,
     {
@@ -230,7 +226,7 @@ where
                 .map_err(CatchUpError::SaveCheckpoint)?;
         }
 
-        Ok(CatchUpOutcome {
+        Ok(CatchUpSuccess {
             events_applied,
             checkpoint,
             reached_target: true,

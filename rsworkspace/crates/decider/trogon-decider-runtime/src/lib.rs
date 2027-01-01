@@ -22,18 +22,36 @@
 //! domain rejection as a storage problem, and it lets storage adapters stay
 //! focused on backend-specific read, append, and snapshot operations.
 //!
+//! ```compile_fail,E0432
+//! use trogon_decider_runtime::evaluate_decision;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use trogon_decider_runtime::validate_command;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use trogon_decider_runtime::terminal_reason;
+//! ```
+//!
+//! # Snapshot Policy
+//!
+//! The application selects a [`SnapshotPolicy`] when starting an execution.
+//! Pass [`Snapshots::new`] a store and a [`SnapshotCadence`] to reuse the
+//! same threshold across commands. [`SnapshotCadence::Never`] still allows
+//! reads from an attached store. Omit [`CommandExecution::with_snapshot`]
+//! to replay from the beginning without accessing a snapshot store.
+//!
 //! # Event Replay Boundaries
 //!
-//! [`EventDecode`] can return [`EventDecodeOutcome::Skipped`] when a stored
-//! event envelope does not belong to the decider's event set. The runtime treats
-//! that as an ownership boundary, not a corrupt payload: replay applies only the
-//! events the decider can own, while malformed payloads for owned event types
-//! still surface as decode errors.
+//! [`EventDecode::decode`] returns `Ok(Some(event))` for an owned event and
+//! `Ok(None)` for an envelope replay may skip. Both advance the stream
+//! position. Only decoded events change the state. A malformed payload for
+//! an owned event stops replay with a decode error.
 //!
-//! Keeping that decision in the domain codec prevents storage adapters from
-//! knowing every event enum or migration rule. Adapters only preserve the stored
-//! [`EventType`] and bytes; application codecs decide whether those bytes are
-//! part of the current decider's history.
+//! Application codecs own the mapping from stored event names to current
+//! variants, including aliases and migrations. Storage adapters preserve
+//! the original [`EventType`] and bytes.
 //!
 //! # Position Semantics
 //!
@@ -93,13 +111,14 @@ pub mod memory;
 mod replay_bounds;
 mod replay_chunk_size;
 mod replay_limit;
-/// Snapshot read/write contracts and payload codec traits.
+/// Snapshot policies, read/write contracts, and payload codec traits.
 pub mod snapshot;
 /// Reusable conformance checks for retained Decider event stores.
 #[cfg(feature = "test-support")]
 pub mod store_contract;
 /// Stream read/write contracts shared by event store backends.
 pub mod stream;
+mod verification;
 
 pub use admission::{
     AdmissionLimit, AdmissionLimitError, CommandAdmission, ConcurrencyAdmission, OverloadedError, WithoutAdmission,
@@ -115,14 +134,13 @@ pub use event::{Event, EventId, EventIdentity, StreamEvent};
 #[cfg(any(test, feature = "test-support"))]
 pub use execution::ImmediateSnapshotTaskScheduler;
 pub use execution::{
-    CommandError, CommandExecution, CommandResult, CommandSnapshotPolicy, DecideSnapshot,
-    DiscardAndReplaySnapshotFailure, DrainableSnapshotTaskScheduler, ExecutionResult, ExecutionSnapshots,
-    FailOnSnapshotFailure, FrequencySnapshot, LoadReplayError, LoadReplayResult, NoSnapshot, ObservedExecution,
-    PreconditionConflictError, ReplayContext, ReplayLimitExceeded, RevisionAheadOfStream, SnapshotAheadOfStream,
-    SnapshotDecision, SnapshotFailure, SnapshotFailureContext, SnapshotFailureDecision, SnapshotFailurePolicy,
-    SnapshotPolicy, SnapshotTaskScheduler, Snapshots, TokioSnapshotTaskScheduler, WithoutSnapshotTaskScheduler,
-    WithoutSnapshots, ensure_replay_within_limit, ensure_snapshot_not_ahead, read_stream_for_execution,
-    resolve_write_precondition,
+    AdmissionError, CommandError, CommandExecution, CommandResult, CommandSuccess, DiscardAndReplaySnapshotFailure,
+    DrainableSnapshotTaskScheduler, EncodeError, ExecutionSnapshots, FailOnSnapshotFailure, LoadReplayError,
+    LoadReplayResult, ObservedExecution, PreconditionConflictError, ReplayContext, ReplayError,
+    ReplayLimitExceededError, RevisionAheadOfStream, SnapshotAheadOfStreamError, SnapshotFailure,
+    SnapshotFailureContext, SnapshotFailureDecision, SnapshotFailurePolicy, SnapshotTaskScheduler, Snapshots,
+    StoreError, TokioSnapshotTaskScheduler, WithoutSnapshotTaskScheduler, WithoutSnapshots, ensure_replay_within_limit,
+    ensure_snapshot_not_ahead, read_stream_for_execution, resolve_write_precondition,
 };
 pub use headers::{FromEntriesError, HeaderName, HeaderNameError, HeaderValue, HeaderValueError, Headers};
 #[cfg(feature = "test-support")]
@@ -131,20 +149,17 @@ pub use replay_bounds::{ReplayBounds, ReplayCursor};
 pub use replay_chunk_size::{ReplayChunkSize, ReplayChunkSizeError};
 pub use replay_limit::{ReplayLimit, ReplayLimitError};
 pub use snapshot::{
-    InvalidSnapshotTypeNameError, ReadSnapshotRequest, ReadSnapshotResponse, Snapshot, SnapshotPayloadData,
-    SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotRead, SnapshotType, SnapshotTypeName, SnapshotWrite,
-    WriteSnapshotRequest, WriteSnapshotResponse,
+    DecideSnapshot, InvalidSnapshotTypeNameError, ReadSnapshotRequest, ReadSnapshotResponse, Snapshot, SnapshotCadence,
+    SnapshotDecision, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotPolicy, SnapshotRead,
+    SnapshotType, SnapshotTypeName, SnapshotWrite, WriteSnapshotRequest, WriteSnapshotResponse,
 };
 pub use stream::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, InvalidStreamPositionError, ReadAfterOverflowError,
     ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamPosition, StreamRead, StreamWritePrecondition,
 };
-#[cfg(feature = "test-support")]
-pub use trogon_decider::testing;
-#[cfg(feature = "test-support")]
-pub use trogon_decider::testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
 pub use trogon_decider::{
-    Act, ActBuilder, Decider, DeciderState, Decision, Events, Evolve, EvolveError, SnapshotCadence, StateSnapshot,
-    WritePrecondition,
+    Act, ActBuilder, Active, Decider, DeciderState, Decision, DecisionError, DecisionResult, Events, Evolve,
+    EvolveError, SnapshotRestoreError, StateSnapshot, Terminal, TerminalCheck, TerminalReason, WritePrecondition,
 };
-pub use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
+pub use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
+pub use verification::{VerificationError, verify_recorded_event};

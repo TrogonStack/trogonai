@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use serde_json::json;
-use trogon_decider::{Evolve, evaluate_decision, testing::TestCase};
+use trogon_decider::Evolve;
 use trogon_decider_runtime::{EventDecode, EventEncode, EventType};
+use trogon_decider_testing::{TestCase, evaluate_decision};
 
 use super::constants::MAX_TRIES;
 use super::*;
@@ -356,7 +357,6 @@ fn stored_events_round_trip_through_protobuf() {
         let encoded = event.encode().unwrap();
         let decoded = PullWatcherEvent::decode(trogon_decider::EventData::new(event.event_type().unwrap(), &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
         assert_eq!(decoded, event);
         replayed = replayed.evolve(&decoded).unwrap();

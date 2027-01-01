@@ -2,11 +2,12 @@ use anyhow::{Result, ensure};
 use board_domain::{
     board::{
         AccessContext,
-        transfer_permits::{PermitAction, PermitCommand, PermitError},
+        transfer_permits::{PermitCommand, PermitError},
     },
     issue_book::{IssueLocation, TransferCommand, TransferDecision, TransferIdentity, TransferLock, TransferRejection},
 };
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider::Decider;
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_board_proto::v1::{ChannelPath, TransferPermit};
 
 use super::ledger::commit_transfer_at;
@@ -33,28 +34,28 @@ pub(super) fn evidence(lock: &TransferLock) -> TransferPermit {
 }
 
 impl Store {
-    async fn permit_command(&self, board: &str, action: PermitAction<'_>) -> Result<()> {
-        let aggregate = self.aggregate(board, Family::Board)?;
-        let command = PermitCommand { board, action };
+    async fn permit_command(&self, command: PermitCommand<'_>) -> Result<()> {
+        let aggregate = self.aggregate(command.stream_id(), Family::Board)?;
         match CommandExecution::new(&aggregate, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decide(PermitError::AlreadyReleased | PermitError::AlreadyHeld)) => Ok(()),
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            Ok(_)
+            | Err(CommandError::Decision(DecisionError::Rejected(
+                PermitError::AlreadyReleased | PermitError::AlreadyHeld,
+            ))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Rejected(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
 
     pub(super) async fn acquire_transfer_permit(&self, lock: &TransferLock, caller: &AccessContext) -> Result<()> {
-        self.permit_command(
+        self.permit_command(PermitCommand::acquire(
             &lock.identity.destination_board,
-            PermitAction::Acquire {
-                input: &evidence(lock),
-                caller,
-            },
-        )
+            &evidence(lock),
+            caller,
+        )?)
         .await
     }
 
@@ -64,8 +65,7 @@ impl Store {
             self.issue_book(board).await?.transfers.saga.decision(&id).is_some(),
             "transfer has no destination decision"
         );
-        self.permit_command(board, PermitAction::Release { input: permit })
-            .await
+        self.permit_command(PermitCommand::release(board, permit)?).await
     }
 
     pub async fn reconcile_local_transfer_permits(&self) -> Result<()> {
@@ -89,7 +89,7 @@ impl Store {
         }
         for change_id in state.pending_changes() {
             if let Err(error) = self
-                .permit_command(board, PermitAction::CompleteChange { change_id })
+                .permit_command(PermitCommand::complete_change(board, change_id))
                 .await
                 && !matches!(error.downcast_ref::<PermitError>(), Some(PermitError::Pending))
             {

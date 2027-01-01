@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 
 use serde::{Deserialize, Serialize};
-use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventType};
 use trogonai_connection_audit_proto::audit::v1alpha1::{ModelInferenceUse, WorkloadUse};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -135,14 +135,14 @@ impl EventEncode for RelayInvocationEvent {
 impl EventDecode for RelayInvocationEvent {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if !matches!(
             event.event_type,
             CLAIMED | ACCEPTANCE_RECORDED | SEND_INTENT | OWNER_FENCED | TERMINAL
         ) {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
-        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+        serde_json::from_slice(event.payload).map(Some)
     }
 }
 

@@ -31,7 +31,4 @@ pub enum TeamError {
     /// The event has no recognized case.
     #[error("missing team event")]
     MissingEvent,
-    /// The state could not result from the membership transitions.
-    #[error("invalid team snapshot")]
-    InvalidSnapshot,
 }

@@ -451,9 +451,7 @@ async fn tenant_definition_events_use_the_protobuf_contract() -> Result<()> {
     assert_eq!(event_type, "trogonai.board.tenants.v1.DefinitionChanged");
     assert_ne!(raw.payload.first(), Some(&b'{'));
 
-    let event = v1::TenantDefinitionsEvent::decode(EventData::new(event_type, &raw.payload))?
-        .into_decoded()
-        .unwrap();
+    let event = v1::TenantDefinitionsEvent::decode(EventData::new(event_type, &raw.payload))?.unwrap();
     assert_eq!(event.kind(), "tenant.issue_definition_changed");
     Ok(())
 }

@@ -1,11 +1,9 @@
-use trogon_credential_aggregate::proto::{
-    decode_cleanup_failed_state, decode_destroyed_state, decode_revoked_state, destroy_requested_to_proto,
-};
+use trogon_credential_aggregate::proto::destroy_requested_to_proto;
 use trogon_credential_domain::{CredentialDestroyReason, CredentialKey, CredentialRef};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
-use trogonai_gateway_proto::credentials::{CredentialStateSnapshotCase, v1};
+use trogon_decider_runtime::{Active, Decider, Decision, WritePrecondition};
+use trogonai_gateway_proto::credentials::v1;
 
-use super::state::{CredentialDecideError, ensure_recorded_ref};
+use super::state::{CredentialDecideError, CredentialPhase, ensure_recorded_ref};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RequestCredentialDestroy {
@@ -40,25 +38,19 @@ impl Decider for RequestCredentialDestroy {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let current = state.phase();
         match current {
-            CredentialStateSnapshotCase::Revoked(revoked) => {
-                let current_ref = decode_revoked_state(revoked)?;
-                ensure_recorded_ref(&current_ref, &command.credential_ref)?;
+            CredentialPhase::Revoked(current_ref) | CredentialPhase::CleanupFailed(current_ref) => {
+                ensure_recorded_ref(current_ref, &command.credential_ref)?;
             }
-            CredentialStateSnapshotCase::CleanupFailed(cleanup_failed) => {
-                let (current_ref, _) = decode_cleanup_failed_state(cleanup_failed)?;
-                ensure_recorded_ref(&current_ref, &command.credential_ref)?;
-            }
-            CredentialStateSnapshotCase::Destroyed(destroyed) => {
-                let current_ref = decode_destroyed_state(destroyed)?;
-                ensure_recorded_ref(&current_ref, &command.credential_ref)?;
+            CredentialPhase::Destroyed(current_ref) => {
+                ensure_recorded_ref(current_ref, &command.credential_ref)?;
                 return Err(CredentialDecideError::CredentialAlreadyDestroyed {
                     credential_id: command.credential_ref.id().clone(),
                 });
             }
-            CredentialStateSnapshotCase::DestroyRequested(_) => {
+            CredentialPhase::DestroyRequested(_) => {
                 return Err(CredentialDecideError::CredentialDestroyAlreadyRequested {
                     credential_id: command.credential_ref.id().clone(),
                 });
@@ -74,10 +66,4 @@ impl Decider for RequestCredentialDestroy {
             event: Some(destroy_requested_to_proto(&command.credential_ref, &command.reason).into()),
         }))
     }
-}
-
-impl CommandSnapshotPolicy for RequestCredentialDestroy {
-    type SnapshotPolicy = FrequencySnapshot;
-
-    const SNAPSHOT_POLICY: Self::SnapshotPolicy = super::snapshot::CREDENTIAL_SNAPSHOT_POLICY;
 }

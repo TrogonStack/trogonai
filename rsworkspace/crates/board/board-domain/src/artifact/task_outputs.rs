@@ -1,18 +1,46 @@
 use super::{
     ArtifactError, ArtifactEvent, ArtifactOutcome, ArtifactOutcomeCase, Artifacts, NewArtifact, create_artifact, v1,
-    validate_content,
+    validate_artifact_ids, validate_content,
 };
 use thiserror::Error;
-use trogon_decider::{Decider, Decision, Events, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 
 pub struct SaveTaskOutputs {
-    pub stream_id: String,
-    pub issue_id: String,
-    pub task_id: String,
-    pub epoch: u64,
-    pub actor: String,
-    pub now_ms: u64,
-    pub outputs: Vec<(String, NewArtifact)>,
+    stream_id: String,
+    issue_id: String,
+    task_id: String,
+    epoch: u64,
+    actor: String,
+    now_ms: u64,
+    outputs: Vec<(String, NewArtifact)>,
+}
+
+impl SaveTaskOutputs {
+    pub fn new(
+        issue_id: String,
+        task_id: String,
+        epoch: u64,
+        actor: String,
+        now_ms: u64,
+        outputs: Vec<(String, NewArtifact)>,
+    ) -> Result<Self, ArtifactError> {
+        if outputs.is_empty() {
+            return Err(ArtifactError::Invalid("empty task outputs"));
+        }
+        for (id, content) in &outputs {
+            validate_content(content)?;
+            validate_artifact_ids(id, &issue_id)?;
+        }
+        Ok(Self {
+            stream_id: super::stream_id(&issue_id),
+            issue_id,
+            task_id,
+            epoch,
+            actor,
+            now_ms,
+            outputs,
+        })
+    }
 }
 
 #[derive(Debug, Error)]
@@ -34,7 +62,7 @@ impl Decider for SaveTaskOutputs {
         &self.stream_id
     }
 
-    fn decide(state: &Artifacts, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Artifacts>, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if let Some(receipt) = state
             .task_outputs
             .iter()
@@ -47,7 +75,6 @@ impl Decider for SaveTaskOutputs {
         let mut events = Vec::with_capacity(cmd.outputs.len());
         let mut numbers = Vec::with_capacity(cmd.outputs.len());
         for (id, content) in &cmd.outputs {
-            validate_content(content)?;
             let artifact = create_artifact(last_number, &cmd.issue_id, id, &cmd.actor, cmd.now_ms, content)?;
             last_number = artifact.number;
             numbers.push(last_number);

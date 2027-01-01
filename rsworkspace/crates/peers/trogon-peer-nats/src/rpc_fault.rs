@@ -1,7 +1,7 @@
 use crate::telemetry::FaultOrigin;
 use buffa::Enumeration as _;
 use grpc_nats_micro::{ServiceErrorCode, ServiceFault};
-use trogon_decider_runtime::CommandError;
+use trogon_decider_runtime::{AdmissionError, CommandError, DecisionError, ReplayError, StoreError};
 use trogon_peer_service::{EnrollServiceError, ExecutionError, HistoryError, PeerApplicationError, PeerPortError};
 use trogonai_base_proto::google::rpc::{Code, Status};
 
@@ -31,31 +31,40 @@ fn history<R>(error: HistoryError<R>) -> ServiceFault {
 }
 fn execution<D, R, A>(error: ExecutionError<D, R, A>) -> ServiceFault {
     match error {
-        CommandError::Unauthorized(_) => fault(Code::PERMISSION_DENIED, "peer operation denied"),
-        CommandError::Decide(_) => fault(Code::FAILED_PRECONDITION, "peer precondition failed"),
-        CommandError::ReadStream(_) => observed_fault(
+        CommandError::Admission(AdmissionError::Unauthorized(_)) => {
+            fault(Code::PERMISSION_DENIED, "peer operation denied")
+        }
+        CommandError::Decision(DecisionError::Rejected(_)) => {
+            fault(Code::FAILED_PRECONDITION, "peer precondition failed")
+        }
+        CommandError::Store(StoreError::ReadStream(_)) => observed_fault(
             FaultOrigin::ExecutionReadStream,
             Code::UNAVAILABLE,
             "peer storage unavailable",
         ),
-        CommandError::ReadSnapshot(source) => match source {},
-        CommandError::Append(_) => observed_fault(
+        CommandError::Store(StoreError::ReadSnapshot(never))
+        | CommandError::Replay(ReplayError::InvalidSnapshot(never))
+        | CommandError::Decision(DecisionError::Terminal { reason: never, .. }) => match never {},
+        CommandError::Store(StoreError::Append(_)) => observed_fault(
             FaultOrigin::ExecutionAppend,
             Code::UNAVAILABLE,
             "peer storage unavailable",
         ),
-        CommandError::Overloaded(_) | CommandError::ReplayLimitExceeded(_) => {
+        CommandError::Admission(AdmissionError::Overloaded(_))
+        | CommandError::Replay(ReplayError::LimitExceeded(_)) => {
             fault(Code::RESOURCE_EXHAUSTED, "peer capacity exhausted")
         }
-        CommandError::PreconditionConflict(_) => fault(Code::ABORTED, "peer revision conflict"),
-        CommandError::Evolve(_)
-        | CommandError::EventType(_)
-        | CommandError::EventEncode(_)
-        | CommandError::DecodeEvent(_)
-        | CommandError::SnapshotAheadOfStream(_)
-        | CommandError::ReadAfterOverflow(_) => {
-            observed_fault(FaultOrigin::ExecutionIntegrity, Code::INTERNAL, "peer execution failed")
+        CommandError::Admission(AdmissionError::PreconditionConflict(_)) => {
+            fault(Code::ABORTED, "peer revision conflict")
         }
+        CommandError::Decision(DecisionError::Evolve(_))
+        | CommandError::Encode(_)
+        | CommandError::Replay(
+            ReplayError::Evolve(_)
+            | ReplayError::Decode(_)
+            | ReplayError::SnapshotAheadOfStream(_)
+            | ReplayError::ReadAfterOverflow(_),
+        ) => observed_fault(FaultOrigin::ExecutionIntegrity, Code::INTERNAL, "peer execution failed"),
     }
 }
 pub(crate) fn application<R, A>(error: PeerApplicationError<R, A>) -> ServiceFault {
@@ -91,7 +100,9 @@ pub(crate) fn application<R, A>(error: PeerApplicationError<R, A>) -> ServiceFau
             }
             PeerPortError::Integrity => fault(Code::INTERNAL, "peer integrity check failed"),
         },
-        PeerApplicationError::Evidence(_) => fault(Code::FAILED_PRECONDITION, "peer precondition failed"),
+        PeerApplicationError::Time(_) | PeerApplicationError::Evidence(_) => {
+            fault(Code::FAILED_PRECONDITION, "peer precondition failed")
+        }
         PeerApplicationError::Context(_) => {
             observed_fault(FaultOrigin::Context, Code::INTERNAL, "peer execution failed")
         }
@@ -100,12 +111,13 @@ pub(crate) fn application<R, A>(error: PeerApplicationError<R, A>) -> ServiceFau
 }
 pub(crate) fn enrollment<R, A>(error: EnrollServiceError<R, A>) -> ServiceFault {
     match error {
+        EnrollServiceError::Time(_) => fault(Code::FAILED_PRECONDITION, "peer precondition failed"),
         EnrollServiceError::Scope => fault(Code::PERMISSION_DENIED, "peer operation denied"),
         EnrollServiceError::MissingInput { .. } | EnrollServiceError::InvalidInput { .. } => {
             fault(Code::INVALID_ARGUMENT, "invalid peer request")
         }
         EnrollServiceError::Execution(error) => execution(error),
-        EnrollServiceError::Attach(CommandError::ReadStream(error)) => history(error),
+        EnrollServiceError::Attach(CommandError::Store(StoreError::ReadStream(error))) => history(error),
         EnrollServiceError::Attach(error) => execution(error),
         EnrollServiceError::History(error) => history(error),
         EnrollServiceError::ResumeGuard(_) => fault(Code::FAILED_PRECONDITION, "peer attachment changed"),

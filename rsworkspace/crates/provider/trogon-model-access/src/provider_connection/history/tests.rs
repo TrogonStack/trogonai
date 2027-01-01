@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use async_nats::jetstream::{Context, stream::Config};
+use buffa::Message;
 use futures_util::StreamExt as _;
 use nkeys::KeyPair;
 use trogon_decider_nats::append_stream;

@@ -1,22 +1,18 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_base_proto::convert::DurationConversionError;
 
-use super::domain::{Lifecycle, LifecycleError, ScheduleCreated, ScheduleId};
+use super::domain::{Lifecycle, ScheduleCreated, ScheduleId};
 use super::{CreateSchedule, ScheduleEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CreateScheduleDecideError {
     #[error("schedule '{id}' already exists")]
     AlreadyExists { id: ScheduleId },
-    #[error("schedule '{id}' was deleted")]
-    ScheduleDeleted { id: ScheduleId },
     #[error("schedule duration is invalid: {source}")]
     DurationConversion {
         #[from]
         source: DurationConversionError,
     },
-    #[error(transparent)]
-    Lifecycle(#[from] LifecycleError),
 }
 
 impl Decider for CreateSchedule {
@@ -31,21 +27,19 @@ impl Decider for CreateSchedule {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state.lifecycle()? {
-            Lifecycle::Missing => Ok(Decision::event(ScheduleEvent::try_from(ScheduleCreated {
-                id: &command.id,
-                status: command.status,
-                schedule: &command.schedule,
-                catchup_window: command.catchup_window.as_ref(),
-                delivery: &command.delivery,
-                message: &command.message,
-            })?)),
-            Lifecycle::PresentEnabled | Lifecycle::PresentDisabled => {
-                Err(CreateScheduleDecideError::AlreadyExists { id: command.id.clone() })
-            }
-            Lifecycle::Deleted => Err(CreateScheduleDecideError::ScheduleDeleted { id: command.id.clone() }),
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        if state.lifecycle() != Lifecycle::Missing {
+            return Err(CreateScheduleDecideError::AlreadyExists { id: command.id.clone() });
         }
+
+        Ok(Decision::event(ScheduleEvent::try_from(ScheduleCreated {
+            id: &command.id,
+            status: command.status,
+            schedule: &command.schedule,
+            catchup_window: command.catchup_window.as_ref(),
+            delivery: &command.delivery,
+            message: &command.message,
+        })?))
     }
 }
 

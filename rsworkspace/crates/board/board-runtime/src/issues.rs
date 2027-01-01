@@ -24,7 +24,6 @@ use crate::{
     Family, Store,
     access::{AccessError, Caller},
     issue_relationships::{BoardCallers, IssueRef, OneBoard},
-    on_empty::OnEmpty,
 };
 use anyhow::{Context, Result, ensure};
 pub use board_domain::issue_book::{
@@ -39,7 +38,7 @@ use board_domain::{
     issue::{FieldValue, Issue, IssueChange, IssueError, IssueStatus, NewIssue},
     issue_catalog::CatalogEntry,
     issue_form::Upload,
-    thread::{Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent},
+    thread::{Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadWrite},
 };
 pub(crate) use trogonai_board_issues_proto::LedgerEvent;
 
@@ -527,10 +526,10 @@ use std::{
     num::NonZeroU64,
     time::{SystemTime, UNIX_EPOCH},
 };
-use trogon_decider::{Decider, Decision, EventDecode, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, EventDecode, WritePrecondition};
 use trogon_decider_runtime::{
-    AppendFailure, CommandError, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamAppend,
-    StreamPosition, StreamRead,
+    AdmissionError, AppendFailure, CommandError, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StoreError,
+    StreamAppend, StreamPosition, StreamRead,
 };
 
 mod constants;
@@ -754,7 +753,8 @@ impl Decider for Mutation {
     fn stream_id(&self) -> &str {
         STREAM
     }
-    fn decide(book: &Book, cmd: &Self) -> Result<Decision<Self>, MutationError> {
+    fn decide(book: Active<Book>, cmd: &Self) -> Result<Decision<Self>, MutationError> {
+        let book = book.into_state();
         let event = Self::issue_event(book, cmd)?;
         let mut record = event.ledger_event().map_err(IssueError::from)?;
         if let Some(attempt) = &cmd.root_attempt {
@@ -789,32 +789,8 @@ impl Decider for Prepared {
     fn stream_id(&self) -> &str {
         STREAM
     }
-    fn decide(_: &Book, cmd: &Self) -> Result<Decision<Self>, std::convert::Infallible> {
+    fn decide(_: Active<Book>, cmd: &Self) -> Result<Decision<Self>, std::convert::Infallible> {
         Ok(Decision::event(cmd.event.clone()))
-    }
-}
-
-type LedgerAppendError = <crate::aggregate::Aggregate as StreamAppend<str>>::Error;
-type LedgerOutcome<T, D, EV, RS, RD, ET, EE, DE> =
-    Result<T, CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>>;
-
-/// Reads a guarded ledger write's outcome: `false` when the ledger moved, so the caller gathers again.
-fn ledger_written<T, D, EV, RS, RD, ET, EE, DE>(
-    adapter: &crate::aggregate::Aggregate,
-    outcome: LedgerOutcome<T, D, EV, RS, RD, ET, EE, DE>,
-) -> Result<bool>
-where
-    CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>: std::error::Error + Send + Sync + 'static,
-{
-    match outcome {
-        Ok(_) => Ok(true),
-        Err(CommandError::Append(error))
-            if StreamAppend::<str>::classify_append_failure(adapter, &error) == AppendFailure::WriteConflict =>
-        {
-            Ok(false)
-        }
-        Err(CommandError::PreconditionConflict(_)) => Ok(false),
-        Err(error) => Err(error.into()),
     }
 }
 
@@ -1095,8 +1071,7 @@ impl Store {
     ///
     /// Returns `false` when the ledger subject moved since `at`, so the caller gathers again.
     /// Writes to other subjects of the events stream never move this guard.
-    /// An `at` of 0 means the inputs were gathered from an empty ledger, so the write runs under
-    /// [`OnEmpty`] and conflicts with any event on the subject.
+    /// An `at` of 0 requires the ledger to still be empty.
     async fn commit_at<C>(&self, board: &str, command: &C, actor: &str, at: u64) -> Result<bool>
     where
         C: Decider<StreamId = str, State = Book, Event = LedgerEvent> + Sync,
@@ -1105,24 +1080,20 @@ impl Store {
         let adapter = self.aggregate(board, Family::Issues)?;
         let snapshots = self.snapshot(board);
         let headers = Headers::from_entries([("actor", actor)])?;
-        match NonZeroU64::new(at) {
-            Some(at) => ledger_written(
-                &adapter,
-                snapshots
-                    .command(&adapter, command)
-                    .with_headers(headers)
-                    .with_expected_revision(StreamPosition::new(at))
-                    .execute()
-                    .await,
-            ),
-            None => ledger_written(
-                &adapter,
-                snapshots
-                    .command(&adapter, &OnEmpty(command))
-                    .with_headers(headers)
-                    .execute()
-                    .await,
-            ),
+        let execution = snapshots.command(&adapter, command).with_headers(headers);
+        let execution = match NonZeroU64::new(at) {
+            Some(at) => execution.with_expected_revision(StreamPosition::new(at)),
+            None => execution.expect_empty_stream(),
+        };
+        match execution.execute().await {
+            Ok(_) => Ok(true),
+            Err(CommandError::Store(StoreError::Append(error)))
+                if StreamAppend::<str>::classify_append_failure(&adapter, &error) == AppendFailure::WriteConflict =>
+            {
+                Ok(false)
+            }
+            Err(CommandError::Admission(AdmissionError::PreconditionConflict(_))) => Ok(false),
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -1146,7 +1117,7 @@ impl Store {
             .await
         {
             Ok(_) => Ok(true),
-            Err(CommandError::Append(crate::relationship_graph::FeedError::Conflict)) => Ok(false),
+            Err(CommandError::Store(StoreError::Append(crate::relationship_graph::FeedError::Conflict))) => Ok(false),
             Err(error) => Err(error.into()),
         }
     }
@@ -1259,7 +1230,6 @@ impl Store {
             for record in page.events {
                 if let Some(event) = record
                     .decode::<LedgerEvent>()?
-                    .into_decoded()
                     .as_ref()
                     .map(proto::decode_issue)
                     .transpose()?
@@ -1562,7 +1532,6 @@ impl Store {
                     for record in page.events {
                         if let Some(event) = record
                             .decode::<LedgerEvent>()?
-                            .into_decoded()
                             .as_ref()
                             .map(proto::decode_issue)
                             .transpose()?
@@ -1607,15 +1576,16 @@ impl Store {
             .await?
             .map_or(issue.number, |t| t.home_number);
         let cmd = issue_root_command(issue, home_number);
+        let write = ThreadWrite::new(&cmd, self.live_run_details)?;
         let current = self.thread_state(board, &issue.thread_id).await?;
-        match current.decide(&cmd) {
+        match current.decide(&write) {
             Err(ThreadError::AlreadyApplied { .. }) => {}
             Ok(_) => {
                 let written = if admission_holds_root {
                     self.schemas.check_action(&cmd.action).await?;
                     self.execute_thread_command(
                         board,
-                        &cmd,
+                        &write,
                         None,
                         None,
                         crate::connector_write::ConnectorWriteIds::default(),
@@ -1626,7 +1596,7 @@ impl Store {
                 };
                 if let Err(error) = written
                     && !matches!(
-                        self.thread_state(board, &issue.thread_id).await?.decide(&cmd),
+                        self.thread_state(board, &issue.thread_id).await?.decide(&write),
                         Err(ThreadError::AlreadyApplied { .. })
                     )
                 {

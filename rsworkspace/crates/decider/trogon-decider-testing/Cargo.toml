@@ -1,0 +1,18 @@
+[package]
+name = "trogon-decider-testing"
+version = "0.1.0"
+edition = "2024"
+description = "Test helpers for decider commands and event codecs"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+trogon-decider = { workspace = true }
+trogon-decider-engine = { version = "0.1.0", path = "../trogon-decider-engine" }
+
+[dev-dependencies]
+thiserror = { workspace = true }
+trybuild = "1"

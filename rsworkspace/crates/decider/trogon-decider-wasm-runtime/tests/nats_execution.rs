@@ -50,11 +50,11 @@ impl StreamSubjectResolver<str> for TestSubjectResolver {
 }
 
 fn schedules_module() -> WasmDeciderModule {
-    let relative = "../../../target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm";
+    let relative = "../../../target/components/decider/trogon_schedules_decider.wasm";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
     let component = fs::read(&path).unwrap_or_else(|error| {
         panic!(
-            "build trogon_schedules_decider.wasm for wasm32-unknown-unknown first (expected {}): {error}",
+            "run `mise run artifacts:wasm-components` to build trogon_schedules_decider.wasm (expected {}): {error}",
             path.display()
         )
     });
@@ -174,8 +174,7 @@ async fn a_no_stream_precondition_skips_the_live_jetstream_snapshot_read_and_rep
 
     let snapshot_scheduler = DrainableSnapshotTaskScheduler::new();
     WasmCommandExecution::new(&module, &store, &create_command(WITH_SNAPSHOT_SCHEDULE_ID))
-        .with_snapshot_store(&store, &snapshot_scheduler)
-        .with_snapshot_cadence(SnapshotCadence::every_events(1))
+        .with_snapshot_store(&store, &snapshot_scheduler, SnapshotCadence::every_events(1))
         .execute()
         .await
         .expect("seed schedule history and snapshot in JetStream");
@@ -192,7 +191,7 @@ async fn a_no_stream_precondition_skips_the_live_jetstream_snapshot_read_and_rep
     assert!(snapshot.snapshot.is_some());
 
     let Err(error) = WasmCommandExecution::new(&module, &store, &create_command(WITH_SNAPSHOT_SCHEDULE_ID))
-        .with_snapshot_store(&store, &snapshot_scheduler)
+        .with_snapshot_store(&store, &snapshot_scheduler, SnapshotCadence::Never)
         .execute()
         .await
     else {

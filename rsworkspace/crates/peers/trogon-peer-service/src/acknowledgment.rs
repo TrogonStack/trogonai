@@ -8,7 +8,7 @@ use crate::{
     scoped_peer_store::ScopedPeerStore,
 };
 use buffa::MessageField;
-use trogon_decider_runtime::{CommandAuthorizer, CommandError, StreamAppend, StreamRead};
+use trogon_decider_runtime::{CommandAuthorizer, CommandError, DecisionError, StreamAppend, StreamRead};
 use trogon_peer::{AcknowledgeBatch, BatchId, MessageError, PeerId, TrustedPeerOwner};
 use trogonai_peers_proto::v1alpha1 as proto;
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerApplication<S, P, C, Content, Cache, Ids, Catalog>
@@ -37,9 +37,9 @@ where
                 .find(|b| b.batch_id.as_deref() == Some(batch_id.as_str()))
                 .cloned()
                 .ok_or(PeerApplicationError::Scope)?,
-            Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadyAcknowledged(batch)))) => {
-                *batch
-            }
+            Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Rejected(
+                MessageError::AlreadyAcknowledged(batch),
+            )))) => *batch,
             Err(error) => return Err(error),
         };
         Ok(proto::AcknowledgeBatchResponse {

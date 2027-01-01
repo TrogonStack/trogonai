@@ -154,7 +154,8 @@ impl Decider for ResumeSchedule {
         self.assertNotEqual(result["candidate_digest"], source["resume_digest"])
         for refused in (base, accepted.replace(b"T: Eq", b"T: PartialEq"), accepted + b"fn extra() {}",
                         accepted.replace(b"assert_eq::<ResumeSchedule>();", b""),
-                        accepted.replace(b"Lifecycle::Deleted", b"Lifecycle::Missing")):
+                        accepted.replace(b"Lifecycle::Missing", b"Lifecycle::PresentEnabled")):
+            self.assertNotEqual(refused, accepted)
             with self.assertRaises(ValueError):
                 implementation.regress(self.root / "unused", source, base, refused)
             self.assertFalse((self.root / "unused").exists())

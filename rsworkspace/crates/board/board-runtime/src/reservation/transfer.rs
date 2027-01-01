@@ -1,6 +1,6 @@
 use anyhow::Result;
 use board_domain::reservation::{ClaimAction, ReservationError, TransferClaim};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 
 use super::{Reserved, reservation_id};
 use crate::{Family, Store};
@@ -27,8 +27,12 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decide(ReservationError::AlreadyHeld)) => Ok(Reserved::Held),
-            Err(CommandError::Decide(ReservationError::AlreadyReserved { owner })) => Ok(Reserved::Taken { owner }),
+            Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(ReservationError::AlreadyHeld))) => {
+                Ok(Reserved::Held)
+            }
+            Err(CommandError::Decision(DecisionError::Rejected(ReservationError::AlreadyReserved { owner }))) => {
+                Ok(Reserved::Taken { owner })
+            }
             Err(error) => Err(error.into()),
         }
     }

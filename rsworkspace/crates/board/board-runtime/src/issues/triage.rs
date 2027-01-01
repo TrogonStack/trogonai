@@ -2,7 +2,7 @@ use super::*;
 use crate::access::{AccessError, Caller};
 use crate::issue_relationships::OneBoard;
 use board_domain::triage::{TriageDecision, TriageEntry, TriageError, TriageState};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_board_issues_proto::{IssueBookEventCase, v1};
 
 use super::proto::triage::entry_to_proto;
@@ -237,7 +237,8 @@ impl Decider for TriageCommand {
         STREAM
     }
 
-    fn decide(book: &Book, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(book: Active<Book>, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let book = book.into_state();
         let current = book.triage.get(&cmd.entry_id).cloned().ok_or(TriageError::Missing)?;
         if current.revision != cmd.expected {
             return Err(TriageError::RevisionConflict);

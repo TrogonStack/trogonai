@@ -10,8 +10,8 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{
-    CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, Decider, PrincipalId, PrincipalKind,
-    StreamAppend, StreamRead,
+    AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, Decider, DecisionError,
+    PrincipalId, PrincipalKind, StoreError, StreamAppend, StreamRead,
 };
 use trogon_peer::{AttachmentRef, MessageError, PeerId, PeerState, TrustedPeerOwner, guard_live_attachment};
 use trogonai_peers_proto::v1alpha1 as proto;
@@ -80,7 +80,7 @@ where
         loop {
             let result = self.execute_message_once(owner, command).await;
             if retries_left > 0
-                && matches!(&result, Err(PeerApplicationError::Message(CommandError::Append(error)))
+                && matches!(&result, Err(PeerApplicationError::Message(CommandError::Store(StoreError::Append(error))))
                     if self.store.classify_append_failure(error) == trogon_decider_runtime::AppendFailure::WriteConflict)
             {
                 retries_left -= 1;
@@ -99,16 +99,18 @@ where
     where
         Cmd: Decider<StreamId = PeerId, State = PeerState, Event = proto::PeerEvent, DecideError = MessageError> + Sync,
         P: CommandAuthorizer<Cmd>,
-        Build: FnMut(DateTime<Utc>) -> Cmd,
+        Build: FnMut(DateTime<Utc>) -> Result<Cmd, MessageError>,
     {
         let mut retries_left = CONFLICT_RETRY_LIMIT.as_u32();
         let mut validated_position = None;
         loop {
-            let command = build(authorized_at);
+            let command = build(authorized_at)?;
             let principal = self.principal(owner)?;
             self.policy
                 .authorize_execution(Some(&principal), &command)
-                .map_err(|error| PeerApplicationError::Message(CommandError::Unauthorized(error)))?;
+                .map_err(|error| {
+                    PeerApplicationError::Message(CommandError::Admission(AdmissionError::Unauthorized(error)))
+                })?;
             let position = match validated_position.take() {
                 Some(position) => position,
                 None => {
@@ -117,7 +119,7 @@ where
                         .1
                 }
             };
-            let command = build(self.clock.now());
+            let command = build(self.clock.now())?;
             let result = CommandExecution::new(&self.store, &command)
                 .with_expected_revision(position)
                 .with_principal(principal)
@@ -126,12 +128,13 @@ where
                 .execute()
                 .await
                 .map(|result| result.state)
+                .map_err(CommandError::without_terminal_state)
                 .map_err(PeerApplicationError::Message);
             if retries_left > 0
                 && matches!(
                     &result,
-                    Err(PeerApplicationError::Message(CommandError::Decide(
-                        MessageError::Guard(trogon_peer::HeartbeatError::ClockRegression)
+                    Err(PeerApplicationError::Message(CommandError::Decision(
+                        DecisionError::Rejected(MessageError::Guard(trogon_peer::HeartbeatError::ClockRegression))
                     )))
                 )
             {
@@ -144,7 +147,7 @@ where
                 }
             }
             if retries_left > 0
-                && matches!(&result, Err(PeerApplicationError::Message(CommandError::Append(error)))
+                && matches!(&result, Err(PeerApplicationError::Message(CommandError::Store(StoreError::Append(error))))
                     if self.store.classify_append_failure(error) == trogon_decider_runtime::AppendFailure::WriteConflict)
             {
                 retries_left -= 1;
@@ -166,7 +169,9 @@ where
         let principal = self.principal(owner)?;
         self.policy
             .authorize_execution(Some(&principal), command)
-            .map_err(|error| PeerApplicationError::Message(CommandError::Unauthorized(error)))?;
+            .map_err(|error| {
+                PeerApplicationError::Message(CommandError::Admission(AdmissionError::Unauthorized(error)))
+            })?;
         let (_, position) = crate::history::load_with_position(&self.store, command.stream_id()).await?;
         CommandExecution::new(&self.store, command)
             .with_expected_revision(position)
@@ -176,6 +181,7 @@ where
             .execute()
             .await
             .map(|result| result.state)
+            .map_err(CommandError::without_terminal_state)
             .map_err(PeerApplicationError::Message)
     }
 }

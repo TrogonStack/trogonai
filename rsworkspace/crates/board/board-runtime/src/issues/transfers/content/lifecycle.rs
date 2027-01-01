@@ -3,8 +3,8 @@ use super::{ContentPhase, TransferContentState};
 use crate::{Family, Store};
 use anyhow::Result;
 use std::collections::BTreeSet;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, TerminalCheck, WritePrecondition};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_board_issues_proto::v1;
 
 #[derive(Default)]
@@ -41,28 +41,37 @@ impl Lifecycle {
 
 impl Evolve<LifecycleEvent> for Lifecycle {
     type Error = LifecycleError;
-    fn evolve(mut self, event: &LifecycleEvent) -> Result<Self, Self::Error> {
+    fn evolve(self, event: &LifecycleEvent) -> Result<Self, Self::Error> {
+        let mut state = self;
         match event {
             LifecycleEvent::Changed(next) => {
-                if self.cancelled.contains(&next.transfer_id) {
+                if state.cancelled.contains(&next.transfer_id) {
                     return Err(LifecycleError::Conflict);
                 }
                 let next = TransferContentState::from_proto(next.clone()).map_err(|_| LifecycleError::Invalid)?;
                 if next.phase == ContentPhase::Discarded {
-                    self.cancelled.insert(next.transfer_id.clone());
+                    state.cancelled.insert(next.transfer_id.clone());
                 }
-                self.last = Some(next);
+                state.last = Some(next);
             }
             LifecycleEvent::Cancelled(cancelled) => {
-                let next = self.after_cancel(&cancelled.transfer_id)?;
+                let next = state.after_cancel(&cancelled.transfer_id)?;
                 if next.as_ref().map(TransferContentState::to_proto).as_ref() != cancelled.effective.as_option() {
                     return Err(LifecycleError::Invalid);
                 }
-                self.last = next;
-                self.cancelled.insert(cancelled.transfer_id.clone());
+                state.last = next;
+                state.cancelled.insert(cancelled.transfer_id.clone());
             }
         }
-        Ok(self)
+        Ok(state)
+    }
+}
+
+impl Terminal for Lifecycle {
+    type Reason = std::convert::Infallible;
+
+    fn terminal_reason(_: TerminalCheck<Self>) -> Option<Self::Reason> {
+        None
     }
 }
 
@@ -80,7 +89,7 @@ impl Decider for ChangePhase<'_> {
     fn stream_id(&self) -> &str {
         self.issue
     }
-    fn decide(state: &Lifecycle, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
+    fn decide(state: Active<Lifecycle>, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
         let next = cmd.next;
         if state.cancelled.contains(&next.transfer_id) {
             return Err(LifecycleError::Conflict);
@@ -144,8 +153,10 @@ pub(super) async fn change_phase(store: &Store, board: &str, issue: &str, next: 
         .execute()
         .await
     {
-        Ok(_) | Err(CommandError::Decide(LifecycleError::Recorded)) => Ok(()),
-        Err(CommandError::Decide(LifecycleError::Conflict)) => Err(super::ContentError::Stale.into()),
+        Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(LifecycleError::Recorded))) => Ok(()),
+        Err(CommandError::Decision(DecisionError::Rejected(LifecycleError::Conflict))) => {
+            Err(super::ContentError::Stale.into())
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -163,7 +174,7 @@ impl Decider for Cancel<'_> {
     fn stream_id(&self) -> &str {
         self.issue
     }
-    fn decide(state: &Lifecycle, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
+    fn decide(state: Active<Lifecycle>, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
         if state.cancelled.contains(cmd.transfer) {
             return Err(LifecycleError::Recorded);
         }
@@ -189,7 +200,7 @@ pub(super) async fn cancel(store: &Store, board: &str, issue: &str, transfer: &s
         .execute()
         .await
     {
-        Ok(_) | Err(CommandError::Decide(LifecycleError::Recorded)) => Ok(()),
+        Ok(_) | Err(CommandError::Decision(DecisionError::Rejected(LifecycleError::Recorded))) => Ok(()),
         Err(error) => Err(error.into()),
     }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use trogon_decider::testing::TestCase;
+use trogon_decider_testing::TestCase;
 use trogonai_board_coordination_proto::tasks::v1::{TaskNeedsAbandoned, TaskNeedsCommitted};
 
 fn apply(state: &TaskGraph, event: impl Into<Event>) -> Result<TaskGraph, GraphError> {
@@ -125,4 +125,26 @@ fn redelivering_a_pruned_proposal_preserves_the_latest_edges_and_position() {
     // A stale pair already present in an older stream must still replay safely.
     let replay = apply(&apply(&graph, old).unwrap(), old_commit).unwrap();
     assert_eq!(graph, replay);
+}
+
+#[test]
+fn ambiguous_or_orphaned_graph_rows_fail_during_restore() {
+    let row = TaskRegistered {
+        task: "a".into(),
+        ..Default::default()
+    };
+    let duplicate = TaskGraphStateSnapshot {
+        tasks: vec![row.clone(), row],
+        ..Default::default()
+    };
+    assert_eq!(TaskGraph::try_from(duplicate), Err(GraphError::Invalid));
+    let missing = TaskGraphStateSnapshot {
+        pending: vec![TaskNeedsProposed {
+            task: "a".into(),
+            proposal: "p".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert_eq!(TaskGraph::try_from(missing), Err(GraphError::Invalid));
 }

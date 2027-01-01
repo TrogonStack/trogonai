@@ -1,0 +1,11 @@
+error[E0599]: no method named `when` found for struct `TestCase<TestCommand, trogon_decider_testing::When<TestEvent, TestState, TestCommand>>` in the current scope
+  --> tests/ui/fail/double_when.rs:10:13
+   |
+10 |     decided.when(TestCommand);
+   |             ^^^^
+   |
+help: there is a method `then` with a similar name
+   |
+10 -     decided.when(TestCommand);
+10 +     decided.then(TestCommand);
+   |

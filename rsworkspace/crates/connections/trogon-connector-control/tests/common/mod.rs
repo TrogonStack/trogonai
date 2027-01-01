@@ -413,17 +413,12 @@ impl AttemptStore for MemoryAttempts {
     }
 
     async fn begin_attempt(&self, _command_id: CommandId, command: BeginAuthorization) -> Result<u64, Self::Error> {
-        let attempt_id = command
-            .0
-            .attempt_id
-            .as_option()
-            .map(|id| id.value.clone())
-            .unwrap_or_default();
+        let attempt_id = trogon_decider::Decider::stream_id(&command).to_owned();
         let mut attempts = self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if attempts.contains_key(&attempt_id) {
             return Err(ConsentError::IdempotencyConflict);
         }
-        let (state, _) = trogon_decider::evaluate_decision(AuthorizationAttemptState::default(), &command)
+        let (state, _) = trogon_decider_testing::evaluate_decision(AuthorizationAttemptState::default(), &command)
             .map_err(|error| ConsentError::Unavailable(error.to_string()))?;
         attempts.insert(attempt_id, (state, 1));
         Ok(1)
@@ -444,7 +439,7 @@ impl AttemptStore for MemoryAttempts {
         if revision != expected_revision {
             return Err(ConsentError::RevisionConflict);
         }
-        let (state, _) = trogon_decider::evaluate_decision(state, &command)
+        let (state, _) = trogon_decider_testing::evaluate_decision(state, &command)
             .map_err(|error| ConsentError::Unavailable(error.to_string()))?;
         attempts.insert(attempt_id, (state, revision + 1));
         Ok(revision + 1)

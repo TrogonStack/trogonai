@@ -5,7 +5,7 @@
 use anyhow::{Context as _, ensure};
 use async_nats::{Client, jetstream};
 use buffa::{Message as _, MessageName as _};
-use trogon_decider_nats::projector::{CatchUpError, CatchUpOutcome, CheckpointSequence, ProjectionApply, Projector};
+use trogon_decider_nats::projector::{CatchUpError, CatchUpSuccess, CheckpointSequence, ProjectionApply, Projector};
 use trogon_decider_nats::{SubjectScope, require_protected_history};
 use trogon_decider_nats_server::event_actor::{InvalidActorError, recorded_actor};
 use trogon_decider_runtime::StreamEvent;
@@ -66,7 +66,7 @@ impl ProjectCreationProjector {
         })
     }
 
-    pub async fn catch_up(&mut self) -> Result<CatchUpOutcome, CatchUpError<CheckpointError, ApplyError>> {
+    pub async fn catch_up(&mut self) -> Result<CatchUpSuccess, CatchUpError<CheckpointError, ApplyError>> {
         self.projector.catch_up(&self.apply).await
     }
 }

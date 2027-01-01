@@ -2,7 +2,8 @@
 
 use buffa::MessageField;
 use chrono::{TimeZone, Utc};
-use trogon_decider::{Decider, evaluate_decision, testing::TestCase};
+use trogon_decider::Decider;
+use trogon_decider_testing::{TestCase, evaluate_decision};
 use trogon_peer::{
     CallerId, CollaborationRef, ConnectorId, Enroll, EnrollError, EnrollmentIdentity, EvolveError, InstallationId,
     NativeSessionId, PeerDisplayName, TenantId, TrustedPeerOwner,
@@ -27,7 +28,8 @@ fn fresh_enrollment_records_trusted_owner_and_a_ten_second_attachment() {
         CollaborationRef::new("collaboration_alpha").unwrap(),
         PeerDisplayName::new("Review").unwrap(),
         now,
-    );
+    )
+    .unwrap();
     assert_eq!(command.identity(), &identity);
     assert_eq!(command.stream_id(), identity.peer_id());
     assert_eq!(command.connector_id().as_str(), "connector_alpha");
@@ -86,7 +88,7 @@ fn fresh_enrollment_records_trusted_owner_and_a_ten_second_attachment() {
                 ),
             },
         ])
-        .then_state(expected_payload.clone().into());
+        .then_state(expected_payload.clone().try_into().unwrap());
     assert_eq!(result.stream_id(), peer_id);
     assert!(!result.resulting_state().active_at.is_set());
     type DomainState = <Enroll as Decider>::State;
@@ -115,7 +117,7 @@ fn fresh_enrollment_records_trusted_owner_and_a_ten_second_attachment() {
     let bytes = buffa::Message::encode_to_vec(&payload);
     assert_eq!(bytes, buffa::Message::encode_to_vec(&expected_payload));
     let decoded = <Payload as buffa::Message>::decode_from_slice(&bytes).unwrap();
-    let restored = DomainState::from(decoded);
+    let restored = DomainState::try_from(decoded).unwrap();
     assert_eq!(restored, replayed);
     assert_eq!(buffa::Message::encode_to_vec(restored.as_ref()), bytes);
     assert!(matches!(
@@ -141,7 +143,8 @@ fn an_enrolled_identity_cannot_be_created_twice_by_command_or_replayed_fact() {
         CollaborationRef::new("collaboration").unwrap(),
         PeerDisplayName::new("Peer").unwrap(),
         Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
-    );
+    )
+    .unwrap();
     let (state, _) = evaluate_decision(trogon_peer::commands::state::initial_state(), &command).unwrap();
     TestCase::<Enroll>::new()
         .given_state(state.clone())

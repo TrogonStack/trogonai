@@ -20,7 +20,7 @@ use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
 use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
 
 use crate::journal::{
-    JetStreamRelayJournal, RELAY_TERMINAL_EVENT_TYPE, RelayInvocationKey, RelayInvocationState, TerminalOutcome,
+    JetStreamRelayJournal, RELAY_TERMINAL_EVENT_TYPE, RelayCompletionDetails, RelayInvocationKey, RelayInvocationState,
 };
 
 use super::journaled_mcp::MCP_TOOL_RESULT;
@@ -132,9 +132,8 @@ pub(super) async fn publish_completion(
     timestamp: Timestamp,
 ) -> Result<(), OutboxError> {
     let key = state.key().ok_or(CompletionError::InvalidReceipt)?;
-    let outcome = state.terminal().ok_or(CompletionError::InvalidReceipt)?;
-    let event_id = state.completion_event_id().ok_or(CompletionError::InvalidReceipt)?;
-    if event_id != key.completion_event_id() {
+    let completion = state.completion().ok_or(CompletionError::InvalidReceipt)?;
+    if completion.event_id != key.completion_event_id() {
         return Err(CompletionError::InvalidReceipt.into());
     }
     let Some(accepted) = state.acceptance() else {
@@ -175,16 +174,16 @@ pub(super) async fn publish_completion(
     let total_duration = audit_duration(accepted_at, &timestamp)?;
     let is_mcp_tool = fact.mode == Some(ConnectionUseMode::McpSession.into()) && fact.mcp_tool.as_option().is_some();
     let completed = completed_fact(
-        outcome,
-        state.terminal_provider_status(),
-        state.terminal_provider_bytes_read(),
+        &completion.details,
+        completion.provider_status,
+        completion.provider_bytes_read,
         total_duration,
         is_mcp_tool,
     )?;
     fact.occurred_at = MessageField::some(timestamp);
     fact.fact = Some(connection_audit_fact::Fact::Completed(Box::new(completed)));
     writer
-        .append_completion_after(&receipt.acknowledgement, event_id, &fact)
+        .append_completion_after(&receipt.acknowledgement, &completion.event_id, &fact)
         .await?;
     Ok(())
 }
@@ -223,14 +222,14 @@ fn audit_duration(from: &Timestamp, until: &Timestamp) -> Result<ProtoDuration, 
 }
 
 fn completed_fact(
-    outcome: &TerminalOutcome,
+    outcome: &RelayCompletionDetails,
     status: Option<u16>,
     provider_bytes_read: Option<u64>,
     total_duration: ProtoDuration,
     is_mcp_tool: bool,
 ) -> Result<ConnectionUseCompleted, CompletionError> {
     let (result, response_bytes, absence) = match outcome {
-        TerminalOutcome::Completed { result, response_bytes }
+        RelayCompletionDetails::Completed { result, response_bytes }
             if result == MCP_TOOL_RESULT && is_mcp_tool && status.is_none() && provider_bytes_read.is_none() =>
         {
             (
@@ -239,7 +238,7 @@ fn completed_fact(
                 ProviderRequestAbsence::McpToolResponse,
             )
         }
-        TerminalOutcome::Completed { result, response_bytes } => {
+        RelayCompletionDetails::Completed { result, response_bytes } => {
             let result = match result.as_str() {
                 "upstream" if status.is_some() => ConnectionUseResult::Completed,
                 "CREDENTIAL_RESPONSE_REJECTED" => ConnectionUseResult::CredentialResponseRejected,
@@ -254,7 +253,7 @@ fn completed_fact(
             };
             (result, provider_bytes_read.unwrap_or(*response_bytes), absence)
         }
-        TerminalOutcome::NotSent { reason } => {
+        RelayCompletionDetails::NotSent { reason } => {
             let result = match reason.as_str() {
                 "INPUT_REJECTED" => ConnectionUseResult::InputRejected,
                 "authorization generation was superseded" => ConnectionUseResult::ConnectionSuperseded,
@@ -264,7 +263,7 @@ fn completed_fact(
             };
             (result, 0, ProviderRequestAbsence::NotDispatched)
         }
-        TerminalOutcome::OutcomeUnknown { .. } => (
+        RelayCompletionDetails::OutcomeUnknown { .. } => (
             ConnectionUseResult::ProviderOutcomeUnknown,
             0,
             ProviderRequestAbsence::NoResponse,

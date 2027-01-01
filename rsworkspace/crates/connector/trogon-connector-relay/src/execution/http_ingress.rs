@@ -1455,7 +1455,7 @@ fn map_proof_failure(error: HttpProofError) -> IngressFailure {
 fn map_journaled_error(error: JournaledHttpError) -> IngressFailure {
     match error {
         JournaledHttpError::Journal(_) => IngressFailure::AuditUnavailable { retry_after: None },
-        JournaledHttpError::Key(_) => IngressFailure::InternalConnectionFailure,
+        JournaledHttpError::Key(_) | JournaledHttpError::Command(_) => IngressFailure::InternalConnectionFailure,
     }
 }
 

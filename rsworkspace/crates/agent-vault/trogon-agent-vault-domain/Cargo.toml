@@ -14,7 +14,6 @@ buffa-types = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 trogon-decider = { workspace = true }
-trogon-decider-runtime = { workspace = true }
 trogonai-agent-vault-proto = { workspace = true }
 uuid = { workspace = true, features = ["v5"] }
 
@@ -25,5 +24,4 @@ uuid = { workspace = true, features = ["v5"] }
 uuid = { workspace = true, features = ["rng-getrandom"] }
 
 [dev-dependencies]
-trogon-decider = { workspace = true, features = ["test-support"] }
-trogon-decider-runtime = { workspace = true, features = ["test-support"] }
+trogon-decider-testing = { workspace = true }

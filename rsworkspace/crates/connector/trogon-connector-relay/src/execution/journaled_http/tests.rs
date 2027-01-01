@@ -459,7 +459,7 @@ where
             .map_err(FaultyJournalError::Inner)?;
         if self.fence_after_send_intent.load(Ordering::SeqCst) {
             self.inner
-                .fence_owner(FenceOwner::new(key, 99))
+                .fence_owner(FenceOwner::new(key, 99).unwrap())
                 .await
                 .map_err(FaultyJournalError::Inner)?;
         }

@@ -184,13 +184,15 @@ impl StaticConnectionReserver for ConnectorRuntimeStaticConnections {
                 },
             ))),
         };
-        let command = ReserveConnection(trogonai_connections_proto::connections::v1alpha1::ReserveConnection {
-            connection_id: MessageField::some(request.connection_id),
-            owner: MessageField::some(owner),
-            connector_release_ref: MessageField::some(request.connector_release),
-            provider_app_ref: MessageField::none(),
-            resource_parent: MessageField::some(request.parent),
-        });
+        let command =
+            ReserveConnection::try_from(trogonai_connections_proto::connections::v1alpha1::ReserveConnection {
+                connection_id: MessageField::some(request.connection_id),
+                owner: MessageField::some(owner),
+                connector_release_ref: MessageField::some(request.connector_release),
+                provider_app_ref: MessageField::none(),
+                resource_parent: MessageField::some(request.parent),
+            })
+            .map_err(|_| StaticConnectionPortError::Integrity)?;
         let command_id = command_id(&request.request_key, RESERVE_NAMESPACE)?;
         let revision = self
             .runtime
@@ -213,7 +215,11 @@ impl StaticConnectionActivator for ConnectorRuntimeStaticConnections {
         };
         let command_id = command_id(&request.request_key, ACTIVATE_NAMESPACE)?;
         self.runtime
-            .update_connection_with_command_id(&UpdateConnection::Activate(command), request.revision, command_id)
+            .update_connection_with_command_id(
+                &UpdateConnection::try_from(command).map_err(|_| StaticConnectionPortError::Integrity)?,
+                request.revision,
+                command_id,
+            )
             .await
             .map_err(map_runtime)?;
         Ok(())
@@ -230,7 +236,7 @@ impl StaticCredentialBindingReplacer for ConnectorRuntimeStaticConnections {
         let command_id = command_id(&request.request_key, REPLACE_NAMESPACE)?;
         self.runtime
             .update_connection_with_command_id(
-                &UpdateConnection::ReplaceBindings(command),
+                &UpdateConnection::try_from(command).map_err(|_| StaticConnectionPortError::Integrity)?,
                 request.revision,
                 command_id,
             )

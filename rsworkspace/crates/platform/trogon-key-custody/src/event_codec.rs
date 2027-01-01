@@ -1,7 +1,7 @@
 //! Protobuf wire codec for the registration stream's event envelope.
 
 use buffa::Message as _;
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 use trogon_decider_runtime::EventIdentity;
 use trogonai_key_custody_proto::key_custody::v1alpha1 as pb;
 
@@ -61,14 +61,14 @@ impl EventEncode for KeyBackendEvent {
 impl EventDecode for KeyBackendEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != KEY_BACKEND_EVENT_TYPE {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
         let decoded = pb::KeyBackendEvent::decode_from_slice(event.payload).map_err(EventPayloadError::Decode)?;
         if decoded.event.is_none() {
             return Err(EventPayloadError::MissingEvent);
         }
-        Ok(EventDecodeOutcome::Decoded(Self(decoded)))
+        Ok(Some(Self(decoded)))
     }
 }

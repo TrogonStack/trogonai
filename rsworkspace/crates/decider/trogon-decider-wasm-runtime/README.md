@@ -8,7 +8,7 @@ its `descriptor()` once. `WasmDeciderEngine`/`WasmEngineConfig` configure one sh
 `Engine` per process with fuel metering and epoch-based interruption, giving every guest call a
 bounded instruction count and a bounded wall-clock deadline. `WasmCommandExecution` is this
 crate's analog of `trogon-decider-runtime`'s `CommandExecution`, driving the WIT `session`
-resource through replay, decide, event-folding, and snapshot instead of a native `Decider`
+resource through replay, decision, and snapshot instead of a native `Decider`
 implementation directly. `DeciderRegistry`/`DeciderRegistryHandle` route command types to
 modules and support activating a new module version or retiring a route while executions are
 in flight, with snapshot identity (`WasmSnapshotId`) keyed by module name and version so a
@@ -18,4 +18,4 @@ This crate reuses `trogon-decider-runtime`'s storage-neutral ports (`StreamRead`
 `StreamAppend`, `SnapshotRead`, `SnapshotWrite`) rather than depending on any specific backend.
 
 See [Decider Platform](../../../../docs/architecture/decider.md) for the exact engine budget
-values, the decide/fold/snapshot call ordering, and registry rollout semantics in full.
+values, the decide/snapshot call ordering, and registry rollout semantics in full.
