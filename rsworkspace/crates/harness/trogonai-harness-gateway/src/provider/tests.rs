@@ -1234,13 +1234,26 @@ fn the_shared_script_proves_a_disconnected_stream_is_not_billed_twice() {
 
 #[test]
 fn the_shared_script_proves_a_pending_stream_hits_the_host_deadline() {
+    assert_pending_stream_deadline(GatewayRetryPolicy::DEFAULT, AGENT_STREAM_STALL_TIMEOUT);
+}
+
+#[test]
+fn a_custom_stream_stall_timeout_is_honored() {
+    let timeout = Duration::from_secs(1);
+    assert_pending_stream_deadline(GatewayRetryPolicy::DEFAULT.with_stream_stall_timeout(timeout), timeout);
+}
+
+fn assert_pending_stream_deadline(policy: GatewayRetryPolicy, timeout: Duration) {
     let transport = Arc::new(ScriptedTransport::new().answering(ScriptedReply::new(200).pending_body()));
     let (clock, attempts) = ladder(3);
-    let provider = GatewayProvider::new(Arc::clone(&transport), credential()).retrying(attempts);
+    let provider = GatewayProvider::new(Arc::clone(&transport), credential()).retrying(attempts.under(policy));
     let events = drain(block_on(provider.stream(a_turn())).unwrap());
-    assert!(matches!(events.as_slice(), [Err(ProviderError::Transport { .. })]));
+    assert!(matches!(
+        events.as_slice(),
+        [Err(ProviderError::Transport { failure, .. })] if failure.cause == NetworkFailureCause::StreamStalled
+    ));
     assert_eq!(transport.served_failures(), vec![ScriptedFailure::PendingBody]);
-    assert_eq!(clock.elapsed(), AGENT_STREAM_STALL_TIMEOUT);
+    assert_eq!(clock.elapsed(), timeout);
     assert_eq!(transport.sent().len(), 1);
     transport.assert_consumed();
 }
