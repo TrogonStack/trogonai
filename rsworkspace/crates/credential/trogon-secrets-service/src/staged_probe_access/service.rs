@@ -3,8 +3,12 @@ use std::time::SystemTime;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_std::time::EpochClock;
-use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, AuthorizationAttemptRef};
-use trogonai_secrets_exchange_proto::v1alpha1::{ResolveForTrustedUseRequest, SealedAccess, resolve_for_trusted_use_request};
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, AuthorizationAttemptRef,
+};
+use trogonai_secrets_exchange_proto::v1alpha1::{
+    ResolveForTrustedUseRequest, SealedAccess, resolve_for_trusted_use_request,
+};
 
 use super::{
     AdmittedStagedProbe, OpenedStagedProbe, StagedProbeAccessError, StagedProbeAuthority, StagedProbeCaller,

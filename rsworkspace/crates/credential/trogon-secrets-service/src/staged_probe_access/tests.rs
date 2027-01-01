@@ -18,12 +18,19 @@ use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::{SecretMaterial, SecretStoreTokenSetGet, TokenSetLocator, TokenSetRef, TokenSetStoreError};
 use trogon_std::SecretString;
 use trogon_std::time::FixedEpochClock;
-use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AccessExpiry, AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, CredentialResourceParent, Digest, GrantedAuthority, ProjectResourceParent, ProviderScope, ProviderSubjectKind, ScopeEvidence, access_expiry, credential_resource_parent};
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AccessExpiry, AuditCorrelationId, AuthorizationAttemptId, AuthorizationAttemptRef, CredentialResourceParent,
+    Digest, GrantedAuthority, ProjectResourceParent, ProviderScope, ProviderSubjectKind, ScopeEvidence, access_expiry,
+    credential_resource_parent,
+};
 use trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId;
-use trogonai_secrets_credentials_proto::v1alpha1::{CredentialPurpose, StageTokenBundle, TokenBundle};
-use trogonai_secrets_exchange_proto::v1alpha1::{AttemptRef, RequesterXkey as ProtoRequesterXkey, ResolveFailureCategory, ResolveForTrustedUseRequest, ResolveForTrustedUseResponse, resolve_for_trusted_use_request, resolve_for_trusted_use_response};
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_credentials_proto::v1alpha1::{CredentialPurpose, StageTokenBundle, TokenBundle};
+use trogonai_secrets_exchange_proto::v1alpha1::{
+    AttemptRef, RequesterXkey as ProtoRequesterXkey, ResolveFailureCategory, ResolveForTrustedUseRequest,
+    ResolveForTrustedUseResponse, resolve_for_trusted_use_request, resolve_for_trusted_use_response,
+};
 use uuid::Uuid;
 
 use super::*;
@@ -338,9 +345,11 @@ fn stage_command() -> StageTokenBundle {
     StageTokenBundle {
         secret_ref: staged_bundle_ref.secret.clone(),
         attempt_ref: attempt.attempt.clone(),
-        connection_id: MessageField::some(trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId {
-            value: "connection-1".to_owned(),
-        }),
+        connection_id: MessageField::some(
+            trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId {
+                value: "connection-1".to_owned(),
+            },
+        ),
         bundle: MessageField::some(token_bundle(&staged_bundle_ref, expiry(NOW + 500))),
         expires_at: MessageField::some(Timestamp {
             seconds: (NOW + 60) as i64,

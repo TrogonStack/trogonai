@@ -3,9 +3,11 @@ use std::time::SystemTime;
 
 use buffa::MessageField;
 use trogon_credential_domain::RuntimeServiceId;
-use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{AuditCorrelationId, AuthorizationAttemptRef};
-use trogonai_secrets_exchange_proto::v1alpha1::AttemptRef;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
+    AuditCorrelationId, AuthorizationAttemptRef,
+};
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
+use trogonai_secrets_exchange_proto::v1alpha1::AttemptRef;
 
 use super::StagedProbeAccessError;
 use crate::account_identity::{AccountIdentityAuthority, AccountIdentityCaller, AccountIdentityMethod, AuthorityError};

@@ -5,8 +5,8 @@ use base64::engine::general_purpose::STANDARD;
 use trogon_credential_domain::AuditCorrelationId as StoreAuditCorrelationId;
 use trogon_secret_store::{SecretMaterial, SecretStoreTokenSetGet, TokenSetLocator, TokenSetRef, TokenSetStoreError};
 use trogon_std::SecretString;
-use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AccessExpiry;
 use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
+use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AccessExpiry;
 use trogonai_secrets_credentials_proto::v1alpha1::CredentialPurpose;
 
 use super::{AdmittedStagedProbe, RegisteredStageCaller, StagedProbeAccessError, StagedProbeStage};
