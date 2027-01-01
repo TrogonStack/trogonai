@@ -8,7 +8,7 @@ import { board } from '@trogonai/proto';
 import { expect, it, onTestFinished, vi } from 'vitest';
 
 import { boardGateway, boardMethods, boardServiceName, boardTokenStore, consolePageRequest } from './board-gateway';
-import { boardNatsRoutes } from './board-nats';
+import { boardNatsRoutes, selectBoardSubject } from './board-nats';
 import { boardNatsConfig, startBoardNats } from './board-nats-config';
 
 const config = {
@@ -65,6 +65,16 @@ function broker(replies: Record<string, string>[]) {
   const routes = boardNatsRoutes(connection, boardMethods, { inboxPrefix: '_INBOX.console', tail: true });
   return { connection, nats: { routes, close: async () => {} }, publish, unsubscribe };
 }
+
+it('selects the package subject by name only when the Board route is ambiguous', () => {
+  const method = board.BoardService.method.getBoard;
+  const qualified = 'trogonai.board.v1alpha1.BoardService.GetBoard';
+  const current = 'trogonai.board.v1alpha1.GetBoard';
+  expect(selectBoardSubject(method, [qualified, current])).toBe(current);
+  expect(selectBoardSubject(method, [current, qualified])).toBe(current);
+  expect(selectBoardSubject(method, [qualified])).toBeUndefined();
+  expect(selectBoardSubject(method, [qualified, 'other.GetBoard'])).toBeUndefined();
+});
 
 it('allows only reviewed RPCs and leaves Tail on HTTP until enabled', () => {
   const { connection, nats } = broker([]);
@@ -211,5 +221,9 @@ it('delivers zero-byte items, requires explicit success and sanitizes late error
   if (!(failure instanceof ConnectError)) throw new Error('Expected stream failure');
   expect(failure.code).toBe(Code.PermissionDenied);
   expect(failure.metadata.has('authorization') || failure.metadata.has('board-session')).toBe(false);
+  expect(publish.mock.calls.map(([subject]) => subject)).toEqual([
+    'trogonai.board.v1alpha1.Tail',
+    'trogonai.board.v1alpha1.Tail',
+  ]);
   expect(unsubscribe).toHaveBeenCalledTimes(2);
 });

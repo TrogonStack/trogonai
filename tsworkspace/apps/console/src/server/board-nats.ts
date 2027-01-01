@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
+import type { DescMethod } from '@bufbuild/protobuf';
 import { ConnectError, createConnectRouter, type Interceptor } from '@connectrpc/connect';
 import { universalRequestFromNodeRequest, universalResponseToNodeResponse } from '@connectrpc/connect-node';
 import { connect, credsAuthenticator, type NatsConnection } from '@nats-io/transport-node';
@@ -40,6 +41,14 @@ const requestCredentialsOnly: Interceptor = (next) => async (request) => {
   return { ...reply, ...metadata, message: messages(reply.message) };
 };
 
+/** The transport uses a sole declared subject automatically. For multiple routes,
+ * keep the existing package-method subject or let registration reject the ambiguity. */
+export function selectBoardSubject(method: DescMethod, subjects: readonly string[]) {
+  if (subjects.length === 1) return undefined;
+  const packageSubject = `${method.parent.file.proto.package}.${method.name}`;
+  return subjects.find((subject) => subject === packageSubject);
+}
+
 export function boardNatsRoutes(
   connection: NatsConnection,
   methods: readonly string[],
@@ -57,6 +66,7 @@ export function boardNatsRoutes(
   );
   registerNatsRoutes(router, selected, {
     connection,
+    selectSubject: selectBoardSubject,
     inboxPrefix: options.inboxPrefix,
     allowedHeaders: credentials,
     timeoutMs: 75_000,
