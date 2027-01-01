@@ -144,11 +144,13 @@ impl Store {
         };
         let adapter = self.aggregate(board, family)?;
         let command = Bind { issue, binding };
-        match CommandExecution::new(&adapter, &command)
-            .with_headers(Headers::from_entries([("actor", actor)])?)
-            .with_conflict_retry(ConflictRetryLimit::try_new(16)?)
-            .execute()
-            .await
+        match Box::pin(
+            CommandExecution::new(&adapter, &command)
+                .with_headers(Headers::from_entries([("actor", actor)])?)
+                .with_conflict_retry(ConflictRetryLimit::try_new(16)?)
+                .execute(),
+        )
+        .await
         {
             Ok(_) | Err(CommandError::Decide(BindingError::AlreadyBound | BindingError::Stale)) => Ok(()),
             Err(CommandError::Decide(error)) => Err(error.into()),
@@ -172,38 +174,29 @@ impl Store {
         };
         let owner_subject = format!("trogonai.board.v1.events.{}.issue_owner.{id}", transfer.home);
         let canonical = self.for_board(&transfer.home).await?;
-        canonical
-            .bind_issue_record(&transfer.home, &transfer.actor, id, Binding::Owner(owner.clone()))
+        Box::pin(canonical.bind_issue_record(&transfer.home, &transfer.actor, id, Binding::Owner(owner.clone())))
             .await?;
-        effects
-            .confirm(source, TransferStep::OwnerRecorded, &transfer.home, &owner_subject)
-            .await?;
+        Box::pin(effects.confirm(source, TransferStep::OwnerRecorded, &transfer.home, &owner_subject)).await?;
         let replicas = [
             (source, &transfer.receipt.source.board),
             (target, &transfer.receipt.destination.board),
         ];
         for (store, board) in replicas {
             if board != &transfer.home {
-                store
-                    .bind_issue_record(&transfer.home, &transfer.actor, id, Binding::Owner(owner.clone()))
+                Box::pin(store.bind_issue_record(&transfer.home, &transfer.actor, id, Binding::Owner(owner.clone())))
                     .await?;
-                effects
-                    .confirm(source, TransferStep::OwnerRecorded, board, &owner_subject)
-                    .await?;
+                Box::pin(effects.confirm(source, TransferStep::OwnerRecorded, board, &owner_subject)).await?;
             }
         }
         for (store, board) in replicas {
-            store
-                .bind_issue_record(board, &transfer.actor, id, Binding::Home(home.clone()))
-                .await?;
-            effects
-                .confirm(
-                    source,
-                    TransferStep::HomeRecorded,
-                    board,
-                    &format!("trogonai.board.v1.events.{board}.issue_home.{id}"),
-                )
-                .await?;
+            Box::pin(store.bind_issue_record(board, &transfer.actor, id, Binding::Home(home.clone()))).await?;
+            Box::pin(effects.confirm(
+                source,
+                TransferStep::HomeRecorded,
+                board,
+                &format!("trogonai.board.v1.events.{board}.issue_home.{id}"),
+            ))
+            .await?;
         }
         Ok(())
     }
