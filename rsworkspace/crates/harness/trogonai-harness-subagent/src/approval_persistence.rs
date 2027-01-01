@@ -21,7 +21,7 @@ use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_types::{SessionId, UnixMillis};
 
 use crate::approval_registry::{
-    ApprovalPersistence, PersistedApproval, PersistenceError, TRACE_SCOPE, answer_label, trace_id,
+    ApprovalPersistence, PersistedApproval, PersistenceError, TRACE_SCOPE, WorkerResponse, answer_label, trace_id,
 };
 use crate::command::RelationshipAction;
 use crate::communication::{
@@ -492,6 +492,15 @@ impl<'call> DurableRegistry<'call> {
         response: &ApprovalResponse,
         identity_fingerprint: IdentityFingerprint,
     ) -> Result<(), DurableError> {
+        self.commit_answer(response, identity_fingerprint, None).await
+    }
+
+    async fn commit_answer(
+        &self,
+        response: &ApprovalResponse,
+        identity_fingerprint: IdentityFingerprint,
+        worker: Option<WorkerResponse<'_>>,
+    ) -> Result<(), DurableError> {
         let prospective_parent = self
             .load_approval_routing(&response.child_id, &response.request_id)
             .await?;
@@ -551,6 +560,9 @@ impl<'call> DurableRegistry<'call> {
             return Err(DurableError::RequestResolved);
         }
         if proposed == Some(ApprovalDecision::AcceptAlways) {
+            if stored.subject.requires_grant_review() && worker.is_none() {
+                return Err(DurableError::InvalidRequest);
+            }
             let mut root_ledger = load_or_init(chain.communication(&root_id)?, &root_id).await?;
             root_ledger.apply_always_grants(&grants)?;
             chain.communication(&root_id)?.save(&root_ledger).await?;
@@ -689,6 +701,12 @@ impl ApprovalPersistence for DurableRegistry<'_> {
         identity_fingerprint: IdentityFingerprint,
     ) -> Result<(), PersistenceError> {
         Ok(DurableRegistry::commit_response(self, response, identity_fingerprint).await?)
+    }
+
+    async fn commit_worker_response(&self, checked: WorkerResponse<'_>) -> Result<(), PersistenceError> {
+        Ok(self
+            .commit_answer(checked.response, checked.identity, Some(checked))
+            .await?)
     }
 
     async fn invalidate(

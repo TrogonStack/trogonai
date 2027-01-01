@@ -18,7 +18,7 @@ use trogonai_harness_permissions::approval_policy::{ApprovalContext, ApprovalDec
 use trogonai_harness_permissions::{PermissionRuleSet, SessionGrants};
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::writable::SessionHost;
-use trogonai_harness_subagent::approval_persistence::DurableRegistry;
+use trogonai_harness_subagent::approval_persistence::{DurableError, DurableRegistry};
 use trogonai_harness_subagent::approval_registry::{PendingRoute, Registry};
 use trogonai_harness_subagent::authority::{HostAuthority, HostAuthorityInput, HostResolveError, HostResolver};
 use trogonai_harness_subagent::communication::ApprovalStatus;
@@ -134,7 +134,7 @@ impl Prompter for Parent<'_> {
         match self.answers.get(index).copied() {
             Some(answer) => {
                 if let Some(host) = self.precommit {
-                    trogonai_harness_subagent::approval_persistence::DurableRegistry::new(self.scheduler, host)
+                    let result = DurableRegistry::new(self.scheduler, host)
                         .commit_response(
                             &trogonai_harness_subagent::communication::ApprovalResponse {
                                 request_id: approval.id.clone(),
@@ -144,8 +144,18 @@ impl Prompter for Parent<'_> {
                             },
                             approval.identity_fingerprint,
                         )
-                        .await
-                        .unwrap();
+                        .await;
+                    if index == 0 && answer == PromptAnswer::Always && approval.subject.file().is_some() {
+                        let root = self.scheduler.read_ledger(&session("root")).await.unwrap();
+                        assert!(root.authority_grants().grants().is_empty());
+                        assert_eq!(root.authority_generation(), 0);
+                        assert_eq!(result, Err(DurableError::InvalidRequest));
+                        assert!(approval.subject.requires_grant_review());
+                        let child = self.scheduler.read_ledger(&session("child")).await.unwrap();
+                        assert_eq!(child.approvals()[index].status(), ApprovalStatus::Pending);
+                    } else {
+                        result.unwrap();
+                    }
                 }
                 Ok(PromptResponse::new(answer, None))
             }
@@ -254,6 +264,7 @@ fn withdrawing_one_question_keeps_the_other_question_waiting_for_the_same_work()
                     request: &PermissionRequest::new(1, "first question").unwrap(),
                     grants: vec![SessionGrant::new("read_file", "/w/first")],
                     worker: Rc::new(ForwardedAnswer {
+                        grant_review_pending: Cell::new(false),
                         request_id: 1,
                         response: RefCell::new(None),
                         cancelled: Cell::new(false),
@@ -378,11 +389,11 @@ async fn running_child<'a>(
     scheduler
 }
 
-struct Escalate;
+struct FixedPolicy(ApprovalPolicyDecision);
 
-impl ApprovalDecisionPolicy for Escalate {
+impl ApprovalDecisionPolicy for FixedPolicy {
     fn decide(&self, _: &ApprovalContext<'_>) -> ApprovalPolicyDecision {
-        ApprovalPolicyDecision::Escalate
+        self.0
     }
 }
 
@@ -408,7 +419,23 @@ fn a_changed_live_generation_can_recheck_the_escalated_child_write() {
     escalated_child_write(&[PromptAnswer::Always, PromptAnswer::Always, PromptAnswer::Always]);
 }
 
+#[test]
+fn native_precommit_cannot_publish_an_escalated_child_grant_before_fresh_consent() {
+    for fresh in [PromptAnswer::Once, PromptAnswer::Deny, PromptAnswer::Always] {
+        reviewed_child_write(&[PromptAnswer::Always, fresh], true, ApprovalPolicyDecision::Escalate);
+    }
+}
+
+#[test]
+fn accepted_child_grant_commits_once_after_host_review() {
+    reviewed_child_write(&[PromptAnswer::Always], true, ApprovalPolicyDecision::Accept);
+}
+
 fn escalated_child_write(answers: &[PromptAnswer]) {
+    reviewed_child_write(answers, false, ApprovalPolicyDecision::Escalate);
+}
+
+fn reviewed_child_write(answers: &[PromptAnswer], precommit: bool, decision: ApprovalPolicyDecision) {
     let harness = Harness::new();
     let sessions = store_holding(&["root"], &harness);
     let host = harness.host();
@@ -434,7 +461,7 @@ fn escalated_child_write(answers: &[PromptAnswer]) {
             let runtime = Runtime::with_backend(backend, &host, session("root"), &Authority);
             let parent = Parent {
                 scheduler: &scheduler,
-                precommit: None,
+                precommit: precommit.then_some(&host),
                 expected_call: write.id.as_str(),
                 calls: Cell::new(0),
                 answers,
@@ -454,6 +481,7 @@ fn escalated_child_write(answers: &[PromptAnswer]) {
                 reviewer: None,
                 tracer: host.tracer,
             };
+            let policy = FixedPolicy(decision);
             let inner = TurnCallPermission::new(
                 judgement,
                 &rules,
@@ -467,7 +495,7 @@ fn escalated_child_write(answers: &[PromptAnswer]) {
                 host.tracer,
                 TraceContext::default(),
             )
-            .with_approval_policy(&Escalate);
+            .with_approval_policy(&policy);
             let permission = ChildCallPermission {
                 inner: &inner,
                 judgement,
@@ -508,16 +536,17 @@ fn escalated_child_write(answers: &[PromptAnswer]) {
             } else {
                 outcome
             };
-            let unavailable = answers == [PromptAnswer::Always];
+            let unavailable = decision == ApprovalPolicyDecision::Escalate && answers == [PromptAnswer::Always];
             let prompts = answers.len() + usize::from(unavailable);
             assert_eq!(parent.calls.get(), prompts, "escalation must reach the parent");
             scheduler
                 .assert_child_work(State::Running, QueueStatus::Running, prompts)
                 .await;
             let replay = permission.decide(&write, &change, None, None, None).await.unwrap();
-            assert!(
-                replay.execution_authority().is_none(),
-                "a duplicate request must not reuse consent"
+            assert_eq!(
+                replay.execution_authority().is_some(),
+                decision == ApprovalPolicyDecision::Accept && answers.last() == Some(&PromptAnswer::Always),
+                "only an accepted persistent grant may authorize the next write"
             );
             assert_eq!(parent.calls.get(), prompts);
             let ledger = scheduler.read_ledger(&session("child")).await.unwrap();
@@ -535,6 +564,7 @@ fn escalated_child_write(answers: &[PromptAnswer]) {
             }
             let root = scheduler.read_ledger(&session("root")).await.unwrap();
             let remembered = !unavailable && answers.last() == Some(&PromptAnswer::Always);
+            assert_eq!(root.authority_generation(), u64::from(remembered));
             assert_eq!(!inner.kept_grants().grants().is_empty(), remembered);
             assert_eq!(root.authority_grants().grants(), inner.kept_grants().grants());
             let final_status = approvals.last().unwrap().status();
@@ -749,12 +779,14 @@ fn an_old_native_withdrawal_cannot_retire_a_reused_request_for_another_child() {
         let cancel_a = CancelToken::new();
         let cancel_b = CancelToken::new();
         let waiter_a = Rc::new(ForwardedAnswer {
+            grant_review_pending: Cell::new(false),
             request_id: 11,
             response: RefCell::new(None),
             cancelled: Cell::new(false),
             cancel: cancel_a.clone(),
         });
         let waiter_b = Rc::new(ForwardedAnswer {
+            grant_review_pending: Cell::new(false),
             request_id: 12,
             response: RefCell::new(None),
             cancelled: Cell::new(false),

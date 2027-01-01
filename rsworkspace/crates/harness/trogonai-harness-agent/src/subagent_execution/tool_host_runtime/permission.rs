@@ -70,6 +70,7 @@ impl<'runtime> Runtime<'runtime> {
 #[derive(Debug)]
 struct ForwardedAnswer {
     request_id: u64,
+    grant_review_pending: Cell<bool>,
     response: RefCell<Option<PromptResponse>>,
     cancelled: Cell<bool>,
     cancel: CancelToken,
@@ -77,6 +78,10 @@ struct ForwardedAnswer {
 
 #[async_trait(?Send)]
 impl ApprovalWaiter for ForwardedAnswer {
+    fn grant_review_pending(&self) -> bool {
+        self.grant_review_pending.get()
+    }
+
     async fn submit_response_after_commit(
         &self,
         request_id: u64,
@@ -161,8 +166,7 @@ impl Prompter for ForwardingPrompter<'_, '_> {
         review: Option<&FileReview<'_>>,
         grant_offer: &[SessionGrant],
     ) -> Result<PromptResponse, PromptFailed> {
-        self.request_with_grant_check(request, call, review, grant_offer, &|| false)
-            .await
+        self.forward(request, call, review, grant_offer, None).await
     }
 
     async fn request_with_grant_check(
@@ -172,6 +176,20 @@ impl Prompter for ForwardingPrompter<'_, '_> {
         review: Option<&FileReview<'_>>,
         grant_offer: &[SessionGrant],
         requires_escalation: &dyn Fn() -> bool,
+    ) -> Result<PromptResponse, PromptFailed> {
+        self.forward(request, call, review, grant_offer, Some(requires_escalation))
+            .await
+    }
+}
+
+impl ForwardingPrompter<'_, '_> {
+    async fn forward(
+        &self,
+        request: PermissionRequest,
+        call: &ToolCall,
+        review: Option<&FileReview<'_>>,
+        grant_offer: &[SessionGrant],
+        requires_escalation: Option<&dyn Fn() -> bool>,
     ) -> Result<PromptResponse, PromptFailed> {
         if self.cancel.is_cancelled() {
             return Err(PromptFailed::Unavailable);
@@ -237,6 +255,7 @@ impl Prompter for ForwardingPrompter<'_, '_> {
         }
         let waiter = Rc::new(ForwardedAnswer {
             request_id: request.id(),
+            grant_review_pending: Cell::new(requires_escalation.is_some()),
             response: RefCell::new(None),
             cancelled: Cell::new(false),
             cancel: self.cancel.clone(),
@@ -295,9 +314,12 @@ impl Prompter for ForwardingPrompter<'_, '_> {
                 }
             };
             // Resolving Always would publish the root grant before the fresh answer.
-            if response.answer() == PromptAnswer::Always && requires_escalation() {
-                withdraw = true;
-                return Ok(response);
+            if response.answer() == PromptAnswer::Always {
+                if requires_escalation.is_some_and(|check| check()) {
+                    withdraw = true;
+                    return Ok(response);
+                }
+                waiter.grant_review_pending.set(false);
             }
             let resolved = registry
                 .resolve(

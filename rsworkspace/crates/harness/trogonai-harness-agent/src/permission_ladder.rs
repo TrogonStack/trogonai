@@ -593,7 +593,7 @@ impl TurnCallPermission<'_> {
                         }) == ApprovalPolicyDecision::Escalate
                     })
                 };
-                let initial = prompt.map(|(prompter, id)| {
+                let initial = prompt.filter(|_| self.approval_policy.is_some()).map(|(prompter, id)| {
                     (
                         FilePrompt::Initial {
                             prompter,
@@ -609,7 +609,10 @@ impl TurnCallPermission<'_> {
                     change.held(),
                     review,
                     answered_change(revalidation).as_ref(),
-                    initial.as_ref().map(|(prompter, id)| (prompter as &dyn Prompter, *id)),
+                    initial
+                        .as_ref()
+                        .map(|(prompter, id)| (prompter as &dyn Prompter, *id))
+                        .or(prompt),
                 )
                 .await
                 .map_err(|error| PermissionRequestFailedError::Unavailable(error.to_string()))?
