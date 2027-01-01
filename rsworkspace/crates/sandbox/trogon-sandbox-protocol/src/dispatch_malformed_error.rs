@@ -15,6 +15,8 @@ pub enum DispatchMalformedError {
     ReadinessTransfer,
     #[error("local checkpoint requests cannot be transferred")]
     CheckpointTransfer,
+    #[error("device requests cannot carry a transfer descriptor")]
+    DeviceTransfer,
     #[error("native snapshot deletion cannot carry a transfer descriptor")]
     NativeSnapshotDeleteTransfer,
     #[error("owned cancellation cannot carry a transfer descriptor")]

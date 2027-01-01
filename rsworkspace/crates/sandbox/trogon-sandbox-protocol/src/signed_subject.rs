@@ -10,6 +10,8 @@ pub enum SignedSubject {
     },
     /// A checkpoint or reset sent to the one worker that owns the lease.
     WorkerCheckpoint { worker: WorkerId, lease: LeaseId },
+    /// A device operation sent to the one worker that owns the lease.
+    WorkerDevice { worker: WorkerId, lease: LeaseId },
     /// `sandbox.provider.<provider>.worker.<worker>.command_readiness.<lease>`.
     WorkerCommandReadiness {
         /// The provider token in the subject.

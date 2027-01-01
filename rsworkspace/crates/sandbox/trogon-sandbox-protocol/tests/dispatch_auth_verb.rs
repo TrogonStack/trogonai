@@ -19,6 +19,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const RUN: &str = "sandbox.provider.firecracker.run_command.l1";
 const CLEANUP: &str = "sandbox.provider.firecracker.worker.w1.cleanup";
+const DEVICE: &str = "sandbox.provider.firecracker.worker.w1.device.l1";
 const FORGE_SEED: [u8; 32] = [11u8; 32];
 
 fn random_seed() -> [u8; 32] {
@@ -207,6 +208,7 @@ fn subjects_are_classified() -> TestResult {
     for other in [
         "sandbox.provider.firecracker.lease",
         "sandbox.provider.firecracker.worker.w1.lease",
+        "sandbox.provider.firecracker.device.l1",
         "sandbox.provider.firecracker.heartbeat.l1",
         "sandbox.provider.firecracker.run_command",
         "sandbox.lease.request",
@@ -343,6 +345,68 @@ fn command_readiness_subjects_are_classified_with_a_checked_provider_worker_and_
     ] {
         assert_eq!(classify_subject(&refused), None, "{refused}");
     }
+    Ok(())
+}
+
+#[test]
+fn device_subjects_bind_worker_lease_body_and_fence() -> TestResult {
+    let (signer, verifier) = pair(EnforcementMode::Require)?;
+    let body = br#"{"lease_id":"l1","op":"describe"}"#;
+    assert_eq!(
+        classify_subject(DEVICE),
+        Some(SignedSubject::WorkerDevice {
+            worker: WorkerId::new("w1")?,
+            lease: LeaseId::new("l1")
+        })
+    );
+    for malformed in [
+        "sandbox.provider.firecracker.worker..device.l1",
+        "sandbox.provider.firecracker.worker.bad worker.device.l1",
+        "sandbox.provider.firecracker.worker.w1.device.",
+        "sandbox.provider.firecracker.worker.w1.device.l1*",
+    ] {
+        assert_eq!(classify_subject(malformed), None, "{malformed}");
+    }
+    let authority = scope("t1", "l1", Some("a1"))?;
+    let signed =
+        |scope: &VerbScope, body: &[u8]| -> Result<Result<(), DispatchAuthError>, Box<dyn std::error::Error>> {
+            let header = signer.sign_verb(DEVICE, body, scope)?;
+            Ok(verify(&verifier, DEVICE, &header, body))
+        };
+    check(&verifier, &dispatch_for(&signer, "t1", "a1")?)?;
+    signed(&authority, body)??;
+    let transferred = signer.sign_verb(DEVICE, body, &authority)?;
+    assert!(matches!(
+        verifier.verify_verb(DEVICE, &transferred, body, true, SystemTime::now()),
+        Err(DispatchAuthError::Malformed(DispatchMalformedError::DeviceTransfer))
+    ));
+    let mut wrong_worker = authority.clone();
+    wrong_worker.worker_id = Some(WorkerId::new("w2")?);
+    assert!(matches!(
+        signed(&wrong_worker, body)?,
+        Err(DispatchAuthError::WrongWorker { .. })
+    ));
+    let wrong_subject = "sandbox.provider.firecracker.worker.w1.device.l2";
+    let wrong_lease = signer.sign_verb(wrong_subject, body, &authority)?;
+    assert!(matches!(
+        verify(&verifier, wrong_subject, &wrong_lease, body),
+        Err(DispatchAuthError::LeaseMismatch)
+    ));
+    let wrong_body = br#"{"lease_id":"l2","op":"describe"}"#;
+    let wrong_body_header = signer.sign_verb(DEVICE, wrong_body, &authority)?;
+    assert!(matches!(
+        verify(&verifier, DEVICE, &wrong_body_header, wrong_body),
+        Err(DispatchAuthError::LeaseMismatch)
+    ));
+    let stale = signer.sign_verb(DEVICE, body, &scope("t1", "l1", Some("old"))?)?;
+    assert!(matches!(
+        verify(&verifier, DEVICE, &stale, body),
+        Err(DispatchAuthError::StaleAttempt)
+    ));
+    assert!(matches!(
+        verifier.admit_message(DEVICE, None, body),
+        Err(DispatchAuthError::Missing)
+    ));
     Ok(())
 }
 

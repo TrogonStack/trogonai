@@ -19,10 +19,14 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use trogon_sandbox_contract::{
     Base64Data, CommandExitMarker, CommandExitReport, CommandOutput, CommandOutputChunk, CommandTimeoutStatus,
-    ExecutionId, KillCommandRequest, KillCommandResponse, LeaseError, LeaseId, LogChunk, LogsContinuation,
-    OutputStream, OutputTruncation, PollCommandRequest, PollCommandResponse, ReadLogsRequest, ReadLogsResponse,
-    StdinChunk, StdinEof, StdinSeq, TerminalArgument, TerminalDimension, TerminalError, TerminalId, TerminalInput,
-    TerminalOp, TerminalOutput, TerminalRequest, TerminalResponse, UnixSignal, WriteStdinRequest,
+    DeviceAccessibilityNode, DeviceAccessibilityText, DeviceAppIdentifier, DeviceAppSource, DeviceButton,
+    DeviceDuration, DeviceElementReference, DeviceError, DeviceImageFormat, DeviceModel, DeviceOp, DevicePlatform,
+    DevicePoint, DeviceRequest, DeviceResponse, DeviceRuntime, DeviceScreenSize, DeviceScreenshot, DeviceSequence,
+    DeviceState, DeviceSwipePath, DeviceTapTarget, DeviceTypedText, DeviceUrl, ExecutionId, KillCommandRequest,
+    KillCommandResponse, LeaseError, LeaseId, LogChunk, LogsContinuation, OutputStream, OutputTruncation,
+    PollCommandRequest, PollCommandResponse, ReadLogsRequest, ReadLogsResponse, StdinChunk, StdinEof, StdinSeq,
+    TerminalArgument, TerminalDimension, TerminalError, TerminalId, TerminalInput, TerminalOp, TerminalOutput,
+    TerminalRequest, TerminalResponse, UnixSignal, WriteStdinRequest,
 };
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
@@ -226,6 +230,135 @@ fn log_reading_types_are_frozen() -> TestResult {
     f.case(
         "read_logs_denied",
         ReadLogsResponse::Denied(LeaseError::NoProviderAvailable),
+    )?;
+    f.check()
+}
+
+#[test]
+fn device_types_are_frozen() -> TestResult {
+    let seq = || DeviceSequence::new(1);
+    let point = |x, y| DevicePoint::new(x, y);
+    let path = DeviceSwipePath::new(vec![point(1, 2)?, point(3, 4)?])?;
+    let mut f = Fixture::new("device.json");
+    let cases = [
+        ("describe", DeviceOp::Describe),
+        ("snapshot", DeviceOp::Snapshot),
+        (
+            "tap_element",
+            DeviceOp::Tap {
+                target: DeviceTapTarget::Element {
+                    element: DeviceElementReference::new("button")?,
+                },
+                sequence: seq()?,
+            },
+        ),
+        (
+            "tap_point",
+            DeviceOp::Tap {
+                target: DeviceTapTarget::Point { point: point(10, 20)? },
+                sequence: seq()?,
+            },
+        ),
+        (
+            "swipe",
+            DeviceOp::Swipe {
+                path,
+                duration: DeviceDuration::new(250)?,
+                sequence: seq()?,
+            },
+        ),
+        (
+            "type_text",
+            DeviceOp::TypeText {
+                text: DeviceTypedText::new("hello")?,
+                sequence: seq()?,
+            },
+        ),
+        (
+            "press_button",
+            DeviceOp::PressButton {
+                button: DeviceButton::Home,
+                sequence: seq()?,
+            },
+        ),
+        (
+            "open_url",
+            DeviceOp::OpenUrl {
+                url: DeviceUrl::new("https://example.com")?,
+                sequence: seq()?,
+            },
+        ),
+        (
+            "install_app",
+            DeviceOp::InstallApp {
+                source: DeviceAppSource::new("artifact://app")?,
+                sequence: seq()?,
+            },
+        ),
+        (
+            "launch_app",
+            DeviceOp::LaunchApp {
+                app_id: DeviceAppIdentifier::new("com.example.app")?,
+                sequence: seq()?,
+            },
+        ),
+        (
+            "terminate_app",
+            DeviceOp::TerminateApp {
+                app_id: DeviceAppIdentifier::new("com.example.app")?,
+                sequence: seq()?,
+            },
+        ),
+        ("screenshot", DeviceOp::Screenshot),
+        ("start_recording", DeviceOp::StartRecording { sequence: seq()? }),
+        ("stop_recording", DeviceOp::StopRecording { sequence: seq()? }),
+        ("take_control", DeviceOp::TakeControl),
+        ("release_control", DeviceOp::ReleaseControl),
+    ];
+    for (name, op) in cases {
+        f.case(name, DeviceRequest { lease_id: lease(), op })?;
+    }
+    f.case(
+        "response_describe",
+        DeviceResponse::Describe {
+            platform: DevicePlatform::Ios,
+            model: DeviceModel::new("iPhone")?,
+            runtime: DeviceRuntime::new("17.0")?,
+            screen_size: DeviceScreenSize::new(1170, 2532)?,
+            state: DeviceState::Ready,
+        },
+    )?;
+    f.case(
+        "response_snapshot",
+        DeviceResponse::Snapshot {
+            nodes: vec![DeviceAccessibilityNode {
+                reference: DeviceElementReference::new("button")?,
+                text: Some(DeviceAccessibilityText::new("Continue")?),
+            }],
+        },
+    )?;
+    f.case(
+        "response_screenshot",
+        DeviceResponse::Screenshot {
+            format: DeviceImageFormat::Png,
+            image: DeviceScreenshot::new("aGVsbG8=")?,
+        },
+    )?;
+    f.case("response_done", DeviceResponse::Done)?;
+    for (name, error) in [
+        ("response_failed_control_held", DeviceError::ControlHeld),
+        ("response_failed_out_of_order", DeviceError::OutOfOrder),
+        ("response_failed_unknown_element", DeviceError::UnknownElement),
+        ("response_failed_invalid_operation", DeviceError::InvalidOperation),
+        ("response_failed_unavailable", DeviceError::Unavailable),
+        ("response_failed_app_not_found", DeviceError::AppNotFound),
+    ] {
+        f.case(name, DeviceResponse::Failed(error))?;
+    }
+    f.case("response_unsupported", DeviceResponse::Unsupported)?;
+    f.case(
+        "response_denied",
+        DeviceResponse::Denied(LeaseError::NoProviderAvailable),
     )?;
     f.check()
 }
