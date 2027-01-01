@@ -9,8 +9,10 @@
 mod artifacts;
 pub mod automatic_review;
 pub mod runtime_note;
+pub mod worker_component;
 
 pub use artifacts::*;
+pub use worker_component::*;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
