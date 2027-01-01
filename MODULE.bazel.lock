@@ -1085,7 +1085,7 @@
           "FILE:@@//rsworkspace/crates/credential/trogon-secrets-client/Cargo.toml 28435f21c9e3538987469e7ce41ee92d09aeb0a01bb4c4ec37f3c16be56f3125",
           "FILE:@@//rsworkspace/crates/connector/trogon-github-workflows/Cargo.toml f6fc83cc5765a39a55f0618adb772f803d3b87433d5f36e69da84b76dad52b4f",
           "FILE:@@//rsworkspace/crates/workflows/trogon-workflows/Cargo.toml 6162f31f25fb8978cf3f6502788bb38a733cebfe7eb51bb85cf746645a675d71",
-          "FILE:@@//rsworkspace/crates/connector/trogon-identity-probe-executor/Cargo.toml d1b2a5cc922650f8580f79e6b6b0e92bc3c0983e2017d4c3a89d4b1459ca6bdd",
+          "FILE:@@//rsworkspace/crates/connector/trogon-identity-probe-executor/Cargo.toml 6b141e60ec37a7091ebc47263066a69597c4310c592b0e8ea668e9986c19ac96",
           "FILE:@@//rsworkspace/crates/console/trogon-console-nats-backend/Cargo.toml 3b66e9cf5216f0cf047115d27c3c52d3583072b911f153bcb1e51e516d40d534",
           "FILE:@@//rsworkspace/crates/provider/trogon-model-access/Cargo.toml 8f3aa2a4410b847c982fa9e8aa7168d0713a6935b33d47d40de5be8ba538a9d8",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-contracts/Cargo.toml 0bae365d90cbe2fc722ea2fff7d1ab129434a423a4a19e3075cb505f1182d7c6",

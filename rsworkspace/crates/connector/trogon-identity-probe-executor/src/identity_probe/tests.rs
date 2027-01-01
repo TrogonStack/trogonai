@@ -7,6 +7,7 @@ use buffa_types::google::protobuf::Timestamp;
 use futures::StreamExt as _;
 use nkeys::XKey;
 use sha2::Digest as _;
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1 as types;
 use trogonai_connection_types_proto::trogonai::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
@@ -228,7 +229,7 @@ fn request_for(release: &ConnectorRelease) -> IdentityProbeRequest {
 fn authorized_for(release: &ConnectorRelease, worker_xkey: String) -> AuthorizedIdentityProbe {
     AuthorizedIdentityProbe {
         audit: super::IdentityProbeAuditContext {
-            tenant: trogonai_proto::hierarchy::v1alpha1::NodeId {
+            tenant: NodeId {
                 value: "tenant-1".into(),
             },
             initiating_principal: types::PrincipalId {

@@ -1,8 +1,9 @@
 use std::future::Future;
 use std::time::SystemTime;
 
+use trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId;
 use trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::{
-    AuditCorrelationId, AuthorizationAttemptRef, ConnectorReleaseRef, Issuer,
+    AuditCorrelationId, AuthorizationAttemptRef, ConnectionId, ConnectorReleaseRef, Issuer, PrincipalId,
 };
 use trogonai_connections_proto::catalog::state::v1alpha1::ConnectorRelease;
 use trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef;
@@ -16,9 +17,9 @@ use trogon_connector_control::authorization_attempts::{AccountIdentity, Identity
 /// Non-secret attribution derived from the authoritative attempt and its target.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IdentityProbeAuditContext {
-    pub tenant: trogonai_proto::hierarchy::v1alpha1::NodeId,
-    pub initiating_principal: trogonai_proto::connections::types::v1alpha1::PrincipalId,
-    pub connection_id: trogonai_proto::connections::types::v1alpha1::ConnectionId,
+    pub tenant: NodeId,
+    pub initiating_principal: PrincipalId,
+    pub connection_id: ConnectionId,
 }
 
 /// Live facts for one registered identity-probe worker and its exact attempt.
