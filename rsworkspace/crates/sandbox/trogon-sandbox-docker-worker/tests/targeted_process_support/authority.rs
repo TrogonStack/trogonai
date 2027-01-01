@@ -166,8 +166,10 @@ pub(super) async fn ordinary_cleanup_control(
     signer: &DispatchSigner,
     assigned: &ProviderDispatchPayload,
 ) -> anyhow::Result<()> {
+    // Shell builtins keep this control well inside its 5 s command timeout on a loaded engine, where starting the
+    // Node runtime in the image can take longer than the timeout and turn a healthy lease into a timed-out command.
     let request: trogon_sandbox_contract::RunCommandRequest = serde_json::from_value(serde_json::json!({
-        "lease_id": assigned.lease_id, "command": ["node", "-e", "process.stdout.write('lease-cleanup-control')"],
+        "lease_id": assigned.lease_id, "command": ["sh", "-c", "printf %s lease-cleanup-control"],
         "timeout_seconds": 5, "max_output_bytes": 4096
     }))?;
     let subject =
@@ -245,11 +247,13 @@ pub(super) async fn snapshot_command_control(
     assigned: &ProviderDispatchPayload,
     marker: &str,
 ) -> anyhow::Result<()> {
+    // Shell builtins keep this control well inside its 5 s command timeout on a loaded engine, where starting the
+    // Node runtime in the image can take longer than the timeout and turn a healthy lease into a timed-out command.
     let script = format!(
-        "import fs from 'node:fs';if(fs.readFileSync('/tmp/rollback-snapshot-control','utf8')!=={marker:?})process.exit(7);process.stdout.write('valid-snapshot-control')"
+        "test \"$(cat /tmp/rollback-snapshot-control)\" = '{marker}' || exit 7; printf %s valid-snapshot-control"
     );
     let request: trogon_sandbox_contract::RunCommandRequest = serde_json::from_value(serde_json::json!({
-        "lease_id": assigned.lease_id, "command": ["node", "--input-type=module", "-e", script],
+        "lease_id": assigned.lease_id, "command": ["sh", "-c", script],
         "timeout_seconds": 5, "max_output_bytes": 4096
     }))?;
     let response: trogon_sandbox_contract::RunCommandResponse = rollback_rpc(
@@ -278,9 +282,11 @@ pub(super) async fn rollback_effect_barrier(
 ) -> anyhow::Result<()> {
     let marker = format!("rollback-effect-barrier-{}", fresh_id());
     effects.register_barrier(&marker, native_id)?;
+    // Shell builtins keep this control well inside its 5 s command timeout on a loaded engine, where starting the
+    // Node runtime in the image can take longer than the timeout and turn a healthy lease into a timed-out command.
     let request: trogon_sandbox_contract::RunCommandRequest = serde_json::from_value(serde_json::json!({
         "lease_id": sentinel.lease_id,
-        "command": ["node", "-e", format!("process.stdout.write('{marker}')")],
+        "command": ["sh", "-c", format!("printf %s '{marker}'")],
         "timeout_seconds": 5, "max_output_bytes": 4096
     }))?;
     let response: trogon_sandbox_contract::RunCommandResponse = rollback_rpc(

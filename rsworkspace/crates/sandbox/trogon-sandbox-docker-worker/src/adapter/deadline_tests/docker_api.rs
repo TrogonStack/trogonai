@@ -15,6 +15,7 @@ pub(super) struct DockerApi {
 impl Drop for DockerApi {
     fn drop(&mut self) {
         self.remote.release.cancel();
+        self.remote.allow_signal_start.cancel();
         self.remote.end_inspections.cancel();
         self.stop.cancel();
     }
@@ -31,6 +32,10 @@ impl DockerApi {
             hold_start: AtomicBool::new(false),
             start_entered: Notify::new(),
             allow_start: CancellationToken::new(),
+            hold_signal_start: AtomicBool::new(false),
+            signal_start_entered: Notify::new(),
+            allow_signal_start: CancellationToken::new(),
+            marked_descendant: AtomicBool::new(false),
             release: CancellationToken::new(),
             lose_stream: CancellationToken::new(),
             stdout: StdMutex::new(Vec::new()),
@@ -82,6 +87,7 @@ impl DockerApi {
 
     pub(super) async fn shutdown(mut self) -> TestResult {
         self.remote.release.cancel();
+        self.remote.allow_signal_start.cancel();
         self.remote.end_inspections.cancel();
         self.stop.cancel();
         match self.task.take() {
@@ -189,6 +195,10 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
             remote.start_entered.notify_one();
             remote.allow_start.cancelled().await;
         }
+        if path.ends_with("/exec/signal/start") && remote.hold_signal_start.load(Ordering::SeqCst) {
+            remote.signal_start_entered.notify_one();
+            remote.allow_signal_start.cancelled().await;
+        }
         stream
             .write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
             .await?;
@@ -213,6 +223,7 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
             }
             remote.running.store(false, Ordering::SeqCst);
         } else if remote.scan_matches() && !remote.slow_collector.load(Ordering::SeqCst) {
+            remote.marked_descendant.store(false, Ordering::SeqCst);
             remote.release.cancel();
         }
         Ok(())

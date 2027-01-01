@@ -35,6 +35,11 @@ struct RemoteExecution {
     hold_start: AtomicBool,
     start_entered: Notify,
     allow_start: CancellationToken,
+    hold_signal_start: AtomicBool,
+    signal_start_entered: Notify,
+    allow_signal_start: CancellationToken,
+    /// A marked descendant that only a marker scan can signal and clear.
+    marked_descendant: AtomicBool,
     release: CancellationToken,
     lose_stream: CancellationToken,
     stdout: StdMutex<Vec<u8>>,
@@ -879,6 +884,7 @@ async fn the_fake_api_accepts_a_client_that_hangs_up_before_its_request() -> Tes
 }
 
 mod checkpoint_probe_tests;
+mod command_signal_tests;
 mod cpu_limit_tests;
 mod docker_api;
 mod guest_platform_tests;

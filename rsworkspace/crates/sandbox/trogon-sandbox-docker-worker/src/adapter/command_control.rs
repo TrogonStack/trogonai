@@ -559,7 +559,7 @@ impl DockerWorkerProvider {
     pub(super) async fn kill_timed_out_exec<F>(
         docker: &Docker,
         container_id: &str,
-        executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
+        executions: &Arc<Mutex<HashMap<ExecutionId, ExecutionState>>>,
         execution_id: &ExecutionId,
         command: std::pin::Pin<&mut F>,
     ) -> anyhow::Result<TimeoutCleanup>
@@ -572,6 +572,48 @@ impl DockerWorkerProvider {
         let exec_id = Self::wait_for_exec_id(executions, execution_id)
             .await
             .ok_or_else(|| anyhow::anyhow!("Docker exec identity is unconfirmed"))?;
+        // An exec that already ended still needs its marker scan to find and signal descendants that
+        // outlived its main process. Run that scan after answering, so a loaded engine's scan cannot
+        // push the deadline reply past the caller's grace period; the scan records its result in the
+        // execution state while that state still exists.
+        if let Ok(inspect) = docker.bounded_inspect_exec(&exec_id).await
+            && let Some(exit_code) = ended_exit_code(&inspect)
+        {
+            let docker = docker.clone();
+            let container_id = container_id.to_owned();
+            let scan_exec_id = exec_id.clone();
+            let executions = Arc::clone(executions);
+            let execution_id = execution_id.clone();
+            tokio::spawn(async move {
+                match Self::signal_exec(
+                    &docker,
+                    &container_id,
+                    &scan_exec_id,
+                    &executions,
+                    &execution_id,
+                    UnixSignal::Kill,
+                    DEADLINE_APPEAR_LIMIT,
+                )
+                .await
+                {
+                    SignalOutcome::Signaled => {
+                        Self::record_confirmed_exit(&executions, &execution_id, exit_code).await;
+                    }
+                    SignalOutcome::Gone(ended) => {
+                        Self::record_confirmed_exit(&executions, &execution_id, ended).await;
+                    }
+                    SignalOutcome::Uncertain(message) => {
+                        warn!(
+                            exec_id = %scan_exec_id,
+                            %message,
+                            "descendant scan after the command deadline was unconfirmed"
+                        );
+                        Self::record_uncertainty(&executions, &execution_id, message).await;
+                    }
+                }
+            });
+            return Ok(TimeoutCleanup::Exited(exit_code));
+        }
         match Self::signal_exec(
             docker,
             container_id,
